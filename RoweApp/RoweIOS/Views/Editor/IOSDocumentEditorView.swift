@@ -396,7 +396,7 @@ struct IOSDocumentEditorView: View {
                 } else if block.kind == .code {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
-                            Text((block.codeLanguage?.isEmpty == false ? block.codeLanguage : nil) ?? "code")
+                            Text(block.codeLanguage.isEmpty ? "code" : block.codeLanguage)
                                 .font(.system(size: 11, weight: .semibold, design: .monospaced))
                                 .foregroundStyle(pageInkColor.opacity(0.55))
                             Spacer()
