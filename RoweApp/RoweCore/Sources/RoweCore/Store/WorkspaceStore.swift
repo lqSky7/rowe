@@ -1779,15 +1779,15 @@ public final class WorkspaceStore {
     }
 
     public func makeDraftConnection(kind: ConnectionKind, name: String? = nil) -> ConnectionItem {
-        let defaultName = kind == .mcp ? "MCP for All Documents" : "API for Workspace"
-        let slug = UUID().uuidString.prefix(8).lowercased()
+        let defaultName = kind == .mcp ? "Rowe Remote MCP (ChatGPT / Claude)" : "Rowe Workspace API"
+        let base = serverURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         return ConnectionItem(
             kind: kind,
             name: name ?? defaultName,
-            endpointURL: "https://connect.rowe.local/\(kind == .mcp ? "mcp" : "api")/\(slug)",
+            endpointURL: kind == .mcp ? "\(base)/mcp" : "\(base)/api/v1",
             documentScope: kind == .mcp ? .allDocuments : .dailyNotesAndTasks,
             permission: .readAndWrite,
-            accessMode: kind == .mcp ? .localOnly : .publicAccess
+            accessMode: .publicAccess
         )
     }
 

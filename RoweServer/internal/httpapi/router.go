@@ -19,6 +19,8 @@ func NewRouter(st store.Store, cfg config.Config) http.Handler {
 	authH := NewAuthHandler(st, cfg)
 	vaultH := NewVaultHandler(st)
 	syncH := NewSyncHandler(st, hub)
+	mcpOAuthH := NewMCPOAuthHandler(st, cfg)
+	mcpH := NewMCPHandler(st, hub, cfg)
 
 	requireAuth := middleware.RequireAuth(cfg.JWTSecret)
 	globalLimiter := middleware.NewRateLimiter(cfg.RateLimitPerMin)
@@ -32,6 +34,18 @@ func NewRouter(st store.Store, cfg config.Config) http.Handler {
 			"time":    time.Now().UTC().Format(time.RFC3339),
 		})
 	})
+
+	// OAuth 2.0 Discovery, Dynamic Client Registration & PKCE for Remote MCP (ChatGPT Web, Claude Web, etc.)
+	mux.HandleFunc("GET /.well-known/oauth-protected-resource", mcpOAuthH.ProtectedResourceMetadata)
+	mux.HandleFunc("GET /.well-known/oauth-protected-resource/mcp", mcpOAuthH.ProtectedResourceMetadata)
+	mux.HandleFunc("GET /.well-known/oauth-authorization-server", mcpOAuthH.AuthorizationServerMetadata)
+	mux.Handle("POST /oauth/register", authLimiter.Middleware(http.HandlerFunc(mcpOAuthH.RegisterClient)))
+	mux.HandleFunc("GET /oauth/authorize", mcpOAuthH.AuthorizeGet)
+	mux.Handle("POST /oauth/authorize", authLimiter.Middleware(http.HandlerFunc(mcpOAuthH.AuthorizePost)))
+	mux.Handle("POST /oauth/token", authLimiter.Middleware(http.HandlerFunc(mcpOAuthH.Token)))
+
+	// Backend-to-Backend Remote MCP Streamable HTTP endpoint
+	mux.HandleFunc("/mcp", mcpH.Handle)
 
 	// Auth routes (stricter IP rate limit)
 	mux.Handle("POST /api/v1/auth/register", authLimiter.Middleware(http.HandlerFunc(authH.Register)))

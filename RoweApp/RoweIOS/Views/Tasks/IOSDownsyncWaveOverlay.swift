@@ -30,13 +30,12 @@ final class IOSDownsyncWaveCoordinator {
     @ObservationIgnored private var revealTask: Task<Void, Never>?
     @ObservationIgnored private var cleanupTask: Task<Void, Never>?
 
-    static let convergeStretchDuration: TimeInterval = 0.62
-    static let convergeSnapFadeOutStart: TimeInterval = 0.40
-    static let convergeSnapFadeOutDuration: TimeInterval = 0.26
+    static let convergeStretchDuration: TimeInterval = 0.50
     static let minConvergeLightsDuration: TimeInterval = 0.56
     static let convergeFadeOutDuration: TimeInterval = 0.42
-    static let waveDuration: TimeInterval = 0.96
-    static let expandTotalDuration: TimeInterval = 1.04
+    static let expandStretchDuration: TimeInterval = 0.46
+    static let waveDuration: TimeInterval = 0.92
+    static let expandTotalDuration: TimeInterval = 1.00
 
     func shouldHidePendingReveal(_ blockId: String) -> Bool {
         pendingRevealTaskIds.contains(blockId)
@@ -136,7 +135,7 @@ final class IOSDownsyncWaveCoordinator {
 
             if !revealIds.isEmpty {
                 self.revealTask = Task { @MainActor [weak self] in
-                    try? await Task.sleep(nanoseconds: 240_000_000)
+                    try? await Task.sleep(nanoseconds: 450_000_000)
                     guard !Task.isCancelled, let self else { return }
                     withAnimation(.spring(response: 0.48, dampingFraction: 0.80)) {
                         self.pendingRevealTaskIds.subtract(revealIds)
@@ -305,20 +304,22 @@ struct IOSDownsyncWaveOverlay: View {
                             return pow(1.0 - t, 2.2)
                         }()
 
-                        // 1. Early-leaving stretch/blur wave (~0.0s -> 0.66s): leaves early so screen stays live & usable
+                        // 1. Keep snapshot at 100% opacity throughout stretch/blur (0->0.50s) -> ZERO ghosting.
+                        // At 0.50s stretchIntensity reaches 0.0 (1:1 pixel match with live UI), so snapshot removes cleanly
+                        // with zero freeze and zero double-image ghosting while top lights keep breathing.
                         let stretchRawP = min(max(elapsed / IOSDownsyncWaveCoordinator.convergeStretchDuration, 0), 1)
                         let easedProgress = smoothstep(stretchRawP)
-                        let snapFadeIn = smoothstep(min(max(elapsed / 0.16, 0), 1))
-                        let snapFadeOut = 1.0 - smoothstep(min(max((elapsed - IOSDownsyncWaveCoordinator.convergeSnapFadeOutStart) / IOSDownsyncWaveCoordinator.convergeSnapFadeOutDuration, 0), 1))
-                        let stretchIntensity = pow(smoothstep(min(max(elapsed / 0.20, 0), 1)), 1.2) * (1.0 - smoothstep(min(max((elapsed - 0.32) / 0.24, 0), 1))) * fadeOut
-                        let snapOpacity = snapFadeIn * snapFadeOut * fadeOut
+                        let stretchIn = smoothstep(min(max(elapsed / 0.14, 0), 1))
+                        let stretchOut = 1.0 - smoothstep(min(max((elapsed - 0.28) / 0.22, 0), 1))
+                        let stretchIntensity = stretchIn * stretchOut * fadeOut
+                        let showSnapshot = elapsed < IOSDownsyncWaveCoordinator.convergeStretchDuration && fadeOut > 0.01
 
-                        // 2. Pure top-edge rainbow lights stay glowing until upsync succeeds
-                        let lightsIn = smoothstep(min(max((elapsed - 0.18) / 0.26, 0), 1))
+                        // 2. Pure top-edge rainbow lights bloom seamlessly as the wave arrives at the top edge
+                        let lightsIn = smoothstep(min(max((elapsed - 0.28) / 0.20, 0), 1))
                         let lightsIntensity = lightsIn * fadeOut
 
                         ZStack {
-                            if snapOpacity > 0.002, let snap {
+                            if showSnapshot, let snap {
                                 Image(uiImage: snap)
                                     .resizable()
                                     .frame(width: geo.size.width, height: geo.size.height)
@@ -342,7 +343,6 @@ struct IOSDownsyncWaveOverlay: View {
                                         ),
                                         maxSampleOffset: CGSize(width: 0, height: 48)
                                     )
-                                    .opacity(snapOpacity)
                                     .allowsHitTesting(false)
                             }
 
@@ -357,22 +357,24 @@ struct IOSDownsyncWaveOverlay: View {
 
                     case .expanding(_, _, let startTime, let isDarkMode, let snap):
                         let elapsed = max(0, timeline.date.timeIntervalSince(startTime))
-                        let rawP = min(max(elapsed / IOSDownsyncWaveCoordinator.waveDuration, 0), 1)
-                        let easedProgress = 1.0 - pow(1.0 - rawP, 2.15)
+                        let stretchRawP = min(max(elapsed / IOSDownsyncWaveCoordinator.expandStretchDuration, 0), 1)
+                        let stretchProgress = 1.0 - pow(1.0 - stretchRawP, 2.0)
+                        let tailRawP = min(max(elapsed / IOSDownsyncWaveCoordinator.waveDuration, 0), 1)
+                        let tailProgress = 1.0 - pow(1.0 - tailRawP, 2.15)
 
-                        // Stretch/blur wave peaks early and clears cleanly by ~0.50s so live row animations
-                        // (bloom-in, tickmark sweep, deletion collapse) are 100% visible under the rainbow tail.
-                        let waveIn = smoothstep(min(max(elapsed / 0.08, 0), 1))
-                        let stretchOut = 1.0 - smoothstep(min(max((elapsed - 0.18) / 0.24, 0), 1))
-                        let stretchIntensity = waveIn * stretchOut
-                        let snapFadeOut = 1.0 - smoothstep(min(max((elapsed - 0.26) / 0.24, 0), 1))
-                        let snapOpacity = waveIn * snapFadeOut
+                        // Snapshot stays 100% opaque during stretch/blur (0->0.46s) -> ZERO ghosting.
+                        // At 0.46s stretchIntensity hits 0.0 (1:1 alignment), snapshot removes cleanly, and live row
+                        // animations (bloom-in, tickmark sweep, deletion collapse) play unobstructed under the rainbow tail.
+                        let stretchIn = smoothstep(min(max(elapsed / 0.10, 0), 1))
+                        let stretchOut = 1.0 - smoothstep(min(max((elapsed - 0.24) / 0.22, 0), 1))
+                        let stretchIntensity = stretchIn * stretchOut
+                        let showSnapshot = elapsed < IOSDownsyncWaveCoordinator.expandStretchDuration
 
-                        let tailOut = 1.0 - smoothstep(min(max((elapsed - 0.40) / 0.56, 0), 1))
-                        let tailIntensity = smoothstep(min(max((elapsed - 0.14) / 0.18, 0), 1)) * tailOut
+                        let tailOut = 1.0 - smoothstep(min(max((elapsed - 0.42) / 0.50, 0), 1))
+                        let tailIntensity = smoothstep(min(max((elapsed - 0.22) / 0.16, 0), 1)) * tailOut
 
                         ZStack {
-                            if snapOpacity > 0.002, let snap {
+                            if showSnapshot, let snap {
                                 Image(uiImage: snap)
                                     .resizable()
                                     .frame(width: geo.size.width, height: geo.size.height)
@@ -380,7 +382,7 @@ struct IOSDownsyncWaveOverlay: View {
                                     .layerEffect(
                                         ShaderLibrary.downsyncWaveBlurH(
                                             .float2(geo.size.width, geo.size.height),
-                                            .float(easedProgress),
+                                            .float(stretchProgress),
                                             .float(stretchIntensity),
                                             .float(1.0)
                                         ),
@@ -389,20 +391,19 @@ struct IOSDownsyncWaveOverlay: View {
                                     .layerEffect(
                                         ShaderLibrary.downsyncWaveShader(
                                             .float2(geo.size.width, geo.size.height),
-                                            .float(easedProgress),
+                                            .float(stretchProgress),
                                             .float(stretchIntensity),
                                             .float(isDarkMode ? 1.0 : 0.0),
                                             .float(1.0)
                                         ),
                                         maxSampleOffset: CGSize(width: 0, height: 48)
                                     )
-                                    .opacity(snapOpacity)
                                     .allowsHitTesting(false)
                             }
 
                             if tailIntensity > 0.002 {
                                 IOSDownsyncLightTail(
-                                    progress: easedProgress,
+                                    progress: tailProgress,
                                     intensity: tailIntensity,
                                     isDarkMode: isDarkMode
                                 )

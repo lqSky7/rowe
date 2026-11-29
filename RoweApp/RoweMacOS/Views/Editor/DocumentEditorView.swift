@@ -10,9 +10,14 @@ struct DocumentEditorView: View {
     @Binding var documentSidebarTab: DocumentSidebarTab
     @Binding var scrollTargetBlockId: String?
 
+    /// Non-observable frame cache so scrolling never mutates @State or triggers SwiftUI body re-evaluation.
+    private final class BlockFrameStore {
+        var frames: [String: CGRect] = [:]
+    }
+
     @State private var isSlashMenuOpen = false
     @State private var slashTargetBlockId: String?
-    @State private var blockFrames: [String: CGRect] = [:]
+    @State private var frameStore = BlockFrameStore()
     @State private var isSharePopoverOpen = false
     @State private var blockKeyMonitor: Any?
     @State private var blockMarqueeStart: CGPoint? = nil
@@ -78,7 +83,9 @@ struct DocumentEditorView: View {
                                     max(320, editorGeo.size.width - 56),
                                     document.style.isWidePage ? CraftTheme.widePageWidth : CraftTheme.normalPageWidth
                                 )
-                                let segments = splitIntoPageSegments(visibleBlocks)
+                                let blocks = visibleBlocks
+                                let listNumbers = computeAllListIndices(in: blocks)
+                                let segments = splitIntoPageSegments(blocks)
                                 let hasCardSurface = document.style.backdropKind != .none || document.style.customBackdropBase64 != nil || segments.count > 1
 
                                 VStack(spacing: 20) {
@@ -140,12 +147,11 @@ struct DocumentEditorView: View {
 
                                             LazyVStack(alignment: .leading, spacing: 4) {
                                                 ForEach(segment.blocks) { block in
-                                                    let globalIdx = visibleBlocks.firstIndex(where: { $0.id == block.id }) ?? 0
                                                     BlockRowView(
                                                         store: store,
                                                         document: document,
                                                         block: block,
-                                                        listNumberIndex: computeListIndex(in: visibleBlocks, at: globalIdx),
+                                                        listNumberIndex: listNumbers[block.id] ?? 1,
                                                         onOpenSlashMenu: { blockId, _ in
                                                             slashTargetBlockId = blockId
                                                             withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
@@ -154,11 +160,10 @@ struct DocumentEditorView: View {
                                                         }
                                                     )
                                                     .id(block.id)
-                                                    .transition(.roweUnblur)
                                                     .onGeometryChange(for: CGRect.self) { geo in
                                                         geo.frame(in: .named("editorCanvas"))
                                                     } action: { rect in
-                                                        blockFrames[block.id] = rect
+                                                        frameStore.frames[block.id] = rect
                                                     }
                                                 }
                                             }
@@ -229,8 +234,8 @@ struct DocumentEditorView: View {
                         .simultaneousGesture(
                             DragGesture(minimumDistance: 12, coordinateSpace: .named("editorCanvas"))
                                 .onChanged { value in
-                                    let startBlock = blockFrames.first(where: { $0.value.contains(value.startLocation) })?.key
-                                    let currentBlock = blockFrames.first(where: { $0.value.contains(value.location) })?.key
+                                    let startBlock = frameStore.frames.first(where: { $0.value.contains(value.startLocation) })?.key
+                                    let currentBlock = frameStore.frames.first(where: { $0.value.contains(value.location) })?.key
                                     let crossedBlocks = (startBlock == nil) || (currentBlock != nil && currentBlock != startBlock)
                                     if blockMarqueeStart == nil && crossedBlocks {
                                         NSApp.keyWindow?.makeFirstResponder(nil)
@@ -239,7 +244,7 @@ struct DocumentEditorView: View {
                                     if blockMarqueeStart != nil {
                                         blockMarqueeCurrent = value.location
                                         if let marquee = blockMarqueeRect {
-                                            let hitIds = Set(blockFrames.compactMap { id, rect in
+                                            let hitIds = Set(frameStore.frames.compactMap { id, rect in
                                                 rect.intersects(marquee) ? id : nil
                                             })
                                             if !hitIds.isEmpty {
@@ -605,7 +610,7 @@ struct DocumentEditorView: View {
         let padding: CGFloat = 16
 
         guard let targetId = slashTargetBlockId ?? store.activeBlockId,
-              let rect = blockFrames[targetId] else {
+              let rect = frameStore.frames[targetId] else {
             return CGPoint(
                 x: max(padding, (canvasSize.width - menuWidth) / 2),
                 y: max(60, (canvasSize.height - menuMaxHeight) / 3)
@@ -815,30 +820,23 @@ struct DocumentEditorView: View {
         }
     }
 
-    private func computeListIndex(in blocks: [Block], at idx: Int) -> Int {
-        if let explicit = blocks[idx].userDefinedListNumber {
-            return explicit
-        }
-        let targetIndent = blocks[idx].indentLevel
-        var count = 1
-        var cursor = idx - 1
-        while cursor >= 0 {
-            let prev = blocks[cursor]
-            if prev.indentLevel > targetIndent {
-                cursor -= 1
-                continue
-            }
-            if prev.indentLevel == targetIndent && prev.listStyle == .numbered {
-                if let explicit = prev.userDefinedListNumber {
-                    return explicit + count
-                }
-                count += 1
-                cursor -= 1
+    /// O(N) single-pass numbered list counter across all indent levels.
+    private func computeAllListIndices(in blocks: [Block]) -> [String: Int] {
+        var result: [String: Int] = [:]
+        result.reserveCapacity(blocks.count)
+        var countersByIndent: [Int: Int] = [:]
+        for block in blocks {
+            if block.listStyle == .numbered {
+                let indent = block.indentLevel
+                countersByIndent = countersByIndent.filter { $0.key <= indent }
+                let next = block.userDefinedListNumber ?? ((countersByIndent[indent] ?? 0) + 1)
+                countersByIndent[indent] = next
+                result[block.id] = next
             } else {
-                break
+                countersByIndent = countersByIndent.filter { $0.key < block.indentLevel }
             }
         }
-        return count
+        return result
     }
 
     private func applySlashAction(_ action: SlashAction) {

@@ -85,14 +85,12 @@ struct IOSDocumentEditorView: View {
                         }
                     floatingActionAndInsertBar
                         .padding(.horizontal, 12)
-                        .padding(.bottom, 22)
-                        .ignoresSafeArea(.container, edges: .bottom)
+                        .padding(.bottom, 10)
                         .transition(.roweConvergeUnblur)
                 } else if isBlockSelectionMode {
                     blockSelectionFormatSheet
                         .padding(.horizontal, 12)
-                        .padding(.bottom, 22)
-                        .ignoresSafeArea(.container, edges: .bottom)
+                        .padding(.bottom, 10)
                         .transition(.roweConvergeUnblur)
                 } else if isSlashMenuOpen {
                     iosSlashCommandMenu
@@ -102,8 +100,7 @@ struct IOSDocumentEditorView: View {
                 } else if focusedBlockId == nil && !isTitleFocused {
                     normalBottomBar
                         .padding(.horizontal, 18)
-                        .padding(.bottom, 22)
-                        .ignoresSafeArea(.container, edges: .bottom)
+                        .padding(.bottom, 10)
                         .transition(.roweConvergeUnblur)
                 }
             }
@@ -113,6 +110,7 @@ struct IOSDocumentEditorView: View {
         .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: isSlashMenuOpen)
         .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: focusedBlockId != nil || isTitleFocused)
         .toolbar(.hidden, for: .navigationBar)
+        .toolbar(.hidden, for: .tabBar)
         .toolbar {
             ToolbarItemGroup(placement: .keyboard) {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -323,9 +321,10 @@ struct IOSDocumentEditorView: View {
                             .padding(.bottom, 6)
                         }
 
-                        ForEach(segment.blocks) { block in
-                            iosBlockRow(block)
-                                .transition(.roweUnblur)
+                        LazyVStack(alignment: .leading, spacing: 6) {
+                            ForEach(segment.blocks) { block in
+                                iosBlockRow(block)
+                            }
                         }
 
                         if segIdx == segments.count - 1 {
@@ -1444,10 +1443,11 @@ struct IOSDocumentEditorView: View {
         return segs
     }
 
+    private static let iosFormulaRegex = try? NSRegularExpression(pattern: #"\$\$([\s\S]+?)\$\$|(?<!\$)\$([^\$\n]+?)\$(?!\$)"#)
+
     private func extractIOSFormulas(from text: String) -> [String] {
+        guard text.contains("$"), let regex = Self.iosFormulaRegex else { return [] }
         var results: [String] = []
-        let pattern = #"\$\$([\s\S]+?)\$\$|(?<!\$)\$([^\$\n]+?)\$(?!\$)"#
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return results }
         let ns = text as NSString
         for match in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
             let r1 = match.range(at: 1)

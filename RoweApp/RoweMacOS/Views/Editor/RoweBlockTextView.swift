@@ -93,6 +93,8 @@ struct RoweBlockTextView: NSViewRepresentable {
         var strikeSweepTask: Task<Void, Never>?
         var stickyDesiredX: CGFloat?
 
+        private static let hashtagRegex = try? NSRegularExpression(pattern: #"(?<!#)(?<=^|\s|\p{P})#([A-Za-z0-9_/\-]+)(?=\s|\p{P}|$)"#)
+
         init(parent: RoweBlockTextView) {
             self.parent = parent
             self.lastStruckState = parent.isStruckCompletedTask
@@ -252,8 +254,8 @@ struct RoweBlockTextView: NSViewRepresentable {
             }
 
             // Live #tag highlighting matching Spec 01 §2.2
-            if utf16Len > 1,
-               let regex = try? NSRegularExpression(pattern: #"(?<!#)(?<=^|\s|\p{P})#([A-Za-z0-9_/\-]+)(?=\s|\p{P}|$)"#) {
+            if utf16Len > 1 && block.content.contains("#"),
+               let regex = Self.hashtagRegex {
                 let matches = regex.matches(in: block.content, range: NSRange(location: 0, length: utf16Len))
                 for m in matches {
                     result.addAttribute(.foregroundColor, value: NSColor.controlAccentColor, range: m.range)

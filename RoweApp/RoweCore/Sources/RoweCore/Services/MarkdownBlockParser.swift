@@ -8,7 +8,7 @@ public enum MarkdownBlockParser {
     public static func containsMarkdownSyntax(_ text: String) -> Bool {
         if text.contains("\n") || text.contains("\r") { return true }
         let trimmed = text.trimmingCharacters(in: .whitespaces)
-        let blockPrefixes = ["# ", "## ", "### ", "#### ", "- ", "* ", "+ ", "• ", "◦ ", "▪ ", "▸ ", "‣ ", "> ", "```", "~~~", "---", "***", "- [ ] ", "- [x] "]
+        let blockPrefixes = ["# ", "## ", "### ", "#### ", "- ", "* ", "+ ", "• ", "◦ ", "⚬ ", "○ ", "▪ ", "▸ ", "‣ ", "> ", "```", "~~~", "---", "***", "- [ ] ", "- [x] "]
         if blockPrefixes.contains(where: { trimmed.hasPrefix($0) }) { return true }
         let inlineMarkers = ["**", "__", "~~", "==", "`", "]("]
         return inlineMarkers.contains(where: { text.contains($0) })
@@ -177,10 +177,11 @@ public enum MarkdownBlockParser {
                     task: TaskMetadata(state: .canceled, checkedDate: Date())
                 ))
             }
-            // 8. Bullet lists (Markdown -, *, + and Unicode bullets •, ◦, ▪, ▸, ‣)
+            // 8. Bullet lists (Markdown -, *, + and Unicode bullets •, ◦, ⚬, ○, ▪, ▸, ‣)
             else if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") || trimmed.hasPrefix("+ ") ||
-                    trimmed.hasPrefix("• ") || trimmed.hasPrefix("◦ ") || trimmed.hasPrefix("▪ ") ||
-                    trimmed.hasPrefix("▸ ") || trimmed.hasPrefix("‣ ") {
+                    trimmed.hasPrefix("• ") || trimmed.hasPrefix("◦ ") || trimmed.hasPrefix("⚬ ") ||
+                    trimmed.hasPrefix("○ ") || trimmed.hasPrefix("▪ ") || trimmed.hasPrefix("▸ ") ||
+                    trimmed.hasPrefix("‣ ") {
                 let isNestedGlyph = trimmed.hasPrefix("◦ ") || trimmed.hasPrefix("▪ ")
                 let effectiveIndent = (isNestedGlyph && indent == 0) ? 1 : indent
                 let body = String(trimmed.dropFirst(2)).trimmingCharacters(in: .whitespaces)
@@ -207,7 +208,18 @@ public enum MarkdownBlockParser {
                     indentLevel: indent
                 ))
             }
-            // 10. Plain paragraph
+            // 10. Unfenced code block detection (handles rich-UI copies where ``` fences were stripped)
+            else if let codeMatch = consumeUnfencedCodeBlock(from: rawLines, startingAt: i, previousBlock: blocks.last) {
+                blocks.append(Block(
+                    documentId: documentId,
+                    kind: .code,
+                    content: codeMatch.code,
+                    codeLanguage: codeMatch.language
+                ))
+                i = codeMatch.nextIndex
+                continue
+            }
+            // 11. Plain paragraph
             else {
                 let parsed = parseInline(trimmed)
                 blocks.append(Block(
@@ -452,5 +464,193 @@ public enum MarkdownBlockParser {
         if s.hasPrefix("|") { s.removeFirst() }
         if s.hasSuffix("|") { s.removeLast() }
         return s.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+
+    // MARK: - Unfenced Code Block Detection
+
+    private static func consumeUnfencedCodeBlock(
+        from rawLines: [String],
+        startingAt start: Int,
+        previousBlock: Block?
+    ) -> (code: String, language: String, nextIndex: Int)? {
+        let firstTrimmed = rawLines[start].trimmingCharacters(in: .whitespaces)
+        guard looksLikeCodeStart(firstTrimmed, previousBlock: previousBlock) else { return nil }
+
+        var codeLines: [String] = []
+        var braceDepth = braceDelta(firstTrimmed)
+        var i = start
+        var sawMultiLineOrBrace = (braceDepth > 0)
+
+        codeLines.append(rawLines[i])
+        i += 1
+
+        while i < rawLines.count {
+            let line = rawLines[i]
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+
+            if trimmed.isEmpty {
+                if braceDepth > 0 {
+                    codeLines.append("")
+                    i += 1
+                    continue
+                }
+                var look = i + 1
+                while look < rawLines.count && rawLines[look].trimmingCharacters(in: .whitespaces).isEmpty {
+                    look += 1
+                }
+                if look < rawLines.count,
+                   looksLikeCodeContinuation(rawLines[look].trimmingCharacters(in: .whitespaces), inOpenBrace: false) {
+                    codeLines.append("")
+                    i += 1
+                    continue
+                }
+                break
+            }
+
+            if braceDepth > 0 {
+                codeLines.append(line)
+                braceDepth += braceDelta(trimmed)
+                sawMultiLineOrBrace = true
+                i += 1
+                continue
+            }
+
+            if looksLikeCodeContinuation(trimmed, inOpenBrace: false) {
+                codeLines.append(line)
+                braceDepth += braceDelta(trimmed)
+                sawMultiLineOrBrace = true
+                i += 1
+                continue
+            }
+
+            break
+        }
+
+        while codeLines.first?.trimmingCharacters(in: .whitespaces).isEmpty == true {
+            codeLines.removeFirst()
+        }
+        while codeLines.last?.trimmingCharacters(in: .whitespaces).isEmpty == true {
+            codeLines.removeLast()
+        }
+
+        let singleLineAllowed = codeLines.count == 1 && isUnmistakableSingleCodeLine(firstTrimmed, previousBlock: previousBlock)
+        guard sawMultiLineOrBrace || singleLineAllowed else { return nil }
+
+        let nonEmpty = codeLines.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        let minIndent = nonEmpty.map { $0.prefix(while: { $0 == " " || $0 == "\t" }).count }.min() ?? 0
+        let normalizedLines = codeLines.map { line -> String in
+            guard minIndent > 0, line.count >= minIndent else { return line }
+            return String(line.dropFirst(minIndent))
+        }
+        let code = normalizedLines.joined(separator: "\n")
+        let lang = detectCodeLanguage(code)
+        return (code, lang, i)
+    }
+
+    private static func braceDelta(_ trimmed: String) -> Int {
+        var delta = 0
+        var inDouble = false
+        var inSingle = false
+        let chars = Array(trimmed)
+        var idx = 0
+        while idx < chars.count {
+            let c = chars[idx]
+            if !inDouble && !inSingle && c == "/" && idx + 1 < chars.count && chars[idx + 1] == "/" {
+                break
+            }
+            if c == "\"" && !inSingle && (idx == 0 || chars[idx - 1] != "\\") {
+                inDouble.toggle()
+            } else if c == "'" && !inDouble && (idx == 0 || chars[idx - 1] != "\\") {
+                inSingle.toggle()
+            } else if !inDouble && !inSingle {
+                if c == "{" { delta += 1 }
+                else if c == "}" { delta -= 1 }
+            }
+            idx += 1
+        }
+        return delta
+    }
+
+    private static func looksLikeCodeStart(_ trimmed: String, previousBlock: Block?) -> Bool {
+        guard !trimmed.isEmpty else { return false }
+        if trimmed.hasPrefix("#") || trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") ||
+           trimmed.hasPrefix("• ") || trimmed.hasPrefix("◦ ") || trimmed.hasPrefix("⚬ ") ||
+           trimmed.hasPrefix("○ ") || trimmed.hasPrefix("> ") {
+            return false
+        }
+        let declPrefixes = [
+            "private func ", "public func ", "internal func ", "fileprivate func ", "static func ",
+            "private static func ", "public static func ", "override func ", "mutating func ", "func ",
+            "private var ", "public var ", "private let ", "public let ", "let ", "var ", "const ",
+            "struct ", "class ", "enum ", "protocol ", "extension ", "import ", "package ", "type ",
+            "guard ", "for ", "while ", "switch ", "select {", "defer {", "return ", "async ", "def ", "fn "
+        ]
+        if declPrefixes.contains(where: { trimmed.hasPrefix($0) }) {
+            if trimmed.hasPrefix("for ") || trimmed.hasPrefix("let ") || trimmed.hasPrefix("import ") || trimmed.hasPrefix("type ") || trimmed.hasPrefix("return ") {
+                return trimmed.hasSuffix("{") || trimmed.contains(":=") || trimmed.contains(" = ") ||
+                       trimmed.contains(": ") || trimmed.contains("(") || trimmed.contains(";")
+            }
+            return true
+        }
+        if trimmed.hasPrefix("if ") && (trimmed.hasSuffix("{") || trimmed.contains("==") || trimmed.contains("!=")) {
+            return true
+        }
+        if trimmed.hasPrefix("//") || trimmed.hasPrefix("@MainActor") || trimmed.hasPrefix("@Observable") {
+            return true
+        }
+        if trimmed.range(of: #"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*(\([^)]*\))?)+(\s*=\s*.+|\([^)]*\))$"#, options: .regularExpression) != nil {
+            return true
+        }
+        if isUnmistakableSingleCodeLine(trimmed, previousBlock: previousBlock) {
+            return true
+        }
+        return false
+    }
+
+    private static func isUnmistakableSingleCodeLine(_ trimmed: String, previousBlock: Block?) -> Bool {
+        let prevLower = previousBlock?.content.lowercased() ?? ""
+        let afterSnippetHeader = prevLower.contains("snippet") || prevLower.hasSuffix(":")
+        if afterSnippetHeader &&
+           trimmed.range(of: #"^[A-Za-z_][A-Za-z0-9_]*:\s*[A-Za-z_][A-Za-z0-9_.]*\(.*\),?$"#, options: .regularExpression) != nil {
+            return true
+        }
+        if trimmed.hasPrefix("let ") || trimmed.hasPrefix("var ") || trimmed.hasPrefix("const ") {
+            return trimmed.contains(" = ") && !trimmed.hasSuffix(".")
+        }
+        return false
+    }
+
+    private static func looksLikeCodeContinuation(_ trimmed: String, inOpenBrace: Bool) -> Bool {
+        if trimmed == "..." || trimmed == "}" || trimmed == "};" || trimmed == ");" || trimmed == ")" {
+            return true
+        }
+        if trimmed.hasPrefix("//") || trimmed.hasPrefix("/*") || trimmed.hasPrefix("case ") ||
+           trimmed.hasPrefix("default:") || trimmed.hasPrefix("else ") || trimmed.hasPrefix("} else") {
+            return true
+        }
+        if looksLikeCodeStart(trimmed, previousBlock: nil) {
+            return true
+        }
+        if trimmed.contains(":=") || trimmed.contains("&+=") || trimmed.contains("->") || trimmed.contains("<-") {
+            return true
+        }
+        if trimmed.range(of: #"^[A-Za-z_][A-Za-z0-9_.]*\s*=\s*.+$"#, options: .regularExpression) != nil {
+            return true
+        }
+        return inOpenBrace
+    }
+
+    private static func detectCodeLanguage(_ code: String) -> String {
+        if code.contains(":=") || code.contains("w.Header()") || code.contains("time.NewTicker") || code.contains("package ") {
+            return "go"
+        }
+        if code.contains("private func ") || code.contains("public func ") || code.contains("guard ") ||
+           code.contains("URLSession") || code.contains("@MainActor") || (code.contains("let ") && code.contains("->")) {
+            return "swift"
+        }
+        if code.contains("def ") && code.contains(":") { return "python" }
+        if code.contains("function ") || (code.contains("const ") && code.contains("=>")) { return "javascript" }
+        if code.contains("SELECT ") || code.contains("INSERT INTO ") { return "sql" }
+        return "auto"
     }
 }

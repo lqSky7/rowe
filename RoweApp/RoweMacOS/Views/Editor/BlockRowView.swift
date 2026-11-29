@@ -877,10 +877,11 @@ struct BlockRowView: View {
         }
     }
 
+    private static let inlineFormulaRegex = try? NSRegularExpression(pattern: #"\$\$([\s\S]+?)\$\$|(?<!\$)\$([^\$\n]+?)\$(?!\$)"#)
+
     private func extractInlineFormulas(from text: String) -> [String] {
+        guard text.contains("$"), let regex = Self.inlineFormulaRegex else { return [] }
         var results: [String] = []
-        let pattern = #"\$\$([\s\S]+?)\$\$|(?<!\$)\$([^\$\n]+?)\$(?!\$)"#
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return results }
         let ns = text as NSString
         for match in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
             let r1 = match.range(at: 1)
