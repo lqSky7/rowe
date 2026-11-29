@@ -206,13 +206,13 @@ final class MacDownsyncMetalCache {
 
     static float3 prismRainbow(float x) {
         float t = fract(x) * 7.0f;
-        float3 c0 = float3(1.00f, 0.24f, 0.32f); // vivid red
-        float3 c1 = float3(1.00f, 0.56f, 0.16f); // warm orange
-        float3 c2 = float3(1.00f, 0.88f, 0.20f); // sunlit yellow
-        float3 c3 = float3(0.22f, 0.90f, 0.46f); // emerald green
-        float3 c4 = float3(0.16f, 0.84f, 1.00f); // electric cyan
-        float3 c5 = float3(0.30f, 0.46f, 1.00f); // royal blue
-        float3 c6 = float3(0.76f, 0.32f, 1.00f); // vivid violet
+        float3 c0 = float3(1.00f, 0.36f, 0.42f); // soft crimson
+        float3 c1 = float3(1.00f, 0.66f, 0.30f); // warm amber
+        float3 c2 = float3(1.00f, 0.90f, 0.36f); // pale gold
+        float3 c3 = float3(0.38f, 0.92f, 0.60f); // soft emerald
+        float3 c4 = float3(0.32f, 0.86f, 1.00f); // optical cyan
+        float3 c5 = float3(0.46f, 0.60f, 1.00f); // prism blue
+        float3 c6 = float3(0.80f, 0.48f, 1.00f); // soft violet
 
         if (t < 1.0f) return mix(c0, c1, smoothstep(0.0f, 1.0f, t));
         if (t < 2.0f) return mix(c1, c2, smoothstep(0.0f, 1.0f, t - 1.0f));
@@ -241,41 +241,40 @@ final class MacDownsyncMetalCache {
         float2 scaledDelta = float2(delta.x * aspect * 0.38f, delta.y);
         float radialDist = length(scaledDelta);
 
-        float verticalFade = 1.0f - smoothstep(0.40f, 0.84f, uv.y);
+        float verticalFade = 1.0f - smoothstep(0.42f, 0.84f, uv.y);
         bool isExpanding = (u.phaseMode >= 0.5f);
 
         float crestRadius;
-        float leadWidth;
+        float coreWidth;
         float trailWidth;
         if (!isExpanding) {
             crestRadius = mix(0.66f, 0.04f, u.progress);
-            leadWidth = mix(0.26f, 0.14f, u.progress);
-            trailWidth = mix(0.32f, 0.18f, u.progress);
+            coreWidth = mix(0.11f, 0.075f, u.progress);
+            trailWidth = mix(0.28f, 0.22f, u.progress);
         } else {
             crestRadius = mix(-0.02f, 0.74f, u.progress);
-            leadWidth = mix(0.15f, 0.32f, u.progress);
-            trailWidth = mix(0.26f, 0.48f, u.progress);
+            coreWidth = mix(0.09f, 0.16f, u.progress);
+            trailWidth = mix(0.24f, 0.40f, u.progress);
         }
 
         float signedDist = radialDist - crestRadius;
-        float width = signedDist > 0.0f ? leadWidth : trailWidth;
-        float normD = signedDist / max(width, 0.02f);
-        float waveBell = exp(-normD * normD);
+        float normCore = signedDist / max(coreWidth, 0.02f);
+        float whiteCore = exp(-normCore * normCore) * env * verticalFade;
 
         // Zero-ghosting envelope: lens displacement & blur settle back to 0 well before alpha fades out
         float warpEnv = smoothstep(0.28f, 0.92f, env);
-        float stretchEnv = waveBell * warpEnv * verticalFade;
+        float stretchEnv = exp(-normCore * normCore) * warpEnv * verticalFade;
         float lensScale = isExpanding ? (1.0f - 0.075f * stretchEnv) : (1.0f + 0.065f * stretchEnv);
 
         constexpr sampler s(filter::linear, address::clamp_to_edge);
         float2 p = clamp(origin + delta * lensScale, 0.001f, 0.999f);
 
-        float blurWidth = max(width * 1.55f, 0.18f);
+        float blurWidth = max(coreWidth * 2.2f, 0.16f);
         float blurBell = exp(-pow(signedDist / blurWidth, 2.0f));
-        float topBlur = exp(-max(uv.y, 0.0f) * 3.0f) * (isExpanding ? exp(-u.progress * 2.8f) : smoothstep(0.12f, 0.88f, u.progress));
-        float progBlurAmt = clamp(max(blurBell, topBlur * 0.78f) * warpEnv * verticalFade, 0.0f, 1.0f);
-        float2 blurRadiusUV = float2(progBlurAmt * (isExpanding ? 0.0085f : 0.007f) / max(aspect, 0.5f),
-                                     progBlurAmt * (isExpanding ? 0.0085f : 0.007f));
+        float topBlur = exp(-max(uv.y, 0.0f) * 3.0f) * (isExpanding ? exp(-u.progress * 2.8f) : smoothstep(0.15f, 0.88f, u.progress));
+        float progBlurAmt = clamp(max(blurBell, topBlur * 0.72f) * warpEnv * verticalFade, 0.0f, 1.0f);
+        float2 blurRadiusUV = float2(progBlurAmt * (isExpanding ? 0.008f : 0.0065f) / max(aspect, 0.5f),
+                                     progBlurAmt * (isExpanding ? 0.008f : 0.0065f));
 
         float3 acc = float3(0.0f);
         float wSum = 0.0f;
@@ -292,40 +291,41 @@ final class MacDownsyncMetalCache {
 
         float3 refracted = acc / max(wSum, 1e-4f);
 
-        float horizontalSpectrum = uv.x * 1.20f;
-        float radialSpectrum = (signedDist / max(width * 1.7f, 0.12f)) * 0.28f;
-        float timeDrift = isExpanding ? (u.progress * 0.38f) : (-u.progress * 0.48f);
+        float horizontalSpectrum = uv.x * 1.05f;
+        float radialSpectrum = (signedDist / max(coreWidth * 2.4f, 0.10f)) * 0.32f;
+        float timeDrift = isExpanding ? (u.progress * 0.30f) : (-u.progress * 0.36f);
         float3 rainbowColor = prismRainbow(horizontalSpectrum + radialSpectrum + timeDrift);
+        float3 softPrism = mix(rainbowColor, float3(1.0f, 0.99f, 0.98f), 0.22f);
 
-        float3 glowRGB;
-        float blendAmt;
-        float alpha;
-        if (!isExpanding) {
-            float topGather = exp(-max(uv.y, 0.0f) * 4.2f) * smoothstep(0.22f, 1.0f, u.progress) * env;
-            float rainbowBand = waveBell * env * verticalFade;
-            float gain = mix(0.32f, 0.46f, u.isDarkMode);
-            glowRGB = rainbowColor * (rainbowBand * gain + topGather * 0.28f)
-                    + float3(1.0f, 0.99f, 0.98f) * (topGather * 0.12f);
-            blendAmt = clamp(rainbowBand * 1.05f + topGather * 0.85f, 0.0f, 0.84f);
-            alpha = clamp(max(max(blurBell * warpEnv, waveBell * env), topGather) * verticalFade, 0.0f, 1.0f);
-        } else {
-            float coreWidth = mix(0.09f, 0.22f, u.progress);
-            float haloWidth = mix(0.20f, 0.40f, u.progress);
-            float coreArc = exp(-pow(signedDist / coreWidth, 2.0f)) * env * verticalFade;
-            float outerHalo = exp(-pow((signedDist - coreWidth * 0.82f) / (haloWidth * 0.65f), 2.0f)) * env * verticalFade;
-            float innerHalo = exp(-pow((signedDist + coreWidth * 0.72f) / (haloWidth * 0.75f), 2.0f)) * env * verticalFade;
-            float rainbowHalo = clamp(outerHalo * 0.98f + innerHalo * 0.82f, 0.0f, 1.0f);
-            float topLaunch = exp(-u.progress * 4.0f) * exp(-max(uv.y, 0.0f) * 4.5f) * env;
+        float edgeOffset = coreWidth * 0.92f;
+        float edgeSigma = max(coreWidth * 0.52f, 0.032f);
+        float outerEdgeHalo = exp(-pow((signedDist - edgeOffset) / edgeSigma, 2.0f)) * env * verticalFade;
+        float innerEdgeHalo = exp(-pow((signedDist + edgeOffset) / edgeSigma, 2.0f)) * env * verticalFade;
+        float brightEdgeHalo = clamp(outerEdgeHalo * 0.95f + innerEdgeHalo * 0.85f, 0.0f, 1.0f);
 
-            float coreGain = mix(0.18f, 0.28f, u.isDarkMode);
-            float haloGain = mix(0.34f, 0.50f, u.isDarkMode);
-            glowRGB = float3(1.0f, 0.99f, 0.98f) * (coreArc * coreGain + topLaunch * 0.16f)
-                    + rainbowColor * (rainbowHalo * haloGain + topLaunch * 0.32f);
-            blendAmt = clamp(coreArc + rainbowHalo * 1.05f + topLaunch, 0.0f, 0.86f);
-            alpha = clamp(max(max(blurBell * warpEnv, max(coreArc, rainbowHalo)), topLaunch) * verticalFade, 0.0f, 1.0f);
-        }
+        float wakeDist = isExpanding ? (-signedDist) : signedDist;
+        float wakeMask = smoothstep(coreWidth * 0.35f, coreWidth * 1.45f, wakeDist);
+        float wakeDecay = exp(-pow(max(wakeDist - coreWidth * 0.9f, 0.0f) / max(trailWidth, 0.08f), 1.6f));
+        float softTrailHalo = wakeMask * wakeDecay * env * verticalFade;
 
-        float3 screened = 1.0f - (1.0f - clamp(refracted, 0.0f, 1.0f)) * (1.0f - clamp(glowRGB, 0.0f, 0.72f));
+        float topAccent = isExpanding
+            ? (exp(-u.progress * 4.2f) * exp(-max(uv.y, 0.0f) * 4.5f) * env)
+            : (exp(-max(uv.y, 0.0f) * 4.2f) * smoothstep(0.28f, 1.0f, u.progress) * env);
+
+        float whiteGain = mix(0.46f, 0.60f, u.isDarkMode);
+        float edgeGain  = mix(0.26f, 0.36f, u.isDarkMode);
+        float trailGain = mix(0.10f, 0.16f, u.isDarkMode);
+
+        float3 whiteLight = float3(1.0f, 0.995f, 0.99f) * (whiteCore * whiteGain + topAccent * 0.28f);
+        float3 edgeLight  = softPrism * (brightEdgeHalo * edgeGain + topAccent * 0.14f);
+        float3 trailLight = softPrism * (softTrailHalo * trailGain);
+        float3 glowRGB = whiteLight + edgeLight + trailLight;
+
+        float effectStrength = max(max(whiteCore, brightEdgeHalo * 0.88f), max(softTrailHalo * 0.55f, topAccent));
+        float blendAmt = clamp(whiteCore * 1.05f + brightEdgeHalo * 0.82f + softTrailHalo * 0.45f + topAccent * 0.80f, 0.0f, 0.90f);
+        float alpha = clamp(max(blurBell * warpEnv * verticalFade, effectStrength), 0.0f, 1.0f);
+
+        float3 screened = 1.0f - (1.0f - clamp(refracted, 0.0f, 1.0f)) * (1.0f - clamp(glowRGB, 0.0f, 0.78f));
         float3 outRGB = mix(refracted, screened, blendAmt);
 
         return float4(clamp(outRGB, 0.0f, 1.0f) * alpha, alpha);

@@ -69,11 +69,20 @@ struct CalendarTasksView: View {
                     .padding(.leading, 18)
 
                     let allTasks = store.allTasks()
+                    let startOfToday = calendar.startOfDay(for: Date())
                     ForEach(visibleDays, id: \.self) { day in
                         let isToday = calendar.isDateInToday(day)
                         let dayTasks = allTasks.filter { item in
+                            let isPending = (item.block.task?.state ?? .pending) == .pending
                             if let sched = item.block.task?.scheduleDate {
-                                return calendar.isDate(sched, inSameDayAs: day)
+                                let schedDay = calendar.startOfDay(for: sched)
+                                if isToday {
+                                    return calendar.isDate(schedDay, inSameDayAs: day) || (isPending && schedDay < startOfToday)
+                                }
+                                if schedDay < startOfToday && isPending {
+                                    return false
+                                }
+                                return calendar.isDate(schedDay, inSameDayAs: day)
                             }
                             return isToday
                         }

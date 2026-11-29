@@ -246,6 +246,16 @@ struct IOSRootShellView: View {
                                         case .tasks: tasksPath.append(.document(docId))
                                         case .calendar: calendarPath.append(.document(docId))
                                         }
+                                    },
+                                    onSwipeDismiss: {
+                                        IOSKeyboard.dismiss()
+                                        flightCoordinator.activeEditingBlockId = nil
+                                        var noAnim = Transaction()
+                                        noAnim.disablesAnimations = true
+                                        withTransaction(noAnim) {
+                                            showQuickAddSheet = false
+                                            editingTaskItem = nil
+                                        }
                                     }
                                 ) {
                                     IOSHaptics.shared.playComposerMorphHaptic(expanding: false)

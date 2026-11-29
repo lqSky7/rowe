@@ -31,6 +31,8 @@ struct IOSCalendarTasksView: View {
     @State private var expandedCompletedDays: Set<Date> = []
     @State private var lingeringTaskIds: Set<String> = []
     @State private var lingerTimers: [String: Task<Void, Never>] = [:]
+    @State private var dropTargetedTaskId: String? = nil
+    @State private var dropTargetedDay: Date? = nil
 
     private var reduceMotion: Bool {
         store.settings.reduceAnimations
@@ -127,13 +129,22 @@ struct IOSCalendarTasksView: View {
 
     private func daySection(for day: Date) -> some View {
         let cal = Calendar.current
+        let startOfToday = cal.startOfDay(for: Date())
         let isToday = cal.isDateInToday(day)
         let isTomorrow = cal.isDateInTomorrow(day)
         let isYesterday = cal.isDateInYesterday(day)
 
         let dayTasks = allTasks.filter { item in
+            let isPending = (item.block.task?.state ?? .pending) == .pending
             if let sched = item.block.task?.scheduleDate {
-                return cal.isDate(sched, inSameDayAs: day)
+                let schedDay = cal.startOfDay(for: sched)
+                if isToday {
+                    return cal.isDate(schedDay, inSameDayAs: day) || (isPending && schedDay < startOfToday)
+                }
+                if schedDay < startOfToday && isPending {
+                    return false
+                }
+                return cal.isDate(schedDay, inSameDayAs: day)
             }
             return isToday
         }
@@ -211,11 +222,54 @@ struct IOSCalendarTasksView: View {
                         let isDownsynced = downsyncWaveCoordinator?.highlightedTaskIds.contains(item.block.id) == true
                         let isHiddenForReveal = downsyncWaveCoordinator?.shouldHidePendingReveal(item.block.id) == true
                         let isHidden = (flightCoordinator?.shouldHideRow(item.block.id) == true) || isHiddenForReveal
-                        IOSTaskRow(store: store, item: item, onSelectTask: {
-                            IOSHaptics.shared.tap()
-                            onEditTask(item)
-                        }) { newState in
-                            handleTaskStateChange(item: item, newState: newState)
+                        let isDropTarget = dropTargetedTaskId == item.block.id
+
+                        VStack(spacing: 0) {
+                            if isDropTarget {
+                                Capsule()
+                                    .fill(selectedAccent)
+                                    .frame(height: 2.5)
+                                    .padding(.horizontal, 18)
+                                    .padding(.bottom, 4)
+                                    .transition(.opacity)
+                            }
+
+                            IOSTaskRow(store: store, item: item, onSelectTask: {
+                                IOSHaptics.shared.tap()
+                                onEditTask(item)
+                            }) { newState in
+                                handleTaskStateChange(item: item, newState: newState)
+                            }
+                            .draggable("task:\(item.block.id)") {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "checkmark.square")
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundStyle(selectedAccent)
+                                    Text(item.block.content.isEmpty ? "Task" : String(item.block.content.prefix(40)))
+                                        .font(.system(size: 14, weight: .medium))
+                                        .lineLimit(1)
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 9)
+                                .background(.ultraThinMaterial, in: Capsule())
+                            }
+                        }
+                        .dropDestination(for: String.self) { items, _ in
+                            guard let raw = items.first, raw.hasPrefix("task:") else { return false }
+                            let sourceId = String(raw.dropFirst("task:".count))
+                            IOSHaptics.shared.snap()
+                            withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+                                store.reorderOrRescheduleTask(sourceBlockId: sourceId, targetBlockId: item.block.id, targetDay: day)
+                            }
+                            dropTargetedTaskId = nil
+                            return true
+                        } isTargeted: { targeted in
+                            if targeted && dropTargetedTaskId != item.block.id {
+                                IOSHaptics.shared.tap()
+                            }
+                            withAnimation(.easeInOut(duration: 0.14)) {
+                                dropTargetedTaskId = targeted ? item.block.id : (dropTargetedTaskId == item.block.id ? nil : dropTargetedTaskId)
+                            }
                         }
                         .opacity(isHidden ? 0 : 1)
                         .onGeometryChange(for: CGRect.self) { proxy in
@@ -264,6 +318,29 @@ struct IOSCalendarTasksView: View {
                         }
                     }
                 }
+            }
+        }
+        .padding(.vertical, 4)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(dropTargetedDay == day ? selectedAccent.opacity(0.75) : Color.clear, lineWidth: 1.5)
+                .padding(.horizontal, 10)
+        )
+        .dropDestination(for: String.self) { items, _ in
+            guard let raw = items.first, raw.hasPrefix("task:") else { return false }
+            let sourceId = String(raw.dropFirst("task:".count))
+            IOSHaptics.shared.snap()
+            withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+                store.reorderOrRescheduleTask(sourceBlockId: sourceId, targetBlockId: nil, targetDay: day)
+            }
+            dropTargetedDay = nil
+            return true
+        } isTargeted: { targeted in
+            if targeted && dropTargetedDay != day {
+                IOSHaptics.shared.tap()
+            }
+            withAnimation(.easeInOut(duration: 0.14)) {
+                dropTargetedDay = targeted ? day : (dropTargetedDay == day ? nil : dropTargetedDay)
             }
         }
     }
@@ -637,6 +714,7 @@ struct IOSQuickAddTaskCard: View {
     var immediateFocus: Bool = true
     var onCreatedTaskForFlight: ((ResolvedTaskItem, CGRect, CGRect) -> Void)? = nil
     var onOpenDayDocument: ((String) -> Void)? = nil
+    var onSwipeDismiss: (() -> Void)? = nil
     var onClose: () -> Void
 
     private static let prompts: [String] = [
@@ -660,6 +738,8 @@ struct IOSQuickAddTaskCard: View {
     @State private var cardFrame: CGRect = .zero
     @State private var textFieldFrame: CGRect = .zero
     @State private var dragOffsetY: CGFloat = 0
+    @State private var dismissOpacity: Double = 1.0
+    @State private var isDismissingBySwipe: Bool = false
     @State private var promptPlaceholder: String
     @State private var undoStack: [String] = []
     @State private var redoStack: [String] = []
@@ -674,6 +754,7 @@ struct IOSQuickAddTaskCard: View {
         immediateFocus: Bool = true,
         onCreatedTaskForFlight: ((ResolvedTaskItem, CGRect, CGRect) -> Void)? = nil,
         onOpenDayDocument: ((String) -> Void)? = nil,
+        onSwipeDismiss: (() -> Void)? = nil,
         onClose: @escaping () -> Void
     ) {
         self.store = store
@@ -682,6 +763,7 @@ struct IOSQuickAddTaskCard: View {
         self.immediateFocus = immediateFocus
         self.onCreatedTaskForFlight = onCreatedTaskForFlight
         self.onOpenDayDocument = onOpenDayDocument
+        self.onSwipeDismiss = onSwipeDismiss
         self.onClose = onClose
         let idx = Self.promptCursor % Self.prompts.count
         Self.promptCursor += 1
@@ -838,22 +920,40 @@ struct IOSQuickAddTaskCard: View {
         }
         .padding(18)
         .modifier(OptionalComposerGlassModifier(enabled: embedGlassBackground))
+        .scaleEffect(max(0.94, 1.0 - max(0, dragOffsetY) / 1800.0))
         .offset(y: dragOffsetY)
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 12)
+        .opacity(dismissOpacity)
+        .highPriorityGesture(
+            DragGesture(minimumDistance: 8, coordinateSpace: .global)
                 .onChanged { value in
+                    guard !isDismissingBySwipe else { return }
                     let dy = value.translation.height
-                    dragOffsetY = dy > 0 ? dy : dy * 0.18
+                    let dx = value.translation.width
+                    guard abs(dy) > abs(dx) * 0.9 || dragOffsetY > 0 else { return }
+                    dragOffsetY = dy > 0 ? dy : dy * 0.14
                 }
                 .onEnded { value in
+                    guard !isDismissingBySwipe else { return }
                     let dy = value.translation.height
                     let predicted = value.predictedEndTranslation.height
-                    if dy > 52 || predicted > 105 {
+                    if dy > 44 || predicted > 95 {
+                        isDismissingBySwipe = true
                         IOSHaptics.shared.tap()
-                        dragOffsetY = 0
-                        onClose()
+                        IOSKeyboard.dismiss()
+                        withAnimation(.easeIn(duration: 0.18)) {
+                            dragOffsetY = 280
+                            dismissOpacity = 0.0
+                        }
+                        Task { @MainActor in
+                            try? await Task.sleep(nanoseconds: 185_000_000)
+                            if let onSwipeDismiss {
+                                onSwipeDismiss()
+                            } else {
+                                onClose()
+                            }
+                        }
                     } else {
-                        withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
+                        withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
                             dragOffsetY = 0
                         }
                     }

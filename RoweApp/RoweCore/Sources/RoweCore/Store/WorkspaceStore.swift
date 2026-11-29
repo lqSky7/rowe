@@ -275,6 +275,7 @@ public final class WorkspaceStore {
             self.sidebarSections = loaded.sidebarSections
             self.documents = loaded.documents
             self.deduplicateInboxAndSeedDocuments()
+            self.rolloverOverduePendingTasksToToday()
             self.sharedDocuments = loaded.sharedDocuments.filter {
                 !($0.title == "Shared Feature Roadmap" && $0.sharedByName == "Collaborator")
             }
@@ -1363,6 +1364,47 @@ public final class WorkspaceStore {
         persistAndReindex(documents[targetIdx], fastSync: true)
     }
 
+    /// Automatically carries over uncompleted (`.pending`) tasks scheduled on past days into Today.
+    /// Completed and canceled tasks remain on their original days.
+    public func rolloverOverduePendingTasksToToday(now: Date = Date()) {
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: now)
+        let todayDocId = Self.taskDayDocumentId(for: today)
+
+        var moves: [(docId: String, blockId: String, isHiddenDoc: Bool)] = []
+        for doc in documents where !doc.isTrashed {
+            for blk in doc.blocks where blk.isTask {
+                guard (blk.task?.state ?? .pending) == .pending,
+                      let sched = blk.task?.scheduleDate,
+                      cal.startOfDay(for: sched) < today else {
+                    continue
+                }
+                moves.append((doc.id, blk.id, doc.isHiddenTaskDocument))
+            }
+        }
+        guard !moves.isEmpty else { return }
+
+        for entry in moves {
+            if entry.isHiddenDoc {
+                if entry.docId != todayDocId {
+                    moveTaskBlock(blockId: entry.blockId, fromDocId: entry.docId, toDay: today)
+                } else if let idx = documents.firstIndex(where: { $0.id == entry.docId }),
+                          let bIdx = documents[idx].blocks.firstIndex(where: { $0.id == entry.blockId }) {
+                    documents[idx].blocks[bIdx].task?.scheduleDate = today
+                    documents[idx].blocks[bIdx].updatedAt = now
+                    documents[idx].updatedAt = now
+                    persistAndReindex(documents[idx], fastSync: true)
+                }
+            } else if let idx = documents.firstIndex(where: { $0.id == entry.docId }),
+                      let bIdx = documents[idx].blocks.firstIndex(where: { $0.id == entry.blockId }) {
+                documents[idx].blocks[bIdx].task?.scheduleDate = today
+                documents[idx].blocks[bIdx].updatedAt = now
+                documents[idx].updatedAt = now
+                persistAndReindex(documents[idx], fastSync: true)
+            }
+        }
+    }
+
     public func allTasks() -> [ResolvedTaskItem] {
         var result: [ResolvedTaskItem] = []
         for doc in documents where !doc.isTrashed {
@@ -1817,6 +1859,7 @@ public final class WorkspaceStore {
     }
 
     public func handleAppBecameActive() {
+        rolloverOverduePendingTasksToToday()
         if isSignedIn {
             // Always restart SSE on foreground resume so dead background sockets reconnect immediately.
             startRealtimeSyncStream()
@@ -2417,6 +2460,7 @@ public final class WorkspaceStore {
             }
         }
         deduplicateInboxAndSeedDocuments()
+        rolloverOverduePendingTasksToToday()
     }
 
     /// Deterministic per-block CRDT merge for task containers:

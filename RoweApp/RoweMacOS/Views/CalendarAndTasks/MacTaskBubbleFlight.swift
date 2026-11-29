@@ -292,41 +292,51 @@ private struct MacTaskBubbleFrameMetrics {
         )
         let bubbleStartCenter = CGPoint(x: cardRect.midX, y: cardRect.midY)
 
-        // Bubble moves continuously on a smooth curve directly to checkboxCenter from t=0 (zero hover!)
-        let bubbleProgress = easeInOutCubic(u)
-        let controlPoint = CGPoint(
-            x: lerp(bubbleStartCenter.x, checkboxCenter.x, 0.35) - 28,
-            y: min(bubbleStartCenter.y, checkboxCenter.y) - 20
-        )
-        let currentCenter = quadBezier(bubbleStartCenter, controlPoint, checkboxCenter, t: bubbleProgress)
+        // Non-linear spring progress with crisp magnetic snap overshoot at arrival
+        let s = snapSpring(u)
+        let sClamped = clamp(s)
+        let overshoot = max(0, s - 1.0)
 
-        let condense = smoothstep(clamp(u / 0.28))
-        let shrinkToCheckbox = smoothstep(clamp((u - 0.14) / 0.86))
-        let arcStretch = sin(u * .pi) * 0.08 * (1.0 - shrinkToCheckbox)
+        // Squircular left-and-up arc: X collapses right-to-left briskly while Y rises simultaneously
+        let xArc = 1.0 - pow(1.0 - sClamped, 1.95) + overshoot * 0.45
+        let yArc = pow(sClamped, 0.88) + overshoot * 0.55
+
+        let currentCenter = CGPoint(
+            x: lerp(bubbleStartCenter.x, checkboxCenter.x, xArc),
+            y: lerp(bubbleStartCenter.y, checkboxCenter.y, yArc)
+        )
+
+        let condense = easeOutExpo(clamp(u / 0.24))
+        let shrinkToCheckbox = smoothstep(clamp((u - 0.14) / 0.72))
+        let snapPulse = sin(clamp((u - 0.80) / 0.16) * .pi) * 0.14
+        let arcStretch = sin(u * .pi) * 0.09 * (1.0 - shrinkToCheckbox)
         let midW = lerp(cardRect.width, dropletW * (1.0 - CGFloat(arcStretch * 0.3)), condense)
         let midH = lerp(cardRect.height, dropletH * (1.0 + CGFloat(arcStretch)), condense)
-        let currentW = lerp(midW, checkboxSize, shrinkToCheckbox)
-        let currentH = lerp(midH, checkboxSize, shrinkToCheckbox)
+        let baseW = lerp(midW, checkboxSize, shrinkToCheckbox)
+        let baseH = lerp(midH, checkboxSize, shrinkToCheckbox)
+        let currentW = baseW * CGFloat(1.0 + snapPulse)
+        let currentH = baseH * CGFloat(1.0 + snapPulse)
 
         let dropletCorner = min(dropletW, dropletH) * 0.5
         let midCorner = lerp(20.0, dropletCorner, condense)
         let cornerRadius = lerp(midCorner, checkboxCorner, shrinkToCheckbox)
 
-        // Task text independently glides straight into rowTextCenter
-        let textProgress = easeOutCubic(clamp(u / 0.78))
+        // Task text independently glides along its own non-linear spring straight into rowTextCenter
+        let textU = clamp(u / 0.84)
+        let textSpring = snapSpring(textU)
         let textCenter = CGPoint(
-            x: lerp(textStartCenter.x, rowTextCenter.x, textProgress),
-            y: lerp(textStartCenter.y, rowTextCenter.y, textProgress) - 8.0 * CGFloat(sin(textProgress * .pi))
+            x: lerp(textStartCenter.x, rowTextCenter.x, textSpring),
+            y: lerp(textStartCenter.y, rowTextCenter.y, textSpring) - 6.0 * CGFloat(sin(clamp(textU) * .pi))
         )
 
-        let opticalEnv = (0.35 + 0.65 * condense) * (1.0 - smoothstep(clamp((u - 0.76) / 0.24)) * 0.78)
+        let opticalEnv = (0.35 + 0.65 * condense) * (1.0 - smoothstep(clamp((u - 0.78) / 0.22)) * 0.76)
         let power = 0.88 * opticalEnv
-        let dispersion = 0.72 * opticalEnv
-        let wobbleAmp = 0.90 * condense * (1.0 - shrinkToCheckbox)
-        let wobblePhase = t * 8.2
+        let dispersion = 0.68 * opticalEnv
+        let wobbleAmp = 0.88 * condense * (1.0 - shrinkToCheckbox)
+        let wobblePhase = t * 8.6
 
-        let bubbleOpacity = 1.0 - smoothstep(clamp((u - 0.90) / 0.10))
-        let textHandoff = smoothstep(clamp((u - 0.72) / 0.18))
+        let bubbleOpacity = 1.0 - smoothstep(clamp((u - 0.91) / 0.09))
+        let textHandoff = smoothstep(clamp((u - 0.76) / 0.14))
         let flyingTextOpacity = 1.0 - textHandoff
         let settlingRowOpacity = textHandoff
 
@@ -348,17 +358,14 @@ private struct MacTaskBubbleFrameMetrics {
 
     private static func clamp(_ v: Double) -> Double { min(max(v, 0), 1) }
     private static func smoothstep(_ t: Double) -> Double { t * t * (3 - 2 * t) }
-    private static func easeOutCubic(_ t: Double) -> Double { 1.0 - pow(1.0 - t, 3.0) }
-    private static func easeInOutCubic(_ t: Double) -> Double {
-        t < 0.5 ? 4 * t * t * t : 1 - pow(-2 * t + 2, 3) / 2
-    }
+    private static func easeOutExpo(_ t: Double) -> Double { t >= 1 ? 1 : 1 - pow(2, -10 * t) }
     private static func lerp(_ a: CGFloat, _ b: CGFloat, _ t: Double) -> CGFloat { a + (b - a) * CGFloat(t) }
-    private static func quadBezier(_ p0: CGPoint, _ p1: CGPoint, _ p2: CGPoint, t: Double) -> CGPoint {
-        let mt = 1.0 - t
-        let a = CGFloat(mt * mt)
-        let b = CGFloat(2.0 * mt * t)
-        let c = CGFloat(t * t)
-        return CGPoint(x: a * p0.x + b * p1.x + c * p2.x, y: a * p0.y + b * p1.y + c * p2.y)
+    private static func snapSpring(_ u: Double) -> Double {
+        guard u > 0 else { return 0 }
+        guard u < 1 else { return 1 }
+        let raw = 1.0 - exp(-5.6 * u) * cos(4.9 * u)
+        let end = 1.0 - exp(-5.6) * cos(4.9)
+        return raw / end
     }
 }
 

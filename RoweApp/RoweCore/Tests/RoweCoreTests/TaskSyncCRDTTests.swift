@@ -228,6 +228,35 @@ struct TaskSyncCRDTTests {
         #expect(store.allTasks().filter { $0.block.id == t1.block.id }.count == 1)
     }
 
+    @Test("Uncompleted tasks from past days carry over to Today while completed tasks stay on their original day")
+    @MainActor
+    func testUncompletedTasksCarryOverToTodayWhileCompletedStayOnPastDay() {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("rowe-test-\(UUID().uuidString)")
+        let store = WorkspaceStore(directoryURL: tempDir)
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: Date())
+        let yesterday = cal.date(byAdding: .day, value: -1, to: today)!
+
+        let pendingOld = store.addInboxTask(title: "Carry me over", scheduleDate: yesterday)
+        let doneOld = store.addInboxTask(title: "Already finished", scheduleDate: yesterday)
+        store.setTaskState(docId: doneOld.documentId, blockId: doneOld.block.id, state: .completed)
+
+        store.rolloverOverduePendingTasksToToday(now: today)
+
+        let todayDocId = WorkspaceStore.taskDayDocumentId(for: today)
+        let yesterdayDocId = WorkspaceStore.taskDayDocumentId(for: yesterday)
+
+        let movedTask = store.allTasks().first(where: { $0.block.id == pendingOld.block.id })
+        #expect(movedTask?.documentId == todayDocId)
+        #expect(cal.isDate(movedTask?.block.task?.scheduleDate ?? .distantPast, inSameDayAs: today))
+        let oldTombstone = store.documents.first(where: { $0.id == yesterdayDocId })?.blocks.first(where: { $0.id == pendingOld.block.id })
+        #expect(oldTombstone?.deletedAt != nil)
+
+        let stayedTask = store.allTasks().first(where: { $0.block.id == doneOld.block.id })
+        #expect(stayedTask?.documentId == yesterdayDocId)
+        #expect(cal.isDate(stayedTask?.block.task?.scheduleDate ?? .distantFuture, inSameDayAs: yesterday))
+    }
+
     @Test("Graphite in Dark Mode requests dark checkmark foreground so ticks stay visible")
     func testAccentColorCheckmarkContrast() {
         #expect(AccentColorChoice.graphite.prefersDarkForeground(isDark: true) == true)
