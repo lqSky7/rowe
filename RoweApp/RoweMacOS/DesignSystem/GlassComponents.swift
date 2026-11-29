@@ -599,6 +599,7 @@ struct RoweGlassStepper: View {
 struct TaskImageChip: View {
     let index: Int
     let base64: String
+    var interactive: Bool = true
     var onRemove: (() -> Void)? = nil
 
     @State private var isPreviewOpen = false
@@ -642,7 +643,7 @@ struct TaskImageChip: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 3.5)
-        .roweGlassCapsule(interactive: true)
+        .roweGlassCapsule(interactive: interactive)
         .popover(isPresented: $isPreviewOpen, arrowEdge: .bottom) {
             if let img = nsImage {
                 VStack(spacing: 8) {

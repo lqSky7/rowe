@@ -297,7 +297,7 @@ struct TaskEditorPopover: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(Array(attachedImages.enumerated()), id: \.offset) { idx, b64 in
-                            TaskImageChip(index: idx + 1, base64: b64) {
+                            TaskImageChip(index: idx + 1, base64: b64, interactive: false) {
                                 withAnimation(CraftTheme.microSpring(reduceMotion: store.settings.reduceAnimations)) {
                                     attachedImages.remove(at: idx)
                                     if existingItem != nil { persistExistingChanges() }

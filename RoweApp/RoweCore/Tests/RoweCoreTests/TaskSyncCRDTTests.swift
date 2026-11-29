@@ -228,6 +228,32 @@ struct TaskSyncCRDTTests {
         #expect(store.allTasks().filter { $0.block.id == t1.block.id }.count == 1)
     }
 
+    @Test("Dragging a task repeatedly across multiple days cuts cleanly and never copies")
+    @MainActor
+    func testDraggingTaskAcrossMultipleDaysCutsNeverCopies() {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("rowe-test-\(UUID().uuidString)")
+        let store = WorkspaceStore(directoryURL: tempDir)
+        let cal = Calendar.current
+        let day1 = cal.startOfDay(for: Date())
+        let day2 = cal.date(byAdding: .day, value: 1, to: day1)!
+        let day3 = cal.date(byAdding: .day, value: 2, to: day1)!
+
+        let task = store.addInboxTask(title: "Bounce across days", scheduleDate: day1)
+
+        // Drag Day 1 -> Day 2 -> Day 3 -> Day 1
+        store.reorderOrRescheduleTask(sourceBlockId: task.block.id, targetBlockId: nil, targetDay: day2)
+        #expect(store.allTasks().filter { $0.block.id == task.block.id }.count == 1)
+        #expect(store.allTasks().first(where: { $0.block.id == task.block.id })?.documentId == WorkspaceStore.taskDayDocumentId(for: day2))
+
+        store.reorderOrRescheduleTask(sourceBlockId: task.block.id, targetBlockId: nil, targetDay: day3)
+        #expect(store.allTasks().filter { $0.block.id == task.block.id }.count == 1)
+        #expect(store.allTasks().first(where: { $0.block.id == task.block.id })?.documentId == WorkspaceStore.taskDayDocumentId(for: day3))
+
+        store.reorderOrRescheduleTask(sourceBlockId: task.block.id, targetBlockId: nil, targetDay: day1)
+        #expect(store.allTasks().filter { $0.block.id == task.block.id }.count == 1)
+        #expect(store.allTasks().first(where: { $0.block.id == task.block.id })?.documentId == WorkspaceStore.taskDayDocumentId(for: day1))
+    }
+
     @Test("Uncompleted tasks from past days carry over to Today while completed tasks stay on their original day")
     @MainActor
     func testUncompletedTasksCarryOverToTodayWhileCompletedStayOnPastDay() {

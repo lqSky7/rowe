@@ -26,8 +26,9 @@ final class IOSDownsyncWaveCoordinator {
     @ObservationIgnored private var revealTask: Task<Void, Never>?
     @ObservationIgnored private var cleanupTask: Task<Void, Never>?
 
-    static let convergeDuration: TimeInterval = 0.56
-    static let convergeFadeOutDuration: TimeInterval = 0.34
+    static let convergeDuration: TimeInterval = 0.64
+    static let minConvergeDuration: TimeInterval = 0.44
+    static let convergeFadeOutDuration: TimeInterval = 0.44
     static let waveDuration: TimeInterval = 0.96
     static let expandTotalDuration: TimeInterval = 1.04
 
@@ -66,13 +67,15 @@ final class IOSDownsyncWaveCoordinator {
         }
     }
 
-    /// Gracefully fades out Phase 1 when manual sync finishes without task changes.
+    /// Gracefully finishes Phase 1 after letting the wave complete its upward sweep cleanly off the top edge.
     func finishConvergingIfIdle() {
         guard pendingRevealTaskIds.isEmpty else { return }
         guard case .converging(let id, let startTime, let existingFade, let isDarkMode, let snap) = activePhase,
               existingFade == nil else { return }
         cleanupTask?.cancel()
-        let fadeStart = Date()
+        let now = Date()
+        let earliestFadeStart = startTime.addingTimeInterval(Self.minConvergeDuration)
+        let fadeStart = max(now, earliestFadeStart)
         activePhase = .converging(
             id: id,
             startTime: startTime,
@@ -80,8 +83,9 @@ final class IOSDownsyncWaveCoordinator {
             isDarkMode: isDarkMode,
             backdropSnapshot: snap
         )
+        let totalWait = max(0.05, fadeStart.timeIntervalSince(now) + Self.convergeFadeOutDuration + 0.08)
         cleanupTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64((Self.convergeFadeOutDuration + 0.04) * 1_000_000_000))
+            try? await Task.sleep(nanoseconds: UInt64(totalWait * 1_000_000_000))
             guard !Task.isCancelled, let self else { return }
             if case .converging(let curId, _, _, _, _) = self.activePhase, curId == id {
                 self.activePhase = nil
@@ -151,7 +155,7 @@ final class IOSDownsyncWaveCoordinator {
     }
 }
 
-/// Calendar-page-only iOS overlay rendering the full-spectrum rainbow sync wave with zero ghosting.
+/// Calendar-page-only iOS overlay rendering the 2-pass separable Gaussian sync wave with zero ghosting or pixelation.
 struct IOSDownsyncWaveOverlay: View {
     @Bindable var waveCoordinator: IOSDownsyncWaveCoordinator
     @Bindable var flightCoordinator: IOSTaskFlightCoordinator
@@ -164,21 +168,31 @@ struct IOSDownsyncWaveOverlay: View {
                     case .converging(_, let startTime, let fadeOutStart, let isDarkMode, let snap):
                         let elapsed = max(0, timeline.date.timeIntervalSince(startTime))
                         let rawP = min(max(elapsed / IOSDownsyncWaveCoordinator.convergeDuration, 0), 1)
-                        let easedProgress = 1.0 - pow(1.0 - rawP, 2.1)
+                        let easedProgress = 1.0 - pow(1.0 - rawP, 2.0)
                         let fadeIn = smoothstep(min(max(elapsed / 0.14, 0), 1))
                         let fadeOut: Double = {
                             guard let fStart = fadeOutStart else { return 1.0 }
-                            let fe = max(0, timeline.date.timeIntervalSince(fStart))
-                            return 1.0 - smoothstep(min(max(fe / IOSDownsyncWaveCoordinator.convergeFadeOutDuration, 0), 1))
+                            let fe = timeline.date.timeIntervalSince(fStart)
+                            guard fe > 0 else { return 1.0 }
+                            let t = min(max(fe / IOSDownsyncWaveCoordinator.convergeFadeOutDuration, 0), 1)
+                            return pow(1.0 - t, 2.2)
                         }()
-                        let pulse = 0.90 + 0.10 * sin(elapsed * 5.0)
-                        let intensity = fadeIn * fadeOut * pulse
+                        let intensity = fadeIn * fadeOut
 
-                        if intensity > 0.002, let snap {
+                        if intensity > 0.001, let snap {
                             Image(uiImage: snap)
                                 .resizable()
                                 .frame(width: geo.size.width, height: geo.size.height)
                                 .compositingGroup()
+                                .layerEffect(
+                                    ShaderLibrary.downsyncWaveBlurH(
+                                        .float2(geo.size.width, geo.size.height),
+                                        .float(easedProgress),
+                                        .float(intensity),
+                                        .float(0.0)
+                                    ),
+                                    maxSampleOffset: CGSize(width: 160, height: 200)
+                                )
                                 .layerEffect(
                                     ShaderLibrary.downsyncWaveShader(
                                         .float2(geo.size.width, geo.size.height),
@@ -187,7 +201,7 @@ struct IOSDownsyncWaveOverlay: View {
                                         .float(isDarkMode ? 1.0 : 0.0),
                                         .float(0.0)
                                     ),
-                                    maxSampleOffset: CGSize(width: 96, height: 140)
+                                    maxSampleOffset: CGSize(width: 0, height: 48)
                                 )
                                 .allowsHitTesting(false)
                         }
@@ -201,11 +215,20 @@ struct IOSDownsyncWaveOverlay: View {
                         let waveOut = 1.0 - smoothstep(min(max((elapsed - 0.36) / 0.60, 0), 1))
                         let waveIntensity = waveIn * waveOut
 
-                        if waveIntensity > 0.002, let snap {
+                        if waveIntensity > 0.001, let snap {
                             Image(uiImage: snap)
                                 .resizable()
                                 .frame(width: geo.size.width, height: geo.size.height)
                                 .compositingGroup()
+                                .layerEffect(
+                                    ShaderLibrary.downsyncWaveBlurH(
+                                        .float2(geo.size.width, geo.size.height),
+                                        .float(easedProgress),
+                                        .float(waveIntensity),
+                                        .float(1.0)
+                                    ),
+                                    maxSampleOffset: CGSize(width: 160, height: 200)
+                                )
                                 .layerEffect(
                                     ShaderLibrary.downsyncWaveShader(
                                         .float2(geo.size.width, geo.size.height),
@@ -214,7 +237,7 @@ struct IOSDownsyncWaveOverlay: View {
                                         .float(isDarkMode ? 1.0 : 0.0),
                                         .float(1.0)
                                     ),
-                                    maxSampleOffset: CGSize(width: 96, height: 140)
+                                    maxSampleOffset: CGSize(width: 0, height: 48)
                                 )
                                 .allowsHitTesting(false)
                         }

@@ -352,6 +352,8 @@ public actor RoweBackendClient {
     public func streamSyncEvents(
         serverURL: String,
         accessToken: String,
+        onConnected: (@Sendable () async -> Void)? = nil,
+        onHeartbeat: (@Sendable () async -> Void)? = nil,
         onEvent: @escaping @Sendable (RemoteSyncEvent) async -> Void
     ) async throws {
         let base = Self.normalizeServerURL(serverURL)
@@ -360,7 +362,8 @@ public actor RoweBackendClient {
         }
         var req = URLRequest(url: url)
         req.httpMethod = "GET"
-        req.timeoutInterval = 3600
+        // Server sends `: ping` every 25s; 65s timeout detects half-open/stalled sockets instead of hanging 1 hour.
+        req.timeoutInterval = 65
         req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
         req.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
@@ -376,8 +379,11 @@ public actor RoweBackendClient {
             throw BackendError.serverError("SSE stream returned status \(http.statusCode)")
         }
 
+        await onConnected?()
+
         for try await line in bytes.lines {
             try Task.checkCancellation()
+            await onHeartbeat?()
             guard line.hasPrefix("data:") else { continue }
             let jsonStr = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
             guard let data = jsonStr.data(using: .utf8),

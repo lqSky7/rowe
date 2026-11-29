@@ -27,7 +27,7 @@ public enum TaskEditorRequest: Identifiable, Hashable, Sendable {
     }
 }
 
-public enum WorkspaceDestination: Hashable, Sendable {
+public enum WorkspaceDestination: Hashable, Codable, Sendable {
     case allDocs
     case tasks
     case calendar
@@ -40,7 +40,7 @@ public enum WorkspaceDestination: Hashable, Sendable {
     case settings
 }
 
-public struct BrowserTab: Identifiable, Hashable, Sendable {
+public struct BrowserTab: Identifiable, Hashable, Codable, Sendable {
     public let id: String
     public var destination: WorkspaceDestination
 
@@ -161,6 +161,7 @@ public final class WorkspaceStore {
     private var focusSyncDebounceTask: Task<Void, Never>?
     private var sseStreamTask: Task<Void, Never>?
     private var fallbackPollTask: Task<Void, Never>?
+    private var lastSSEActivityAt: Date = .distantPast
     private var needsFollowUpSync: Bool = false
     private var firstDirtyAt: Date?
     private var consecutiveSyncFailures: Int = 0
@@ -293,6 +294,35 @@ public final class WorkspaceStore {
                savedURL != "http://localhost:8080" || loaded.authSession?.serverURL == "http://localhost:8080" {
                 self.serverURL = RoweBackendClient.normalizeServerURL(savedURL)
             }
+            // Restore exact tabs, active destination, and sidebar visibility from last session
+            if let savedTabs = loaded.savedTabs, !savedTabs.isEmpty {
+                let validDocIds = Set(self.documents.filter { !$0.isTrashed }.map(\.id))
+                let validFolderIds = Set(self.folders.map(\.id))
+                let restoredTabs = savedTabs.map { tab -> BrowserTab in
+                    var copy = tab
+                    switch tab.destination {
+                    case .document(let docId) where !validDocIds.contains(docId):
+                        copy.destination = .allDocs
+                    case .folder(let folderId) where !validFolderIds.contains(folderId):
+                        copy.destination = .allDocs
+                    default:
+                        break
+                    }
+                    return copy
+                }
+                self.tabs = restoredTabs
+                if let savedActive = loaded.savedActiveTabId,
+                   restoredTabs.contains(where: { $0.id == savedActive }) {
+                    self.activeTabId = savedActive
+                } else {
+                    self.activeTabId = restoredTabs[0].id
+                }
+                self.navigationHistory = [self.currentDestination]
+                self.navigationHistoryIndex = 0
+            }
+            if let savedSidebar = loaded.savedLeftSidebarVisible {
+                self.isLeftSidebarVisible = savedSidebar
+            }
         } else {
             await database.flushNow(makeSnapshot())
         }
@@ -350,6 +380,7 @@ public final class WorkspaceStore {
                 navigationHistoryIndex = navigationHistory.count - 1
             }
         }
+        persistNavigationStateLocally()
     }
 
     public func goBack() {
@@ -370,12 +401,14 @@ public final class WorkspaceStore {
         guard now - lastSidebarToggleUptime > 0.18 else { return }
         lastSidebarToggleUptime = now
         isLeftSidebarVisible.toggle()
+        persistNavigationStateLocally()
     }
 
     public func openNewTab(destination: WorkspaceDestination = .allDocs) {
         let tab = BrowserTab(destination: destination)
         tabs.append(tab)
         activeTabId = tab.id
+        persistNavigationStateLocally()
     }
 
     public func closeTab(id: String) {
@@ -384,11 +417,21 @@ public final class WorkspaceStore {
         if activeTabId == id {
             activeTabId = tabs[max(0, idx - 1)].id
         }
+        persistNavigationStateLocally()
     }
 
     public func switchToTab(index: Int) {
         guard index >= 0, index < tabs.count else { return }
         activeTabId = tabs[index].id
+        persistNavigationStateLocally()
+    }
+
+    private func persistNavigationStateLocally() {
+        guard hasLoadedFromDisk else { return }
+        let snapshot = makeSnapshot()
+        Task {
+            await database.scheduleSave(snapshot)
+        }
     }
 
     public func tabTitle(for destination: WorkspaceDestination) -> String {
@@ -1347,10 +1390,19 @@ public final class WorkspaceStore {
         meta.scheduleDate = normalizedDay
         moved.task = meta
 
-        // Tombstone in old day document so CRDT merge removes it on other devices
-        documents[sourceIdx].blocks[blockIdx].deletedAt = now
-        documents[sourceIdx].blocks[blockIdx].updatedAt = now
-        documents[sourceIdx].updatedAt = now
+        // Tombstone in ALL other documents (not just sourceIdx) so a task never duplicates across days
+        for docIdx in documents.indices where documents[docIdx].id != targetDoc.id {
+            var touched = false
+            for bIdx in documents[docIdx].blocks.indices where documents[docIdx].blocks[bIdx].id == blockId && documents[docIdx].blocks[bIdx].deletedAt == nil {
+                documents[docIdx].blocks[bIdx].deletedAt = now
+                documents[docIdx].blocks[bIdx].updatedAt = now
+                touched = true
+            }
+            if touched {
+                documents[docIdx].updatedAt = now
+                persistAndReindex(documents[docIdx], fastSync: true)
+            }
+        }
 
         if let existingTargetIdx = documents[targetIdx].blocks.firstIndex(where: { $0.id == moved.id }) {
             documents[targetIdx].blocks[existingTargetIdx] = moved
@@ -1406,17 +1458,24 @@ public final class WorkspaceStore {
     }
 
     public func allTasks() -> [ResolvedTaskItem] {
-        var result: [ResolvedTaskItem] = []
+        var byId: [String: ResolvedTaskItem] = [:]
         for doc in documents where !doc.isTrashed {
             func collect(_ blocks: [Block]) {
                 for b in blocks {
                     if b.isTask {
-                        result.append(ResolvedTaskItem(
+                        let candidate = ResolvedTaskItem(
                             block: b,
                             documentId: doc.id,
                             documentTitle: doc.displayTitle,
                             isInbox: b.task?.isInbox ?? doc.isHiddenTaskDocument
-                        ))
+                        )
+                        if let existing = byId[b.id] {
+                            if b.updatedAt > existing.block.updatedAt {
+                                byId[b.id] = candidate
+                            }
+                        } else {
+                            byId[b.id] = candidate
+                        }
                     }
                     collect(b.subblocks)
                 }
@@ -1424,7 +1483,7 @@ public final class WorkspaceStore {
             collect(doc.blocks)
         }
         // Canonical total order guarantees identical task ordering across macOS and iOS
-        return result.sorted { Block.canonicalTaskOrderComparator($0.block, $1.block) }
+        return byId.values.sorted { Block.canonicalTaskOrderComparator($0.block, $1.block) }
     }
 
     public func setTaskState(docId: String, blockId: String, state: TaskCompletionState) {
@@ -1536,8 +1595,9 @@ public final class WorkspaceStore {
     }
 
     public func reorderOrRescheduleTask(sourceBlockId: String, targetBlockId: String?, targetDay: Date) {
-        guard let sourceDocIdx = documents.firstIndex(where: { $0.blocks.contains(where: { $0.id == sourceBlockId }) }),
-              let sourceBlockIdx = documents[sourceDocIdx].blocks.firstIndex(where: { $0.id == sourceBlockId }) else {
+        // Always locate the LIVE (non-tombstoned) block so repeated cross-day drags cut instead of copying
+        guard let sourceDocIdx = documents.firstIndex(where: { !$0.isTrashed && $0.blocks.contains(where: { $0.id == sourceBlockId && $0.deletedAt == nil }) }),
+              let sourceBlockIdx = documents[sourceDocIdx].blocks.firstIndex(where: { $0.id == sourceBlockId && $0.deletedAt == nil }) else {
             return
         }
 
@@ -1835,12 +1895,12 @@ public final class WorkspaceStore {
     }
 
     /// Explicit user-initiated sync (macOS ⌘R, iOS Calendar/Settings Sync Now).
-    /// Emits `manualSyncWaveId` so the converging sync-up animation ONLY plays on manual syncs.
+    /// Always runs a full CRDT pull (`forceFullPull: true`) so any missed watermark or divergence reconciles cleanly.
     public func triggerManualSync() {
         guard isSignedIn else { return }
         manualSyncWaveId = UUID()
         Task { @MainActor [weak self] in
-            await self?.syncWithBackend()
+            await self?.syncWithBackend(forceFullPull: true)
         }
     }
 
@@ -2026,6 +2086,7 @@ public final class WorkspaceStore {
         guard isSignedIn else { return }
         sseStreamTask?.cancel()
         fallbackPollTask?.cancel()
+        isRealtimeSyncConnected = false
 
         sseStreamTask = Task { @MainActor [weak self] in
             var retryDelay: Double = 2.0
@@ -2033,14 +2094,25 @@ public final class WorkspaceStore {
                 guard let self, self.isSignedIn else { return }
                 do {
                     let sess = try await self.withAuthorizedSession { $0 }
-                    self.isRealtimeSyncConnected = true
-                    retryDelay = 2.0
                     try await self.backendClient.streamSyncEvents(
                         serverURL: sess.serverURL,
-                        accessToken: sess.accessToken
+                        accessToken: sess.accessToken,
+                        onConnected: { [weak self] in
+                            await MainActor.run { [weak self] in
+                                guard let self else { return }
+                                self.isRealtimeSyncConnected = true
+                                self.lastSSEActivityAt = Date()
+                            }
+                        },
+                        onHeartbeat: { [weak self] in
+                            await MainActor.run { [weak self] in
+                                self?.lastSSEActivityAt = Date()
+                            }
+                        }
                     ) { [weak self] evt in
                         await MainActor.run { [weak self] in
                             guard let self else { return }
+                            self.lastSSEActivityAt = Date()
                             if evt.type == "focus.updated" {
                                 Task { await self.syncFocusStateWithBackend() }
                             } else {
@@ -2048,6 +2120,8 @@ public final class WorkspaceStore {
                             }
                         }
                     }
+                    self.isRealtimeSyncConnected = false
+                    retryDelay = 2.0
                 } catch BackendError.unauthorized {
                     self.isRealtimeSyncConnected = false
                     // Immediately refresh and reconnect with zero backoff on token expiry.
@@ -2063,13 +2137,19 @@ public final class WorkspaceStore {
             }
         }
 
-        // Gentle 30s fallback poll ONLY when SSE is disconnected (0 requests while SSE is healthy — zero DDoS).
+        // Watchdog & fallback poll: if SSE is disconnected OR silent for >65s (server pings every 25s),
+        // pull immediately and restart a stalled SSE socket so downsyncing never silently hangs.
         fallbackPollTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 30_000_000_000)
+                try? await Task.sleep(nanoseconds: 20_000_000_000)
                 guard !Task.isCancelled, let self, self.isSignedIn else { return }
-                if !self.isRealtimeSyncConnected {
+                let staleSSE = Date().timeIntervalSince(self.lastSSEActivityAt) > 65.0
+                if !self.isRealtimeSyncConnected || staleSSE {
                     await self.syncWithBackend()
+                    if staleSSE && self.isRealtimeSyncConnected {
+                        self.startRealtimeSyncStream()
+                        return
+                    }
                 }
             }
         }
@@ -2235,8 +2315,8 @@ public final class WorkspaceStore {
             }
             let encoder = Self.makeFractionalISO8601Encoder()
             var pendingIds = (lastSyncServerTimeMs == 0) ? Set(documents.map(\.id)) : dirtyDocumentIds
-            // 1s overlap window eliminates millisecond boundary skips between Go time.Now() and SQLite.
-            let sinceWatermark: Int64 = forceFullPull ? 0 : max(0, lastSyncServerTimeMs - 1000)
+            // 5s overlap window eliminates boundary skips even when pushes take >1s across devices.
+            let sinceWatermark: Int64 = forceFullPull ? 0 : max(0, lastSyncServerTimeMs - 5000)
 
             // Step 1: Pull delta first so tombstones and concurrent edits on another device are applied safely
             let previousWatermark = lastSyncServerTimeMs
@@ -2251,7 +2331,7 @@ public final class WorkspaceStore {
                 syncPulseDirection = .received
                 syncPulseId = UUID()
                 rebuildSearchIndex()
-                if !forceFullPull && previousWatermark > 0 {
+                if previousWatermark > 0 {
                     let delta = Self.computeTaskSyncDelta(before: tasksBeforePull, after: allTasks().map(\.block))
                     // Play downsync wave ONLY when tasks were added, updated, reordered, or deleted (never for non-task changes)
                     if !delta.addedOrUpdated.isEmpty || !delta.deleted.isEmpty {
@@ -2319,7 +2399,7 @@ public final class WorkspaceStore {
             lastSyncStatusMessage = "Offline · retrying in \(Int(backoffSecs))s"
             syncDebounceTask = Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: UInt64(backoffSecs * 1_000_000_000))
-                guard !Task.isCancelled, let self, self.isSignedIn, !self.dirtyDocumentIds.isEmpty else { return }
+                guard !Task.isCancelled, let self, self.isSignedIn else { return }
                 await self.syncWithBackend()
             }
         }
@@ -2368,12 +2448,6 @@ public final class WorkspaceStore {
                 let remoteUpdated = r.updatedAt ?? Date.distantPast
                 let localDoc = documents[idx]
                 let isLocalDirty = localDirtyIds.contains(r.id)
-                if isLocalDirty, let knownServerTs = lastServerUpdatedAtByDoc[r.id], knownServerTs == remoteUpdated {
-                    continue
-                }
-                if let rTs = r.updatedAt {
-                    lastServerUpdatedAtByDoc[r.id] = rTs
-                }
 
                 var decodedRemoteBlocks: [Block]? = nil
                 if !r.isLocked, let raw = r.payloadJson?.data(using: .utf8),
@@ -2385,6 +2459,13 @@ public final class WorkspaceStore {
                     || r.title == "Tasks Inbox"
                     || localDoc.blocks.contains(where: \.isTaskOrTombstone)
                     || (decodedRemoteBlocks?.contains(where: \.isTaskOrTombstone) ?? false)
+
+                if !isTaskContainer, isLocalDirty, let knownServerTs = lastServerUpdatedAtByDoc[r.id], knownServerTs == remoteUpdated {
+                    continue
+                }
+                if let rTs = r.updatedAt {
+                    lastServerUpdatedAtByDoc[r.id] = rTs
+                }
 
                 if isTaskContainer && !r.isLocked, let remoteBlocks = decodedRemoteBlocks {
                     // True per-task CRDT merge: NEVER fork Tasks Inbox into (Sync Conflict) and NEVER drop tasks
@@ -2973,7 +3054,10 @@ public final class WorkspaceStore {
             lastSyncServerTimeMs: lastSyncServerTimeMs,
             dirtyDocumentIds: Array(dirtyDocumentIds),
             pendingRemoteDeleteIds: Array(pendingRemoteDeleteIds),
-            focusBehavior: focusBehavior
+            focusBehavior: focusBehavior,
+            savedTabs: tabs,
+            savedActiveTabId: activeTabId,
+            savedLeftSidebarVisible: isLeftSidebarVisible
         )
     }
 

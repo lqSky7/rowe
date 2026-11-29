@@ -167,7 +167,9 @@ private struct TaskBubbleFrameMetrics {
     let dispersion: Double
     let wobblePhase: Double
     let wobbleAmp: Double
-    let bubbleOpacity: Double
+    let lensOpacity: Double
+    let glassRimOpacity: Double
+    let checkboxBorderOpacity: Double
     let flyingTextOpacity: Double
     let settlingRowOpacity: Double
     let textSnapScale: CGFloat
@@ -214,11 +216,13 @@ private struct TaskBubbleFrameMetrics {
         let sClamped = clamp(s)
         let overshoot = max(0, s - 1.0)
 
-        // Squircular left-and-up arc:
-        // X sweeps briskly right-to-left FIRST as the composer collapses from the right edge,
-        // while Y rises simultaneously so the droplet traces a smooth lower-left squircular arc!
-        let xArc = 1.0 - pow(1.0 - sClamped, 1.95) + overshoot * 0.45
-        let yArc = pow(sClamped, 0.88) + overshoot * 0.55
+        // True parametric Apple squircle inner curve (x^3.64 + (1 - y)^3.64 = 1):
+        // Sweeps hard right-to-left along the bottom, rounds the bottom-left squircle corner,
+        // and arcs decisively straight up along the checkbox column into checkboxCenter.
+        let theta = sClamped * (.pi * 0.5)
+        let squircleExp = 0.55
+        let xArc = pow(sin(theta), squircleExp) + overshoot * 0.35
+        let yArc = (1.0 - pow(cos(theta), squircleExp)) + overshoot * 0.65
 
         let startX = cardRect.midX
         let startY = cardRect.midY
@@ -230,7 +234,7 @@ private struct TaskBubbleFrameMetrics {
         // Size: rapid right-to-left collapse -> droplet -> crisp magnetic snap into 19×19 checkbox
         let condense = easeOutExpo(clamp(u / 0.24))
         let shrinkToCheckbox = smoothstep(clamp((u - 0.14) / 0.72))
-        let snapPulse = sin(clamp((u - 0.80) / 0.16) * .pi) * 0.14
+        let snapPulse = sin(clamp((u - 0.78) / 0.20) * .pi) * 0.15
         let arcStretch = sin(u * .pi) * 0.09 * (1.0 - shrinkToCheckbox)
         let midW = lerp(cardRect.width, dropletW * (1.0 - CGFloat(arcStretch * 0.3)), condense)
         let midH = lerp(cardRect.height, dropletH * (1.0 + CGFloat(arcStretch)), condense)
@@ -253,13 +257,18 @@ private struct TaskBubbleFrameMetrics {
         let textSnapPulse = sin(clamp((u - 0.76) / 0.18) * .pi) * 0.045
         let textSnapScale = CGFloat(1.0 + textSnapPulse)
 
-        let opticalEnv = (0.35 + 0.65 * condense) * (1.0 - smoothstep(clamp((u - 0.78) / 0.22)) * 0.76)
+        // Seamless glass-bubble-to-checkbox morph: glass refraction drains cleanly as the exact
+        // 19×19 checkbox outline solidifies in place and stays at 1.0 until the real row swaps in.
+        let morphToBox = smoothstep(clamp((u - 0.64) / 0.30))
+        let opticalEnv = (0.35 + 0.65 * condense) * (1.0 - morphToBox * 0.92)
         let power = 0.88 * opticalEnv
         let dispersion = 0.68 * opticalEnv
         let wobbleAmp = 0.88 * condense * (1.0 - shrinkToCheckbox)
         let wobblePhase = t * 8.6
 
-        let bubbleOpacity = 1.0 - smoothstep(clamp((u - 0.91) / 0.09))
+        let lensOpacity = 1.0 - morphToBox
+        let glassRimOpacity = (1.0 - morphToBox) * (0.48 + 0.52 * power)
+        let checkboxBorderOpacity = morphToBox
         let textHandoff = smoothstep(clamp((u - 0.76) / 0.14))
         let flyingTextOpacity = 1.0 - textHandoff
         let settlingRowOpacity = textHandoff
@@ -273,7 +282,9 @@ private struct TaskBubbleFrameMetrics {
             dispersion: dispersion,
             wobblePhase: wobblePhase,
             wobbleAmp: wobbleAmp,
-            bubbleOpacity: bubbleOpacity,
+            lensOpacity: lensOpacity,
+            glassRimOpacity: glassRimOpacity,
+            checkboxBorderOpacity: checkboxBorderOpacity,
             flyingTextOpacity: flyingTextOpacity,
             settlingRowOpacity: settlingRowOpacity,
             textSnapScale: textSnapScale,
@@ -339,7 +350,7 @@ struct IOSTaskBubbleFlightOverlay: View {
                                 .allowsHitTesting(false)
                         }
 
-                        if m.bubbleOpacity > 0.01 {
+                        if m.lensOpacity > 0.01 {
                             ZStack {
                                 if let snap = payload.backdropSnapshot {
                                     Image(uiImage: snap)
@@ -373,13 +384,15 @@ struct IOSTaskBubbleFlightOverlay: View {
                                     .float(m.dispersion),
                                     .float(m.wobblePhase),
                                     .float(m.wobbleAmp),
-                                    .float(m.bubbleOpacity),
+                                    .float(m.lensOpacity),
                                     .float(0)
                                 ),
                                 maxSampleOffset: CGSize(width: 140, height: 140)
                             )
                             .allowsHitTesting(false)
+                        }
 
+                        if m.glassRimOpacity > 0.01 {
                             RoundedRectangle(cornerRadius: m.cornerRadius, style: .continuous)
                                 .stroke(
                                     LinearGradient(
@@ -395,7 +408,17 @@ struct IOSTaskBubbleFlightOverlay: View {
                                 )
                                 .frame(width: m.halfSize.width * 2, height: m.halfSize.height * 2)
                                 .position(m.center)
-                                .opacity(m.bubbleOpacity * (0.48 + 0.52 * m.power))
+                                .opacity(m.glassRimOpacity)
+                                .allowsHitTesting(false)
+                        }
+
+                        // Pixel-matched checkbox outline that solidifies continuously from the glass rim
+                        if m.checkboxBorderOpacity > 0.01 {
+                            RoundedRectangle(cornerRadius: m.cornerRadius, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.35), lineWidth: 1.4)
+                                .frame(width: m.halfSize.width * 2, height: m.halfSize.height * 2)
+                                .position(m.center)
+                                .opacity(m.checkboxBorderOpacity)
                                 .allowsHitTesting(false)
                         }
                     }

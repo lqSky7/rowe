@@ -24,12 +24,52 @@ enum IOSTab: Int, CaseIterable, Hashable {
     }
 }
 
-enum IOSRoute: Hashable {
+enum IOSRoute: Hashable, Codable {
     case allDocs(folderId: String?, title: String, isTrash: Bool)
     case document(String)
     case settings
     case connections
     case sharedWithMe
+}
+
+private enum IOSNavigationPersistence {
+    private static let tabKey = "rowe.ios.lastSelectedTab"
+    private static let homePathKey = "rowe.ios.lastHomePath"
+    private static let tasksPathKey = "rowe.ios.lastTasksPath"
+    private static let calendarPathKey = "rowe.ios.lastCalendarPath"
+
+    static func loadTab() -> IOSTab {
+        let raw = UserDefaults.standard.integer(forKey: tabKey)
+        return IOSTab(rawValue: raw) ?? .home
+    }
+
+    static func saveTab(_ tab: IOSTab) {
+        UserDefaults.standard.set(tab.rawValue, forKey: tabKey)
+    }
+
+    static func loadPath(for tab: IOSTab) -> [IOSRoute] {
+        let key: String = switch tab {
+        case .home: homePathKey
+        case .tasks: tasksPathKey
+        case .calendar: calendarPathKey
+        }
+        guard let data = UserDefaults.standard.data(forKey: key),
+              let decoded = try? JSONDecoder().decode([IOSRoute].self, from: data) else {
+            return []
+        }
+        return decoded
+    }
+
+    static func savePath(_ path: [IOSRoute], for tab: IOSTab) {
+        let key: String = switch tab {
+        case .home: homePathKey
+        case .tasks: tasksPathKey
+        case .calendar: calendarPathKey
+        }
+        if let data = try? JSONEncoder().encode(path) {
+            UserDefaults.standard.set(data, forKey: key)
+        }
+    }
 }
 
 private struct ConditionalGlassMorphID: ViewModifier {
@@ -56,10 +96,10 @@ struct IOSRootShellView: View {
     @Environment(\.colorScheme) private var systemColorScheme
     @Bindable var store: WorkspaceStore
 
-    @State private var selectedTab: IOSTab = .home
-    @State private var homePath: [IOSRoute] = []
-    @State private var tasksPath: [IOSRoute] = []
-    @State private var calendarPath: [IOSRoute] = []
+    @State private var selectedTab: IOSTab = IOSNavigationPersistence.loadTab()
+    @State private var homePath: [IOSRoute] = IOSNavigationPersistence.loadPath(for: .home)
+    @State private var tasksPath: [IOSRoute] = IOSNavigationPersistence.loadPath(for: .tasks)
+    @State private var calendarPath: [IOSRoute] = IOSNavigationPersistence.loadPath(for: .calendar)
     @State private var showQuickAddSheet = false
     @State private var quickAddDefaultDate: Date = Calendar.current.startOfDay(for: Date())
     @State private var editingTaskItem: ResolvedTaskItem? = nil
@@ -378,9 +418,33 @@ struct IOSRootShellView: View {
             .presentationCornerRadius(28)
         }
         .onChange(of: store.hasLoadedFromDisk) { _, loaded in
-            if loaded && !store.settings.hasCompletedOnboarding {
-                showOnboarding = true
+            if loaded {
+                if !store.settings.hasCompletedOnboarding {
+                    showOnboarding = true
+                }
+                let validDocIds = Set(store.documents.filter { !$0.isTrashed }.map(\.id))
+                func sanitize(_ path: [IOSRoute]) -> [IOSRoute] {
+                    path.filter { route in
+                        if case .document(let id) = route { return validDocIds.contains(id) }
+                        return true
+                    }
+                }
+                homePath = sanitize(homePath)
+                tasksPath = sanitize(tasksPath)
+                calendarPath = sanitize(calendarPath)
             }
+        }
+        .onChange(of: selectedTab) { _, tab in
+            IOSNavigationPersistence.saveTab(tab)
+        }
+        .onChange(of: homePath) { _, path in
+            IOSNavigationPersistence.savePath(path, for: .home)
+        }
+        .onChange(of: tasksPath) { _, path in
+            IOSNavigationPersistence.savePath(path, for: .tasks)
+        }
+        .onChange(of: calendarPath) { _, path in
+            IOSNavigationPersistence.savePath(path, for: .calendar)
         }
         .onChange(of: store.settings.hasCompletedOnboarding) { _, completed in
             showOnboarding = !completed

@@ -43,7 +43,7 @@ final class MacTaskFlightCoordinator {
     @ObservationIgnored private var completionTask: Task<Void, Never>?
     @ObservationIgnored private var hapticTask: Task<Void, Never>?
 
-    nonisolated static let forwardTotalDuration: TimeInterval = 0.50
+    nonisolated static let forwardTotalDuration: TimeInterval = 0.48
 
     func shouldHideRow(_ blockId: String) -> Bool {
         hiddenLandingBlockId == blockId || activeEditingBlockId == blockId
@@ -116,25 +116,12 @@ final class MacTaskFlightCoordinator {
 
     private func captureWindowSnapshot() -> CGImage? {
         guard let view = NSApp.keyWindow?.contentView ?? NSApp.mainWindow?.contentView,
-              let layer = view.layer,
-              view.bounds.width > 20, view.bounds.height > 20 else {
+              view.bounds.width > 20, view.bounds.height > 20,
+              let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
             return nil
         }
-        let scale: CGFloat = 1.0
-        let w = max(1, Int(view.bounds.width * scale))
-        let h = max(1, Int(view.bounds.height * scale))
-        guard let ctx = CGContext(
-            data: nil,
-            width: w,
-            height: h,
-            bitsPerComponent: 8,
-            bytesPerRow: 0,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-        ) else { return nil }
-        ctx.scaleBy(x: scale, y: scale)
-        layer.render(in: ctx)
-        return ctx.makeImage()
+        view.cacheDisplay(in: view.bounds, to: rep)
+        return rep.cgImage
     }
 
     func launchSettleToRow(
@@ -177,8 +164,9 @@ final class MacTaskFlightCoordinator {
             self.activeFlight = payload
             HapticsManager.shared.tap()
 
+            // Crisp magnetic snap haptic right as bubble & text lock into the row
             self.hapticTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: 120_000_000)
+                try? await Task.sleep(nanoseconds: 390_000_000)
                 guard !Task.isCancelled, self?.activeFlight?.id == payload.id else { return }
                 HapticsManager.shared.boundarySnap()
             }
@@ -186,7 +174,6 @@ final class MacTaskFlightCoordinator {
             self.completionTask = Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: UInt64(Self.forwardTotalDuration * 1_000_000_000))
                 guard !Task.isCancelled, let self, self.activeFlight?.id == payload.id else { return }
-                HapticsManager.shared.taskComplete()
                 self.activeFlight = nil
                 self.hiddenLandingBlockId = nil
             }
@@ -245,9 +232,12 @@ private struct MacTaskBubbleFrameMetrics {
     let dispersion: Double
     let wobblePhase: Double
     let wobbleAmp: Double
-    let bubbleOpacity: Double
+    let lensOpacity: Double
+    let glassRimOpacity: Double
+    let checkboxBorderOpacity: Double
     let flyingTextOpacity: Double
     let settlingRowOpacity: Double
+    let textSnapScale: CGFloat
     let rowFrame: CGRect
 
     static let checkboxSize: CGFloat = 16
@@ -297,9 +287,11 @@ private struct MacTaskBubbleFrameMetrics {
         let sClamped = clamp(s)
         let overshoot = max(0, s - 1.0)
 
-        // Squircular left-and-up arc: X collapses right-to-left briskly while Y rises simultaneously
-        let xArc = 1.0 - pow(1.0 - sClamped, 1.95) + overshoot * 0.45
-        let yArc = pow(sClamped, 0.88) + overshoot * 0.55
+        // True parametric Apple squircle inner curve (x^3.64 + (1 - y)^3.64 = 1)
+        let theta = sClamped * (.pi * 0.5)
+        let squircleExp = 0.55
+        let xArc = pow(sin(theta), squircleExp) + overshoot * 0.35
+        let yArc = (1.0 - pow(cos(theta), squircleExp)) + overshoot * 0.65
 
         let currentCenter = CGPoint(
             x: lerp(bubbleStartCenter.x, checkboxCenter.x, xArc),
@@ -308,7 +300,7 @@ private struct MacTaskBubbleFrameMetrics {
 
         let condense = easeOutExpo(clamp(u / 0.24))
         let shrinkToCheckbox = smoothstep(clamp((u - 0.14) / 0.72))
-        let snapPulse = sin(clamp((u - 0.80) / 0.16) * .pi) * 0.14
+        let snapPulse = sin(clamp((u - 0.78) / 0.20) * .pi) * 0.15
         let arcStretch = sin(u * .pi) * 0.09 * (1.0 - shrinkToCheckbox)
         let midW = lerp(cardRect.width, dropletW * (1.0 - CGFloat(arcStretch * 0.3)), condense)
         let midH = lerp(cardRect.height, dropletH * (1.0 + CGFloat(arcStretch)), condense)
@@ -321,21 +313,28 @@ private struct MacTaskBubbleFrameMetrics {
         let midCorner = lerp(20.0, dropletCorner, condense)
         let cornerRadius = lerp(midCorner, checkboxCorner, shrinkToCheckbox)
 
-        // Task text independently glides along its own non-linear spring straight into rowTextCenter
+        // Task text independently glides along its own non-linear spring straight into rowTextCenter + snaps in
         let textU = clamp(u / 0.84)
         let textSpring = snapSpring(textU)
         let textCenter = CGPoint(
             x: lerp(textStartCenter.x, rowTextCenter.x, textSpring),
             y: lerp(textStartCenter.y, rowTextCenter.y, textSpring) - 6.0 * CGFloat(sin(clamp(textU) * .pi))
         )
+        let textSnapPulse = sin(clamp((u - 0.76) / 0.18) * .pi) * 0.045
+        let textSnapScale = CGFloat(1.0 + textSnapPulse)
 
-        let opticalEnv = (0.35 + 0.65 * condense) * (1.0 - smoothstep(clamp((u - 0.78) / 0.22)) * 0.76)
+        // Seamless glass-bubble-to-checkbox morph: glass refraction drains cleanly as the exact
+        // 16×16 checkbox outline solidifies in place and stays at 1.0 until the real row swaps in.
+        let morphToBox = smoothstep(clamp((u - 0.64) / 0.30))
+        let opticalEnv = (0.35 + 0.65 * condense) * (1.0 - morphToBox * 0.92)
         let power = 0.88 * opticalEnv
         let dispersion = 0.68 * opticalEnv
         let wobbleAmp = 0.88 * condense * (1.0 - shrinkToCheckbox)
         let wobblePhase = t * 8.6
 
-        let bubbleOpacity = 1.0 - smoothstep(clamp((u - 0.91) / 0.09))
+        let lensOpacity = 1.0 - morphToBox
+        let glassRimOpacity = (1.0 - morphToBox) * (0.48 + 0.52 * power)
+        let checkboxBorderOpacity = morphToBox
         let textHandoff = smoothstep(clamp((u - 0.76) / 0.14))
         let flyingTextOpacity = 1.0 - textHandoff
         let settlingRowOpacity = textHandoff
@@ -349,9 +348,12 @@ private struct MacTaskBubbleFrameMetrics {
             dispersion: dispersion,
             wobblePhase: wobblePhase,
             wobbleAmp: wobbleAmp,
-            bubbleOpacity: bubbleOpacity,
+            lensOpacity: lensOpacity,
+            glassRimOpacity: glassRimOpacity,
+            checkboxBorderOpacity: checkboxBorderOpacity,
             flyingTextOpacity: flyingTextOpacity,
             settlingRowOpacity: settlingRowOpacity,
+            textSnapScale: textSnapScale,
             rowFrame: rowFrame
         )
     }
@@ -661,6 +663,7 @@ struct MacTaskBubbleFlightOverlay: View {
                         if m.settlingRowOpacity > 0.01 {
                             rowTextWithoutCheckbox(payload: payload)
                                 .frame(width: rowFrame.width, height: rowFrame.height, alignment: .leading)
+                                .scaleEffect(m.textSnapScale, anchor: .leading)
                                 .position(x: rowFrame.midX, y: rowFrame.midY)
                                 .opacity(m.settlingRowOpacity)
                                 .allowsHitTesting(false)
@@ -673,13 +676,14 @@ struct MacTaskBubbleFlightOverlay: View {
                                 .lineLimit(2)
                                 .multilineTextAlignment(.leading)
                                 .frame(width: payload.measuredTextSize.width, alignment: .leading)
+                                .scaleEffect(m.textSnapScale)
                                 .position(m.textCenter)
                                 .opacity(m.flyingTextOpacity)
                                 .allowsHitTesting(false)
                         }
 
                         // Layer 2: True refracting Metal glass bubble passing OVER backdrop + flying text
-                        if m.bubbleOpacity > 0.01 {
+                        if m.lensOpacity > 0.01 {
                             MacTaskBubbleMetalView(
                                 backdropImage: payload.backdropCGImage,
                                 taskTextImage: payload.taskTextCGImage,
@@ -695,12 +699,14 @@ struct MacTaskBubbleFlightOverlay: View {
                                     dispersion: Float(m.dispersion),
                                     wobblePhase: Float(m.wobblePhase),
                                     wobbleAmp: Float(m.wobbleAmp),
-                                    opacity: Float(m.bubbleOpacity)
+                                    opacity: Float(m.lensOpacity)
                                 )
                             )
                             .frame(width: geo.size.width, height: geo.size.height)
                             .allowsHitTesting(false)
+                        }
 
+                        if m.glassRimOpacity > 0.01 {
                             RoundedRectangle(cornerRadius: m.cornerRadius, style: .continuous)
                                 .stroke(
                                     LinearGradient(
@@ -716,7 +722,17 @@ struct MacTaskBubbleFlightOverlay: View {
                                 )
                                 .frame(width: m.halfSize.width * 2, height: m.halfSize.height * 2)
                                 .position(m.center)
-                                .opacity(m.bubbleOpacity * (0.48 + 0.52 * m.power))
+                                .opacity(m.glassRimOpacity)
+                                .allowsHitTesting(false)
+                        }
+
+                        // Pixel-matched checkbox outline that solidifies continuously from the glass rim
+                        if m.checkboxBorderOpacity > 0.01 {
+                            RoundedRectangle(cornerRadius: m.cornerRadius, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.32), lineWidth: 1.25)
+                                .frame(width: m.halfSize.width * 2, height: m.halfSize.height * 2)
+                                .position(m.center)
+                                .opacity(m.checkboxBorderOpacity)
                                 .allowsHitTesting(false)
                         }
                     }

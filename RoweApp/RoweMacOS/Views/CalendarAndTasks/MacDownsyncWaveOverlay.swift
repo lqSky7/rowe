@@ -28,8 +28,9 @@ final class MacDownsyncWaveCoordinator {
     @ObservationIgnored private var revealTask: Task<Void, Never>?
     @ObservationIgnored private var cleanupTask: Task<Void, Never>?
 
-    static let convergeDuration: TimeInterval = 0.56
-    static let convergeFadeOutDuration: TimeInterval = 0.34
+    static let convergeDuration: TimeInterval = 0.64
+    static let minConvergeDuration: TimeInterval = 0.44
+    static let convergeFadeOutDuration: TimeInterval = 0.44
     static let waveDuration: TimeInterval = 0.96
     static let expandTotalDuration: TimeInterval = 1.04
 
@@ -73,7 +74,9 @@ final class MacDownsyncWaveCoordinator {
         guard case .converging(let id, let startTime, let existingFade, let isDarkMode, let snap) = activePhase,
               existingFade == nil else { return }
         cleanupTask?.cancel()
-        let fadeStart = Date()
+        let now = Date()
+        let earliestFadeStart = startTime.addingTimeInterval(Self.minConvergeDuration)
+        let fadeStart = max(now, earliestFadeStart)
         activePhase = .converging(
             id: id,
             startTime: startTime,
@@ -81,8 +84,9 @@ final class MacDownsyncWaveCoordinator {
             isDarkMode: isDarkMode,
             backdropCGImage: snap
         )
+        let totalWait = max(0.05, fadeStart.timeIntervalSince(now) + Self.convergeFadeOutDuration + 0.08)
         cleanupTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64((Self.convergeFadeOutDuration + 0.04) * 1_000_000_000))
+            try? await Task.sleep(nanoseconds: UInt64(totalWait * 1_000_000_000))
             guard !Task.isCancelled, let self else { return }
             if case .converging(let curId, _, _, _, _) = self.activePhase, curId == id {
                 self.activePhase = nil
@@ -138,25 +142,12 @@ final class MacDownsyncWaveCoordinator {
 
     private static func captureWindowSnapshot() -> CGImage? {
         guard let view = NSApp.keyWindow?.contentView ?? NSApp.mainWindow?.contentView,
-              let layer = view.layer,
-              view.bounds.width > 20, view.bounds.height > 20 else {
+              view.bounds.width > 20, view.bounds.height > 20,
+              let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
             return nil
         }
-        let scale: CGFloat = 1.0
-        let w = max(1, Int(view.bounds.width * scale))
-        let h = max(1, Int(view.bounds.height * scale))
-        guard let ctx = CGContext(
-            data: nil,
-            width: w,
-            height: h,
-            bitsPerComponent: 8,
-            bytesPerRow: 0,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-        ) else { return nil }
-        ctx.scaleBy(x: scale, y: scale)
-        layer.render(in: ctx)
-        return ctx.makeImage()
+        view.cacheDisplay(in: view.bounds, to: rep)
+        return rep.cgImage
     }
 }
 
@@ -206,13 +197,13 @@ final class MacDownsyncMetalCache {
 
     static float3 prismRainbow(float x) {
         float t = fract(x) * 7.0f;
-        float3 c0 = float3(1.00f, 0.36f, 0.42f); // soft crimson
-        float3 c1 = float3(1.00f, 0.66f, 0.30f); // warm amber
-        float3 c2 = float3(1.00f, 0.90f, 0.36f); // pale gold
-        float3 c3 = float3(0.38f, 0.92f, 0.60f); // soft emerald
-        float3 c4 = float3(0.32f, 0.86f, 1.00f); // optical cyan
-        float3 c5 = float3(0.46f, 0.60f, 1.00f); // prism blue
-        float3 c6 = float3(0.80f, 0.48f, 1.00f); // soft violet
+        float3 c0 = float3(1.00f, 0.36f, 0.42f);
+        float3 c1 = float3(1.00f, 0.66f, 0.30f);
+        float3 c2 = float3(1.00f, 0.90f, 0.36f);
+        float3 c3 = float3(0.38f, 0.92f, 0.60f);
+        float3 c4 = float3(0.32f, 0.86f, 1.00f);
+        float3 c5 = float3(0.46f, 0.60f, 1.00f);
+        float3 c6 = float3(0.80f, 0.48f, 1.00f);
 
         if (t < 1.0f) return mix(c0, c1, smoothstep(0.0f, 1.0f, t));
         if (t < 2.0f) return mix(c1, c2, smoothstep(0.0f, 1.0f, t - 1.0f));
@@ -223,14 +214,20 @@ final class MacDownsyncMetalCache {
         return mix(c6, c0, smoothstep(0.0f, 1.0f, t - 6.0f));
     }
 
+    // Interleaved Gradient Noise (Jorge Jimenez) breaks up any residual Vogel disk structure
+    static float ign(float2 px) {
+        return fract(52.9829189f * fract(dot(px, float2(0.06711056f, 0.00583715f))));
+    }
+
     fragment float4 downsync_fs(
         VSOut in [[stage_in]],
         texture2d<float> backdrop [[texture(0)]],
         constant Uniforms& u [[buffer(0)]]
     ) {
+        constexpr sampler s(filter::linear, mip_filter::linear, address::clamp_to_edge);
         float env = clamp(u.intensity, 0.0f, 1.0f);
         if (env <= 0.001f || u.resolution.x < 1.0f || u.resolution.y < 1.0f) {
-            return float4(0.0f);
+            return float4(backdrop.sample(s, in.uv, level(0.0f)).rgb, 1.0f);
         }
 
         float2 uv = in.uv;
@@ -238,97 +235,96 @@ final class MacDownsyncMetalCache {
 
         float2 origin = float2(0.5f, -0.07f);
         float2 delta = uv - origin;
-        float2 scaledDelta = float2(delta.x * aspect * 0.38f, delta.y);
+        float2 scaledDelta = float2(delta.x * aspect * 0.36f, delta.y);
         float radialDist = length(scaledDelta);
 
-        float verticalFade = 1.0f - smoothstep(0.42f, 0.84f, uv.y);
+        float verticalFade = 1.0f - smoothstep(0.50f, 0.92f, uv.y);
         bool isExpanding = (u.phaseMode >= 0.5f);
 
         float crestRadius;
         float coreWidth;
         float trailWidth;
         if (!isExpanding) {
-            crestRadius = mix(0.66f, 0.04f, u.progress);
-            coreWidth = mix(0.11f, 0.075f, u.progress);
-            trailWidth = mix(0.28f, 0.22f, u.progress);
+            // Sweep cleanly past the top edge (-0.26) so upsync exits smoothly with zero snap
+            crestRadius = mix(0.70f, -0.26f, u.progress);
+            coreWidth = mix(0.20f, 0.16f, u.progress);
+            trailWidth = mix(0.42f, 0.34f, u.progress);
         } else {
-            crestRadius = mix(-0.02f, 0.74f, u.progress);
-            coreWidth = mix(0.09f, 0.16f, u.progress);
-            trailWidth = mix(0.24f, 0.40f, u.progress);
+            crestRadius = mix(-0.04f, 0.82f, u.progress);
+            coreWidth = mix(0.18f, 0.28f, u.progress);
+            trailWidth = mix(0.38f, 0.56f, u.progress);
         }
 
         float signedDist = radialDist - crestRadius;
         float normCore = signedDist / max(coreWidth, 0.02f);
         float whiteCore = exp(-normCore * normCore) * env * verticalFade;
 
-        // Zero-ghosting envelope: lens displacement & blur settle back to 0 well before alpha fades out
-        float warpEnv = smoothstep(0.28f, 0.92f, env);
-        float stretchEnv = exp(-normCore * normCore) * warpEnv * verticalFade;
-        float lensScale = isExpanding ? (1.0f - 0.075f * stretchEnv) : (1.0f + 0.065f * stretchEnv);
+        // Strong liquid-glass stretch that symmetrically stretches AND smoothly un-stretches back to 1:1
+        float stretchBell = exp(-pow(signedDist / max(coreWidth * 1.45f, 0.12f), 2.0f));
+        float stretchEnv = stretchBell * env * verticalFade;
+        float lensScale = isExpanding ? (1.0f - 0.22f * stretchEnv) : (1.0f + 0.19f * stretchEnv);
 
-        constexpr sampler s(filter::linear, address::clamp_to_edge);
         float2 p = clamp(origin + delta * lensScale, 0.001f, 0.999f);
 
-        float blurWidth = max(coreWidth * 2.2f, 0.16f);
+        // Hardware trilinear mipmap pre-filtering + IGN-rotated 16-tap Vogel disk = silky Gaussian blur, zero pixelation!
+        float blurWidth = max(coreWidth * 2.15f, 0.28f);
         float blurBell = exp(-pow(signedDist / blurWidth, 2.0f));
-        float topBlur = exp(-max(uv.y, 0.0f) * 3.0f) * (isExpanding ? exp(-u.progress * 2.8f) : smoothstep(0.15f, 0.88f, u.progress));
-        float progBlurAmt = clamp(max(blurBell, topBlur * 0.72f) * warpEnv * verticalFade, 0.0f, 1.0f);
-        float2 blurRadiusUV = float2(progBlurAmt * (isExpanding ? 0.008f : 0.0065f) / max(aspect, 0.5f),
-                                     progBlurAmt * (isExpanding ? 0.008f : 0.0065f));
+        float topBlur = exp(-max(uv.y, 0.0f) * 2.4f)
+            * (isExpanding ? exp(-u.progress * 2.2f) : (smoothstep(0.08f, 0.72f, u.progress) * (1.0f - smoothstep(0.78f, 1.0f, u.progress) * 0.55f)));
+        float progBlurAmt = clamp(max(blurBell, topBlur * 0.85f) * env * verticalFade, 0.0f, 1.0f);
+        float mipLod = progBlurAmt * (isExpanding ? 3.6f : 3.2f);
+        float2 blurRadiusUV = float2(progBlurAmt * (isExpanding ? 0.022f : 0.018f) / max(aspect, 0.5f),
+                                     progBlurAmt * (isExpanding ? 0.022f : 0.018f));
 
         float3 acc = float3(0.0f);
         float wSum = 0.0f;
         const float goldenAngle = 2.39996323f;
+        float rot = ign(in.pos.xy) * 6.2831853f;
         for (int i = 0; i < 16; i++) {
             float fi = float(i) + 0.5f;
             float rNorm = sqrt(fi / 16.0f);
-            float theta = fi * goldenAngle;
+            float theta = fi * goldenAngle + rot;
             float2 off = float2(cos(theta), sin(theta)) * blurRadiusUV * rNorm;
-            float w = exp(-1.8f * rNorm * rNorm);
-            acc += backdrop.sample(s, clamp(p + off, 0.001f, 0.999f)).rgb * w;
+            float w = exp(-1.6f * rNorm * rNorm);
+            acc += backdrop.sample(s, clamp(p + off, 0.001f, 0.999f), level(mipLod)).rgb * w;
             wSum += w;
         }
 
         float3 refracted = acc / max(wSum, 1e-4f);
 
         float horizontalSpectrum = uv.x * 1.05f;
-        float radialSpectrum = (signedDist / max(coreWidth * 2.4f, 0.10f)) * 0.32f;
-        float timeDrift = isExpanding ? (u.progress * 0.30f) : (-u.progress * 0.36f);
-        float3 rainbowColor = prismRainbow(horizontalSpectrum + radialSpectrum + timeDrift);
-        float3 softPrism = mix(rainbowColor, float3(1.0f, 0.99f, 0.98f), 0.22f);
+        float radialSpectrum = (signedDist / max(coreWidth * 2.2f, 0.14f)) * 0.30f;
+        float timeDrift = isExpanding ? (u.progress * 0.28f) : (-u.progress * 0.34f);
+        float3 softPrism = mix(prismRainbow(horizontalSpectrum + radialSpectrum + timeDrift), float3(1.0f, 0.99f, 0.98f), 0.20f);
 
-        float edgeOffset = coreWidth * 0.92f;
-        float edgeSigma = max(coreWidth * 0.52f, 0.032f);
+        float edgeOffset = coreWidth * 0.90f;
+        float edgeSigma = max(coreWidth * 0.54f, 0.045f);
         float outerEdgeHalo = exp(-pow((signedDist - edgeOffset) / edgeSigma, 2.0f)) * env * verticalFade;
         float innerEdgeHalo = exp(-pow((signedDist + edgeOffset) / edgeSigma, 2.0f)) * env * verticalFade;
         float brightEdgeHalo = clamp(outerEdgeHalo * 0.95f + innerEdgeHalo * 0.85f, 0.0f, 1.0f);
 
         float wakeDist = isExpanding ? (-signedDist) : signedDist;
-        float wakeMask = smoothstep(coreWidth * 0.35f, coreWidth * 1.45f, wakeDist);
-        float wakeDecay = exp(-pow(max(wakeDist - coreWidth * 0.9f, 0.0f) / max(trailWidth, 0.08f), 1.6f));
+        float wakeMask = smoothstep(coreWidth * 0.30f, coreWidth * 1.40f, wakeDist);
+        float wakeDecay = exp(-pow(max(wakeDist - coreWidth * 0.85f, 0.0f) / max(trailWidth, 0.12f), 1.5f));
         float softTrailHalo = wakeMask * wakeDecay * env * verticalFade;
 
         float topAccent = isExpanding
-            ? (exp(-u.progress * 4.2f) * exp(-max(uv.y, 0.0f) * 4.5f) * env)
-            : (exp(-max(uv.y, 0.0f) * 4.2f) * smoothstep(0.28f, 1.0f, u.progress) * env);
+            ? (exp(-u.progress * 3.8f) * exp(-max(uv.y, 0.0f) * 3.8f) * env)
+            : (exp(-max(uv.y, 0.0f) * 3.8f) * smoothstep(0.18f, 0.72f, u.progress) * (1.0f - smoothstep(0.75f, 1.0f, u.progress) * 0.65f) * env);
 
-        float whiteGain = mix(0.46f, 0.60f, u.isDarkMode);
+        float whiteGain = mix(0.48f, 0.62f, u.isDarkMode);
         float edgeGain  = mix(0.26f, 0.36f, u.isDarkMode);
         float trailGain = mix(0.10f, 0.16f, u.isDarkMode);
 
-        float3 whiteLight = float3(1.0f, 0.995f, 0.99f) * (whiteCore * whiteGain + topAccent * 0.28f);
-        float3 edgeLight  = softPrism * (brightEdgeHalo * edgeGain + topAccent * 0.14f);
-        float3 trailLight = softPrism * (softTrailHalo * trailGain);
-        float3 glowRGB = whiteLight + edgeLight + trailLight;
+        float3 glowRGB = float3(1.0f, 0.995f, 0.99f) * (whiteCore * whiteGain + topAccent * 0.30f)
+                       + softPrism * (brightEdgeHalo * edgeGain + topAccent * 0.14f)
+                       + softPrism * (softTrailHalo * trailGain);
 
-        float effectStrength = max(max(whiteCore, brightEdgeHalo * 0.88f), max(softTrailHalo * 0.55f, topAccent));
-        float blendAmt = clamp(whiteCore * 1.05f + brightEdgeHalo * 0.82f + softTrailHalo * 0.45f + topAccent * 0.80f, 0.0f, 0.90f);
-        float alpha = clamp(max(blurBell * warpEnv * verticalFade, effectStrength), 0.0f, 1.0f);
-
-        float3 screened = 1.0f - (1.0f - clamp(refracted, 0.0f, 1.0f)) * (1.0f - clamp(glowRGB, 0.0f, 0.78f));
+        float blendAmt = clamp(whiteCore * 1.05f + brightEdgeHalo * 0.82f + softTrailHalo * 0.45f + topAccent * 0.80f, 0.0f, 0.92f);
+        float3 screened = 1.0f - (1.0f - clamp(refracted, 0.0f, 1.0f)) * (1.0f - clamp(glowRGB, 0.0f, 0.80f));
         float3 outRGB = mix(refracted, screened, blendAmt);
 
-        return float4(clamp(outRGB, 0.0f, 1.0f) * alpha, alpha);
+        return float4(clamp(outRGB, 0.0f, 1.0f), 1.0f);
     }
     """
 
@@ -399,6 +395,7 @@ private struct MacDownsyncWaveMetalView: NSViewRepresentable {
             let loader = MTKTextureLoader(device: device)
             backdropTexture = try? loader.newTexture(cgImage: image, options: [
                 .SRGB: false,
+                .generateMipmaps: true,
                 .textureUsage: NSNumber(value: MTLTextureUsage.shaderRead.rawValue)
             ])
         }
@@ -426,7 +423,7 @@ private struct MacDownsyncWaveMetalView: NSViewRepresentable {
     }
 }
 
-/// Calendar-page-only macOS overlay rendering the full-spectrum rainbow sync wave with zero ghosting.
+/// Calendar-page-only macOS overlay rendering the hardware-mipmapped sync wave with zero ghosting or pixelation.
 struct MacDownsyncWaveOverlay: View {
     @Bindable var waveCoordinator: MacDownsyncWaveCoordinator
     @Bindable var flightCoordinator: MacTaskFlightCoordinator
@@ -439,17 +436,18 @@ struct MacDownsyncWaveOverlay: View {
                     case .converging(_, let startTime, let fadeOutStart, let isDarkMode, let snap):
                         let elapsed = max(0, timeline.date.timeIntervalSince(startTime))
                         let rawP = min(max(elapsed / MacDownsyncWaveCoordinator.convergeDuration, 0), 1)
-                        let easedProgress = 1.0 - pow(1.0 - rawP, 2.1)
+                        let easedProgress = 1.0 - pow(1.0 - rawP, 2.0)
                         let fadeIn = smoothstep(min(max(elapsed / 0.14, 0), 1))
                         let fadeOut: Double = {
                             guard let fStart = fadeOutStart else { return 1.0 }
-                            let fe = max(0, timeline.date.timeIntervalSince(fStart))
-                            return 1.0 - smoothstep(min(max(fe / MacDownsyncWaveCoordinator.convergeFadeOutDuration, 0), 1))
+                            let fe = timeline.date.timeIntervalSince(fStart)
+                            guard fe > 0 else { return 1.0 }
+                            let t = min(max(fe / MacDownsyncWaveCoordinator.convergeFadeOutDuration, 0), 1)
+                            return pow(1.0 - t, 2.2)
                         }()
-                        let pulse = 0.90 + 0.10 * sin(elapsed * 5.0)
-                        let intensity = fadeIn * fadeOut * pulse
+                        let intensity = fadeIn * fadeOut
 
-                        if intensity > 0.002, let snap {
+                        if intensity > 0.001, let snap {
                             MacDownsyncWaveMetalView(
                                 backdropImage: snap,
                                 uniforms: MacDownsyncUniforms(
@@ -473,7 +471,7 @@ struct MacDownsyncWaveOverlay: View {
                         let waveOut = 1.0 - smoothstep(min(max((elapsed - 0.36) / 0.60, 0), 1))
                         let waveIntensity = waveIn * waveOut
 
-                        if waveIntensity > 0.002, let snap {
+                        if waveIntensity > 0.001, let snap {
                             MacDownsyncWaveMetalView(
                                 backdropImage: snap,
                                 uniforms: MacDownsyncUniforms(

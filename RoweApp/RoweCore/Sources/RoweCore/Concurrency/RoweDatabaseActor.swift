@@ -17,6 +17,9 @@ public struct WorkspaceSnapshot: Codable, Sendable {
     public var dirtyDocumentIds: [String]
     public var pendingRemoteDeleteIds: [String]
     public var focusBehavior: FocusBehaviorState
+    public var savedTabs: [BrowserTab]?
+    public var savedActiveTabId: String?
+    public var savedLeftSidebarVisible: Bool?
 
     public init(
         schemaVersion: Int = 1,
@@ -34,7 +37,10 @@ public struct WorkspaceSnapshot: Codable, Sendable {
         lastSyncServerTimeMs: Int64 = 0,
         dirtyDocumentIds: [String] = [],
         pendingRemoteDeleteIds: [String] = [],
-        focusBehavior: FocusBehaviorState = FocusBehaviorState()
+        focusBehavior: FocusBehaviorState = FocusBehaviorState(),
+        savedTabs: [BrowserTab]? = nil,
+        savedActiveTabId: String? = nil,
+        savedLeftSidebarVisible: Bool? = nil
     ) {
         self.schemaVersion = schemaVersion
         self.space = space
@@ -52,11 +58,15 @@ public struct WorkspaceSnapshot: Codable, Sendable {
         self.dirtyDocumentIds = dirtyDocumentIds
         self.pendingRemoteDeleteIds = pendingRemoteDeleteIds
         self.focusBehavior = focusBehavior
+        self.savedTabs = savedTabs
+        self.savedActiveTabId = savedActiveTabId
+        self.savedLeftSidebarVisible = savedLeftSidebarVisible
     }
 
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, space, folders, tags, sidebarSections, documents, sharedDocuments, connections, settings
         case vaultEnvelope, authSession, serverURL, lastSyncServerTimeMs, dirtyDocumentIds, pendingRemoteDeleteIds, focusBehavior
+        case savedTabs, savedActiveTabId, savedLeftSidebarVisible
     }
 
     public init(from decoder: Decoder) throws {
@@ -77,6 +87,9 @@ public struct WorkspaceSnapshot: Codable, Sendable {
         dirtyDocumentIds = try c.decodeIfPresent([String].self, forKey: .dirtyDocumentIds) ?? []
         pendingRemoteDeleteIds = try c.decodeIfPresent([String].self, forKey: .pendingRemoteDeleteIds) ?? []
         focusBehavior = try c.decodeIfPresent(FocusBehaviorState.self, forKey: .focusBehavior) ?? FocusBehaviorState()
+        savedTabs = try c.decodeIfPresent([BrowserTab].self, forKey: .savedTabs)
+        savedActiveTabId = try c.decodeIfPresent(String.self, forKey: .savedActiveTabId)
+        savedLeftSidebarVisible = try c.decodeIfPresent(Bool.self, forKey: .savedLeftSidebarVisible)
     }
 }
 
