@@ -82,15 +82,17 @@ func (h *SyncHandler) Push(w http.ResponseWriter, r *http.Request) {
 	}
 
 	nowMs := time.Now().UTC().UnixMilli()
+	originDeviceID := r.Header.Get("X-Rowe-Device-Id")
 	if len(saved) > 0 && h.hub != nil {
 		evtDocID := ""
 		if len(saved) == 1 {
 			evtDocID = saved[0].ID
 		}
 		h.hub.Publish(userID, SyncEvent{
-			Type:       "doc.updated",
-			DocID:      evtDocID,
-			ServerTime: nowMs,
+			Type:           "doc.updated",
+			DocID:          evtDocID,
+			OriginDeviceID: originDeviceID,
+			ServerTime:     nowMs,
 		})
 	}
 
@@ -124,9 +126,10 @@ func (h *SyncHandler) DeleteDocument(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.hub != nil {
 		h.hub.Publish(userID, SyncEvent{
-			Type:       "doc.deleted",
-			DocID:      docID,
-			ServerTime: time.Now().UTC().UnixMilli(),
+			Type:           "doc.deleted",
+			DocID:          docID,
+			OriginDeviceID: r.Header.Get("X-Rowe-Device-Id"),
+			ServerTime:     time.Now().UTC().UnixMilli(),
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -155,7 +158,8 @@ func (h *SyncHandler) Events(w http.ResponseWriter, r *http.Request) {
 	_, _ = fmt.Fprint(w, ": connected\n\n")
 	flusher.Flush()
 
-	ch, unsub := h.hub.Subscribe(userID)
+	deviceID := r.Header.Get("X-Rowe-Device-Id")
+	ch, unsub := h.hub.Subscribe(userID, deviceID)
 	defer unsub()
 
 	ticker := time.NewTicker(25 * time.Second)
@@ -211,11 +215,18 @@ type putFocusStateRequest struct {
 }
 
 // PutFocusState upserts the user's cross-device Adaptive Focus behavioral state JSON
-// and notifies other connected devices over SSE so cooldowns and leases sync immediately.
+// and notifies other connected devices over SSE ONLY when the state actually changed.
 func (h *SyncHandler) PutFocusState(w http.ResponseWriter, r *http.Request) {
 	userID := middleware.UserIDFromContext(r.Context())
 	var req putFocusStateRequest
 	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if existingJSON, existingAt, err := h.store.GetFocusState(r.Context(), userID); err == nil && existingJSON == req.StateJSON {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"stateJson": existingJSON,
+			"updatedAt": existingAt,
+		})
 		return
 	}
 	savedAt, err := h.store.UpsertFocusState(r.Context(), userID, req.StateJSON, req.UpdatedAt)
@@ -225,8 +236,9 @@ func (h *SyncHandler) PutFocusState(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.hub != nil {
 		h.hub.Publish(userID, SyncEvent{
-			Type:       "focus.updated",
-			ServerTime: savedAt,
+			Type:           "focus.updated",
+			OriginDeviceID: r.Header.Get("X-Rowe-Device-Id"),
+			ServerTime:     savedAt,
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{

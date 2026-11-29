@@ -1960,7 +1960,7 @@ public final class WorkspaceStore {
     private func persistAndReindex(_ doc: RoweDocument, fastSync: Bool = false) {
         dirtyDocumentIds.insert(doc.id)
         dirtyDocumentVersions[doc.id, default: 0] &+= 1
-        scheduleDebouncedCloudSync(delayOverride: fastSync ? 0.4 : nil)
+        scheduleDebouncedCloudSync(delayOverride: fastSync ? 0.08 : nil)
         let snapshot = makeSnapshot()
         let docs = self.documents
         Task {
@@ -2097,6 +2097,7 @@ public final class WorkspaceStore {
                     try await self.backendClient.streamSyncEvents(
                         serverURL: sess.serverURL,
                         accessToken: sess.accessToken,
+                        deviceId: self.deviceId,
                         onConnected: { [weak self] in
                             await MainActor.run { [weak self] in
                                 guard let self else { return }
@@ -2114,7 +2115,8 @@ public final class WorkspaceStore {
                             guard let self else { return }
                             self.lastSSEActivityAt = Date()
                             if evt.type == "focus.updated" {
-                                Task { await self.syncFocusStateWithBackend() }
+                                // GET-only pull: NEVER PUT back on an SSE wakeup (eliminates infinite 429 storms)
+                                Task { await self.pullFocusStateFromBackend() }
                             } else {
                                 Task { await self.syncWithBackend() }
                             }
@@ -2347,8 +2349,9 @@ public final class WorkspaceStore {
             let pushedVersions = Dictionary(uniqueKeysWithValues: pendingIds.map { ($0, dirtyDocumentVersions[$0] ?? 0) })
             let dtos = buildSyncDTOs(for: pendingIds, encoder: encoder)
             if !dtos.isEmpty {
+                let deviceId = self.deviceId
                 let pushed = try await withAuthorizedSession { sess in
-                    try await self.backendClient.syncPush(serverURL: sess.serverURL, accessToken: sess.accessToken, documents: dtos)
+                    try await self.backendClient.syncPush(serverURL: sess.serverURL, accessToken: sess.accessToken, documents: dtos, deviceId: deviceId)
                 }
                 // Align local updatedAt with authoritative server timestamps to eliminate client clock skew.
                 for serverDoc in pushed.documents {
@@ -2367,15 +2370,19 @@ public final class WorkspaceStore {
             }
 
             let shouldCheckVault = forceFullPull || self.vaultEnvelope == nil
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                if shouldCheckVault,
-                   let remoteVault = try? await self.withAuthorizedSession({ sess in
-                       try await self.backendClient.getVault(serverURL: sess.serverURL, accessToken: sess.accessToken)
-                   }) {
-                    self.vaultEnvelope = remoteVault
+            if shouldCheckVault || forceFullPull {
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    if shouldCheckVault,
+                       let remoteVault = try? await self.withAuthorizedSession({ sess in
+                           try await self.backendClient.getVault(serverURL: sess.serverURL, accessToken: sess.accessToken)
+                       }) {
+                        self.vaultEnvelope = remoteVault
+                    }
+                    if forceFullPull {
+                        await self.pullFocusStateFromBackend()
+                    }
                 }
-                await self.syncFocusStateWithBackend()
             }
 
             // Only clear dirty flags for docs whose version did not advance while push was in flight
@@ -2395,7 +2402,7 @@ public final class WorkspaceStore {
             await database.scheduleSave(makeSnapshot())
         } catch {
             consecutiveSyncFailures += 1
-            let backoffSecs = min(120.0, 5.0 * pow(3.0, Double(consecutiveSyncFailures - 1)))
+            let backoffSecs = min(30.0, 2.0 * pow(2.0, Double(consecutiveSyncFailures - 1)))
             lastSyncStatusMessage = "Offline · retrying in \(Int(backoffSecs))s"
             syncDebounceTask = Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: UInt64(backoffSecs * 1_000_000_000))
@@ -3021,16 +3028,37 @@ public final class WorkspaceStore {
         }
     }
 
-    public func syncFocusStateWithBackend() async {
+    /// Pull-only focus state merge (used on SSE `focus.updated` and manual full sync — never PUTs back).
+    public func pullFocusStateFromBackend() async {
         guard isSignedIn else { return }
         do {
             if let remote = try await withAuthorizedSession({ sess in
                 try await self.backendClient.getFocusState(serverURL: sess.serverURL, accessToken: sess.accessToken)
             }) {
                 self.focusBehavior.merge(with: remote)
+                await database.scheduleSave(makeSnapshot())
             }
+        } catch {
+            // Best-effort focus pull
+        }
+    }
+
+    /// Push local focus behavior changes (called ONLY when focusBehavior is mutated locally).
+    public func syncFocusStateWithBackend() async {
+        guard isSignedIn else { return }
+        do {
+            let beforeRemote = self.focusBehavior
+            if let remote = try await withAuthorizedSession({ sess in
+                try await self.backendClient.getFocusState(serverURL: sess.serverURL, accessToken: sess.accessToken)
+            }) {
+                self.focusBehavior.merge(with: remote)
+                if self.focusBehavior == remote && beforeRemote == remote {
+                    return
+                }
+            }
+            let deviceId = self.deviceId
             _ = try await withAuthorizedSession { sess in
-                try await self.backendClient.putFocusState(serverURL: sess.serverURL, accessToken: sess.accessToken, state: self.focusBehavior)
+                try await self.backendClient.putFocusState(serverURL: sess.serverURL, accessToken: sess.accessToken, state: self.focusBehavior, deviceId: deviceId)
             }
             await database.scheduleSave(makeSnapshot())
         } catch {

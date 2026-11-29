@@ -136,10 +136,23 @@ func TestSyncPushRejectsOversizedBody(t *testing.T) {
 
 func TestEventHubMultiDocBroadcastAndBackpressure(t *testing.T) {
 	hub := httpapi.NewEventHub()
-	slowCh, unsubSlow := hub.Subscribe("user-1")
+	slowCh, unsubSlow := hub.Subscribe("user-1", "dev-slow")
 	defer unsubSlow()
-	fastCh, unsubFast := hub.Subscribe("user-1")
+	fastCh, unsubFast := hub.Subscribe("user-1", "dev-fast")
 	defer unsubFast()
+
+	// Verify origin device self-echo filtering skips dev-fast when dev-fast originates the event
+	hub.Publish("user-1", httpapi.SyncEvent{
+		Type:           "doc.updated",
+		DocID:          "self-skip",
+		OriginDeviceID: "dev-fast",
+		ServerTime:     1,
+	})
+	select {
+	case evt := <-fastCh:
+		t.Fatalf("expected origin device dev-fast to be skipped, got %+v", evt)
+	default:
+	}
 
 	// Saturate the 64-slot buffer without reading from slowCh — Publish MUST NOT block
 	done := make(chan struct{})

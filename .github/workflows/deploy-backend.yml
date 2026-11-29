@@ -1,6 +1,13 @@
 name: Deploy Backend
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - "RoweServer/**"
+      - "scripts/deploy-server.sh"
+      - ".github/workflows/deploy-backend.yml"
   workflow_dispatch:
 
 permissions:
@@ -49,7 +56,7 @@ jobs:
           PRODUCTION_HOST: ${{ secrets.PRODUCTION_HOST }}
           PRODUCTION_USER: ${{ secrets.PRODUCTION_USER }}
         run: |
-          tar -C RoweServer -czf "$RUNNER_TEMP/rowe-server.tar.gz" \
+          tar -C RoweServer --exclude='._*' -czf "$RUNNER_TEMP/rowe-server.tar.gz" \
             cmd internal go.mod Dockerfile docker-compose.yml .env.example
           scp -i "$RUNNER_TEMP/deploy-key" \
             -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
@@ -61,7 +68,7 @@ jobs:
             "${PRODUCTION_USER}@${PRODUCTION_HOST}" \
             "bash /tmp/rowe-deploy-server.sh && rm -f /tmp/rowe-deploy-server.sh" \
             < "$RUNNER_TEMP/rowe-server.tar.gz"
-          curl -fsS https://rowe.traverses.dpdns.org/healthz
+          curl -fsS --retry 5 --retry-delay 2 --retry-all-errors https://rowe.traverses.dpdns.org/healthz
 
       - name: Clean up SSH credentials
         if: always()

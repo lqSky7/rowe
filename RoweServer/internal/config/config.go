@@ -25,7 +25,7 @@ func Load() Config {
 	addr := envOr("ROWE_ADDR", ":8080")
 	dbPath := envOr("ROWE_DB_PATH", "./data/rowe.db")
 	cors := envOr("ROWE_CORS_ORIGINS", "*")
-	ratePerMin := envIntOr("ROWE_RATE_LIMIT_PER_MIN", 180)
+	ratePerMin := envIntOr("ROWE_RATE_LIMIT_PER_MIN", 600)
 	authRatePerMin := envIntOr("ROWE_AUTH_RATE_PER_MIN", 20)
 
 	secret := os.Getenv("ROWE_JWT_SECRET")

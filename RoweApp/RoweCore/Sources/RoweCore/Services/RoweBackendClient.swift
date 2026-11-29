@@ -275,13 +275,14 @@ public actor RoweBackendClient {
         return resp.vault
     }
 
-    public func syncPush(serverURL: String, accessToken: String, documents: [SyncDocumentDTO]) async throws -> SyncBatchResponse {
+    public func syncPush(serverURL: String, accessToken: String, documents: [SyncDocumentDTO], deviceId: String? = nil) async throws -> SyncBatchResponse {
         struct Body: Encodable { let documents: [SyncDocumentDTO] }
         return try await request(
             serverURL: serverURL,
             path: "/api/v1/sync/push",
             method: "POST",
             bearer: accessToken,
+            deviceId: deviceId,
             body: Body(documents: documents)
         )
     }
@@ -296,7 +297,7 @@ public actor RoweBackendClient {
         )
     }
 
-    public func deleteDocument(serverURL: String, accessToken: String, id: String) async throws {
+    public func deleteDocument(serverURL: String, accessToken: String, id: String, deviceId: String? = nil) async throws {
         struct Ack: Decodable { let ok: Bool }
         guard let encodedId = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else {
             throw BackendError.invalidURL
@@ -306,6 +307,7 @@ public actor RoweBackendClient {
             path: "/api/v1/documents/\(encodedId)",
             method: "DELETE",
             bearer: accessToken,
+            deviceId: deviceId,
             body: Optional<String>.none
         )
     }
@@ -331,7 +333,7 @@ public actor RoweBackendClient {
         return try? decoder.decode(FocusBehaviorState.self, from: data)
     }
 
-    public func putFocusState(serverURL: String, accessToken: String, state: FocusBehaviorState) async throws -> Int64 {
+    public func putFocusState(serverURL: String, accessToken: String, state: FocusBehaviorState, deviceId: String? = nil) async throws -> Int64 {
         struct Body: Encodable {
             let stateJson: String
             let updatedAt: Int64
@@ -343,6 +345,7 @@ public actor RoweBackendClient {
             path: "/api/v1/focus/state",
             method: "PUT",
             bearer: accessToken,
+            deviceId: deviceId,
             body: Body(stateJson: jsonStr, updatedAt: Int64(state.updatedAt.timeIntervalSince1970 * 1000))
         )
         return env.updatedAt
@@ -352,6 +355,7 @@ public actor RoweBackendClient {
     public func streamSyncEvents(
         serverURL: String,
         accessToken: String,
+        deviceId: String? = nil,
         onConnected: (@Sendable () async -> Void)? = nil,
         onHeartbeat: (@Sendable () async -> Void)? = nil,
         onEvent: @escaping @Sendable (RemoteSyncEvent) async -> Void
@@ -367,6 +371,9 @@ public actor RoweBackendClient {
         req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
         req.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        if let deviceId, !deviceId.isEmpty {
+            req.setValue(deviceId, forHTTPHeaderField: "X-Rowe-Device-Id")
+        }
 
         let (bytes, response) = try await session.bytes(for: req)
         guard let http = response as? HTTPURLResponse else {
@@ -411,6 +418,7 @@ public actor RoweBackendClient {
         path: String,
         method: String,
         bearer: String?,
+        deviceId: String? = nil,
         body: Body?
     ) async throws -> Resp {
         let base = Self.normalizeServerURL(serverURL)
@@ -422,6 +430,9 @@ public actor RoweBackendClient {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if let bearer {
             req.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+        }
+        if let deviceId, !deviceId.isEmpty {
+            req.setValue(deviceId, forHTTPHeaderField: "X-Rowe-Device-Id")
         }
         if let body {
             req.httpBody = try encoder.encode(body)
