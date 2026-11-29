@@ -26,8 +26,8 @@ final class IOSDownsyncWaveCoordinator {
     @ObservationIgnored private var revealTask: Task<Void, Never>?
     @ObservationIgnored private var cleanupTask: Task<Void, Never>?
 
-    static let convergeDuration: TimeInterval = 0.64
-    static let minConvergeDuration: TimeInterval = 0.44
+    static let convergeDuration: TimeInterval = 0.78
+    static let minConvergeDuration: TimeInterval = 0.56
     static let convergeFadeOutDuration: TimeInterval = 0.44
     static let waveDuration: TimeInterval = 0.96
     static let expandTotalDuration: TimeInterval = 1.04
@@ -49,8 +49,9 @@ final class IOSDownsyncWaveCoordinator {
     func beginConverging(isDarkMode: Bool, sourceView: UIView?) {
         if case .expanding = activePhase { return }
         cleanupTask?.cancel()
-        let now = Date()
         let snap = Self.captureSnapshot(from: sourceView)
+        // Stamp startTime AFTER snapshot capture so frame 1 always starts cleanly at elapsed = 0
+        let now = Date()
         let id = UUID()
         activePhase = .converging(
             id: id,
@@ -168,8 +169,9 @@ struct IOSDownsyncWaveOverlay: View {
                     case .converging(_, let startTime, let fadeOutStart, let isDarkMode, let snap):
                         let elapsed = max(0, timeline.date.timeIntervalSince(startTime))
                         let rawP = min(max(elapsed / IOSDownsyncWaveCoordinator.convergeDuration, 0), 1)
-                        let easedProgress = 1.0 - pow(1.0 - rawP, 2.0)
-                        let fadeIn = smoothstep(min(max(elapsed / 0.14, 0), 1))
+                        // Smooth S-curve (zero initial velocity snap) so the wave swells gently from the bottom
+                        let easedProgress = smoothstep(rawP)
+                        let fadeIn = pow(smoothstep(min(max(elapsed / 0.26, 0), 1)), 1.35)
                         let fadeOut: Double = {
                             guard let fStart = fadeOutStart else { return 1.0 }
                             let fe = timeline.date.timeIntervalSince(fStart)

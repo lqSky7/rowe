@@ -24,12 +24,13 @@ final class MacDownsyncWaveCoordinator {
     var highlightedTaskIds: Set<String> = []
     var shimmerTriggerId: UUID = UUID()
 
+    @ObservationIgnored weak var captureAnchorView: NSView?
     @ObservationIgnored private var launchTask: Task<Void, Never>?
     @ObservationIgnored private var revealTask: Task<Void, Never>?
     @ObservationIgnored private var cleanupTask: Task<Void, Never>?
 
-    static let convergeDuration: TimeInterval = 0.64
-    static let minConvergeDuration: TimeInterval = 0.44
+    static let convergeDuration: TimeInterval = 0.78
+    static let minConvergeDuration: TimeInterval = 0.56
     static let convergeFadeOutDuration: TimeInterval = 0.44
     static let waveDuration: TimeInterval = 0.96
     static let expandTotalDuration: TimeInterval = 1.04
@@ -51,8 +52,9 @@ final class MacDownsyncWaveCoordinator {
     func beginConverging(isDarkMode: Bool) {
         if case .expanding = activePhase { return }
         cleanupTask?.cancel()
+        let snap = capturePaneSnapshot()
+        // Stamp startTime AFTER snapshot capture so frame 1 always starts cleanly at elapsed = 0
         let now = Date()
-        let snap = Self.captureWindowSnapshot()
         let id = UUID()
         activePhase = .converging(
             id: id,
@@ -107,7 +109,7 @@ final class MacDownsyncWaveCoordinator {
             try? await Task.sleep(nanoseconds: 32_000_000)
             guard !Task.isCancelled, let self else { return }
 
-            let snap = Self.captureWindowSnapshot()
+            let snap = self.capturePaneSnapshot()
             let id = UUID()
             self.highlightedTaskIds = taskIds
             self.shimmerTriggerId = id
@@ -140,14 +142,45 @@ final class MacDownsyncWaveCoordinator {
         }
     }
 
-    private static func captureWindowSnapshot() -> CGImage? {
-        guard let view = NSApp.keyWindow?.contentView ?? NSApp.mainWindow?.contentView,
-              view.bounds.width > 20, view.bounds.height > 20,
-              let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+    /// Captures ONLY the main content pane (never the NSVisualEffectView sidebar) without disturbing window focus.
+    private func capturePaneSnapshot() -> CGImage? {
+        guard let contentView = captureAnchorView?.window?.contentView
+                ?? NSApp.keyWindow?.contentView
+                ?? NSApp.mainWindow?.contentView else {
             return nil
         }
-        view.cacheDisplay(in: view.bounds, to: rep)
+        let captureRect: NSRect
+        if let anchor = captureAnchorView, anchor.bounds.width > 20, anchor.bounds.height > 20 {
+            captureRect = anchor.convert(anchor.bounds, to: contentView).intersection(contentView.bounds)
+        } else {
+            captureRect = contentView.bounds
+        }
+        guard captureRect.width > 20, captureRect.height > 20,
+              let rep = contentView.bitmapImageRepForCachingDisplay(in: captureRect) else {
+            return nil
+        }
+        contentView.cacheDisplay(in: captureRect, to: rep)
         return rep.cgImage
+    }
+}
+
+/// Non-interactive anchor view used to locate the main content pane bounds for snapshot capture.
+struct MacSyncCaptureAnchor: NSViewRepresentable {
+    let onResolve: (NSView) -> Void
+
+    func makeNSView(context: Context) -> AnchorNSView {
+        let v = AnchorNSView()
+        DispatchQueue.main.async { onResolve(v) }
+        return v
+    }
+
+    func updateNSView(_ nsView: AnchorNSView, context: Context) {
+        onResolve(nsView)
+    }
+
+    final class AnchorNSView: NSView {
+        override var acceptsFirstResponder: Bool { false }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 }
 
@@ -245,9 +278,9 @@ final class MacDownsyncMetalCache {
         float coreWidth;
         float trailWidth;
         if (!isExpanding) {
-            // Sweep cleanly past the top edge (-0.26) so upsync exits smoothly with zero snap
-            crestRadius = mix(0.70f, -0.26f, u.progress);
-            coreWidth = mix(0.20f, 0.16f, u.progress);
+            // Emerge smoothly from below the visible horizon (0.98) and exit past the top edge (-0.26)
+            crestRadius = mix(0.98f, -0.26f, u.progress);
+            coreWidth = mix(0.22f, 0.16f, u.progress);
             trailWidth = mix(0.42f, 0.34f, u.progress);
         } else {
             crestRadius = mix(-0.04f, 0.82f, u.progress);
@@ -356,6 +389,11 @@ final class MacDownsyncMetalCache {
     }
 }
 
+private final class NonFocusableSyncMTKView: MTKView {
+    override var acceptsFirstResponder: Bool { false }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
 private struct MacDownsyncWaveMetalView: NSViewRepresentable {
     let backdropImage: CGImage?
     let uniforms: MacDownsyncUniforms
@@ -363,7 +401,7 @@ private struct MacDownsyncWaveMetalView: NSViewRepresentable {
     func makeCoordinator() -> Renderer { Renderer() }
 
     func makeNSView(context: Context) -> MTKView {
-        let mtk = MTKView()
+        let mtk = NonFocusableSyncMTKView()
         mtk.device = MacDownsyncMetalCache.shared.device
         mtk.delegate = context.coordinator
         mtk.colorPixelFormat = .bgra8Unorm
@@ -436,8 +474,9 @@ struct MacDownsyncWaveOverlay: View {
                     case .converging(_, let startTime, let fadeOutStart, let isDarkMode, let snap):
                         let elapsed = max(0, timeline.date.timeIntervalSince(startTime))
                         let rawP = min(max(elapsed / MacDownsyncWaveCoordinator.convergeDuration, 0), 1)
-                        let easedProgress = 1.0 - pow(1.0 - rawP, 2.0)
-                        let fadeIn = smoothstep(min(max(elapsed / 0.14, 0), 1))
+                        // Smooth S-curve (zero initial velocity snap) so the wave swells gently from the bottom
+                        let easedProgress = smoothstep(rawP)
+                        let fadeIn = pow(smoothstep(min(max(elapsed / 0.26, 0), 1)), 1.35)
                         let fadeOut: Double = {
                             guard let fStart = fadeOutStart else { return 1.0 }
                             let fe = timeline.date.timeIntervalSince(fStart)

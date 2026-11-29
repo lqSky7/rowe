@@ -538,6 +538,11 @@ final class MacBubbleMetalCache {
     }
 }
 
+private final class NonFocusableBubbleMTKView: MTKView {
+    override var acceptsFirstResponder: Bool { false }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
 private struct MacTaskBubbleMetalView: NSViewRepresentable {
     let backdropImage: CGImage?
     let taskTextImage: CGImage?
@@ -546,7 +551,7 @@ private struct MacTaskBubbleMetalView: NSViewRepresentable {
     func makeCoordinator() -> Renderer { Renderer() }
 
     func makeNSView(context: Context) -> MTKView {
-        let mtk = MTKView()
+        let mtk = NonFocusableBubbleMTKView()
         mtk.device = MacBubbleMetalCache.shared.device
         mtk.delegate = context.coordinator
         mtk.colorPixelFormat = .bgra8Unorm

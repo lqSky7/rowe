@@ -57,9 +57,9 @@ static WaveField evalWaveField(
 
     float crestRadius;
     if (!f.isExpanding) {
-        // Sweep cleanly past the top edge (-0.26) so upsync never stalls or snaps at the end
-        crestRadius = mix(0.70f, -0.26f, progress);
-        f.coreWidth = mix(0.20f, 0.16f, progress);
+        // Emerge smoothly from below the visible horizon (0.98) and exit past the top edge (-0.26)
+        crestRadius = mix(0.98f, -0.26f, progress);
+        f.coreWidth = mix(0.22f, 0.16f, progress);
         f.trailWidth = mix(0.42f, 0.34f, progress);
     } else {
         crestRadius = mix(-0.04f, 0.82f, progress);

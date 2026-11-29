@@ -89,6 +89,15 @@ struct CraftWindowShell: View {
                         mainContentRouter
                             .id(store.currentDestination)
                             .transition(.opacity)
+
+                        // Calendar-page-only full-rainbow sync wave scoped strictly to the content pane
+                        // so the live NSVisualEffectView sidebar never turns gray or loses vibrancy
+                        if store.currentDestination == .calendar && !showOnboarding {
+                            MacDownsyncWaveOverlay(
+                                waveCoordinator: downsyncWaveCoordinator,
+                                flightCoordinator: taskFlightCoordinator
+                            )
+                        }
                     }
                     .animation(
                         store.settings.reduceAnimations ? .linear(duration: 0.08) : .easeInOut(duration: 0.18),
@@ -96,6 +105,11 @@ struct CraftWindowShell: View {
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Color(nsColor: .controlBackgroundColor).opacity(0.65))
+                    .background(
+                        MacSyncCaptureAnchor { view in
+                            downsyncWaveCoordinator.captureAnchorView = view
+                        }
+                    )
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .padding(.top, 8)
                     .padding(.leading, sidebarShown ? 0 : 8)
@@ -166,14 +180,6 @@ struct CraftWindowShell: View {
 
                 // Optical Metal Liquid Glass Bubble flight overlay (matching iOS behavior)
                 MacTaskBubbleFlightOverlay(coordinator: taskFlightCoordinator)
-
-                // Calendar-page-only full-rainbow sync wave (zero ghosting, never shown on other pages)
-                if store.currentDestination == .calendar && !showOnboarding {
-                    MacDownsyncWaveOverlay(
-                        waveCoordinator: downsyncWaveCoordinator,
-                        flightCoordinator: taskFlightCoordinator
-                    )
-                }
 
                 if store.isLoginSheetPresented {
                     Color.black.opacity(0.28)
