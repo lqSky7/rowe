@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.20",
+          "buildVersion": "21",
+          "date": "2026-11-29",
+          "localizedDescription": "Version 1.0.20.",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.20/Rowe-1.0.20.ipa",
+          "size": 7529350,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.18",
           "buildVersion": "19",
           "date": "2026-11-29",
