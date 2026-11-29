@@ -394,15 +394,41 @@ struct IOSDocumentEditorView: View {
                 if block.kind == .line {
                     iosSeparatorView(for: block)
                 } else if block.kind == .code {
-                    TextEditor(text: Binding(
-                        get: { block.content },
-                        set: { val in store.updateBlock(in: document.id, blockId: block.id, coalesceUndo: true) { $0.content = val } }
-                    ))
-                    .font(.system(size: 13.5, design: .monospaced))
-                    .scrollContentBackground(.hidden)
-                    .frame(minHeight: 72)
-                    .padding(10)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(pageInkColor.opacity(0.06)))
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text((block.codeLanguage?.isEmpty == false ? block.codeLanguage : nil) ?? "code")
+                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(pageInkColor.opacity(0.55))
+                            Spacer()
+                            Button {
+                                IOSHaptics.shared.tap()
+                                UIPasteboard.general.string = block.content
+                            } label: {
+                                Label("Copy", systemImage: "doc.on.doc")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(pageInkColor.opacity(0.65))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        TextEditor(text: Binding(
+                            get: { block.content },
+                            set: { val in store.updateBlock(in: document.id, blockId: block.id, coalesceUndo: true) { $0.content = val } }
+                        ))
+                        .font(.system(size: 13.5, design: .monospaced))
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .scrollContentBackground(.hidden)
+                        .frame(minHeight: 56)
+                    }
+                    .padding(12)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(pageInkColor.opacity(0.06))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .strokeBorder(pageInkColor.opacity(0.10), lineWidth: 1)
+                            )
+                    )
                 } else {
                     HStack(alignment: .top, spacing: 8) {
                         if block.listStyle == .todo {
@@ -436,6 +462,11 @@ struct IOSDocumentEditorView: View {
                                     .padding(.top, 6)
                             }
                             .buttonStyle(.plain)
+                        } else if block.listStyle == .numbered {
+                            Text("\(block.userDefinedListNumber ?? 1).")
+                                .font(IOSTheme.font(for: block.textStyle, family: block.fontOverride ?? document.style.fontFamily, isBold: block.isBold))
+                                .foregroundStyle(pageInkColor.opacity(0.65))
+                                .padding(.top, 3)
                         }
 
                         ZStack(alignment: .topLeading) {
@@ -448,11 +479,13 @@ struct IOSDocumentEditorView: View {
                             }
                             IOSBlockTextView(
                                 block: block,
+                                fontFamily: block.fontOverride ?? document.style.fontFamily,
                                 font: IOSTheme.uiFont(
                                     for: block.textStyle,
                                     family: block.fontOverride ?? document.style.fontFamily,
                                     isBold: block.isBold,
-                                    isItalic: block.isItalic
+                                    isItalic: block.isItalic,
+                                    isCode: block.isInlineCode
                                 ),
                                 inkColor: UIColor(ink),
                                 isStrikethrough: block.isStrikethrough || (block.listStyle == .todo && (block.task?.state ?? .pending) != .pending),
@@ -490,6 +523,13 @@ struct IOSDocumentEditorView: View {
                                     IOSHaptics.shared.tap()
                                     withAnimation(IOSTheme.microSpring(reduceMotion: reduceMotion)) {
                                         store.backspaceAtStart(in: document.id, blockId: block.id)
+                                    }
+                                    focusedBlockId = store.activeBlockId
+                                },
+                                onPasteMultiline: { utf16Offset, pastedText in
+                                    IOSHaptics.shared.tap()
+                                    withAnimation(IOSTheme.microSpring(reduceMotion: reduceMotion)) {
+                                        store.pasteMultilineText(in: document.id, blockId: block.id, atUTF16Offset: utf16Offset, text: pastedText)
                                     }
                                     focusedBlockId = store.activeBlockId
                                 }
@@ -1404,6 +1444,7 @@ struct IOSDocumentEditorView: View {
 
 private struct IOSBlockTextView: UIViewRepresentable {
     let block: Block
+    let fontFamily: FontFamily
     let font: UIFont
     let inkColor: UIColor
     let isStrikethrough: Bool
@@ -1416,6 +1457,7 @@ private struct IOSBlockTextView: UIViewRepresentable {
     var onFocusLost: () -> Void
     var onReturnSplit: (_ utf16Offset: Int) -> Void
     var onBackspaceAtStart: () -> Void
+    var onPasteMultiline: (_ utf16Offset: Int, _ text: String) -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -1483,7 +1525,7 @@ private struct IOSBlockTextView: UIViewRepresentable {
             // Never interrupt active IME/autocorrect/swipe-typing marked text
             if !force && tv.markedTextRange != nil { return }
 
-            let styleSig = "\(parent.font.fontName)|\(parent.font.pointSize)|\(parent.inkColor.description)|\(parent.isStrikethrough)"
+            let styleSig = "\(parent.font.fontName)|\(parent.font.pointSize)|\(parent.inkColor.description)|\(parent.isStrikethrough)|\(parent.block.isInlineCode)|\(parent.block.runs.hashValue)"
             let textMatches = (tv.text ?? "") == parent.block.content
             let styleMatches = (styleSig == lastStyleSignature)
 
@@ -1494,32 +1536,77 @@ private struct IOSBlockTextView: UIViewRepresentable {
             isApplyingModelSync = true
             defer { isApplyingModelSync = false }
 
-            var attrs: [NSAttributedString.Key: Any] = [
+            var baseAttrs: [NSAttributedString.Key: Any] = [
                 .font: parent.font,
                 .foregroundColor: parent.inkColor
             ]
             if parent.isStrikethrough {
-                attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
+                baseAttrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
             }
-            tv.typingAttributes = attrs
+            if parent.block.isInlineCode {
+                baseAttrs[.backgroundColor] = UIColor.label.withAlphaComponent(0.08)
+            }
+            tv.typingAttributes = baseAttrs
+
+            let attributed = buildAttributedString(baseAttrs: baseAttrs)
 
             if textMatches && !force {
                 // Update attributes in-place on textStorage without replacing attributedText or resetting the caret
-                let fullRange = NSRange(location: 0, length: tv.textStorage.length)
                 tv.textStorage.beginEditing()
-                tv.textStorage.setAttributes(attrs, range: fullRange)
+                tv.textStorage.setAttributedString(attributed)
                 tv.textStorage.endEditing()
                 tv.invalidateIntrinsicContentSize()
                 return
             }
 
             let saved = tv.selectedRange
-            tv.attributedText = NSAttributedString(string: parent.block.content, attributes: attrs)
+            tv.attributedText = attributed
             let len = (parent.block.content as NSString).length
             let loc = min(saved.location, len)
             let selLen = min(saved.length, max(0, len - loc))
             tv.selectedRange = NSRange(location: loc, length: selLen)
             tv.invalidateIntrinsicContentSize()
+        }
+
+        private func buildAttributedString(baseAttrs: [NSAttributedString.Key: Any]) -> NSAttributedString {
+            let result = NSMutableAttributedString(string: parent.block.content, attributes: baseAttrs)
+            let utf16Len = result.length
+            guard utf16Len > 0 else { return result }
+
+            for run in parent.block.runs {
+                let loc = max(0, min(run.location, utf16Len))
+                let len = max(0, min(run.length, utf16Len - loc))
+                guard len > 0 else { continue }
+                let range = NSRange(location: loc, length: len)
+
+                let runFont = IOSTheme.uiFont(
+                    for: parent.block.textStyle,
+                    family: parent.fontFamily,
+                    isBold: parent.block.isBold || run.isBold,
+                    isItalic: parent.block.isItalic || run.isItalic,
+                    isCode: parent.block.isInlineCode || run.isCode
+                )
+                result.addAttribute(.font, value: runFont, range: range)
+
+                if run.isStrikethrough {
+                    result.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: range)
+                }
+                if run.isCode {
+                    result.addAttribute(.backgroundColor, value: UIColor.label.withAlphaComponent(0.09), range: range)
+                }
+                if let hlHex = run.highlightColor {
+                    result.addAttribute(.backgroundColor, value: UIColor(Color(hex: hlHex)).withAlphaComponent(0.32), range: range)
+                }
+                if let colorHex = run.textColorHex {
+                    result.addAttribute(.foregroundColor, value: UIColor(Color(hex: colorHex)), range: range)
+                }
+                if let urlStr = run.linkURL, let url = URL(string: urlStr) {
+                    result.addAttribute(.link, value: url, range: range)
+                    result.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: range)
+                }
+            }
+
+            return result
         }
 
         func textViewDidBeginEditing(_ textView: UITextView) {
@@ -1531,6 +1618,10 @@ private struct IOSBlockTextView: UIViewRepresentable {
         }
 
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+            if text.count > 1 && text.contains("\n") {
+                parent.onPasteMultiline(range.location, text)
+                return false
+            }
             if text == "\n" {
                 parent.onReturnSplit(range.location)
                 return false

@@ -69,102 +69,20 @@ public actor ExportServiceActor {
         """
     }
 
-    /// Parses Markdown into Rowe blocks following Craft's Maaku rules (headings, code blocks,
-    /// horizontal rules, blockquotes as `focus` decoration, lists, todos).
+    /// Parses Markdown into Rowe blocks (headings, code blocks, horizontal rules,
+    /// blockquotes as `focus` decoration, lists, todos, tables, and inline formatting runs).
     public func importMarkdown(_ markdown: String, spaceId: String, folderId: String? = nil, defaultTitle: String = "Imported Document") -> RoweDocument {
         let docId = UUID().uuidString
-        let rawLines = markdown.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
-        var title = defaultTitle
-        var hasExplicitTitle = false
-        var blocks: [Block] = []
-
-        var i = 0
-        while i < rawLines.count {
-            let line = rawLines[i]
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-
-            if trimmed.hasPrefix("```") {
-                let lang = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces)
-                var codeLines: [String] = []
-                i += 1
-                while i < rawLines.count && !rawLines[i].trimmingCharacters(in: .whitespaces).hasPrefix("```") {
-                    codeLines.append(rawLines[i])
-                    i += 1
-                }
-                blocks.append(Block(
-                    documentId: docId,
-                    kind: .code,
-                    content: codeLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines),
-                    codeLanguage: lang.isEmpty ? "text" : lang
-                ))
-                i += 1
-                continue
-            }
-
-            if trimmed == "---" || trimmed == "***" || trimmed == "___" {
-                blocks.append(Block(documentId: docId, kind: .line, content: "---"))
-                i += 1
-                continue
-            }
-
-            if trimmed.isEmpty {
-                i += 1
-                continue
-            }
-
-            let leadingSpaces = line.prefix(while: { $0 == " " || $0 == "\t" }).count
-            let indent = min(leadingSpaces / 2, 6)
-
-            if trimmed.hasPrefix("# ") && !hasExplicitTitle {
-                title = String(trimmed.dropFirst(2)).trimmingCharacters(in: .whitespaces)
-                hasExplicitTitle = true
-            } else if trimmed.hasPrefix("# ") {
-                blocks.append(Block(documentId: docId, content: String(trimmed.dropFirst(2)), textStyle: .title))
-            } else if trimmed.hasPrefix("## ") {
-                blocks.append(Block(documentId: docId, content: String(trimmed.dropFirst(3)), textStyle: .subtitle))
-            } else if trimmed.hasPrefix("### ") {
-                blocks.append(Block(documentId: docId, content: String(trimmed.dropFirst(4)), textStyle: .heading))
-            } else if trimmed.hasPrefix("> ") {
-                blocks.append(Block(documentId: docId, content: String(trimmed.dropFirst(2)), decoration: .focus))
-            } else if trimmed.hasPrefix("- [ ] ") || trimmed.hasPrefix("* [ ] ") {
-                blocks.append(Block(
-                    documentId: docId,
-                    content: String(trimmed.dropFirst(6)),
-                    listStyle: .todo,
-                    indentLevel: indent,
-                    task: TaskMetadata(state: .pending)
-                ))
-            } else if trimmed.hasPrefix("- [x] ") || trimmed.hasPrefix("- [X] ") {
-                blocks.append(Block(
-                    documentId: docId,
-                    content: String(trimmed.dropFirst(6)),
-                    listStyle: .todo,
-                    indentLevel: indent,
-                    task: TaskMetadata(state: .completed, checkedDate: Date())
-                ))
-            } else if trimmed.hasPrefix("- [-] ") {
-                blocks.append(Block(
-                    documentId: docId,
-                    content: String(trimmed.dropFirst(6)),
-                    listStyle: .todo,
-                    indentLevel: indent,
-                    task: TaskMetadata(state: .canceled, checkedDate: Date())
-                ))
-            } else if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") {
-                blocks.append(Block(documentId: docId, content: String(trimmed.dropFirst(2)), listStyle: .bullet, indentLevel: indent))
-            } else if let dotRange = trimmed.range(of: #"^\d+\.\s+"#, options: .regularExpression) {
-                let text = String(trimmed[dotRange.upperBound...])
-                blocks.append(Block(documentId: docId, content: text, listStyle: .numbered, indentLevel: indent))
-            } else {
-                blocks.append(Block(documentId: docId, content: trimmed, indentLevel: indent))
-            }
-            i += 1
-        }
-
+        let parsed = MarkdownBlockParser.parseBlocks(
+            from: markdown,
+            documentId: docId,
+            extractFirstH1AsTitle: true
+        )
+        let title = parsed.title ?? defaultTitle
+        var blocks = parsed.blocks
         if blocks.isEmpty {
             blocks.append(Block(documentId: docId, content: ""))
         }
-
         return RoweDocument(id: docId, spaceId: spaceId, folderId: folderId, title: title, blocks: blocks)
     }
 

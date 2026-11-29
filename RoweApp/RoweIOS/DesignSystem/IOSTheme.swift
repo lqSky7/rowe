@@ -62,7 +62,7 @@ enum IOSTheme {
         }
     }
 
-    static func uiFont(for style: BlockTextStyle, family: FontFamily, isBold: Bool = false, isItalic: Bool = false) -> UIFont {
+    static func uiFont(for style: BlockTextStyle, family: FontFamily, isBold: Bool = false, isItalic: Bool = false, isCode: Bool = false) -> UIFont {
         let size: CGFloat = {
             switch style {
             case .title: 27
@@ -83,6 +83,9 @@ enum IOSTheme {
         }()
 
         var font: UIFont = {
+            if isCode {
+                return .monospacedSystemFont(ofSize: max(12.5, size - 1), weight: weight)
+            }
             switch family {
             case .system:
                 return .systemFont(ofSize: size, weight: weight)
@@ -108,7 +111,7 @@ enum IOSTheme {
         }()
 
         if isItalic, let italicDesc = font.fontDescriptor.withSymbolicTraits([font.fontDescriptor.symbolicTraits, .traitItalic]) {
-            font = UIFont(descriptor: italicDesc, size: size)
+            font = UIFont(descriptor: italicDesc, size: font.pointSize)
         }
         return font
     }

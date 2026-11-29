@@ -1277,12 +1277,25 @@ public final class WorkspaceStore {
         }
     }
 
-    /// Multi-line paste helper: inserts lines as structured blocks in a single undo step.
+    /// Multi-line Markdown-aware paste helper: parses headings, code blocks, lists, quotes,
+    /// tables, and inline formatting (**bold**, *italic*, `code`, ~~strike~~, [link](url))
+    /// into structured blocks in a single undo step without creating blank-line gaps.
     public func pasteMultilineText(in docId: String, blockId: String, atUTF16Offset offset: Int, text: String) {
-        let lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
-        guard lines.count > 1 else { return }
+        let normalized = text
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        guard normalized.contains("\n") else { return }
         guard let doc = documents.first(where: { $0.id == docId }),
               let idx = doc.blocks.firstIndex(where: { $0.id == blockId }) else { return }
+
+        let parsed = MarkdownBlockParser.parseBlocks(
+            from: normalized,
+            documentId: docId,
+            extractFirstH1AsTitle: false
+        )
+        var parsedBlocks = parsed.blocks
+        guard !parsedBlocks.isEmpty else { return }
+
         let block = doc.blocks[idx]
         let nsContent = block.content as NSString
         let clamped = max(0, min(offset, nsContent.length))
@@ -1292,30 +1305,109 @@ public final class WorkspaceStore {
 
         var lastBlockId = blockId
         var lastCaretOffset = 0
+        var lastIsEditable = true
 
         mutateBlocks(in: docId) { blocks in
             guard let i = blocks.firstIndex(where: { $0.id == blockId }) else { return }
-            blocks[i].content = head + lines[0]
-            blocks[i].runs = TextRunAttributes.normalize(headRuns, utf16Length: blocks[i].content.utf16.count)
 
-            var inserted: [Block] = []
-            for lineIdx in 1..<lines.count {
-                let isLast = (lineIdx == lines.count - 1)
-                let rawLine = lines[lineIdx]
-                let bodyText = isLast ? (rawLine + tail) : rawLine
-                var newBlk = Block(documentId: docId, content: bodyText, indentLevel: block.indentLevel)
-                if isLast && !tailRuns.isEmpty {
-                    newBlk.runs = TextRunAttributes.normalize(TextRunAttributes.shifted(tailRuns, by: rawLine.utf16.count), utf16Length: bodyText.utf16.count)
+            let canReplaceCurrent = head.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                blocks[i].listStyle == .none &&
+                blocks[i].textStyle == .body &&
+                blocks[i].decoration == .none
+
+            if canReplaceCurrent {
+                // Replace the empty/whitespace-only block cleanly with parsed Markdown blocks
+                if !tail.isEmpty {
+                    if parsedBlocks[parsedBlocks.count - 1].isEditableTextBlock {
+                        let tailShift = parsedBlocks[parsedBlocks.count - 1].content.utf16.count
+                        let shiftedTail = TextRunAttributes.shifted(tailRuns, by: tailShift)
+                        parsedBlocks[parsedBlocks.count - 1].content += tail
+                        parsedBlocks[parsedBlocks.count - 1].runs = TextRunAttributes.normalize(
+                            parsedBlocks[parsedBlocks.count - 1].runs + shiftedTail,
+                            utf16Length: parsedBlocks[parsedBlocks.count - 1].content.utf16.count
+                        )
+                        lastCaretOffset = tailShift
+                    } else {
+                        let tailBlk = Block(
+                            documentId: docId,
+                            content: tail,
+                            runs: tailRuns,
+                            indentLevel: block.indentLevel
+                        )
+                        parsedBlocks.append(tailBlk)
+                        lastCaretOffset = 0
+                    }
+                } else {
+                    lastCaretOffset = parsedBlocks[parsedBlocks.count - 1].content.utf16.count
                 }
-                inserted.append(newBlk)
-                if isLast {
-                    lastBlockId = newBlk.id
-                    lastCaretOffset = rawLine.utf16.count
+                let last = parsedBlocks[parsedBlocks.count - 1]
+                lastBlockId = last.id
+                lastIsEditable = last.isEditableTextBlock
+                blocks.replaceSubrange(i...i, with: parsedBlocks)
+            } else {
+                // Pasting mid-block: keep head on blocks[i] if first parsed block isn't mergeable,
+                // or merge first parsed plain paragraph into head.
+                if parsedBlocks[0].kind == .text &&
+                    parsedBlocks[0].textStyle == .body &&
+                    parsedBlocks[0].listStyle == .none &&
+                    parsedBlocks[0].decoration == .none {
+                    let first = parsedBlocks.removeFirst()
+                    let firstShiftedRuns = TextRunAttributes.shifted(first.runs, by: head.utf16.count)
+                    blocks[i].content = head + first.content
+                    blocks[i].runs = TextRunAttributes.normalize(
+                        headRuns + firstShiftedRuns,
+                        utf16Length: blocks[i].content.utf16.count
+                    )
+                } else {
+                    blocks[i].content = head
+                    blocks[i].runs = TextRunAttributes.normalize(headRuns, utf16Length: head.utf16.count)
+                }
+
+                if !tail.isEmpty {
+                    if let lastIdx = parsedBlocks.indices.last, parsedBlocks[lastIdx].isEditableTextBlock {
+                        let tailShift = parsedBlocks[lastIdx].content.utf16.count
+                        let shiftedTail = TextRunAttributes.shifted(tailRuns, by: tailShift)
+                        parsedBlocks[lastIdx].content += tail
+                        parsedBlocks[lastIdx].runs = TextRunAttributes.normalize(
+                            parsedBlocks[lastIdx].runs + shiftedTail,
+                            utf16Length: parsedBlocks[lastIdx].content.utf16.count
+                        )
+                        lastCaretOffset = tailShift
+                    } else if parsedBlocks.isEmpty {
+                        let tailShift = blocks[i].content.utf16.count
+                        let shiftedTail = TextRunAttributes.shifted(tailRuns, by: tailShift)
+                        blocks[i].content += tail
+                        blocks[i].runs = TextRunAttributes.normalize(
+                            blocks[i].runs + shiftedTail,
+                            utf16Length: blocks[i].content.utf16.count
+                        )
+                        lastCaretOffset = tailShift
+                    } else {
+                        parsedBlocks.append(Block(documentId: docId, content: tail, runs: tailRuns, indentLevel: block.indentLevel))
+                        lastCaretOffset = 0
+                    }
+                } else if let last = parsedBlocks.last {
+                    lastCaretOffset = last.content.utf16.count
+                } else {
+                    lastCaretOffset = blocks[i].content.utf16.count
+                }
+
+                if let last = parsedBlocks.last {
+                    lastBlockId = last.id
+                    lastIsEditable = last.isEditableTextBlock
+                    blocks.insert(contentsOf: parsedBlocks, at: i + 1)
+                } else {
+                    lastBlockId = blocks[i].id
+                    lastIsEditable = blocks[i].isEditableTextBlock
                 }
             }
-            blocks.insert(contentsOf: inserted, at: i + 1)
         }
-        enterInlineEditing(blockId: lastBlockId, utf16Offset: lastCaretOffset)
+
+        if lastIsEditable {
+            enterInlineEditing(blockId: lastBlockId, utf16Offset: lastCaretOffset)
+        } else {
+            selectSingleBlock(lastBlockId)
+        }
     }
 
     // MARK: - Tasks & Calendar (Per-Day Hidden Documents)
