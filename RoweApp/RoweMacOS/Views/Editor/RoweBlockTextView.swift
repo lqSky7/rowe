@@ -88,26 +88,86 @@ struct RoweBlockTextView: NSViewRepresentable {
         var parent: RoweBlockTextView
         var isApplyingModelSync = false
         var lastHandledRequestId: UUID?
-        var lastRenderedSignature: String = ""
+        var lastStyleSignature: String = ""
         var lastStruckState: Bool
         var strikeSweepTask: Task<Void, Never>?
         var stickyDesiredX: CGFloat?
 
         private static let hashtagRegex = try? NSRegularExpression(pattern: #"(?<!#)(?<=^|\s|\p{P})#([A-Za-z0-9_/\-]+)(?=\s|\p{P}|$)"#)
 
+        private struct CompiledInlineRule {
+            let regex: NSRegularExpression
+            let apply: @Sendable (inout TextRunAttributes, NSTextCheckingResult, NSString) -> String
+        }
+
+        private static let inlineMarkdownRules: [CompiledInlineRule] = {
+            let specs: [(String, @Sendable (inout TextRunAttributes, NSTextCheckingResult, NSString) -> String)] = [
+                (#"\*\*([^\s*](?:[^*\n]{0,500}[^\s*])?)\*\*$"#, { run, m, s in
+                    run.isBold = true
+                    return s.substring(with: m.range(at: 1))
+                }),
+                (#"(?<!\*)\*([^\s*](?:[^*\n]{0,500}[^\s*])?)\*$"#, { run, m, s in
+                    run.isItalic = true
+                    return s.substring(with: m.range(at: 1))
+                }),
+                (#"`([^`\n]{1,500})`$"#, { run, m, s in
+                    run.isCode = true
+                    return s.substring(with: m.range(at: 1))
+                }),
+                (#"~~([^\s~](?:[^~\n]{0,500}[^\s~])?)~~$"#, { run, m, s in
+                    run.isStrikethrough = true
+                    return s.substring(with: m.range(at: 1))
+                }),
+                (#"(?:==|::)([^\s=:](?:[^=:\n]{0,500}[^\s=:])?)(?:==|::)$"#, { run, m, s in
+                    run.highlightColor = "#DFC370"
+                    return s.substring(with: m.range(at: 1))
+                }),
+                (#"\[([^\[\]\n]{1,300})\]\(([^)\s]{1,600})\)$"#, { run, m, s in
+                    run.linkURL = s.substring(with: m.range(at: 2))
+                    return s.substring(with: m.range(at: 1))
+                })
+            ]
+            return specs.compactMap { pattern, fn in
+                guard let rx = try? NSRegularExpression(pattern: pattern) else { return nil }
+                return CompiledInlineRule(regex: rx, apply: fn)
+            }
+        }()
+
+        private static let inlineDelimiterClosingChars: Set<unichar> = [
+            42,  // '*'
+            96,  // '`'
+            126, // '~'
+            61,  // '='
+            58,  // ':'
+            41   // ')'
+        ]
+
         init(parent: RoweBlockTextView) {
             self.parent = parent
             self.lastStruckState = parent.isStruckCompletedTask
         }
 
-        private func styleSignature(for block: Block) -> String {
-            "\(block.content.hashValue)|\(block.runs.hashValue)|\(block.textStyle.rawValue)|\(block.alignment.rawValue)|\(block.isBold)|\(block.isItalic)|\(block.isStrikethrough)|\(block.isInlineCode)|\(parent.fontFamily.rawValue)|\(parent.textColor.description)|\(parent.isStruckCompletedTask)"
+        private func styleOnlySignature(for block: Block) -> String {
+            "\(block.runs.hashValue)|\(block.textStyle.rawValue)|\(block.alignment.rawValue)|\(block.isBold)|\(block.isItalic)|\(block.isStrikethrough)|\(block.isInlineCode)|\(parent.fontFamily.rawValue)|\(parent.textColor.description)|\(parent.isStruckCompletedTask)"
         }
 
         func syncFromModel(textView: RoweNSTextView, block: Block, force: Bool) {
-            let sig = styleSignature(for: block)
-            guard force || sig != lastRenderedSignature else { return }
-            lastRenderedSignature = sig
+            // Never interrupt active IME / dead-key composition
+            if !force && textView.hasMarkedText() { return }
+
+            let styleSig = styleOnlySignature(for: block)
+            let textMatches = (textView.string == block.content)
+            let styleMatches = (styleSig == lastStyleSignature)
+
+            // Fast path during active typing: AppKit already inserted the glyph natively;
+            // skip rebuilding NSTextStorage, resetting selection, and re-measuring layout!
+            if !force && textMatches && styleMatches {
+                if block.content.contains("#") {
+                    refreshHashtagAttributesInPlace(in: textView, block: block)
+                }
+                return
+            }
+            lastStyleSignature = styleSig
 
             let strikeChanged = !force && (lastStruckState != parent.isStruckCompletedTask)
             lastStruckState = parent.isStruckCompletedTask
@@ -128,8 +188,25 @@ struct RoweBlockTextView: NSViewRepresentable {
             let maxLen = (block.content as NSString).length
             let clampedLoc = min(savedRange.location, maxLen)
             let clampedLen = min(savedRange.length, max(0, maxLen - clampedLoc))
-            textView.setSelectedRange(NSRange(location: clampedLoc, length: clampedLen))
-            textView.invalidateIntrinsicContentSize()
+            if textView.selectedRange() != NSRange(location: clampedLoc, length: clampedLen) {
+                textView.setSelectedRange(NSRange(location: clampedLoc, length: clampedLen))
+            }
+            textView.markHeightDirty()
+        }
+
+        private func refreshHashtagAttributesInPlace(in textView: RoweNSTextView, block: Block) {
+            guard let storage = textView.textStorage, let regex = Self.hashtagRegex else { return }
+            let utf16Len = storage.length
+            guard utf16Len > 1 else { return }
+            isApplyingModelSync = true
+            defer { isApplyingModelSync = false }
+            storage.beginEditing()
+            let matches = regex.matches(in: block.content, range: NSRange(location: 0, length: utf16Len))
+            for m in matches {
+                storage.addAttribute(.foregroundColor, value: NSColor.controlAccentColor, range: m.range)
+                storage.addAttribute(.backgroundColor, value: NSColor.controlAccentColor.withAlphaComponent(0.11), range: m.range)
+            }
+            storage.endEditing()
         }
 
         func applyCaretRequest(_ req: BlockCaretRequest, to textView: RoweNSTextView) {
@@ -253,7 +330,6 @@ struct RoweBlockTextView: NSViewRepresentable {
                 }
             }
 
-            // Live #tag highlighting matching Spec 01 §2.2
             if utf16Len > 1 && block.content.contains("#"),
                let regex = Self.hashtagRegex {
                 let matches = regex.matches(in: block.content, range: NSRange(location: 0, length: utf16Len))
@@ -304,8 +380,8 @@ struct RoweBlockTextView: NSViewRepresentable {
                 }
             }
 
-            // Block prefix triggers on Space (Spec 02 §3.1)
-            if replacement == " " && affectedCharRange.length == 0 {
+            // Block prefix triggers on Space (Spec 02 §3.1) — only check near the start of the block
+            if replacement == " " && affectedCharRange.length == 0 && affectedCharRange.location <= 6 {
                 let ns = textView.string as NSString
                 let prefix = ns.substring(to: affectedCharRange.location)
                 if let transform = matchBlockPrefix(prefix) {
@@ -318,10 +394,9 @@ struct RoweBlockTextView: NSViewRepresentable {
             }
 
             // "---" separator trigger (Spec 02 §3.1)
-            if replacement == "-" && affectedCharRange.length == 0 {
+            if replacement == "-" && affectedCharRange.length == 0 && affectedCharRange.location == 2 {
                 let ns = textView.string as NSString
-                let candidate = ns.replacingCharacters(in: affectedCharRange, with: "-")
-                if candidate == "---" {
+                if ns.length == 2 && ns.isEqual(to: "--") {
                     parent.onContentChange("", [], 0)
                     parent.onApplyPrefixTransform(.separator)
                     return false
@@ -329,10 +404,9 @@ struct RoweBlockTextView: NSViewRepresentable {
             }
 
             // "```" code block trigger (Spec 02 §3.1)
-            if replacement == "`" && affectedCharRange.length == 0 {
+            if replacement == "`" && affectedCharRange.length == 0 && affectedCharRange.location == 2 {
                 let ns = textView.string as NSString
-                let candidate = ns.replacingCharacters(in: affectedCharRange, with: "`")
-                if candidate == "```" {
+                if ns.length == 2 && ns.isEqual(to: "``") {
                     parent.onContentChange("", [], 0)
                     parent.onApplyPrefixTransform(.codeBlock)
                     return false
@@ -348,7 +422,7 @@ struct RoweBlockTextView: NSViewRepresentable {
             let caret = tv.selectedRange().location
             stickyDesiredX = nil
 
-            // Check live inline markdown delimiters (Spec 02 §3.2)
+            // Check live inline markdown delimiters (Spec 02 §3.2) — fast-exits on non-delimiter chars
             if let (transformedText, updatedRuns, newCaret) = applyInlineMarkdownIfMatched(text: newText, existingRuns: parent.block.runs, caretOffset: caret) {
                 parent.onContentChange(transformedText, updatedRuns, newCaret)
                 DispatchQueue.main.async {
@@ -356,23 +430,20 @@ struct RoweBlockTextView: NSViewRepresentable {
                     tv.typingAttributes = self.baseTypingAttributes(for: self.parent.block)
                 }
             } else {
-                let normalized = TextRunAttributes.normalize(parent.block.runs, utf16Length: newText.utf16.count)
+                let normalized = parent.block.runs.isEmpty
+                    ? []
+                    : TextRunAttributes.normalize(parent.block.runs, utf16Length: newText.utf16.count)
                 parent.onContentChange(newText, normalized, caret)
             }
-
-            tv.invalidateIntrinsicContentSize()
 
             // Trigger Slash Menu if user typed '/' at offset 0 or right after whitespace (Spec 03 §1.2)
             if caret > 0 {
                 let ns = newText as NSString
-                if caret <= ns.length {
-                    let prevChar = ns.substring(with: NSRange(location: caret - 1, length: 1))
-                    if prevChar == "/" {
-                        let isAtStart = (caret == 1)
-                        let afterSpace = caret >= 2 && ns.substring(with: NSRange(location: caret - 2, length: 1)).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        if isAtStart || afterSpace {
-                            parent.onOpenSlashMenu(tv.caretRectInWindow())
-                        }
+                if caret <= ns.length && ns.character(at: caret - 1) == 47 { // '/'
+                    let isAtStart = (caret == 1)
+                    let afterSpace = caret >= 2 && ns.substring(with: NSRange(location: caret - 2, length: 1)).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    if isAtStart || afterSpace {
+                        parent.onOpenSlashMenu(tv.caretRectInWindow())
                     }
                 }
             }
@@ -392,7 +463,6 @@ struct RoweBlockTextView: NSViewRepresentable {
             if !hasAll {
                 runs.append(newRun)
             } else {
-                // Clear that flag over the selected range
                 runs = runs.map { r in
                     var copy = r
                     if r.location < sel.location + sel.length && r.upperBound > sel.location {
@@ -453,56 +523,36 @@ struct RoweBlockTextView: NSViewRepresentable {
         private func applyInlineMarkdownIfMatched(text: String, existingRuns: [TextRunAttributes], caretOffset: Int) -> (String, [TextRunAttributes], Int)? {
             let ns = text as NSString
             guard caretOffset > 2, caretOffset <= ns.length else { return nil }
-            let upToCaret = ns.substring(to: caretOffset)
+            let lastChar = ns.character(at: caretOffset - 1)
+            guard Self.inlineDelimiterClosingChars.contains(lastChar) else { return nil }
 
-            let rules: [(pattern: String, apply: (inout TextRunAttributes, NSTextCheckingResult, NSString) -> String)] = [
-                (#"\*\*([^\s*](?:[^*]*[^\s*])?)\*\*$"#, { run, m, s in
-                    run.isBold = true
-                    return s.substring(with: m.range(at: 1))
-                }),
-                (#"(?<!\*)\*([^\s*](?:[^*]*[^\s*])?)\*$"#, { run, m, s in
-                    run.isItalic = true
-                    return s.substring(with: m.range(at: 1))
-                }),
-                (#"`([^`]+)`$"#, { run, m, s in
-                    run.isCode = true
-                    return s.substring(with: m.range(at: 1))
-                }),
-                (#"~~([^\s~](?:[^~]*[^\s~])?)~~$"#, { run, m, s in
-                    run.isStrikethrough = true
-                    return s.substring(with: m.range(at: 1))
-                }),
-                (#"(?:==|::)([^\s=:](?:[^=:]*[^\s=:])?)(?:==|::)$"#, { run, m, s in
-                    run.highlightColor = "#DFC370"
-                    return s.substring(with: m.range(at: 1))
-                }),
-                (#"\[([^\[\]]+)\]\(([^)\s]+)\)$"#, { run, m, s in
-                    run.linkURL = s.substring(with: m.range(at: 2))
-                    return s.substring(with: m.range(at: 1))
-                })
-            ]
+            // Bound lookback window to 1024 UTF-16 units so huge paragraphs never scan from 0
+            let windowStart = max(0, caretOffset - 1024)
+            let windowLen = caretOffset - windowStart
+            let windowStr = ns.substring(with: NSRange(location: windowStart, length: windowLen))
+            let windowNS = windowStr as NSString
 
-            let upToCaretNS = upToCaret as NSString
-            for rule in rules {
-                guard let regex = try? NSRegularExpression(pattern: rule.pattern),
-                      let match = regex.firstMatch(in: upToCaret, range: NSRange(location: 0, length: upToCaretNS.length)) else {
+            for rule in Self.inlineMarkdownRules {
+                guard let match = rule.regex.firstMatch(in: windowStr, range: NSRange(location: 0, length: windowNS.length)) else {
                     continue
                 }
-                var newRun = TextRunAttributes(location: match.range.location, length: 0)
-                let inner = rule.apply(&newRun, match, upToCaretNS)
+                let globalMatchRange = NSRange(location: windowStart + match.range.location, length: match.range.length)
+                var newRun = TextRunAttributes(location: globalMatchRange.location, length: 0)
+                let inner = rule.apply(&newRun, match, windowNS)
                 newRun.length = (inner as NSString).length
 
-                let replaced = ns.replacingCharacters(in: match.range, with: inner)
-                var runs = adjustRunsForEdit(existingRuns, range: match.range, replacementUTF16Len: newRun.length)
+                let replaced = ns.replacingCharacters(in: globalMatchRange, with: inner)
+                var runs = adjustRunsForEdit(existingRuns, range: globalMatchRange, replacementUTF16Len: newRun.length)
                 runs.append(newRun)
                 let normalized = TextRunAttributes.normalize(runs, utf16Length: (replaced as NSString).length)
-                let newCaret = match.range.location + newRun.length
+                let newCaret = globalMatchRange.location + newRun.length
                 return (replaced, normalized, newCaret)
             }
             return nil
         }
 
         private func adjustRunsForEdit(_ runs: [TextRunAttributes], range: NSRange, replacementUTF16Len: Int) -> [TextRunAttributes] {
+            guard !runs.isEmpty else { return [] }
             let delta = replacementUTF16Len - range.length
             return runs.compactMap { run in
                 var copy = run
@@ -512,7 +562,6 @@ struct RoweBlockTextView: NSViewRepresentable {
                     copy.location += delta
                     return copy
                 } else {
-                    // Overlap: clamp before edit start
                     let newLen = max(0, range.location - copy.location)
                     if newLen == 0 { return nil }
                     copy.length = newLen
@@ -523,11 +572,16 @@ struct RoweBlockTextView: NSViewRepresentable {
     }
 }
 
-/// Custom NSTextView subclass intercepting Return/Shift+Return/Cmd+Return, Backspace-at-0,
-/// Forward-Delete-at-end, Tab/Shift+Tab, vertical boundary arrow jumps, Cmd+A escalation,
-/// Esc escalation, and inline formatting shortcuts.
+/// Custom NSTextView subclass with cached intrinsic height measurement and keyboard handlers.
 final class RoweNSTextView: NSTextView {
     weak var coordinator: RoweBlockTextView.Coordinator?
+    private var cachedHeight: CGFloat?
+    private var cachedMeasuredWidth: CGFloat = -1
+
+    func markHeightDirty() {
+        cachedHeight = nil
+        invalidateIntrinsicContentSize()
+    }
 
     override func paste(_ sender: Any?) {
         let pb = NSPasteboard.general
@@ -607,6 +661,10 @@ final class RoweNSTextView: NSTextView {
     }
 
     override var intrinsicContentSize: NSSize {
+        let currentWidth = bounds.width
+        if let cached = cachedHeight, currentWidth > 0, abs(currentWidth - cachedMeasuredWidth) < 0.5 {
+            return NSSize(width: NSView.noIntrinsicMetric, height: cached)
+        }
         guard let lm = layoutManager, let tc = textContainer else {
             return super.intrinsicContentSize
         }
@@ -614,19 +672,23 @@ final class RoweNSTextView: NSTextView {
         let used = lm.usedRect(for: tc)
         let minLineHeight = (font?.ascender ?? 15) - (font?.descender ?? -4) + (font?.leading ?? 2) + 6
         let height = max(minLineHeight, ceil(used.height + textContainerInset.height * 2 + 2))
+        if currentWidth > 0 {
+            cachedHeight = height
+            cachedMeasuredWidth = currentWidth
+        }
         return NSSize(width: NSView.noIntrinsicMetric, height: height)
     }
 
     override func didChangeText() {
         super.didChangeText()
-        invalidateIntrinsicContentSize()
+        markHeightDirty()
     }
 
     override func setFrameSize(_ newSize: NSSize) {
         let widthChanged = abs(newSize.width - frame.size.width) > 0.5
         super.setFrameSize(newSize)
         if widthChanged {
-            invalidateIntrinsicContentSize()
+            markHeightDirty()
         }
     }
 
@@ -699,7 +761,6 @@ final class RoweNSTextView: NSTextView {
     override func keyDown(with event: NSEvent) {
         let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
 
-        // Inline formatting shortcuts
         if mods == .command, let chars = event.charactersIgnoringModifiers?.lowercased() {
             switch chars {
             case "b":
@@ -739,19 +800,16 @@ final class RoweNSTextView: NSTextView {
             }
         }
 
-        // Cmd+Return toggles todo/toggle state
         if mods == .command && (event.keyCode == 36 || event.keyCode == 76) {
             coordinator?.parent.onCmdReturn()
             return
         }
 
-        // Shift+Return inserts soft newline inside the same block
         if mods == .shift && (event.keyCode == 36 || event.keyCode == 76) {
             insertNewlineIgnoringFieldEditor(nil)
             return
         }
 
-        // Plain Return splits the block at caret offset
         if mods.isEmpty && (event.keyCode == 36 || event.keyCode == 76) {
             if hasMarkedText() {
                 super.keyDown(with: event)
@@ -761,7 +819,6 @@ final class RoweNSTextView: NSTextView {
             return
         }
 
-        // Tab / Shift+Tab indents or outdents block
         if event.keyCode == 48 {
             if mods == .shift {
                 coordinator?.parent.onIndent(-1)
@@ -772,14 +829,12 @@ final class RoweNSTextView: NSTextView {
             }
         }
 
-        // Esc escalates inlineSelection -> blockSelection
         if event.keyCode == 53 && mods.isEmpty {
             window?.makeFirstResponder(nil)
             coordinator?.parent.onEscapeToBlockSelection()
             return
         }
 
-        // Backspace at offset 0 (no selection)
         if event.keyCode == 51 && mods.isEmpty {
             let sel = selectedRange()
             if sel.location == 0 && sel.length == 0 {
@@ -788,7 +843,6 @@ final class RoweNSTextView: NSTextView {
             }
         }
 
-        // Forward Delete at end of block
         if event.keyCode == 117 && mods.isEmpty {
             let sel = selectedRange()
             if sel.location == (string as NSString).length && sel.length == 0 {
@@ -797,7 +851,6 @@ final class RoweNSTextView: NSTextView {
             }
         }
 
-        // Arrow Up (126) & Arrow Down (125) boundary crossing with sticky desiredCaretX
         if event.keyCode == 126 && (mods.isEmpty || mods == .shift) {
             let x = coordinator?.stickyDesiredX ?? caretXCoordinate()
             coordinator?.stickyDesiredX = x
@@ -816,7 +869,6 @@ final class RoweNSTextView: NSTextView {
             }
         }
 
-        // Horizontal arrows reset sticky X
         if event.keyCode == 123 || event.keyCode == 124 {
             coordinator?.stickyDesiredX = nil
         }

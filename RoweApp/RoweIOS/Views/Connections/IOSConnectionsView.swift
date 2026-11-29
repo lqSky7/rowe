@@ -25,7 +25,7 @@ struct IOSConnectionsView: View {
     }
 
     private var accent: Color {
-        Color(hex: store.settings.accentColor.hex)
+        Color(hex: store.settings.accentColor.resolvedHex(isDark: colorScheme == .dark))
     }
 
     private var mcpConnections: [ConnectionItem] {
@@ -43,43 +43,15 @@ struct IOSConnectionsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                // Top Bar
                 HStack {
-                    IOSGlassCircleButton(systemImage: "chevron.left", size: 40, iconSize: 16) {
-                        dismiss()
-                    }
-                    Spacer()
-                    Menu {
-                        Button("New MCP Connection", systemImage: "cpu") {
-                            IOSHaptics.shared.tap()
-                            activeEditor = .create(store.makeDraftConnection(kind: .mcp))
-                        }
-                        Button("New API Connection", systemImage: "network") {
-                            IOSHaptics.shared.tap()
-                            activeEditor = .create(store.makeDraftConnection(kind: .api))
-                        }
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(.primary)
-                            .frame(width: 40, height: 40)
-                            .roweIOSGlass(in: Circle(), interactive: true)
-                    }
-                }
-                .padding(.horizontal, 18)
-                .padding(.top, 8)
-
-                // Title
-                HStack(alignment: .firstTextBaseline) {
-                    Text("Connections")
-                        .font(.system(size: 32, weight: .bold))
-                    Spacer()
                     Text("\(store.connections.count) Active")
                         .font(.system(size: 13, weight: .medium, design: .monospaced))
                         .foregroundStyle(.secondary)
                         .contentTransition(.numericText())
+                    Spacer()
                 }
                 .padding(.horizontal, 18)
+                .padding(.top, 4)
 
                 // Bespoke Vector Hero Card (no shader glow)
                 VStack(alignment: .leading, spacing: 14) {
@@ -143,7 +115,24 @@ struct IOSConnectionsView: View {
             .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: store.connections.map(\.id))
             .padding(.bottom, 100)
         }
-        .toolbar(.hidden, for: .navigationBar)
+        .navigationTitle("Connections")
+        .navigationBarTitleDisplayMode(.large)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button("New MCP Connection", systemImage: "cpu") {
+                        IOSHaptics.shared.tap()
+                        activeEditor = .create(store.makeDraftConnection(kind: .mcp))
+                    }
+                    Button("New API Connection", systemImage: "network") {
+                        IOSHaptics.shared.tap()
+                        activeEditor = .create(store.makeDraftConnection(kind: .api))
+                    }
+                } label: {
+                    Image(systemName: "plus")
+                }
+            }
+        }
         .sheet(item: $activeEditor) { mode in
             switch mode {
             case .create(let draft):

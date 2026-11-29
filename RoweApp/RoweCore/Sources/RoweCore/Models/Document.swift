@@ -415,6 +415,7 @@ public struct RoweDocument: Identifiable, Codable, Hashable, Sendable {
     public var updatedAt: Date
     public var lastViewedAt: Date
     public var publishedURL: String?
+    public var sortOrder: Double?
 
     /// Deterministic document ID prefix for hidden per-day calendar task documents.
     public static let taskDayDocumentIdPrefix = "tasks-day-"
@@ -448,7 +449,8 @@ public struct RoweDocument: Identifiable, Codable, Hashable, Sendable {
         createdAt: Date = Date(),
         updatedAt: Date = Date(),
         lastViewedAt: Date = Date(),
-        publishedURL: String? = nil
+        publishedURL: String? = nil,
+        sortOrder: Double? = nil
     ) {
         self.id = id
         self.spaceId = spaceId
@@ -470,12 +472,13 @@ public struct RoweDocument: Identifiable, Codable, Hashable, Sendable {
         self.updatedAt = updatedAt
         self.lastViewedAt = lastViewedAt
         self.publishedURL = publishedURL
+        self.sortOrder = sortOrder
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, spaceId, folderId, title, blocks, style, tags, isStarred, isDailyNote, dailyNoteDateKey
         case isTaskDayDocument, taskDayDateKey
-        case isTrashed, isLocked, encryptedPayload, authorName, createdAt, updatedAt, lastViewedAt, publishedURL
+        case isTrashed, isLocked, encryptedPayload, authorName, createdAt, updatedAt, lastViewedAt, publishedURL, sortOrder
     }
 
     public init(from decoder: Decoder) throws {
@@ -502,6 +505,7 @@ public struct RoweDocument: Identifiable, Codable, Hashable, Sendable {
         updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
         lastViewedAt = try c.decodeIfPresent(Date.self, forKey: .lastViewedAt) ?? Date()
         publishedURL = try c.decodeIfPresent(String.self, forKey: .publishedURL)
+        sortOrder = try c.decodeIfPresent(Double.self, forKey: .sortOrder)
     }
 
     public var displayTitle: String {
@@ -513,11 +517,18 @@ public struct RoweDocument: Identifiable, Codable, Hashable, Sendable {
         if isLocked {
             return "Locked Note · Enter PIN to view"
         }
-        let texts = blocks.prefix(4).compactMap { block -> String? in
+        var texts: [String] = []
+        texts.reserveCapacity(4)
+        for block in blocks where block.deletedAt == nil {
             let s = block.content.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !s.isEmpty { return s }
-            if let col = block.collectionData { return col.title }
-            return nil
+            if !s.isEmpty {
+                texts.append(s.count > 120 ? String(s.prefix(120)) : s)
+            } else if let col = block.collectionData {
+                texts.append(col.title)
+            } else if block.kind == .table {
+                texts.append("Table")
+            }
+            if texts.count >= 4 { break }
         }
         return texts.isEmpty ? "Empty Document" : texts.joined(separator: " · ")
     }

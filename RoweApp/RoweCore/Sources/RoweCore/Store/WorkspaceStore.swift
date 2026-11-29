@@ -61,6 +61,7 @@ public enum AllDocsSortOrder: String, CaseIterable, Sendable {
     case createdDesc = "Created"
     case lastViewedDesc = "Last Viewed"
     case titleAsc = "Name"
+    case manual = "Custom"
 }
 
 public enum SyncPulseDirection: String, Sendable {
@@ -195,8 +196,8 @@ public final class WorkspaceStore {
     public var selectedBlockIds: Set<String> = []
     public var selectionAnchorBlockId: String?
     public var activeBlockId: String?
-    public var activeCaretUTF16Offset: Int?
-    public var activeSelectionLength: Int = 0
+    @ObservationIgnored public var activeCaretUTF16Offset: Int?
+    @ObservationIgnored public var activeSelectionLength: Int = 0
     public var caretRequest: BlockCaretRequest?
 
     public var stats: WorkspaceStats = WorkspaceStats()
@@ -214,6 +215,9 @@ public final class WorkspaceStore {
     private let formulaEngine = FormulaEngine()
     private var docUndoStacks: [String: UndoCoordinator<EditorUndoSnapshot>] = [:]
     private var formulaTasks: [String: Task<Void, Never>] = [:]
+    private var lastTableSnapshotByBlockId: [String: TableData] = [:]
+    private var persistenceFlushTask: Task<Void, Never>?
+    private var pendingReindexDocIds: Set<String> = []
     private var searchTask: Task<Void, Never>?
     private var inDocFindTask: Task<Void, Never>?
     private var lastSidebarToggleUptime: TimeInterval = 0
@@ -583,6 +587,217 @@ public final class WorkspaceStore {
         documents[idx].folderId = folderId
         documents[idx].updatedAt = Date()
         persistAndReindex(documents[idx])
+    }
+
+    // MARK: - Batch Document Operations & Custom Ordering
+
+    public static func sortedDocuments(_ list: [RoweDocument], by order: AllDocsSortOrder) -> [RoweDocument] {
+        var copy = list
+        switch order {
+        case .updatedDesc:
+            copy.sort { $0.updatedAt > $1.updatedAt }
+        case .createdDesc:
+            copy.sort { $0.createdAt > $1.createdAt }
+        case .lastViewedDesc:
+            copy.sort { $0.lastViewedAt > $1.lastViewedAt }
+        case .titleAsc:
+            copy.sort { $0.displayTitle.localizedCaseInsensitiveCompare($1.displayTitle) == .orderedAscending }
+        case .manual:
+            copy.sort { a, b in
+                switch (a.sortOrder, b.sortOrder) {
+                case let (sa?, sb?) where abs(sa - sb) > 1e-9:
+                    return sa < sb
+                case (_?, nil):
+                    return true
+                case (nil, _?):
+                    return false
+                default:
+                    if a.updatedAt != b.updatedAt { return a.updatedAt > b.updatedAt }
+                    return a.id < b.id
+                }
+            }
+        }
+        return copy
+    }
+
+    /// Rearranges one or more documents relative to `targetId` within the currently displayed list,
+    /// seeding monotonic `sortOrder` values and switching sort order to `.manual` ("Custom").
+    public func reorderDocuments(
+        movingIds: [String],
+        targetId: String,
+        placeAfter: Bool = false,
+        inOrderedList currentList: [RoweDocument]? = nil
+    ) {
+        let movingSet = Set(movingIds)
+        guard !movingSet.isEmpty, !movingSet.contains(targetId) else { return }
+
+        let currentOrder = AllDocsSortOrder(rawValue: settings.allDocsSortOrderRaw) ?? .updatedDesc
+        let baseline = currentList ?? Self.sortedDocuments(visibleDocuments.filter { !$0.isTrashed }, by: currentOrder)
+        let movingOrdered = baseline.filter { movingSet.contains($0.id) }
+        guard !movingOrdered.isEmpty else { return }
+
+        var remaining = baseline.filter { !movingSet.contains($0.id) }
+        guard let targetIdx = remaining.firstIndex(where: { $0.id == targetId }) else { return }
+        let insertIdx = placeAfter ? min(remaining.count, targetIdx + 1) : targetIdx
+        remaining.insert(contentsOf: movingOrdered, at: insertIdx)
+
+        var orderMap: [String: Double] = [:]
+        orderMap.reserveCapacity(remaining.count)
+        for (i, doc) in remaining.enumerated() {
+            orderMap[doc.id] = Double((i + 1) * 1000)
+        }
+
+        for idx in documents.indices {
+            if let newOrder = orderMap[documents[idx].id] {
+                documents[idx].sortOrder = newOrder
+            }
+        }
+
+        if settings.allDocsSortOrderRaw != AllDocsSortOrder.manual.rawValue {
+            settings.allDocsSortOrderRaw = AllDocsSortOrder.manual.rawValue
+        }
+        schedulePersistence()
+    }
+
+    public func moveDocumentByOffset(docId: String, delta: Int, in currentList: [RoweDocument]) {
+        guard delta != 0,
+              let curIdx = currentList.firstIndex(where: { $0.id == docId }) else { return }
+        let targetIdx = curIdx + delta
+        guard currentList.indices.contains(targetIdx) else { return }
+        let targetId = currentList[targetIdx].id
+        reorderDocuments(movingIds: [docId], targetId: targetId, placeAfter: delta > 0, inOrderedList: currentList)
+    }
+
+    public func moveDocumentsToTrash(docIds: Set<String>) {
+        guard !docIds.isEmpty else { return }
+        let now = Date()
+        var mutatedAny = false
+        for idx in documents.indices where docIds.contains(documents[idx].id) && !documents[idx].isTrashed {
+            documents[idx].isTrashed = true
+            documents[idx].updatedAt = now
+            dirtyDocumentIds.insert(documents[idx].id)
+            dirtyDocumentVersions[documents[idx].id, default: 0] &+= 1
+            pendingReindexDocIds.insert(documents[idx].id)
+            mutatedAny = true
+        }
+        if case .document(let currentId) = currentDestination, docIds.contains(currentId) {
+            navigate(to: .allDocs)
+        }
+        guard mutatedAny else { return }
+        scheduleDebouncedCloudSync(delayOverride: 0.15)
+        schedulePersistence(debounceMs: 120)
+    }
+
+    public func restoreDocuments(docIds: Set<String>) {
+        guard !docIds.isEmpty else { return }
+        let now = Date()
+        var mutatedAny = false
+        for idx in documents.indices where docIds.contains(documents[idx].id) && documents[idx].isTrashed {
+            documents[idx].isTrashed = false
+            documents[idx].updatedAt = now
+            dirtyDocumentIds.insert(documents[idx].id)
+            dirtyDocumentVersions[documents[idx].id, default: 0] &+= 1
+            pendingReindexDocIds.insert(documents[idx].id)
+            mutatedAny = true
+        }
+        guard mutatedAny else { return }
+        scheduleDebouncedCloudSync(delayOverride: 0.15)
+        schedulePersistence(debounceMs: 120)
+    }
+
+    public func permanentlyDeleteDocuments(docIds: Set<String>) {
+        guard !docIds.isEmpty else { return }
+        dirtyDocumentIds.subtract(docIds)
+        pendingReindexDocIds.subtract(docIds)
+        documents.removeAll(where: { docIds.contains($0.id) })
+        if authSession != nil {
+            pendingRemoteDeleteIds.formUnion(docIds)
+        }
+        if case .document(let currentId) = currentDestination, docIds.contains(currentId) {
+            navigate(to: .allDocs)
+        }
+        schedulePersistence(debounceMs: 80)
+        rebuildSearchIndex()
+        if authSession != nil {
+            Task {
+                for id in docIds {
+                    await deleteRemoteDocument(docId: id)
+                }
+            }
+        }
+    }
+
+    public func emptyTrash() {
+        let trashedIds = Set(visibleDocuments.filter(\.isTrashed).map(\.id))
+        permanentlyDeleteDocuments(docIds: trashedIds)
+    }
+
+    public func moveDocuments(docIds: Set<String>, toFolderId folderId: String?) {
+        guard !docIds.isEmpty else { return }
+        let now = Date()
+        var mutatedAny = false
+        for idx in documents.indices where docIds.contains(documents[idx].id) {
+            guard documents[idx].folderId != folderId else { continue }
+            documents[idx].folderId = folderId
+            documents[idx].updatedAt = now
+            dirtyDocumentIds.insert(documents[idx].id)
+            dirtyDocumentVersions[documents[idx].id, default: 0] &+= 1
+            pendingReindexDocIds.insert(documents[idx].id)
+            mutatedAny = true
+        }
+        guard mutatedAny else { return }
+        scheduleDebouncedCloudSync(delayOverride: 0.25)
+        schedulePersistence(debounceMs: 120)
+    }
+
+    public func setDocumentsStarred(docIds: Set<String>, starred: Bool) {
+        guard !docIds.isEmpty else { return }
+        let now = Date()
+        var mutatedAny = false
+        for idx in documents.indices where docIds.contains(documents[idx].id) {
+            guard documents[idx].isStarred != starred else { continue }
+            documents[idx].isStarred = starred
+            documents[idx].updatedAt = now
+            dirtyDocumentIds.insert(documents[idx].id)
+            dirtyDocumentVersions[documents[idx].id, default: 0] &+= 1
+            pendingReindexDocIds.insert(documents[idx].id)
+            mutatedAny = true
+        }
+        guard mutatedAny else { return }
+        scheduleDebouncedCloudSync(delayOverride: 0.25)
+        schedulePersistence(debounceMs: 120)
+    }
+
+    @discardableResult
+    public func duplicateDocuments(docIds: [String], navigateToSingleCopy: Bool = false) -> [RoweDocument] {
+        var created: [RoweDocument] = []
+        for id in docIds {
+            guard let source = documents.first(where: { $0.id == id }) else { continue }
+            let newDocId = UUID().uuidString
+            let clonedBlocks = source.blocks.map { cloneBlock($0, newDocumentId: newDocId) }
+            let copy = RoweDocument(
+                id: newDocId,
+                spaceId: source.spaceId,
+                folderId: source.folderId,
+                title: source.displayTitle + " Copy",
+                blocks: clonedBlocks,
+                style: source.style,
+                tags: source.tags,
+                authorName: space.authorName
+            )
+            documents.insert(copy, at: 0)
+            dirtyDocumentIds.insert(copy.id)
+            dirtyDocumentVersions[copy.id, default: 0] &+= 1
+            pendingReindexDocIds.insert(copy.id)
+            created.append(copy)
+        }
+        guard !created.isEmpty else { return [] }
+        scheduleDebouncedCloudSync(delayOverride: 0.3)
+        schedulePersistence(debounceMs: 120)
+        if navigateToSingleCopy, created.count == 1, let first = created.first {
+            navigate(to: .document(first.id))
+        }
+        return created
     }
 
     // MARK: - Block Operations, Selection State & Undo
@@ -1649,10 +1864,20 @@ public final class WorkspaceStore {
 
     // MARK: - Folders, Connections, Settings
 
-    public func createFolder(name: String) {
+    @discardableResult
+    public func createFolder(name: String) -> Folder? {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        folders.append(Folder(spaceId: space.id, name: trimmed, sortOrder: folders.count))
+        guard !trimmed.isEmpty else { return nil }
+        let created = Folder(spaceId: space.id, name: trimmed, sortOrder: folders.count)
+        folders.append(created)
+        schedulePersistence()
+        return created
+    }
+
+    public func renameFolder(id: String, name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let idx = folders.firstIndex(where: { $0.id == id }) else { return }
+        folders[idx].name = trimmed
         schedulePersistence()
     }
 
@@ -2051,8 +2276,12 @@ public final class WorkspaceStore {
     }
 
     private func recomputeTables(in doc: RoweDocument) {
-        for block in doc.blocks where block.kind == .table {
+        for block in doc.blocks where block.kind == .table && block.deletedAt == nil {
             guard let tableData = block.tableData else { continue }
+            if lastTableSnapshotByBlockId[block.id] == tableData && evaluatedTables[block.id] != nil {
+                continue
+            }
+            lastTableSnapshotByBlockId[block.id] = tableData
             let blockId = block.id
             let engine = self.formulaEngine
             formulaTasks[blockId]?.cancel()
@@ -2060,7 +2289,10 @@ public final class WorkspaceStore {
                 let evaluated = engine.evaluate(table: tableData)
                 guard !Task.isCancelled else { return }
                 await MainActor.run { [weak self] in
-                    self?.evaluatedTables[blockId] = evaluated
+                    guard let self else { return }
+                    if self.evaluatedTables[blockId] != evaluated {
+                        self.evaluatedTables[blockId] = evaluated
+                    }
                 }
             }
         }
@@ -2069,15 +2301,9 @@ public final class WorkspaceStore {
     private func persistAndReindex(_ doc: RoweDocument, fastSync: Bool = false) {
         dirtyDocumentIds.insert(doc.id)
         dirtyDocumentVersions[doc.id, default: 0] &+= 1
+        pendingReindexDocIds.insert(doc.id)
         scheduleDebouncedCloudSync(delayOverride: fastSync ? 0.08 : nil)
-        let snapshot = makeSnapshot()
-        let docs = self.documents
-        Task {
-            await database.scheduleSave(snapshot)
-            await searchIndex.indexDocument(doc)
-            let updatedStats = await database.computeStats(for: docs)
-            self.stats = updatedStats
-        }
+        schedulePersistence(debounceMs: fastSync ? 120 : 450)
     }
 
     /// Coalesces rapid typing into a single delta sync (4.0s trailing debounce, 20s max-wait ceiling).
@@ -2096,13 +2322,38 @@ public final class WorkspaceStore {
         }
     }
 
-    private func schedulePersistence() {
+    /// Coalesces snapshot serialization, AES-GCM vault sealing, search indexing, and workspace word-count stats
+    /// off the per-keystroke hot path so typing in long documents runs at 120fps with zero main-thread stalls.
+    private func schedulePersistence(debounceMs: UInt64 = 450) {
+        persistenceFlushTask?.cancel()
+        persistenceFlushTask = Task { @MainActor [weak self] in
+            if debounceMs > 0 {
+                try? await Task.sleep(nanoseconds: debounceMs * 1_000_000)
+            }
+            guard !Task.isCancelled, let self else { return }
+            await self.performCoalescedPersistenceFlush()
+        }
+    }
+
+    public func flushPendingPersistenceNow() async {
+        persistenceFlushTask?.cancel()
+        persistenceFlushTask = nil
+        await performCoalescedPersistenceFlush()
+    }
+
+    private func performCoalescedPersistenceFlush() async {
         let snapshot = makeSnapshot()
         let docs = self.documents
-        Task {
-            await database.scheduleSave(snapshot)
-            await syncScheduler.recordMutation()
-            let updatedStats = await database.computeStats(for: docs)
+        let idsToReindex = self.pendingReindexDocIds
+        self.pendingReindexDocIds.removeAll()
+        let docsToReindex = idsToReindex.isEmpty ? [] : docs.filter { idsToReindex.contains($0.id) }
+
+        await database.flushNow(snapshot)
+        for doc in docsToReindex {
+            await searchIndex.indexDocument(doc)
+        }
+        let updatedStats = await database.computeStats(for: docs)
+        if self.stats != updatedStats {
             self.stats = updatedStats
         }
     }

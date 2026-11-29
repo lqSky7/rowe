@@ -60,45 +60,6 @@ struct IOSCalendarTasksView: View {
         ZStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
-                    // Top bar (avatar + clean ••• menu, no unused notification bell)
-                    HStack {
-                        Button {
-                            IOSHaptics.shared.tap()
-                            onOpenSettings()
-                        } label: {
-                            IOSSpaceAvatar(
-                                space: store.space,
-                                size: 38,
-                                cornerRadius: 11,
-                                syncPulseId: store.syncPulseId,
-                                syncPulseDirection: store.syncPulseDirection
-                            )
-                        }
-                        .buttonStyle(RowePressScaleStyle())
-                        .matchedTransitionSource(id: "settings-avatar", in: zoomNamespace)
-
-                        Spacer()
-
-                        Menu {
-                            Toggle("Show Completed", isOn: $showCompleted)
-                            Toggle("Show Previous Days", isOn: $showPreviousDays)
-                            Divider()
-                            Button("Sync Now", systemImage: "arrow.triangle.2.circlepath") {
-                                IOSHaptics.shared.tap()
-                                store.triggerManualSync()
-                            }
-                            Button("Add Task", systemImage: "plus") { onOpenQuickAdd(nil) }
-                        } label: {
-                            Image(systemName: "ellipsis")
-                                .font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(.primary)
-                                .frame(width: 38, height: 38)
-                                .roweIOSGlass(in: Circle(), interactive: true)
-                        }
-                    }
-                    .padding(.horizontal, 18)
-                    .padding(.top, 8)
-
                     if mode == .calendar {
                         VStack(alignment: .leading, spacing: 34) {
                             ForEach(visibleDays, id: \.self) { day in
@@ -110,19 +71,54 @@ struct IOSCalendarTasksView: View {
                         allTasksBody
                     }
                 }
+                .padding(.top, 6)
                 .padding(.bottom, 124)
             }
             .iosPullDownToSearch(isPresented: $store.isQuickOpenPresented, reduceMotion: reduceMotion)
             .scrollDismissesKeyboard(.interactively)
 
-            // Clean progressive edge fade on top and bottom (zero gray haze in Dark Mode)
+            // Clean progressive edge fade on bottom above floating tab bar
             VStack {
-                IOSProgressiveBlurEdge(edge: .top, height: 56)
                 Spacer()
                 IOSProgressiveBlurEdge(edge: .bottom, height: 88)
             }
             .ignoresSafeArea()
             .allowsHitTesting(false)
+        }
+        .navigationTitle(mode == .calendar ? "" : "Tasks")
+        .navigationBarTitleDisplayMode(mode == .calendar ? .inline : .large)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button {
+                    IOSHaptics.shared.tap()
+                    onOpenSettings()
+                } label: {
+                    IOSSpaceAvatar(
+                        space: store.space,
+                        size: 32,
+                        cornerRadius: 9,
+                        syncPulseId: store.syncPulseId,
+                        syncPulseDirection: store.syncPulseDirection
+                    )
+                }
+                .matchedTransitionSource(id: "settings-avatar", in: zoomNamespace)
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Toggle("Show Completed", isOn: $showCompleted)
+                    if mode == .calendar {
+                        Toggle("Show Previous Days", isOn: $showPreviousDays)
+                    }
+                    Divider()
+                    Button("Sync Now", systemImage: "arrow.triangle.2.circlepath") {
+                        IOSHaptics.shared.tap()
+                        store.triggerManualSync()
+                    }
+                    Button("Add Task", systemImage: "plus") { onOpenQuickAdd(nil) }
+                } label: {
+                    Image(systemName: "ellipsis")
+                }
+            }
         }
         .onAppear {
             refreshCachedTasks()
@@ -137,7 +133,6 @@ struct IOSCalendarTasksView: View {
             showPreviousDays = false
             deletedExitTask?.cancel()
         }
-        .toolbar(.hidden, for: .navigationBar)
     }
 
     private func daySection(for day: Date) -> some View {
@@ -385,14 +380,12 @@ struct IOSCalendarTasksView: View {
         }
 
         VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("Tasks")
-                    .font(.system(size: 32, weight: .bold))
-                Spacer()
+            HStack {
                 Text("\(pending.count) remaining")
                     .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(.secondary)
                     .contentTransition(.numericText())
+                Spacer()
             }
             .padding(.horizontal, 18)
 
@@ -1340,7 +1333,7 @@ struct IOSQuickAddTaskCard: View {
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 11)
                             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(resolvedAccent))
-                            .foregroundStyle(isDarkMode && store.settings.accentColor == .graphite ? Color.black : .white)
+                            .foregroundStyle(store.settings.accentColor.prefersDarkForeground(isDark: isDarkMode) ? Color.black : .white)
                     }
                     .buttonStyle(RowePressScaleStyle())
 

@@ -30,15 +30,15 @@ struct IOSLiquidGlassModifier<S: InsettableShape>: ViewModifier {
 }
 
 extension View {
-    func roweIOSGlass<S: InsettableShape>(in shape: S, interactive: Bool = true) -> some View {
+    func roweIOSGlass<S: InsettableShape>(in shape: S, interactive: Bool = false) -> some View {
         modifier(IOSLiquidGlassModifier(shape: shape, interactive: interactive))
     }
 
-    func roweIOSGlassCapsule(interactive: Bool = true) -> some View {
+    func roweIOSGlassCapsule(interactive: Bool = false) -> some View {
         roweIOSGlass(in: Capsule(), interactive: interactive)
     }
 
-    func roweIOSGlassRoundedRect(radius: CGFloat = 16, interactive: Bool = true) -> some View {
+    func roweIOSGlassRoundedRect(radius: CGFloat = 16, interactive: Bool = false) -> some View {
         roweIOSGlass(in: RoundedRectangle(cornerRadius: radius, style: .continuous), interactive: interactive)
     }
 
@@ -126,13 +126,35 @@ struct IOSGlassPillButton: View {
     }
 }
 
-/// Space avatar supporting custom base64 photo or clean initials badge.
+/// Space avatar supporting custom base64 photo or clean initials badge, with subtle sync ring pulse.
 struct IOSSpaceAvatar: View {
     let space: Space
     var size: CGFloat = 36
     var cornerRadius: CGFloat = 10
     var syncPulseId: UUID? = nil
     var syncPulseDirection: SyncPulseDirection? = nil
+
+    @State private var showPulseRing: Bool = false
+    @State private var pulsePhase: CGFloat = 0
+    @State private var pulseTask: Task<Void, Never>? = nil
+
+    init(
+        space: Space,
+        size: CGFloat = 36,
+        cornerRadius: CGFloat = 10,
+        syncPulseId: UUID? = nil,
+        syncPulseDirection: SyncPulseDirection? = nil
+    ) {
+        self.space = space
+        self.size = size
+        self.cornerRadius = cornerRadius
+        self.syncPulseId = syncPulseId
+        self.syncPulseDirection = syncPulseDirection
+    }
+
+    private var pulseRingColor: Color {
+        syncPulseDirection == .received ? .cyan : .accentColor
+    }
 
     @ViewBuilder
     private var avatarContent: some View {
@@ -164,7 +186,37 @@ struct IOSSpaceAvatar: View {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.75)
             )
+            .overlay {
+                if showPulseRing {
+                    RoundedRectangle(cornerRadius: cornerRadius + 2, style: .continuous)
+                        .stroke(
+                            pulseRingColor.opacity(Double(max(0, 1.0 - pulsePhase)) * 0.85),
+                            lineWidth: max(0.8, 2.0 - 0.9 * pulsePhase)
+                        )
+                        .padding(-2)
+                        .scaleEffect(1.0 + 0.22 * pulsePhase)
+                        .allowsHitTesting(false)
+                }
+            }
             .frame(width: size, height: size)
+            .onChange(of: syncPulseId) { _, newId in
+                guard newId != nil else { return }
+                pulseTask?.cancel()
+                pulsePhase = 0
+                showPulseRing = true
+                withAnimation(.easeOut(duration: 0.65)) {
+                    pulsePhase = 1.0
+                }
+                pulseTask = Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 680_000_000)
+                    guard !Task.isCancelled else { return }
+                    showPulseRing = false
+                    pulsePhase = 0
+                }
+            }
+            .onDisappear {
+                pulseTask?.cancel()
+            }
     }
 }
 
@@ -379,16 +431,22 @@ extension View {
     }
 }
 
-/// Smooth progressive edge fade for top & bottom of scrollable iOS views.
-/// Avoids milky `.ultraThinMaterial` haze on pure-black Dark Mode backgrounds.
+/// Smooth progressive blur & edge fade for top & bottom of scrollable iOS views in both Light & Dark Mode.
+/// Supports an optional custom `surfaceColor` for editors with custom paper backgrounds.
 struct IOSProgressiveBlurEdge: View {
     enum Edge { case top, bottom }
-    @Environment(\.colorScheme) private var colorScheme
     let edge: Edge
     var height: CGFloat = 72
+    var surfaceColor: Color? = nil
+
+    init(edge: Edge, height: CGFloat = 72, surfaceColor: Color? = nil) {
+        self.edge = edge
+        self.height = height
+        self.surfaceColor = surfaceColor
+    }
 
     private var fadeGradient: LinearGradient {
-        let bg = Color(uiColor: .systemBackground)
+        let bg = surfaceColor ?? Color(uiColor: .systemBackground)
         let stops: [Gradient.Stop] = edge == .top
             ? [
                 .init(color: bg.opacity(0.95), location: 0.0),
@@ -407,19 +465,17 @@ struct IOSProgressiveBlurEdge: View {
 
     var body: some View {
         ZStack {
-            if colorScheme == .light {
-                Rectangle()
-                    .fill(.ultraThinMaterial)
-                    .mask(
-                        LinearGradient(
-                            stops: edge == .top
-                                ? [.init(color: .black, location: 0.0), .init(color: .black.opacity(0.45), location: 0.55), .init(color: .clear, location: 1.0)]
-                                : [.init(color: .clear, location: 0.0), .init(color: .black.opacity(0.45), location: 0.45), .init(color: .black, location: 1.0)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .mask(
+                    LinearGradient(
+                        stops: edge == .top
+                            ? [.init(color: .black, location: 0.0), .init(color: .black.opacity(0.45), location: 0.55), .init(color: .clear, location: 1.0)]
+                            : [.init(color: .clear, location: 0.0), .init(color: .black.opacity(0.45), location: 0.45), .init(color: .black, location: 1.0)],
+                        startPoint: .top,
+                        endPoint: .bottom
                     )
-            }
+                )
             fadeGradient
         }
         .frame(height: height)

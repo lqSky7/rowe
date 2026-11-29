@@ -11,14 +11,6 @@ struct IOSSettingsView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 22) {
-                HStack {
-                    IOSGlassCircleButton(systemImage: "chevron.left", size: 40, iconSize: 16) {
-                        dismiss()
-                    }
-                    Spacer()
-                }
-                .padding(.horizontal, 18)
-                .padding(.top, 8)
 
                 // Space Avatar with subtle GlassGlow crest
                 VStack(spacing: 10) {
@@ -120,7 +112,8 @@ struct IOSSettingsView: View {
             .padding(.bottom, 50)
         }
         .iosPullDownToSearch(isPresented: $store.isQuickOpenPresented, reduceMotion: store.settings.reduceAnimations)
-        .toolbar(.hidden, for: .navigationBar)
+        .navigationTitle("Settings")
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     private func settingsSection<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
@@ -225,8 +218,22 @@ private struct IOSSpaceDetailView: View {
                 }
                 .onChange(of: selectedPhoto) { _, item in
                     Task {
-                        if let data = try? await item?.loadTransferable(type: Data.self) {
-                            store.updateAvatarImageBase64(data.base64EncodedString())
+                        if let data = try? await item?.loadTransferable(type: Data.self), let img = UIImage(data: data) {
+                            let maxDim: CGFloat = 512
+                            let longest = max(img.size.width, img.size.height)
+                            let finalImg: UIImage
+                            if longest > maxDim && longest > 0 {
+                                let scale = maxDim / longest
+                                let size = CGSize(width: floor(img.size.width * scale), height: floor(img.size.height * scale))
+                                let renderer = UIGraphicsImageRenderer(size: size)
+                                finalImg = renderer.image { _ in img.draw(in: CGRect(origin: .zero, size: size)) }
+                            } else {
+                                finalImg = img
+                            }
+                            let compressed = finalImg.jpegData(compressionQuality: 0.82) ?? data
+                            await MainActor.run {
+                                store.updateAvatarImageBase64(compressed.base64EncodedString())
+                            }
                         }
                     }
                 }
@@ -253,6 +260,7 @@ private struct IOSSpaceDetailView: View {
 
 /// Matches IMG_5054 (3-iPhone System/Light/Dark picker + 10 accent color circles + Sound & Haptics).
 private struct IOSAppearanceSettingsView: View {
+    @Environment(\.colorScheme) private var colorScheme
     @Bindable var store: WorkspaceStore
 
     var body: some View {
@@ -312,7 +320,7 @@ private struct IOSAppearanceSettingsView: View {
                                 store.updateSettings { $0.accentColor = choice }
                             } label: {
                                 Circle()
-                                    .fill(Color(hex: choice.hex))
+                                    .fill(Color(hex: choice.resolvedHex(isDark: colorScheme == .dark)))
                                     .frame(width: 44, height: 44)
                                     .overlay(
                                         Circle()
@@ -351,6 +359,14 @@ private struct IOSAppearanceSettingsView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Animations").font(.system(size: 16, weight: .bold))
                     VStack(spacing: 12) {
+                        Toggle("Reduce Animations", isOn: Binding(
+                            get: { store.settings.reduceAnimations },
+                            set: { val in
+                                IOSHaptics.shared.toggle()
+                                store.updateSettings { $0.reduceAnimations = val }
+                            }
+                        ))
+                        Divider().opacity(0.25)
                         Toggle("Crazy Task Compose Animation", isOn: Binding(
                             get: { store.settings.crazyTaskComposeAnimation },
                             set: { val in
@@ -518,14 +534,14 @@ private struct IOSAccountSettingsView: View {
                     }
                     .buttonStyle(.plain)
 
-                    Button {
+                    Button(role: .destructive) {
                         IOSHaptics.shared.destructive()
                         Task { await store.signOut() }
                     } label: {
                         HStack {
                             Text("Log Out")
                                 .font(.system(size: 16, weight: .medium))
-                                .foregroundStyle(Color.accentColor)
+                                .foregroundStyle(.red)
                             Spacer()
                         }
                         .padding(16)

@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import RoweCore
 
 struct IOSHomeView: View {
@@ -13,15 +14,35 @@ struct IOSHomeView: View {
 
     @State private var searchText: String = ""
     @State private var showStarredOnly: Bool = false
-    @FocusState private var isSearchFocused: Bool
+    @State private var isCreatingFolder: Bool = false
+    @State private var newFolderName: String = ""
+    @State private var renamingFolderId: String? = nil
+    @State private var renameFolderDraft: String = ""
+    @State private var folderPendingDelete: Folder? = nil
+    @State private var renamingDocId: String? = nil
+    @State private var renameDocDraft: String = ""
+    @State private var dropTargetFolderId: String? = nil
+
+    private var accentColor: Color {
+        Color(hex: store.settings.accentColor.resolvedHex(isDark: colorScheme == .dark))
+    }
+
+    private var allUnfilteredDocs: [RoweDocument] {
+        store.visibleDocuments.filter { !$0.isTrashed }.sorted { $0.updatedAt > $1.updatedAt }
+    }
 
     private var activeDocs: [RoweDocument] {
-        let base = store.visibleDocuments.filter { !$0.isTrashed }
+        let base = allUnfilteredDocs
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let filtered = q.isEmpty ? base : base.filter {
-            $0.displayTitle.lowercased().contains(q)
+        guard !q.isEmpty else { return base }
+        return base.filter {
+            $0.displayTitle.lowercased().contains(q) || $0.previewSnippet.lowercased().contains(q)
         }
-        return filtered.sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    private var carouselDocs: [RoweDocument] {
+        let docs = activeDocs
+        return showStarredOnly ? docs.filter(\.isStarred) : docs
     }
 
     private var trashedCount: Int {
@@ -29,188 +50,339 @@ struct IOSHomeView: View {
     }
 
     var body: some View {
+        let unfiltered = allUnfilteredDocs
+        let allActive = activeDocs
+        let carousel = carouselDocs
+        let orderedFolders = store.folders.sorted(by: { $0.sortOrder < $1.sortOrder })
+        let isSearching = !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                // Top Bar: Avatar + (...) & Sync/Account Bell Pill
-                HStack {
-                    Button {
-                        IOSHaptics.shared.tap()
-                        IOSKeyboard.dismiss()
-                        onOpenSettings()
-                    } label: {
-                        IOSSpaceAvatar(
-                            space: store.space,
-                            size: 38,
-                            cornerRadius: 11,
-                            syncPulseId: store.syncPulseId,
-                            syncPulseDirection: store.syncPulseDirection
-                        )
-                    }
-                    .buttonStyle(RowePressScaleStyle())
-                    .matchedTransitionSource(id: "settings-avatar", in: zoomNamespace)
+                if isSearching && allActive.isEmpty {
+                    ContentUnavailableView.search(text: searchText)
+                        .padding(.top, 48)
+                } else {
+                    // Recent / Starred Filter + Horizontal Carousel
+                    if !allActive.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            if allActive.contains(where: \.isStarred) {
+                                HStack(spacing: 8) {
+                                    filterChip("Recent", isActive: !showStarredOnly) {
+                                        showStarredOnly = false
+                                    }
+                                    filterChip("Starred", icon: "star.fill", isActive: showStarredOnly) {
+                                        showStarredOnly = true
+                                    }
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 18)
+                            }
 
-                    Spacer()
-
-                    Menu {
-                        Button("New Document", systemImage: "doc.badge.plus") {
-                            let d = store.createDocument(openImmediately: false)
-                            onOpenDoc(d.id)
-                        }
-                        if store.hasVaultPin && !store.unlockedDocumentIds.isEmpty {
-                            Button("Lock All Open Notes", systemImage: "lock.fill") {
-                                store.relockAllDocuments()
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 14) {
+                                    ForEach(carousel.prefix(12)) { doc in
+                                        IOSHomeRecentCard(doc: doc, colorScheme: colorScheme) {
+                                            IOSHaptics.shared.tap()
+                                            IOSKeyboard.dismiss()
+                                            onOpenDoc(doc.id)
+                                        }
+                                        .matchedTransitionSource(id: "doc-\(doc.id)", in: zoomNamespace)
+                                        .draggable("doc:\(doc.id)")
+                                        .contextMenu { documentContextMenu(doc) }
+                                    }
+                                }
+                                .padding(.horizontal, 18)
                             }
                         }
-                        Divider()
-                        Button(store.isSignedIn ? "Sync Now" : "Sign In to Sync", systemImage: "arrow.triangle.2.circlepath") {
-                            if store.isSignedIn {
-                                store.triggerManualSync()
-                            } else {
-                                store.isLoginSheetPresented = true
-                            }
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(.primary)
-                            .frame(width: 38, height: 38)
-                            .roweIOSGlass(in: Circle(), interactive: true)
                     }
-                }
-                .padding(.horizontal, 18)
-                .padding(.top, 8)
 
-                // Large Home Title
-                Text("Home")
-                    .font(.system(size: 32, weight: .bold))
+                    // Navigation Rows (always show unfiltered counts)
+                    VStack(spacing: 0) {
+                        homeRow(icon: "doc.text.fill", title: "All Docs", count: unfiltered.count) {
+                            onOpenAllDocs(nil, "All Docs", false)
+                        }
+                        .matchedTransitionSource(id: "row-alldocs", in: zoomNamespace)
+                        Divider().opacity(0.25).padding(.leading, 50)
+                        homeRow(icon: "cloud", title: "Connections", count: store.connections.count) {
+                            onOpenConnections()
+                        }
+                        .matchedTransitionSource(id: "row-connections", in: zoomNamespace)
+                        Divider().opacity(0.25).padding(.leading, 50)
+                        homeRow(icon: "person.2.wave.2", title: "Shared with Me", count: store.sharedDocuments.count) {
+                            onOpenShared()
+                        }
+                        .matchedTransitionSource(id: "row-shared", in: zoomNamespace)
+                        Divider().opacity(0.25).padding(.leading, 50)
+                        homeRow(icon: "trash", title: "Recently Deleted", count: trashedCount) {
+                            onOpenAllDocs(nil, "Recently Deleted", true)
+                        }
+                        .matchedTransitionSource(id: "row-trash", in: zoomNamespace)
+                    }
                     .padding(.horizontal, 18)
 
-                // Title Search Bar
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(.secondary)
-
-                    TextField("Search in \(store.space.name)", text: $searchText)
-                        .focused($isSearchFocused)
-                        .font(.system(size: 15))
-                        .submitLabel(.search)
-
-                    if !searchText.isEmpty {
-                        Button {
-                            searchText = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 15))
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 11)
-                .background(Capsule().fill(Color.primary.opacity(0.08)))
-                .padding(.horizontal, 18)
-
-                // Horizontal Recent Documents Carousel
-                if !activeDocs.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 14) {
-                            ForEach(activeDocs.prefix(10)) { doc in
-                                IOSHomeRecentCard(doc: doc, colorScheme: colorScheme) {
-                                    IOSHaptics.shared.tap()
-                                    IOSKeyboard.dismiss()
-                                    onOpenDoc(doc.id)
-                                }
-                                .matchedTransitionSource(id: "doc-\(doc.id)", in: zoomNamespace)
-                                .contextMenu { documentContextMenu(doc) }
-                                .transition(.roweUnblur)
-                            }
-                        }
-                        .animation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations), value: activeDocs.map(\.id))
-                        .padding(.horizontal, 18)
-                    }
-                    .transition(.roweUnblur)
-                }
-
-                // Navigation Rows
-                VStack(spacing: 0) {
-                    homeRow(icon: "doc.text.fill", title: "All Docs", count: activeDocs.count) {
-                        onOpenAllDocs(nil, "All Docs", false)
-                    }
-                    .matchedTransitionSource(id: "row-alldocs", in: zoomNamespace)
-                    Divider().opacity(0.25).padding(.leading, 50)
-                    homeRow(icon: "cloud", title: "Connections", count: store.connections.count) {
-                        onOpenConnections()
-                    }
-                    .matchedTransitionSource(id: "row-connections", in: zoomNamespace)
-                    Divider().opacity(0.25).padding(.leading, 50)
-                    homeRow(icon: "person.2.wave.2", title: "Shared with Me", count: store.sharedDocuments.count) {
-                        onOpenShared()
-                    }
-                    .matchedTransitionSource(id: "row-shared", in: zoomNamespace)
-                    Divider().opacity(0.25).padding(.leading, 50)
-                    homeRow(icon: "trash", title: "Recently Deleted", count: trashedCount) {
-                        onOpenAllDocs(nil, "Recently Deleted", true)
-                    }
-                    .matchedTransitionSource(id: "row-trash", in: zoomNamespace)
-                }
-                .padding(.horizontal, 18)
-
-                // Folders Quick List
-                if !store.folders.isEmpty {
+                    // Folders Section (Create, Rename, Reorder, Delete, or Drop Docs)
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Folders")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 18)
-
-                        VStack(spacing: 0) {
-                            ForEach(store.folders.sorted(by: { $0.sortOrder < $1.sortOrder })) { folder in
-                                let count = store.visibleDocuments.filter { !$0.isTrashed && $0.folderId == folder.id }.count
-                                homeRow(icon: folder.iconName, title: folder.name, count: count) {
-                                    onOpenAllDocs(folder.id, folder.name, false)
-                                }
-                                .matchedTransitionSource(id: "folder-\(folder.id)", in: zoomNamespace)
-                                if folder.id != store.folders.last?.id {
-                                    Divider().opacity(0.2).padding(.leading, 50)
-                                }
+                        HStack {
+                            Text("Folders")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button {
+                                IOSHaptics.shared.tap()
+                                newFolderName = ""
+                                isCreatingFolder = true
+                            } label: {
+                                Label("New Folder", systemImage: "plus")
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .foregroundStyle(accentColor)
                             }
                         }
                         .padding(.horizontal, 18)
-                    }
-                }
 
-                // Customize Home Pill
-                HStack {
-                    Spacer()
-                    Button {
-                        IOSHaptics.shared.tap()
-                        onOpenSettings()
-                    } label: {
-                        Text("Customize Home")
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 20)
-                            .padding(.vertical, 10)
-                            .background(Capsule().fill(Color.primary.opacity(0.08)))
+                        if orderedFolders.isEmpty {
+                            Button {
+                                IOSHaptics.shared.tap()
+                                newFolderName = ""
+                                isCreatingFolder = true
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: "folder.badge.plus")
+                                        .font(.system(size: 16))
+                                        .foregroundStyle(.secondary)
+                                    Text("Create your first folder to organize documents")
+                                        .font(.system(size: 14))
+                                        .foregroundStyle(.secondary)
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 12)
+                                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.05)))
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.horizontal, 18)
+                        } else {
+                            VStack(spacing: 0) {
+                                ForEach(Array(orderedFolders.enumerated()), id: \.element.id) { idx, folder in
+                                    let count = unfiltered.filter { $0.folderId == folder.id }.count
+                                    let isDropTarget = dropTargetFolderId == folder.id
+
+                                    homeRow(icon: folder.iconName, title: folder.name, count: count) {
+                                        onOpenAllDocs(folder.id, folder.name, false)
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .fill(isDropTarget ? Color.accentColor.opacity(0.16) : Color.clear)
+                                    )
+                                    .matchedTransitionSource(id: "folder-\(folder.id)", in: zoomNamespace)
+                                    .draggable("folder:\(folder.id)")
+                                    .dropDestination(for: String.self) { items, _ in
+                                        guard let raw = items.first else { return false }
+                                        if raw.hasPrefix("doc:") {
+                                            let ids = Set(raw.dropFirst("doc:".count).split(separator: ",").map(String.init))
+                                            guard !ids.isEmpty else { return false }
+                                            IOSHaptics.shared.snap()
+                                            store.moveDocuments(docIds: ids, toFolderId: folder.id)
+                                            return true
+                                        } else if raw.hasPrefix("folder:") {
+                                            let sourceId = String(raw.dropFirst("folder:".count))
+                                            IOSHaptics.shared.snap()
+                                            store.reorderFolder(sourceId: sourceId, targetId: folder.id)
+                                            return true
+                                        }
+                                        return false
+                                    } isTargeted: { targeted in
+                                        dropTargetFolderId = targeted ? folder.id : (dropTargetFolderId == folder.id ? nil : dropTargetFolderId)
+                                    }
+                                    .contextMenu {
+                                        Button("New Document in Folder", systemImage: "doc.badge.plus") {
+                                            let doc = store.createDocument(folderId: folder.id, openImmediately: false)
+                                            onOpenDoc(doc.id)
+                                        }
+                                        Button("Rename Folder…", systemImage: "pencil") {
+                                            renameFolderDraft = folder.name
+                                            renamingFolderId = folder.id
+                                        }
+                                        if orderedFolders.count > 1 {
+                                            if idx > 0 {
+                                                Button("Move Up", systemImage: "arrow.up") {
+                                                    store.reorderFolder(sourceId: folder.id, targetId: orderedFolders[idx - 1].id)
+                                                }
+                                            }
+                                            if idx + 1 < orderedFolders.count {
+                                                Button("Move Down", systemImage: "arrow.down") {
+                                                    store.reorderFolder(sourceId: folder.id, targetId: orderedFolders[idx + 1].id)
+                                                }
+                                            }
+                                        }
+                                        Divider()
+                                        Button("Delete Folder", systemImage: "trash", role: .destructive) {
+                                            folderPendingDelete = folder
+                                        }
+                                    }
+
+                                    if idx < orderedFolders.count - 1 {
+                                        Divider().opacity(0.2).padding(.leading, 50)
+                                    }
+                                }
+                            }
+                            .padding(.horizontal, 10)
+                        }
                     }
-                    .buttonStyle(RowePressScaleStyle())
-                    Spacer()
+
+                    // Customize Home Pill
+                    HStack {
+                        Spacer()
+                        Button {
+                            IOSHaptics.shared.tap()
+                            onOpenSettings()
+                        } label: {
+                            Text("Customize Home")
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 20)
+                                .padding(.vertical, 10)
+                                .background(Capsule().fill(Color.primary.opacity(0.08)))
+                        }
+                        .buttonStyle(RowePressScaleStyle())
+                        Spacer()
+                    }
+                    .padding(.top, 8)
                 }
-                .padding(.top, 8)
-                .padding(.bottom, 100)
             }
+            .padding(.top, 6)
+            .padding(.bottom, 100)
         }
         .scrollDismissesKeyboard(.interactively)
         .iosPullDownToSearch(isPresented: $store.isQuickOpenPresented, reduceMotion: store.settings.reduceAnimations)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            if isSearchFocused {
-                isSearchFocused = false
-                IOSKeyboard.dismiss()
+        .navigationTitle("Home")
+        .navigationBarTitleDisplayMode(.large)
+        .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search in \(store.space.name)")
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button {
+                    IOSHaptics.shared.tap()
+                    IOSKeyboard.dismiss()
+                    onOpenSettings()
+                } label: {
+                    IOSSpaceAvatar(
+                        space: store.space,
+                        size: 32,
+                        cornerRadius: 9,
+                        syncPulseId: store.syncPulseId,
+                        syncPulseDirection: store.syncPulseDirection
+                    )
+                }
+                .matchedTransitionSource(id: "settings-avatar", in: zoomNamespace)
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button("New Document", systemImage: "doc.badge.plus") {
+                        let d = store.createDocument(openImmediately: false)
+                        onOpenDoc(d.id)
+                    }
+                    Button("New Folder…", systemImage: "folder.badge.plus") {
+                        newFolderName = ""
+                        isCreatingFolder = true
+                    }
+                    if store.hasVaultPin && !store.unlockedDocumentIds.isEmpty {
+                        Button("Lock All Open Notes", systemImage: "lock.fill") {
+                            store.relockAllDocuments()
+                        }
+                    }
+                    Divider()
+                    Button(store.isSignedIn ? "Sync Now" : "Sign In to Sync", systemImage: "arrow.triangle.2.circlepath") {
+                        if store.isSignedIn {
+                            store.triggerManualSync()
+                        } else {
+                            store.isLoginSheetPresented = true
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                }
             }
         }
-        .toolbar(.hidden, for: .navigationBar)
+        .onChange(of: allActive.contains(where: \.isStarred)) { _, hasStarred in
+            if !hasStarred && showStarredOnly {
+                showStarredOnly = false
+            }
+        }
+        .alert("New Folder", isPresented: $isCreatingFolder) {
+            TextField("Folder name", text: $newFolderName)
+            Button("Create") {
+                _ = store.createFolder(name: newFolderName)
+                newFolderName = ""
+            }
+            Button("Cancel", role: .cancel) { newFolderName = "" }
+        }
+        .alert("Rename Folder", isPresented: Binding(
+            get: { renamingFolderId != nil },
+            set: { if !$0 { renamingFolderId = nil } }
+        )) {
+            TextField("Folder name", text: $renameFolderDraft)
+            Button("Save") {
+                if let id = renamingFolderId {
+                    store.renameFolder(id: id, name: renameFolderDraft)
+                }
+                renamingFolderId = nil
+            }
+            Button("Cancel", role: .cancel) { renamingFolderId = nil }
+        }
+        .alert("Rename Document", isPresented: Binding(
+            get: { renamingDocId != nil },
+            set: { if !$0 { renamingDocId = nil } }
+        )) {
+            TextField("Document title", text: $renameDocDraft)
+            Button("Save") {
+                if let id = renamingDocId {
+                    store.updateDocumentTitle(docId: id, title: renameDocDraft.trimmingCharacters(in: .whitespacesAndNewlines))
+                }
+                renamingDocId = nil
+            }
+            Button("Cancel", role: .cancel) { renamingDocId = nil }
+        }
+        .confirmationDialog(
+            "Delete folder \"\(folderPendingDelete?.name ?? "")\"? Documents inside will stay in All Docs.",
+            isPresented: Binding(
+                get: { folderPendingDelete != nil },
+                set: { if !$0 { folderPendingDelete = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Delete Folder", role: .destructive) {
+                if let folder = folderPendingDelete {
+                    IOSHaptics.shared.destructive()
+                    store.deleteFolder(id: folder.id)
+                }
+                folderPendingDelete = nil
+            }
+            Button("Cancel", role: .cancel) { folderPendingDelete = nil }
+        }
+    }
+
+    private func filterChip(_ title: String, icon: String? = nil, isActive: Bool, action: @escaping () -> Void) -> some View {
+        Button {
+            IOSHaptics.shared.tap()
+            withAnimation(IOSTheme.microSpring(reduceMotion: store.settings.reduceAnimations)) {
+                action()
+            }
+        } label: {
+            HStack(spacing: 4) {
+                if let icon {
+                    Image(systemName: icon)
+                        .font(.system(size: 11))
+                        .foregroundStyle(isActive ? .yellow : .secondary)
+                }
+                Text(title)
+                    .font(.system(size: 13, weight: isActive ? .semibold : .medium))
+            }
+            .foregroundStyle(isActive ? .primary : .secondary)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(Capsule().fill(Color.primary.opacity(isActive ? 0.12 : 0.05)))
+        }
+        .buttonStyle(RowePressScaleStyle())
     }
 
     @ViewBuilder
@@ -219,6 +391,10 @@ struct IOSHomeView: View {
             Button("Open", systemImage: "arrow.right.circle.fill") {
                 IOSHaptics.shared.tap()
                 onOpenDoc(doc.id)
+            }
+            Button("Rename…", systemImage: "pencil") {
+                renameDocDraft = doc.title
+                renamingDocId = doc.id
             }
             Button(doc.isStarred ? "Unstar" : "Star", systemImage: doc.isStarred ? "star.slash" : "star") {
                 IOSHaptics.shared.toggle()
@@ -288,6 +464,9 @@ struct IOSHomeView: View {
                         .foregroundStyle(.secondary)
                         .contentTransition(.numericText())
                 }
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.tertiary)
             }
             .padding(.vertical, 14)
             .contentShape(Rectangle())
@@ -314,19 +493,24 @@ struct IOSHomeRecentCard: View {
     var body: some View {
         Button(action: action) {
             ZStack(alignment: .topLeading) {
-                // Wallpaper backdrop or card surface
                 if let cover = doc.style.coverImageName {
                     IOSCoverArtwork(artworkName: cover)
                 } else {
                     surfaceColor
                 }
 
-                // Inner paper preview inset (Craft style)
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(doc.displayTitle)
-                        .font(.system(size: 14.5, weight: .bold))
-                        .foregroundStyle(inkColor)
-                        .lineLimit(2)
+                    HStack(spacing: 4) {
+                        if doc.isStarred {
+                            Image(systemName: "star.fill")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.yellow)
+                        }
+                        Text(doc.displayTitle)
+                            .font(.system(size: 14.5, weight: .bold))
+                            .foregroundStyle(inkColor)
+                            .lineLimit(2)
+                    }
 
                     if doc.isLocked {
                         Spacer()

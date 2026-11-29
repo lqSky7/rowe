@@ -2,39 +2,44 @@ import AppKit
 import SwiftUI
 import RoweCore
 
+private struct TableCellCoord: Hashable {
+    let row: Int
+    let col: Int
+}
+
 struct BlockRowView: View {
     @Environment(\.colorScheme) private var effectiveColorScheme
-    @Bindable var store: WorkspaceStore
-    let document: RoweDocument
+    /// Non-bound store reference used strictly in action closures so SwiftUI never subscribes
+    /// every visible BlockRowView to WorkspaceStore's @Observable document mutations!
+    let store: WorkspaceStore
+    let documentId: String
+    let documentStyle: DocumentStyle
     let block: Block
     let listNumberIndex: Int
+    let isBlockSelected: Bool
+    let isActiveBlock: Bool
+    let targetedCaretRequest: BlockCaretRequest?
+    let evaluatedTableCells: [[EvaluatedTableCell]]?
+    let completedTaskStyle: CompletedTaskStyle
+    let reduceMotion: Bool
     var onOpenSlashMenu: (_ blockId: String, _ caretWindowRect: CGRect?) -> Void
 
     @State private var isHovered = false
     @State private var isDropTargeted = false
     @State private var collectionSearch = ""
-    @State private var editingCellCoord: (row: Int, col: Int)?
+    @State private var editingCellCoord: TableCellCoord?
+    @State private var editingCollectionCellKey: String?
+    @State private var renamingColumnId: String?
+    @State private var renameColumnDraft: String = ""
+    @FocusState private var focusedTableCell: TableCellCoord?
 
     private var effectiveFontFamily: FontFamily {
-        block.fontOverride ?? document.style.fontFamily
-    }
-
-    private var isBlockSelected: Bool {
-        store.selectedBlockIds.contains(block.id)
-    }
-
-    private var isActiveBlock: Bool {
-        store.activeBlockId == block.id
-    }
-
-    private var reduceMotion: Bool {
-        store.settings.reduceAnimations
+        block.fontOverride ?? documentStyle.fontFamily
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .top, spacing: 6) {
-                // Drag / selection / context handle aligned to the first line of the block
                 blockHandle
                     .padding(.top, handleTopPadding)
 
@@ -79,7 +84,7 @@ struct BlockRowView: View {
             }
             .contentShape(Rectangle())
             .onHover { hovering in
-                withAnimation(CraftTheme.hoverEase(reduceMotion: reduceMotion)) {
+                if isHovered != hovering {
                     isHovered = hovering
                 }
             }
@@ -89,11 +94,11 @@ struct BlockRowView: View {
                 guard sourceId != block.id else { return false }
                 HapticsManager.shared.boundarySnap()
                 withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
-                    store.reorderBlock(in: document.id, sourceId: sourceId, targetId: block.id, placeAfter: true)
+                    store.reorderBlock(in: documentId, sourceId: sourceId, targetId: block.id, placeAfter: true)
                 }
                 return true
             } isTargeted: { targeted in
-                withAnimation(CraftTheme.hoverEase(reduceMotion: reduceMotion)) {
+                if isDropTargeted != targeted {
                     isDropTargeted = targeted
                 }
             }
@@ -104,9 +109,16 @@ struct BlockRowView: View {
                     ForEach(Array(block.subblocks.enumerated()), id: \.element.id) { idx, child in
                         BlockRowView(
                             store: store,
-                            document: document,
+                            documentId: documentId,
+                            documentStyle: documentStyle,
                             block: child,
                             listNumberIndex: idx + 1,
+                            isBlockSelected: false,
+                            isActiveBlock: false,
+                            targetedCaretRequest: nil,
+                            evaluatedTableCells: nil,
+                            completedTaskStyle: completedTaskStyle,
+                            reduceMotion: reduceMotion,
                             onOpenSlashMenu: onOpenSlashMenu
                         )
                     }
@@ -161,7 +173,7 @@ struct BlockRowView: View {
                 let flags = NSEvent.modifierFlags
                 NSApp.keyWindow?.makeFirstResponder(nil)
                 if flags.contains(.shift) {
-                    store.extendBlockSelection(in: document.id, to: block.id)
+                    store.extendBlockSelection(in: documentId, to: block.id)
                 } else if flags.contains(.command) {
                     store.toggleBlockSelection(block.id)
                 } else {
@@ -170,13 +182,13 @@ struct BlockRowView: View {
             }
             .contextMenu {
                 Button("Open Command Menu (/)") { onOpenSlashMenu(block.id, nil) }
-                Button("Duplicate") { store.duplicateBlock(in: document.id, blockId: block.id) }
-                Button("Move Up") { store.moveBlock(in: document.id, blockId: block.id, offset: -1) }
-                Button("Move Down") { store.moveBlock(in: document.id, blockId: block.id, offset: 1) }
+                Button("Duplicate") { store.duplicateBlock(in: documentId, blockId: block.id) }
+                Button("Move Up") { store.moveBlock(in: documentId, blockId: block.id, offset: -1) }
+                Button("Move Down") { store.moveBlock(in: documentId, blockId: block.id, offset: 1) }
                 Divider()
                 Button("Delete Block", role: .destructive) {
                     HapticsManager.shared.destructive()
-                    store.deleteBlock(in: document.id, blockId: block.id)
+                    store.deleteBlock(in: documentId, blockId: block.id)
                 }
             }
             .help("Click to select · Drag to reorder · Right-click for options")
@@ -211,7 +223,7 @@ struct BlockRowView: View {
     // MARK: - Native AppKit Text / Todo / Toggle / Card Block
 
     private var pageInkColor: Color {
-        if let hex = document.style.safeTextColorHex {
+        if let hex = documentStyle.safeTextColorHex {
             return Color(hex: hex)
         }
         return .primary
@@ -221,7 +233,7 @@ struct BlockRowView: View {
         if block.color != .primary {
             return NSColor(hex: block.color.hex)
         }
-        if let hex = document.style.safeTextColorHex {
+        if let hex = documentStyle.safeTextColorHex {
             return NSColor(hex: hex)
         }
         return NSColor.labelColor
@@ -230,7 +242,7 @@ struct BlockRowView: View {
     private var textBlockView: some View {
         let taskState = block.task?.state ?? .pending
         let isCompletedTask = block.listStyle == .todo && taskState != .pending
-        let shouldStrike = isCompletedTask && store.settings.completedTaskStyle == .strikethrough
+        let shouldStrike = isCompletedTask && completedTaskStyle == .strikethrough
 
         return HStack(alignment: .top, spacing: 8) {
             listPrefixView
@@ -257,10 +269,10 @@ struct BlockRowView: View {
                         textColor: resolvedNSColor,
                         isStruckCompletedTask: shouldStrike,
                         isActiveBlock: isActiveBlock,
-                        caretRequest: store.caretRequest,
+                        caretRequest: targetedCaretRequest,
                         onContentChange: { newText, newRuns, caretOffset in
                             store.activeCaretUTF16Offset = caretOffset
-                            store.updateBlock(in: document.id, blockId: block.id, coalesceUndo: true) { blk in
+                            store.updateBlock(in: documentId, blockId: block.id, coalesceUndo: true) { blk in
                                 blk.content = newText
                                 blk.runs = newRuns
                             }
@@ -270,49 +282,55 @@ struct BlockRowView: View {
                             store.activeSelectionLength = length
                         },
                         onFocusGained: {
-                            store.activeBlockId = block.id
-                            store.selectedBlockIds.removeAll()
-                            store.editorSelectionMode = .inlineSelection
+                            if store.activeBlockId != block.id {
+                                store.activeBlockId = block.id
+                            }
+                            if !store.selectedBlockIds.isEmpty {
+                                store.selectedBlockIds.removeAll()
+                            }
+                            if store.editorSelectionMode != .inlineSelection {
+                                store.editorSelectionMode = .inlineSelection
+                            }
                         },
                         onReturnSplit: { utf16Offset in
                             HapticsManager.shared.tap()
                             withAnimation(CraftTheme.microSpring(reduceMotion: reduceMotion)) {
-                                store.splitBlock(in: document.id, blockId: block.id, atUTF16Offset: utf16Offset)
+                                store.splitBlock(in: documentId, blockId: block.id, atUTF16Offset: utf16Offset)
                             }
                         },
                         onCmdReturn: {
                             if block.listStyle == .todo {
                                 let next: TaskCompletionState = (block.task?.state ?? .pending) == .pending ? .completed : .pending
                                 if next == .completed { HapticsManager.shared.taskComplete() } else { HapticsManager.shared.tap() }
-                                store.setTaskState(docId: document.id, blockId: block.id, state: next)
+                                store.setTaskState(docId: documentId, blockId: block.id, state: next)
                             } else if block.listStyle == .toggle {
                                 HapticsManager.shared.toggle()
                                 withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
-                                    store.updateBlock(in: document.id, blockId: block.id) { $0.isToggleExpanded.toggle() }
+                                    store.updateBlock(in: documentId, blockId: block.id) { $0.isToggleExpanded.toggle() }
                                 }
                             }
                         },
                         onBackspaceAtStart: {
                             HapticsManager.shared.tap()
                             withAnimation(CraftTheme.microSpring(reduceMotion: reduceMotion)) {
-                                store.backspaceAtStart(in: document.id, blockId: block.id)
+                                store.backspaceAtStart(in: documentId, blockId: block.id)
                             }
                         },
                         onForwardDeleteAtEnd: {
                             HapticsManager.shared.tap()
                             withAnimation(CraftTheme.microSpring(reduceMotion: reduceMotion)) {
-                                store.forwardDeleteAtEnd(in: document.id, blockId: block.id)
+                                store.forwardDeleteAtEnd(in: documentId, blockId: block.id)
                             }
                         },
                         onIndent: { delta in
                             HapticsManager.shared.tap()
                             withAnimation(CraftTheme.microSpring(reduceMotion: reduceMotion)) {
-                                store.indentBlocks(in: document.id, blockIds: [block.id], delta: delta)
+                                store.indentBlocks(in: documentId, blockIds: [block.id], delta: delta)
                             }
                         },
                         onMoveVertical: { direction, desiredX, extendSelection in
                             store.focusAdjacentBlock(
-                                in: document.id,
+                                in: documentId,
                                 from: block.id,
                                 direction: direction,
                                 desiredX: desiredX,
@@ -321,7 +339,7 @@ struct BlockRowView: View {
                         },
                         onEscalateSelectAll: {
                             HapticsManager.shared.tap()
-                            store.selectAllBlocks(in: document.id)
+                            store.selectAllBlocks(in: documentId)
                         },
                         onEscapeToBlockSelection: {
                             HapticsManager.shared.tap()
@@ -335,7 +353,7 @@ struct BlockRowView: View {
                         },
                         onPasteContent: { offset, length, text, html in
                             store.pasteContent(
-                                in: document.id,
+                                in: documentId,
                                 blockId: block.id,
                                 atUTF16Offset: offset,
                                 selectionLength: length,
@@ -405,9 +423,9 @@ struct BlockRowView: View {
         withAnimation(CraftTheme.microSpring(reduceMotion: reduceMotion)) {
             switch transform {
             case .textStyle(let style):
-                store.updateBlock(in: document.id, blockId: block.id) { $0.textStyle = style }
+                store.updateBlock(in: documentId, blockId: block.id) { $0.textStyle = style }
             case .listStyle(let style, let checked, let number):
-                store.updateBlock(in: document.id, blockId: block.id) { blk in
+                store.updateBlock(in: documentId, blockId: block.id) { blk in
                     blk.listStyle = style
                     blk.userDefinedListNumber = number
                     if style == .todo {
@@ -415,12 +433,12 @@ struct BlockRowView: View {
                     }
                 }
             case .decoration(let dec):
-                store.updateBlock(in: document.id, blockId: block.id) { $0.decoration = dec }
+                store.updateBlock(in: documentId, blockId: block.id) { $0.decoration = dec }
             case .separator:
-                store.insertOrUpdateSeparator(in: document.id, after: block.id, style: document.style.separatorStyle)
+                store.insertOrUpdateSeparator(in: documentId, after: block.id, style: documentStyle.separatorStyle)
             case .codeBlock:
-                let code = Block(documentId: document.id, kind: .code, content: "", codeLanguage: "swift")
-                _ = store.insertStructuredBlock(in: document.id, after: block.id, block: code, focusTrailingBody: false)
+                let code = Block(documentId: documentId, kind: .code, content: "", codeLanguage: "swift")
+                _ = store.insertStructuredBlock(in: documentId, after: block.id, block: code, focusTrailingBody: false)
             }
         }
     }
@@ -444,14 +462,14 @@ struct BlockRowView: View {
                 .padding(.top, 2)
         case .todo:
             TaskCheckboxControl(state: block.task?.state ?? .pending) { newState in
-                store.setTaskState(docId: document.id, blockId: block.id, state: newState)
+                store.setTaskState(docId: documentId, blockId: block.id, state: newState)
             }
             .padding(.top, 1.5)
         case .toggle:
             Button {
                 HapticsManager.shared.toggle()
                 withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
-                    store.updateBlock(in: document.id, blockId: block.id) { $0.isToggleExpanded.toggle() }
+                    store.updateBlock(in: documentId, blockId: block.id) { $0.isToggleExpanded.toggle() }
                 }
             } label: {
                 Image(systemName: "arrowtriangle.right.fill")
@@ -468,15 +486,11 @@ struct BlockRowView: View {
 
     // MARK: - Selectable Separator, Code, URL
 
-    private var separatorInkColor: Color {
-        pageInkColor
-    }
-
     private var separatorView: some View {
-        let effectiveStyle: SeparatorStyle = (block.separatorStyle == .regular && (document.style.separatorStyle == .washi || document.style.separatorStyle == .doodle))
-            ? document.style.separatorStyle
+        let effectiveStyle: SeparatorStyle = (block.separatorStyle == .regular && (documentStyle.separatorStyle == .washi || documentStyle.separatorStyle == .doodle))
+            ? documentStyle.separatorStyle
             : block.separatorStyle
-        let ink = separatorInkColor
+        let ink = pageInkColor
 
         return Group {
             switch effectiveStyle {
@@ -503,8 +517,8 @@ struct BlockRowView: View {
                 DoodleSeparatorView(color: ink)
             case .washi:
                 WashiTapeSeparatorView(
-                    patternId: document.style.washiPatternId ?? "peachy_peach",
-                    customImageBase64: document.style.customWashiBase64,
+                    patternId: documentStyle.washiPatternId ?? "peachy_peach",
+                    customImageBase64: documentStyle.customWashiBase64,
                     height: 24
                 )
             case .pageBreak:
@@ -524,7 +538,7 @@ struct BlockRowView: View {
             NSApp.keyWindow?.makeFirstResponder(nil)
             let flags = NSEvent.modifierFlags
             if flags.contains(.shift) {
-                store.extendBlockSelection(in: document.id, to: block.id)
+                store.extendBlockSelection(in: documentId, to: block.id)
             } else if flags.contains(.command) {
                 store.toggleBlockSelection(block.id)
             } else {
@@ -534,7 +548,7 @@ struct BlockRowView: View {
     }
 
     private var codeBlockView: some View {
-        let isLightPaper = document.style.explicitPaperIsLight ?? (effectiveColorScheme == .light)
+        let isLightPaper = documentStyle.explicitPaperIsLight ?? (effectiveColorScheme == .light)
         let detectedLang = RoweSyntaxHighlighter.detectLanguage(for: block.content, hint: block.codeLanguage)
         let codeBaseInk: NSColor = isLightPaper ? NSColor(hex: "#2B2F36") : NSColor(hex: "#E6EAF0")
 
@@ -545,7 +559,7 @@ struct BlockRowView: View {
                     selection: Binding(
                         get: { block.codeLanguage.isEmpty ? "auto" : block.codeLanguage.lowercased() },
                         set: { lang in
-                            store.updateBlock(in: document.id, blockId: block.id) { $0.codeLanguage = lang }
+                            store.updateBlock(in: documentId, blockId: block.id) { $0.codeLanguage = lang }
                         }
                     ),
                     titleForItem: { lang in
@@ -580,7 +594,7 @@ struct BlockRowView: View {
                 isLightPaper: isLightPaper,
                 baseInkColor: codeBaseInk,
                 onCodeChange: { newVal in
-                    store.updateBlock(in: document.id, blockId: block.id, coalesceUndo: true) { $0.content = newVal }
+                    store.updateBlock(in: documentId, blockId: block.id, coalesceUndo: true) { $0.content = newVal }
                 },
                 onFocusGained: {
                     store.activeBlockId = block.id
@@ -605,7 +619,7 @@ struct BlockRowView: View {
             TextField("https://...", text: Binding(
                 get: { block.urlString ?? block.content },
                 set: { val in
-                    store.updateBlock(in: document.id, blockId: block.id, coalesceUndo: true) {
+                    store.updateBlock(in: documentId, blockId: block.id, coalesceUndo: true) {
                         $0.urlString = val
                         $0.content = val
                     }
@@ -622,83 +636,510 @@ struct BlockRowView: View {
         }
     }
 
-    // MARK: - Table Block with Live FormulaEngine
+    // MARK: - Intuitive Table Block with Edge '+' Strips, Arrow Controls & Tab/Return Navigation
+
+    private func columnLetter(_ col: Int) -> String {
+        let letters = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+        if col < letters.count { return String(letters[col]) }
+        return "C\(col + 1)"
+    }
+
+    private func focusTableCell(_ coord: TableCellCoord?, in table: TableData) {
+        guard let coord else {
+            editingCellCoord = nil
+            focusedTableCell = nil
+            return
+        }
+        let r = max(0, min(coord.row, table.cells.count - 1))
+        let maxCol = (table.cells.first?.count ?? 1) - 1
+        let c = max(0, min(coord.col, maxCol))
+        let clamped = TableCellCoord(row: r, col: c)
+        store.activeBlockId = block.id
+        editingCellCoord = clamped
+        DispatchQueue.main.async {
+            focusedTableCell = clamped
+        }
+    }
+
+    private func advanceTableCellTab(from coord: TableCellCoord, backwards: Bool, table: TableData) {
+        let rows = table.cells.count
+        let cols = table.cells.first?.count ?? 1
+        if backwards {
+            if coord.col > 0 {
+                focusTableCell(TableCellCoord(row: coord.row, col: coord.col - 1), in: table)
+            } else if coord.row > 0 {
+                focusTableCell(TableCellCoord(row: coord.row - 1, col: cols - 1), in: table)
+            }
+        } else {
+            if coord.col + 1 < cols {
+                focusTableCell(TableCellCoord(row: coord.row, col: coord.col + 1), in: table)
+            } else if coord.row + 1 < rows {
+                focusTableCell(TableCellCoord(row: coord.row + 1, col: 0), in: table)
+            } else {
+                store.updateBlock(in: documentId, blockId: block.id) { $0.tableData?.appendRow() }
+                let nextCoord = TableCellCoord(row: rows, col: 0)
+                editingCellCoord = nextCoord
+                DispatchQueue.main.async { focusedTableCell = nextCoord }
+            }
+        }
+    }
+
+    private func advanceTableCellReturn(from coord: TableCellCoord, table: TableData) {
+        let rows = table.cells.count
+        if coord.row + 1 < rows {
+            focusTableCell(TableCellCoord(row: coord.row + 1, col: coord.col), in: table)
+        } else {
+            store.updateBlock(in: documentId, blockId: block.id) { $0.tableData?.appendRow() }
+            let nextCoord = TableCellCoord(row: rows, col: coord.col)
+            editingCellCoord = nextCoord
+            DispatchQueue.main.async { focusedTableCell = nextCoord }
+        }
+    }
 
     @ViewBuilder
     private var tableBlockView: some View {
         if let table = block.tableData {
-            let evaluated = store.evaluatedTables[block.id]
+            let evaluated = evaluatedTableCells
+            let rowCount = table.cells.count
+            let colCount = table.cells.first?.count ?? 1
+            let activeCoord = editingCellCoord
+            let showControls = activeCoord != nil || isHovered || isActiveBlock
 
             VStack(alignment: .leading, spacing: 6) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    VStack(spacing: 0) {
-                        ForEach(0..<table.cells.count, id: \.self) { rowIdx in
-                            HStack(spacing: 0) {
-                                ForEach(0..<table.cells[rowIdx].count, id: \.self) { colIdx in
-                                    let cell = table.cells[rowIdx][colIdx]
-                                    let isHeader = (rowIdx == 0 && table.hasHeaderRow) || (colIdx == 0 && table.hasHeaderColumn)
-                                    let isEditing = editingCellCoord?.row == rowIdx && editingCellCoord?.col == colIdx
-                                    let evalDisplay = (evaluated != nil && rowIdx < evaluated!.count && colIdx < evaluated![rowIdx].count)
-                                        ? evaluated![rowIdx][colIdx].displayText
-                                        : cell.rawContent
-
-                                    Group {
-                                        if isEditing {
-                                            TextField("", text: Binding(
-                                                get: { cell.rawContent },
-                                                set: { newVal in
-                                                    store.updateBlock(in: document.id, blockId: block.id, coalesceUndo: true) { blk in
-                                                        blk.tableData?.cells[rowIdx][colIdx].rawContent = newVal
-                                                    }
-                                                }
-                                            ))
-                                            .textFieldStyle(.plain)
-                                            .onSubmit { editingCellCoord = nil }
-                                        } else {
-                                            Text(evalDisplay.isEmpty ? " " : evalDisplay)
-                                                .frame(maxWidth: .infinity, alignment: .leading)
-                                                .contentShape(Rectangle())
-                                                .onTapGesture {
-                                                    HapticsManager.shared.tap()
-                                                    store.activeBlockId = block.id
-                                                    editingCellCoord = (rowIdx, colIdx)
-                                                }
-                                        }
-                                    }
-                                    .font(.system(size: 13, weight: isHeader ? .semibold : .regular))
-                                    .foregroundStyle(evalDisplay.hasPrefix("#") ? Color.red : pageInkColor)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 7)
-                                    .frame(width: 120, alignment: .leading)
-                                    .background(isHeader ? Color.primary.opacity(0.05) : Color.clear)
-                                    .overlay(Rectangle().stroke(Color.primary.opacity(0.12), lineWidth: 0.5))
-                                }
-                            }
-                        }
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Color.primary.opacity(0.15), lineWidth: 0.75))
+                if showControls {
+                    tableContextualControlBar(table: table, activeCoord: activeCoord, rowCount: rowCount, colCount: colCount)
+                        .transition(.opacity)
                 }
 
-                HStack(spacing: 10) {
-                    Button("+ Row") {
-                        HapticsManager.shared.tap()
-                        store.updateBlock(in: document.id, blockId: block.id) { $0.tableData?.appendRow() }
-                    }
-                    .buttonStyle(RowePressScaleButtonStyle())
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
+                ScrollView(.horizontal, showsIndicators: true) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        HStack(alignment: .top, spacing: 4) {
+                            VStack(spacing: 0) {
+                                // Subtle spreadsheet column header strip with inline <- / -> / + arrows when active
+                                HStack(spacing: 0) {
+                                    Text("")
+                                        .frame(width: 28, height: 22)
+                                    ForEach(0..<colCount, id: \.self) { colIdx in
+                                        let isColActive = activeCoord?.col == colIdx
+                                        HStack(spacing: 3) {
+                                            if isColActive && colCount > 1 {
+                                                Button {
+                                                    guard colIdx > 0 else { return }
+                                                    HapticsManager.shared.tap()
+                                                    store.updateBlock(in: documentId, blockId: block.id) {
+                                                        $0.tableData?.moveColumn(from: colIdx, to: colIdx - 1)
+                                                    }
+                                                    editingCellCoord = TableCellCoord(row: activeCoord?.row ?? 0, col: colIdx - 1)
+                                                    focusedTableCell = editingCellCoord
+                                                } label: {
+                                                    Image(systemName: "arrow.left")
+                                                        .font(.system(size: 8.5, weight: .bold))
+                                                }
+                                                .buttonStyle(.plain)
+                                                .disabled(colIdx == 0)
+                                                .opacity(colIdx == 0 ? 0.25 : 0.85)
+                                                .help("Move Column Left")
+                                            }
 
-                    Button("+ Column") {
-                        HapticsManager.shared.tap()
-                        store.updateBlock(in: document.id, blockId: block.id) { $0.tableData?.appendColumn() }
+                                            Spacer(minLength: 0)
+                                            Text(columnLetter(colIdx))
+                                                .font(.system(size: 10, weight: isColActive ? .bold : .medium, design: .rounded))
+                                                .foregroundStyle(isColActive ? Color.accentColor : pageInkColor.opacity(0.45))
+                                            Spacer(minLength: 0)
+
+                                            if isColActive && colCount > 1 {
+                                                Button {
+                                                    guard colIdx + 1 < colCount else { return }
+                                                    HapticsManager.shared.tap()
+                                                    store.updateBlock(in: documentId, blockId: block.id) {
+                                                        $0.tableData?.moveColumn(from: colIdx, to: colIdx + 1)
+                                                    }
+                                                    editingCellCoord = TableCellCoord(row: activeCoord?.row ?? 0, col: colIdx + 1)
+                                                    focusedTableCell = editingCellCoord
+                                                } label: {
+                                                    Image(systemName: "arrow.right")
+                                                        .font(.system(size: 8.5, weight: .bold))
+                                                }
+                                                .buttonStyle(.plain)
+                                                .disabled(colIdx >= colCount - 1)
+                                                .opacity(colIdx >= colCount - 1 ? 0.25 : 0.85)
+                                                .help("Move Column Right")
+                                            }
+                                        }
+                                        .padding(.horizontal, 6)
+                                        .frame(width: 132, height: 22)
+                                        .background(isColActive ? Color.accentColor.opacity(0.10) : Color.primary.opacity(0.025))
+                                        .contentShape(Rectangle())
+                                        .onTapGesture {
+                                            focusTableCell(TableCellCoord(row: activeCoord?.row ?? 0, col: colIdx), in: table)
+                                        }
+                                    }
+                                }
+                                .overlay(alignment: .bottom) { Divider().opacity(0.25) }
+
+                                ForEach(0..<rowCount, id: \.self) { rowIdx in
+                                    let isRowActive = activeCoord?.row == rowIdx
+                                    HStack(spacing: 0) {
+                                        // Row gutter with row number & quick Up / Down arrows when active
+                                        VStack(spacing: 1) {
+                                            if isRowActive && rowCount > 1 && rowIdx > 0 {
+                                                Button {
+                                                    HapticsManager.shared.tap()
+                                                    store.updateBlock(in: documentId, blockId: block.id) {
+                                                        $0.tableData?.moveRow(from: rowIdx, to: rowIdx - 1)
+                                                    }
+                                                    editingCellCoord = TableCellCoord(row: rowIdx - 1, col: activeCoord?.col ?? 0)
+                                                    focusedTableCell = editingCellCoord
+                                                } label: {
+                                                    Image(systemName: "chevron.up")
+                                                        .font(.system(size: 7.5, weight: .bold))
+                                                }
+                                                .buttonStyle(.plain)
+                                                .help("Move Row Up")
+                                            }
+                                            Text("\(rowIdx + 1)")
+                                                .font(.system(size: 9.5, weight: isRowActive ? .bold : .medium, design: .monospaced))
+                                                .foregroundStyle(isRowActive ? Color.accentColor : pageInkColor.opacity(0.42))
+                                            if isRowActive && rowCount > 1 && rowIdx + 1 < rowCount {
+                                                Button {
+                                                    HapticsManager.shared.tap()
+                                                    store.updateBlock(in: documentId, blockId: block.id) {
+                                                        $0.tableData?.moveRow(from: rowIdx, to: rowIdx + 1)
+                                                    }
+                                                    editingCellCoord = TableCellCoord(row: rowIdx + 1, col: activeCoord?.col ?? 0)
+                                                    focusedTableCell = editingCellCoord
+                                                } label: {
+                                                    Image(systemName: "chevron.down")
+                                                        .font(.system(size: 7.5, weight: .bold))
+                                                }
+                                                .buttonStyle(.plain)
+                                                .help("Move Row Down")
+                                            }
+                                        }
+                                        .frame(width: 28)
+                                        .frame(maxHeight: .infinity)
+                                        .background(isRowActive ? Color.accentColor.opacity(0.10) : Color.primary.opacity(0.025))
+                                        .overlay(Rectangle().stroke(Color.primary.opacity(0.09), lineWidth: 0.5))
+
+                                        ForEach(0..<table.cells[rowIdx].count, id: \.self) { colIdx in
+                                            let coord = TableCellCoord(row: rowIdx, col: colIdx)
+                                            let cell = table.cells[rowIdx][colIdx]
+                                            let isHeader = (rowIdx == 0 && table.hasHeaderRow) || (colIdx == 0 && table.hasHeaderColumn)
+                                            let isEditing = activeCoord == coord
+                                            let evalDisplay = (evaluated != nil && rowIdx < evaluated!.count && colIdx < evaluated![rowIdx].count)
+                                                ? evaluated![rowIdx][colIdx].displayText
+                                                : cell.rawContent
+
+                                            Group {
+                                                if isEditing {
+                                                    TextField("", text: Binding(
+                                                        get: { cell.rawContent },
+                                                        set: { newVal in
+                                                            store.updateBlock(in: documentId, blockId: block.id, coalesceUndo: true) { blk in
+                                                                if rowIdx < (blk.tableData?.cells.count ?? 0),
+                                                                   colIdx < (blk.tableData?.cells[rowIdx].count ?? 0) {
+                                                                    blk.tableData?.cells[rowIdx][colIdx].rawContent = newVal
+                                                                }
+                                                            }
+                                                        }
+                                                    ))
+                                                    .textFieldStyle(.plain)
+                                                    .focused($focusedTableCell, equals: coord)
+                                                    .onSubmit {
+                                                        advanceTableCellReturn(from: coord, table: table)
+                                                    }
+                                                    .onKeyPress(.tab) {
+                                                        let shift = NSEvent.modifierFlags.contains(.shift)
+                                                        advanceTableCellTab(from: coord, backwards: shift, table: table)
+                                                        return .handled
+                                                    }
+                                                    .onKeyPress(.upArrow) {
+                                                        if coord.row > 0 {
+                                                            focusTableCell(TableCellCoord(row: coord.row - 1, col: coord.col), in: table)
+                                                            return .handled
+                                                        }
+                                                        return .ignored
+                                                    }
+                                                    .onKeyPress(.downArrow) {
+                                                        if coord.row + 1 < rowCount {
+                                                            focusTableCell(TableCellCoord(row: coord.row + 1, col: coord.col), in: table)
+                                                            return .handled
+                                                        }
+                                                        return .ignored
+                                                    }
+                                                    .onKeyPress(.escape) {
+                                                        focusTableCell(nil, in: table)
+                                                        return .handled
+                                                    }
+                                                } else {
+                                                    Text(evalDisplay.isEmpty ? " " : evalDisplay)
+                                                        .lineLimit(2)
+                                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                                        .contentShape(Rectangle())
+                                                        .onTapGesture {
+                                                            HapticsManager.shared.tap()
+                                                            focusTableCell(coord, in: table)
+                                                        }
+                                                }
+                                            }
+                                            .font(.system(size: 13, weight: isHeader ? .semibold : .regular))
+                                            .foregroundStyle(evalDisplay.hasPrefix("#") ? Color.red : pageInkColor)
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 7)
+                                            .frame(width: 132, alignment: .leading)
+                                            .background(
+                                                isEditing
+                                                    ? Color.accentColor.opacity(0.09)
+                                                    : (isHeader ? Color.primary.opacity(0.055) : ((isRowActive || activeCoord?.col == colIdx) ? Color.primary.opacity(0.02) : Color.clear))
+                                            )
+                                            .overlay(
+                                                Rectangle()
+                                                    .stroke(isEditing ? Color.accentColor : Color.primary.opacity(0.12), lineWidth: isEditing ? 1.4 : 0.5)
+                                            )
+                                            .contextMenu {
+                                                tableCellContextMenu(rowIdx: rowIdx, colIdx: colIdx, rowCount: rowCount, colCount: colCount, table: table)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Color.primary.opacity(0.16), lineWidth: 0.75))
+
+                            // Right-edge vertical '+' button right where columns grow
+                            Button {
+                                HapticsManager.shared.tap()
+                                store.updateBlock(in: documentId, blockId: block.id) { $0.tableData?.appendColumn() }
+                                focusTableCell(TableCellCoord(row: activeCoord?.row ?? 0, col: colCount), in: table)
+                            } label: {
+                                VStack {
+                                    Spacer(minLength: 4)
+                                    Image(systemName: "plus")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(.secondary)
+                                    Spacer(minLength: 4)
+                                }
+                                .frame(width: 24)
+                                .frame(maxHeight: .infinity)
+                                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(showControls ? 0.055 : 0.02)))
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .opacity(showControls ? 1.0 : 0.35)
+                            .help("Add Column")
+                        }
+
+                        // Bottom-edge horizontal '+' bar right where rows grow
+                        Button {
+                            HapticsManager.shared.tap()
+                            store.updateBlock(in: documentId, blockId: block.id) { $0.tableData?.appendRow() }
+                            let next = TableCellCoord(row: rowCount, col: activeCoord?.col ?? 0)
+                            editingCellCoord = next
+                            DispatchQueue.main.async { focusedTableCell = next }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Spacer()
+                                Image(systemName: "plus")
+                                    .font(.system(size: 10, weight: .semibold))
+                                Text("Row")
+                                    .font(.system(size: 11, weight: .medium))
+                                Spacer()
+                            }
+                            .foregroundStyle(.secondary)
+                            .frame(width: CGFloat(colCount) * 132 + 28, height: 24)
+                            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(showControls ? 0.055 : 0.02)))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.top, 4)
+                        .opacity(showControls ? 1.0 : 0.35)
+                        .help("Add Row")
                     }
-                    .buttonStyle(RowePressScaleButtonStyle())
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
                 }
             }
             .padding(.vertical, 6)
+        }
+    }
+
+    private func tableContextualControlBar(table: TableData, activeCoord: TableCellCoord?, rowCount: Int, colCount: Int) -> some View {
+        let r = activeCoord?.row ?? 0
+        let c = activeCoord?.col ?? 0
+
+        return HStack(spacing: 8) {
+            // Cell coordinate badge + 4-way cell arrow stepper
+            HStack(spacing: 3) {
+                Text(activeCoord != nil ? "\(columnLetter(c))\(r + 1)" : "\(rowCount)×\(colCount)")
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .foregroundStyle(activeCoord != nil ? Color.accentColor : .secondary)
+                    .padding(.horizontal, 6)
+
+                tableMiniIconBtn("arrow.left", help: "Select Cell Left", disabled: activeCoord == nil || c == 0) {
+                    focusTableCell(TableCellCoord(row: r, col: c - 1), in: table)
+                }
+                tableMiniIconBtn("arrow.up", help: "Select Cell Above", disabled: activeCoord == nil || r == 0) {
+                    focusTableCell(TableCellCoord(row: r - 1, col: c), in: table)
+                }
+                tableMiniIconBtn("arrow.down", help: "Select Cell Below", disabled: activeCoord == nil || r >= rowCount - 1) {
+                    focusTableCell(TableCellCoord(row: r + 1, col: c), in: table)
+                }
+                tableMiniIconBtn("arrow.right", help: "Select Cell Right", disabled: activeCoord == nil || c >= colCount - 1) {
+                    focusTableCell(TableCellCoord(row: r, col: c + 1), in: table)
+                }
+            }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 3)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.05)))
+
+            // Row controls (Move Up ↑, Move Down ↓, Insert Below +, Delete Row)
+            HStack(spacing: 3) {
+                Text("Row")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 4)
+                tableMiniIconBtn("arrow.up", help: "Move Row Up", disabled: activeCoord == nil || r == 0) {
+                    store.updateBlock(in: documentId, blockId: block.id) { $0.tableData?.moveRow(from: r, to: r - 1) }
+                    editingCellCoord = TableCellCoord(row: r - 1, col: c)
+                    focusedTableCell = editingCellCoord
+                }
+                tableMiniIconBtn("arrow.down", help: "Move Row Down", disabled: activeCoord == nil || r >= rowCount - 1) {
+                    store.updateBlock(in: documentId, blockId: block.id) { $0.tableData?.moveRow(from: r, to: r + 1) }
+                    editingCellCoord = TableCellCoord(row: r + 1, col: c)
+                    focusedTableCell = editingCellCoord
+                }
+                tableMiniIconBtn("plus", help: "Insert Row Below", disabled: false) {
+                    let insertAt = activeCoord != nil ? (r + 1) : rowCount
+                    store.updateBlock(in: documentId, blockId: block.id) { $0.tableData?.insertRow(at: insertAt) }
+                    editingCellCoord = TableCellCoord(row: insertAt, col: c)
+                    DispatchQueue.main.async { focusedTableCell = editingCellCoord }
+                }
+                tableMiniIconBtn("trash", help: "Delete Row", destructive: true, disabled: activeCoord == nil || rowCount <= 1) {
+                    store.updateBlock(in: documentId, blockId: block.id) { $0.tableData?.deleteRow(at: r) }
+                    editingCellCoord = TableCellCoord(row: max(0, min(r, rowCount - 2)), col: c)
+                }
+            }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 3)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.05)))
+
+            // Column controls (Move Left ←, Move Right →, Insert Right +, Delete Col)
+            HStack(spacing: 3) {
+                Text("Col")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 4)
+                tableMiniIconBtn("arrow.left", help: "Move Column Left", disabled: activeCoord == nil || c == 0) {
+                    store.updateBlock(in: documentId, blockId: block.id) { $0.tableData?.moveColumn(from: c, to: c - 1) }
+                    editingCellCoord = TableCellCoord(row: r, col: c - 1)
+                    focusedTableCell = editingCellCoord
+                }
+                tableMiniIconBtn("arrow.right", help: "Move Column Right", disabled: activeCoord == nil || c >= colCount - 1) {
+                    store.updateBlock(in: documentId, blockId: block.id) { $0.tableData?.moveColumn(from: c, to: c + 1) }
+                    editingCellCoord = TableCellCoord(row: r, col: c + 1)
+                    focusedTableCell = editingCellCoord
+                }
+                tableMiniIconBtn("plus", help: "Insert Column Right", disabled: false) {
+                    let insertAt = activeCoord != nil ? (c + 1) : colCount
+                    store.updateBlock(in: documentId, blockId: block.id) { $0.tableData?.insertColumn(at: insertAt) }
+                    editingCellCoord = TableCellCoord(row: r, col: insertAt)
+                    DispatchQueue.main.async { focusedTableCell = editingCellCoord }
+                }
+                tableMiniIconBtn("trash", help: "Delete Column", destructive: true, disabled: activeCoord == nil || colCount <= 1) {
+                    store.updateBlock(in: documentId, blockId: block.id) { $0.tableData?.deleteColumn(at: c) }
+                    editingCellCoord = TableCellCoord(row: r, col: max(0, min(c, colCount - 2)))
+                }
+            }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 3)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.05)))
+
+            Menu {
+                Button {
+                    store.updateBlock(in: documentId, blockId: block.id) { $0.tableData?.hasHeaderRow.toggle() }
+                } label: {
+                    Label("Header Row", systemImage: table.hasHeaderRow ? "checkmark" : "")
+                }
+                Button {
+                    store.updateBlock(in: documentId, blockId: block.id) { $0.tableData?.hasHeaderColumn.toggle() }
+                } label: {
+                    Label("Header Column", systemImage: table.hasHeaderColumn ? "checkmark" : "")
+                }
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 24, height: 22)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.05)))
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+        }
+    }
+
+    private func tableMiniIconBtn(_ icon: String, help: String, destructive: Bool = false, disabled: Bool, action: @escaping () -> Void) -> some View {
+        Button {
+            HapticsManager.shared.tap()
+            action()
+        } label: {
+            Image(systemName: icon)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(disabled ? Color.secondary.opacity(0.35) : (destructive ? Color.red : Color.primary))
+                .frame(width: 20, height: 20)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .help(help)
+    }
+
+    @ViewBuilder
+    private func tableCellContextMenu(rowIdx: Int, colIdx: Int, rowCount: Int, colCount: Int, table: TableData) -> some View {
+        Section("Row \(rowIdx + 1)") {
+            Button("Insert Row Above") {
+                store.updateBlock(in: documentId, blockId: block.id) { $0.tableData?.insertRow(at: rowIdx) }
+            }
+            Button("Insert Row Below") {
+                store.updateBlock(in: documentId, blockId: block.id) { $0.tableData?.insertRow(at: rowIdx + 1) }
+            }
+            Button("Move Row Up ↑") {
+                store.updateBlock(in: documentId, blockId: block.id) { $0.tableData?.moveRow(from: rowIdx, to: rowIdx - 1) }
+            }
+            .disabled(rowIdx == 0)
+            Button("Move Row Down ↓") {
+                store.updateBlock(in: documentId, blockId: block.id) { $0.tableData?.moveRow(from: rowIdx, to: rowIdx + 1) }
+            }
+            .disabled(rowIdx >= rowCount - 1)
+            Button("Delete Row", role: .destructive) {
+                store.updateBlock(in: documentId, blockId: block.id) { $0.tableData?.deleteRow(at: rowIdx) }
+            }
+            .disabled(rowCount <= 1)
+        }
+        Section("Column \(columnLetter(colIdx))") {
+            Button("Insert Column Left") {
+                store.updateBlock(in: documentId, blockId: block.id) { $0.tableData?.insertColumn(at: colIdx) }
+            }
+            Button("Insert Column Right") {
+                store.updateBlock(in: documentId, blockId: block.id) { $0.tableData?.insertColumn(at: colIdx + 1) }
+            }
+            Button("Move Column Left ←") {
+                store.updateBlock(in: documentId, blockId: block.id) { $0.tableData?.moveColumn(from: colIdx, to: colIdx - 1) }
+            }
+            .disabled(colIdx == 0)
+            Button("Move Column Right →") {
+                store.updateBlock(in: documentId, blockId: block.id) { $0.tableData?.moveColumn(from: colIdx, to: colIdx + 1) }
+            }
+            .disabled(colIdx >= colCount - 1)
+            Button("Delete Column", role: .destructive) {
+                store.updateBlock(in: documentId, blockId: block.id) { $0.tableData?.deleteColumn(at: colIdx) }
+            }
+            .disabled(colCount <= 1)
+        }
+        Section("Headers") {
+            Button(table.hasHeaderRow ? "Unpin Header Row" : "Use Header Row") {
+                store.updateBlock(in: documentId, blockId: block.id) { $0.tableData?.hasHeaderRow.toggle() }
+            }
+            Button(table.hasHeaderColumn ? "Unpin Header Column" : "Use Header Column") {
+                store.updateBlock(in: documentId, blockId: block.id) { $0.tableData?.hasHeaderColumn.toggle() }
+            }
         }
     }
 
@@ -714,8 +1155,18 @@ struct BlockRowView: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 10) {
-                    Text(collection.title)
-                        .font(.system(size: 18, weight: .bold))
+                    TextField("Collection Title", text: Binding(
+                        get: { collection.title },
+                        set: { newTitle in
+                            store.updateBlock(in: documentId, blockId: block.id, coalesceUndo: true) {
+                                $0.collectionData?.title = newTitle
+                                $0.content = newTitle
+                            }
+                        }
+                    ))
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 18, weight: .bold))
+
                     Spacer()
 
                     HStack(spacing: 6) {
@@ -727,8 +1178,15 @@ struct BlockRowView: View {
                     }
                     .roweGlassInput(cornerRadius: 14)
 
+                    GlassCircleButton(systemImage: "rectangle.split.3x1", helpText: "Add Column", size: 28, iconSize: 11) {
+                        store.updateBlock(in: documentId, blockId: block.id) { blk in
+                            let nextColNum = (blk.collectionData?.columns.count ?? 0) + 1
+                            blk.collectionData?.appendColumn(title: "Field \(nextColNum)")
+                        }
+                    }
+
                     GlassCircleButton(systemImage: "plus", helpText: "Add Row", size: 28) {
-                        store.updateBlock(in: document.id, blockId: block.id) { blk in
+                        store.updateBlock(in: documentId, blockId: block.id) { blk in
                             guard var col = blk.collectionData else { return }
                             var vals: [String: String] = [:]
                             if let firstCol = col.columns.first { vals[firstCol.id] = "New Item" }
@@ -743,7 +1201,7 @@ struct BlockRowView: View {
                     selection: Binding(
                         get: { collection.viewMode },
                         set: { mode in
-                            store.updateBlock(in: document.id, blockId: block.id) { $0.collectionData?.viewMode = mode }
+                            store.updateBlock(in: documentId, blockId: block.id) { $0.collectionData?.viewMode = mode }
                         }
                     ),
                     height: 30,
@@ -753,25 +1211,75 @@ struct BlockRowView: View {
 
                 switch collection.viewMode {
                 case .table:
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        VStack(spacing: 0) {
+                    ScrollView(.horizontal, showsIndicators: true) {
+                        VStack(alignment: .leading, spacing: 0) {
                             HStack(spacing: 0) {
                                 Text("#")
                                     .font(.system(size: 11.5, weight: .medium))
                                     .foregroundStyle(.secondary)
                                     .frame(width: 34)
-                                ForEach(collection.columns) { col in
+                                ForEach(Array(collection.columns.enumerated()), id: \.element.id) { colIdx, col in
                                     HStack(spacing: 4) {
-                                        Image(systemName: col.type == .url ? "link" : (col.type == .singleSelect ? "tag" : "textformat"))
+                                        Image(systemName: iconForFieldType(col.type))
                                             .font(.system(size: 10.5))
                                             .foregroundStyle(.secondary)
                                         Text(col.title)
                                             .font(.system(size: 12, weight: .medium))
                                             .foregroundStyle(.secondary)
                                             .lineLimit(1)
+                                        Spacer(minLength: 2)
+                                        if collection.columns.count > 1 && isHovered {
+                                            Button {
+                                                store.updateBlock(in: documentId, blockId: block.id) { $0.collectionData?.moveColumn(id: col.id, delta: -1) }
+                                            } label: {
+                                                Image(systemName: "arrow.left").font(.system(size: 8.5, weight: .semibold))
+                                            }
+                                            .buttonStyle(.plain)
+                                            .disabled(colIdx == 0)
+                                            .opacity(colIdx == 0 ? 0.2 : 0.7)
+
+                                            Button {
+                                                store.updateBlock(in: documentId, blockId: block.id) { $0.collectionData?.moveColumn(id: col.id, delta: 1) }
+                                            } label: {
+                                                Image(systemName: "arrow.right").font(.system(size: 8.5, weight: .semibold))
+                                            }
+                                            .buttonStyle(.plain)
+                                            .disabled(colIdx >= collection.columns.count - 1)
+                                            .opacity(colIdx >= collection.columns.count - 1 ? 0.2 : 0.7)
+                                        }
                                     }
                                     .padding(.horizontal, 10)
                                     .frame(width: col.width, alignment: .leading)
+                                    .contextMenu {
+                                        Button("Rename Column…") {
+                                            renameColumnDraft = col.title
+                                            renamingColumnId = col.id
+                                        }
+                                        Menu("Field Type") {
+                                            ForEach(CollectionFieldType.allCases, id: \.self) { fType in
+                                                Button(fType.rawValue.capitalized) {
+                                                    store.updateBlock(in: documentId, blockId: block.id) { blk in
+                                                        if let idx = blk.collectionData?.columns.firstIndex(where: { $0.id == col.id }) {
+                                                            blk.collectionData?.columns[idx].type = fType
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        Button("Move Left ←") {
+                                            store.updateBlock(in: documentId, blockId: block.id) { $0.collectionData?.moveColumn(id: col.id, delta: -1) }
+                                        }
+                                        .disabled(colIdx == 0)
+                                        Button("Move Right →") {
+                                            store.updateBlock(in: documentId, blockId: block.id) { $0.collectionData?.moveColumn(id: col.id, delta: 1) }
+                                        }
+                                        .disabled(colIdx >= collection.columns.count - 1)
+                                        Divider()
+                                        Button("Delete Column", role: .destructive) {
+                                            store.updateBlock(in: documentId, blockId: block.id) { $0.collectionData?.deleteColumn(id: col.id) }
+                                        }
+                                        .disabled(collection.columns.count <= 1)
+                                    }
                                 }
                             }
                             .padding(.vertical, 8)
@@ -786,18 +1294,37 @@ struct BlockRowView: View {
                                         .frame(width: 34)
                                     ForEach(collection.columns) { col in
                                         let value = row.values[col.id] ?? ""
+                                        let cellKey = "\(row.id):\(col.id)"
                                         Group {
-                                            if col.type == .singleSelect && !value.isEmpty {
+                                            if col.type == .checkbox {
+                                                let checked = (value.lowercased() == "true" || value == "1" || value == "yes")
+                                                Button {
+                                                    HapticsManager.shared.tap()
+                                                    store.updateBlock(in: documentId, blockId: block.id) { blk in
+                                                        if let rIdx = blk.collectionData?.rows.firstIndex(where: { $0.id == row.id }) {
+                                                            blk.collectionData?.rows[rIdx].values[col.id] = checked ? "false" : "true"
+                                                        }
+                                                    }
+                                                } label: {
+                                                    Image(systemName: checked ? "checkmark.square.fill" : "square")
+                                                        .font(.system(size: 13.5))
+                                                        .foregroundStyle(checked ? Color.accentColor : .secondary)
+                                                }
+                                                .buttonStyle(.plain)
+                                            } else if col.type == .singleSelect && !value.isEmpty && editingCollectionCellKey != cellKey {
                                                 Text(value)
                                                     .font(.system(size: 11.5, weight: .medium))
                                                     .padding(.horizontal, 8)
                                                     .padding(.vertical, 3)
                                                     .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(pillTint(for: value)))
+                                                    .onTapGesture {
+                                                        editingCollectionCellKey = cellKey
+                                                    }
                                             } else {
-                                                TextField("", text: Binding(
+                                                TextField(col.type == .singleSelect ? "Tag…" : "", text: Binding(
                                                     get: { value },
                                                     set: { updated in
-                                                        store.updateBlock(in: document.id, blockId: block.id, coalesceUndo: true) { blk in
+                                                        store.updateBlock(in: documentId, blockId: block.id, coalesceUndo: true) { blk in
                                                             if let rIdx = blk.collectionData?.rows.firstIndex(where: { $0.id == row.id }) {
                                                                 blk.collectionData?.rows[rIdx].values[col.id] = updated
                                                             }
@@ -807,6 +1334,11 @@ struct BlockRowView: View {
                                                 .textFieldStyle(.plain)
                                                 .font(.system(size: 13))
                                                 .foregroundStyle(col.type == .url ? .secondary : .primary)
+                                                .onSubmit {
+                                                    if editingCollectionCellKey == cellKey {
+                                                        editingCollectionCellKey = nil
+                                                    }
+                                                }
                                             }
                                         }
                                         .padding(.horizontal, 10)
@@ -815,6 +1347,20 @@ struct BlockRowView: View {
                                 }
                                 .padding(.vertical, 8)
                                 .overlay(alignment: .bottom) { Divider().opacity(0.2) }
+                                .contextMenu {
+                                    Button("Move Row Up ↑") {
+                                        store.updateBlock(in: documentId, blockId: block.id) { $0.collectionData?.moveRow(id: row.id, delta: -1) }
+                                    }
+                                    .disabled(idx == 0)
+                                    Button("Move Row Down ↓") {
+                                        store.updateBlock(in: documentId, blockId: block.id) { $0.collectionData?.moveRow(id: row.id, delta: 1) }
+                                    }
+                                    .disabled(idx >= visibleRows.count - 1)
+                                    Divider()
+                                    Button("Delete Row", role: .destructive) {
+                                        store.updateBlock(in: documentId, blockId: block.id) { $0.collectionData?.deleteRow(id: row.id) }
+                                    }
+                                }
                             }
                         }
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -827,8 +1373,18 @@ struct BlockRowView: View {
                                 ForEach(collection.columns.prefix(3)) { col in
                                     let val = row.values[col.id] ?? ""
                                     if col.id == collection.columns.first?.id {
-                                        Text(val.isEmpty ? "Untitled" : val)
-                                            .font(.system(size: 13.5, weight: .semibold))
+                                        TextField("Untitled", text: Binding(
+                                            get: { val },
+                                            set: { updated in
+                                                store.updateBlock(in: documentId, blockId: block.id, coalesceUndo: true) { blk in
+                                                    if let rIdx = blk.collectionData?.rows.firstIndex(where: { $0.id == row.id }) {
+                                                        blk.collectionData?.rows[rIdx].values[col.id] = updated
+                                                    }
+                                                }
+                                            }
+                                        ))
+                                        .textFieldStyle(.plain)
+                                        .font(.system(size: 13.5, weight: .semibold))
                                     } else if !val.isEmpty {
                                         Text(val)
                                             .font(.system(size: 11.5))
@@ -841,6 +1397,11 @@ struct BlockRowView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(12)
                             .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.045)))
+                            .contextMenu {
+                                Button("Delete Item", role: .destructive) {
+                                    store.updateBlock(in: documentId, blockId: block.id) { $0.collectionData?.deleteRow(id: row.id) }
+                                }
+                            }
                         }
                     }
                 case .kanban:
@@ -863,6 +1424,11 @@ struct BlockRowView: View {
                                             .padding(10)
                                             .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .controlBackgroundColor)))
                                             .shadow(color: .black.opacity(0.05), radius: 2, y: 1)
+                                            .contextMenu {
+                                                Button("Delete Item", role: .destructive) {
+                                                    store.updateBlock(in: documentId, blockId: block.id) { $0.collectionData?.deleteRow(id: row.id) }
+                                                }
+                                            }
                                     }
                                 }
                                 .padding(10)
@@ -874,6 +1440,37 @@ struct BlockRowView: View {
                 }
             }
             .padding(.vertical, 8)
+            .alert("Rename Column", isPresented: Binding(
+                get: { renamingColumnId != nil },
+                set: { if !$0 { renamingColumnId = nil } }
+            )) {
+                TextField("Column name", text: $renameColumnDraft)
+                Button("Save") {
+                    if let cId = renamingColumnId {
+                        let trimmed = renameColumnDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !trimmed.isEmpty {
+                            store.updateBlock(in: documentId, blockId: block.id) { blk in
+                                if let idx = blk.collectionData?.columns.firstIndex(where: { $0.id == cId }) {
+                                    blk.collectionData?.columns[idx].title = trimmed
+                                }
+                            }
+                        }
+                    }
+                    renamingColumnId = nil
+                }
+                Button("Cancel", role: .cancel) { renamingColumnId = nil }
+            }
+        }
+    }
+
+    private func iconForFieldType(_ type: CollectionFieldType) -> String {
+        switch type {
+        case .url: "link"
+        case .singleSelect: "tag"
+        case .checkbox: "checkmark.square"
+        case .number: "number"
+        case .date: "calendar"
+        case .text: "textformat"
         }
     }
 

@@ -25,7 +25,7 @@ enum IOSTab: Int, CaseIterable, Hashable {
 }
 
 enum IOSRoute: Hashable, Codable {
-    case allDocs(folderId: String?, title: String, isTrash: Bool)
+    case allDocs(folderId: String?, title: String, isTrash: Bool, initialSearch: String? = nil)
     case document(String)
     case settings
     case connections
@@ -150,11 +150,59 @@ struct IOSRootShellView: View {
     }
 
     private var shouldHideBottomControls: Bool {
-        isInsideDocument || isInsideSettings
+        isInsideDocument || isInsideSettings || store.isQuickOpenPresented
+    }
+
+    private var activeFolderIdForCreation: String? {
+        if case .allDocs(let folderId, _, let isTrash, _) = activePath.last, !isTrash {
+            return folderId
+        }
+        return nil
+    }
+
+    private var shouldHidePlusOnCurrentHomeRoute: Bool {
+        guard selectedTab == .home, let last = activePath.last else { return false }
+        switch last {
+        case .connections, .sharedWithMe:
+            return true
+        case .allDocs(_, _, let isTrash, _):
+            return isTrash
+        default:
+            return false
+        }
     }
 
     private var isCalendarPageOpen: Bool {
         selectedTab == .calendar && calendarPath.isEmpty && !showOnboarding
+    }
+
+    private func currentWindowScreenHeight() -> CGFloat {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        if let active = scenes.first(where: { $0.activationState == .foregroundActive }) {
+            return active.screen.bounds.height
+        }
+        return scenes.first?.screen.bounds.height ?? 852
+    }
+
+    private func sanitizePersistedPaths() {
+        let validDocIds = Set(store.documents.filter { !$0.isTrashed }.map(\.id))
+        let validFolderIds = Set(store.folders.map(\.id))
+        func sanitize(_ path: [IOSRoute]) -> [IOSRoute] {
+            path.filter { route in
+                switch route {
+                case .document(let id):
+                    return validDocIds.contains(id)
+                case .allDocs(let folderId, _, _, _):
+                    if let folderId { return validFolderIds.contains(folderId) }
+                    return true
+                default:
+                    return true
+                }
+            }
+        }
+        homePath = sanitize(homePath)
+        tasksPath = sanitize(tasksPath)
+        calendarPath = sanitize(calendarPath)
     }
 
     var body: some View {
@@ -190,12 +238,18 @@ struct IOSRootShellView: View {
                         showQuickAddSheet = true
                     }
                 },
-                onReplayOnboarding: { showOnboarding = true },
+                onReplayOnboarding: {
+                    homePath.removeAll()
+                    tasksPath.removeAll()
+                    calendarPath.removeAll()
+                    showOnboarding = true
+                },
                 onTabBarFrameChange: { rect in
                     tabBarPillRect = rect
                 }
             )
             .ignoresSafeArea()
+            .accessibilityHidden(showQuickAddSheet || store.isQuickOpenPresented)
 
             // Smooth scrim behind expanded Task Composer (tapping outside does NOT dismiss; close via swipe-down or X)
             Color.black.opacity(showQuickAddSheet ? 0.32 * composerDismissOpacity * max(0.25, 1.0 - max(0, composerDragOffsetY) / 280.0) : 0)
@@ -222,7 +276,7 @@ struct IOSRootShellView: View {
                             Color.clear
                                 .allowsHitTesting(false)
 
-                            if !showQuickAddSheet {
+                            if !showQuickAddSheet && !shouldHidePlusOnCurrentHomeRoute {
                                 Button {
                                     if selectedTab == .calendar || selectedTab == .tasks {
                                         IOSHaptics.shared.playComposerMorphHaptic(expanding: true)
@@ -237,7 +291,7 @@ struct IOSRootShellView: View {
                                     } else {
                                         IOSHaptics.shared.tap()
                                         IOSKeyboard.dismiss()
-                                        let doc = store.createDocument(openImmediately: false)
+                                        let doc = store.createDocument(folderId: activeFolderIdForCreation, openImmediately: false)
                                         homePath.append(.document(doc.id))
                                     }
                                 } label: {
@@ -321,6 +375,7 @@ struct IOSRootShellView: View {
                                 .id(editingTaskItem?.id ?? "create-new-task")
                                 .frame(width: max(260, geo.size.width - 28))
                                 .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
                                 .roweIOSGlassRoundedRect(radius: 24, interactive: false)
                                 .modifier(ConditionalGlassMorphID(enabled: editingTaskItem == nil, id: "taskComposerMorph", namespace: composerMorphNS))
                                 .onGeometryChange(for: CGRect.self) { proxy in
@@ -399,7 +454,7 @@ struct IOSRootShellView: View {
                 )
             }
 
-            // Global Contextual Search (pull-down from anywhere on iOS, matching macOS QuickOpenPanel)
+            // Global Contextual Search (Spotlight-style top card inside safe area, matching macOS QuickOpenPanel)
             if store.isQuickOpenPresented {
                 Color.black.opacity(0.42)
                     .ignoresSafeArea()
@@ -410,20 +465,24 @@ struct IOSRootShellView: View {
                         }
                     }
 
-                IOSQuickOpenView(
-                    store: store,
-                    resolvedAccent: resolvedAccent,
-                    onNavigateRoute: { route, targetTab in
-                        if let targetTab { selectedTab = targetTab }
-                        switch selectedTab {
-                        case .home: homePath.append(route)
-                        case .tasks: tasksPath.append(route)
-                        case .calendar: calendarPath.append(route)
+                GeometryReader { quickGeo in
+                    IOSQuickOpenView(
+                        store: store,
+                        resolvedAccent: resolvedAccent,
+                        maxResultsHeight: max(112, min(380, quickGeo.size.height - 148)),
+                        onNavigateRoute: { route, targetTab in
+                            if let targetTab { selectedTab = targetTab }
+                            switch selectedTab {
+                            case .home: homePath.append(route)
+                            case .tasks: tasksPath.append(route)
+                            case .calendar: calendarPath.append(route)
+                            }
                         }
-                    }
-                )
-                .padding(.horizontal, 14)
-                .padding(.bottom, 12)
+                    )
+                    .padding(.horizontal, 14)
+                    .padding(.top, 12)
+                    .frame(width: quickGeo.size.width, height: quickGeo.size.height, alignment: .top)
+                }
                 .transition(.roweConvergeUnblur)
             }
         }
@@ -432,18 +491,29 @@ struct IOSRootShellView: View {
         .animation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations), value: shouldHideBottomControls)
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
             guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
-            let screenH = UIScreen.main.bounds.height
-            let overlap = max(0, screenH - frame.minY)
-            if overlap > 120 {
-                lastKnownKeyboardHeight = overlap
+            let screenH = currentWindowScreenHeight()
+            let newHeight = max(0, screenH - frame.minY)
+            let isOverlayActive = showQuickAddSheet || store.isQuickOpenPresented || flightCoordinator.activeFlight != nil
+            guard isOverlayActive else {
+                if newHeight <= 0.5 && keyboardHeight > 0 {
+                    keyboardHeight = 0
+                }
+                return
             }
-            withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
-                keyboardHeight = overlap
+            if newHeight > 120 && abs(newHeight - lastKnownKeyboardHeight) > 0.5 {
+                lastKnownKeyboardHeight = newHeight
+            }
+            if abs(newHeight - keyboardHeight) > 0.5 {
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
+                    keyboardHeight = newHeight
+                }
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
-            withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
-                keyboardHeight = 0
+            if keyboardHeight > 0 {
+                withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
+                    keyboardHeight = 0
+                }
             }
         }
         .overlay {
@@ -470,25 +540,21 @@ struct IOSRootShellView: View {
             IOSPinLockSheet(store: store, request: req) {
                 store.pinPromptRequest = nil
             }
-            .presentationDetents([.fraction(0.64), .large])
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
             .presentationCornerRadius(28)
         }
         .onChange(of: store.hasLoadedFromDisk) { _, loaded in
+            IOSHaptics.shared.isEnabled = store.settings.enableHaptics
             if loaded {
                 if !store.settings.hasCompletedOnboarding {
                     showOnboarding = true
                 }
-                let validDocIds = Set(store.documents.filter { !$0.isTrashed }.map(\.id))
-                func sanitize(_ path: [IOSRoute]) -> [IOSRoute] {
-                    path.filter { route in
-                        if case .document(let id) = route { return validDocIds.contains(id) }
-                        return true
-                    }
-                }
-                homePath = sanitize(homePath)
-                tasksPath = sanitize(tasksPath)
-                calendarPath = sanitize(calendarPath)
+                sanitizePersistedPaths()
             }
+        }
+        .onChange(of: store.settings.enableHaptics) { _, enabled in
+            IOSHaptics.shared.isEnabled = enabled
         }
         .onChange(of: selectedTab) { _, tab in
             IOSNavigationPersistence.saveTab(tab)
@@ -539,8 +605,11 @@ struct IOSRootShellView: View {
         }
         .onAppear {
             IOSHaptics.shared.isEnabled = store.settings.enableHaptics
-            if store.hasLoadedFromDisk && !store.settings.hasCompletedOnboarding {
-                showOnboarding = true
+            if store.hasLoadedFromDisk {
+                if !store.settings.hasCompletedOnboarding {
+                    showOnboarding = true
+                }
+                sanitizePersistedPaths()
             }
         }
     }
@@ -697,7 +766,9 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
         let vc = UIHostingController(rootView: rootView)
         let item = UITabBarItem(title: nil, image: UIImage(systemName: tab.icon), tag: tab.rawValue)
         item.accessibilityLabel = tab.label
-        item.imageInsets = UIEdgeInsets(top: 6, left: 0, bottom: -6, right: 0)
+        if #unavailable(iOS 26.0) {
+            item.imageInsets = UIEdgeInsets(top: 6, left: 0, bottom: -6, right: 0)
+        }
         vc.tabBarItem = item
         return vc
     }
@@ -718,7 +789,6 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
             .navigationDestination(for: IOSRoute.self) { route in
                 destinationView(for: route, path: $homePath, zoomNS: homeZoomNS)
             }
-            .background(IOSSwipeBackEnabler().frame(width: 0, height: 0))
         }
     }
 
@@ -737,7 +807,6 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
             .navigationDestination(for: IOSRoute.self) { route in
                 destinationView(for: route, path: $tasksPath, zoomNS: tasksZoomNS)
             }
-            .background(IOSSwipeBackEnabler().frame(width: 0, height: 0))
         }
     }
 
@@ -756,14 +825,13 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
             .navigationDestination(for: IOSRoute.self) { route in
                 destinationView(for: route, path: $calendarPath, zoomNS: calendarZoomNS)
             }
-            .background(IOSSwipeBackEnabler().frame(width: 0, height: 0))
         }
     }
 
     @ViewBuilder
     private func destinationView(for route: IOSRoute, path: Binding<[IOSRoute]>, zoomNS: Namespace.ID) -> some View {
         switch route {
-        case .allDocs(let folderId, let title, let isTrash):
+        case .allDocs(let folderId, let title, let isTrash, let initialSearch):
             let srcId = isTrash ? "row-trash" : (folderId.map { "folder-\($0)" } ?? "row-alldocs")
             IOSAllDocsView(
                 store: store,
@@ -771,6 +839,7 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
                 folderId: folderId,
                 isTrashMode: isTrash,
                 zoomNamespace: zoomNS,
+                initialSearchText: initialSearch ?? "",
                 onOpenDoc: { id in path.wrappedValue.append(.document(id)) }
             )
             .navigationTransition(.zoom(sourceID: srcId, in: zoomNS))
@@ -793,7 +862,7 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
             IOSConnectionsView(store: store)
                 .navigationTransition(.zoom(sourceID: "row-connections", in: zoomNS))
         case .sharedWithMe:
-            IOSSharedPlaceholderView(store: store)
+            IOSSharedPlaceholderView(store: store, resolvedAccent: resolvedAccent)
                 .navigationTransition(.zoom(sourceID: "row-shared", in: zoomNS))
         }
     }
@@ -806,7 +875,17 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
         func tabBarController(_ tabBarController: UITabBarController, didSelect viewController: UIViewController) {
             IOSHaptics.shared.toggle()
             IOSKeyboard.dismiss()
-            if let tab = IOSTab(rawValue: tabBarController.selectedIndex) {
+            guard let tab = IOSTab(rawValue: tabBarController.selectedIndex) else { return }
+            if tab == parent.selectedTab {
+                switch tab {
+                case .home:
+                    if !parent.homePath.isEmpty { parent.homePath.removeAll() }
+                case .tasks:
+                    if !parent.tasksPath.isEmpty { parent.tasksPath.removeAll() }
+                case .calendar:
+                    if !parent.calendarPath.isEmpty { parent.calendarPath.removeAll() }
+                }
+            } else {
                 parent.selectedTab = tab
             }
         }
@@ -816,14 +895,21 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
 
 
 private struct IOSSharedPlaceholderView: View {
+    @Environment(\.colorScheme) private var colorScheme
     @Bindable var store: WorkspaceStore
+    var resolvedAccent: Color? = nil
+
+    private var effectiveAccent: Color {
+        resolvedAccent ?? Color(hex: store.settings.accentColor.resolvedHex(isDark: colorScheme == .dark))
+    }
+
     var body: some View {
         List {
             if store.sharedDocuments.isEmpty {
                 VStack(spacing: 14) {
                     RoweEmptyStateArtwork(
                         kind: .sharedSpace,
-                        accent: Color(hex: store.settings.accentColor.hex),
+                        accent: effectiveAccent,
                         size: 92
                     )
                     Text("No Shared Docs")
@@ -872,6 +958,7 @@ private enum IOSQuickOpenItem: Identifiable {
 private struct IOSQuickOpenView: View {
     @Bindable var store: WorkspaceStore
     let resolvedAccent: Color
+    var maxResultsHeight: CGFloat = 380
     var onNavigateRoute: (IOSRoute, IOSTab?) -> Void
 
     @State private var query: String = ""
@@ -980,7 +1067,7 @@ private struct IOSQuickOpenView: View {
                 }
                 .padding(10)
             }
-            .frame(maxHeight: 380)
+            .frame(maxHeight: maxResultsHeight)
             .scrollDismissesKeyboard(.interactively)
 
             Divider().opacity(0.2)
@@ -1014,6 +1101,7 @@ private struct IOSQuickOpenView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
         }
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
         .roweIOSGlassRoundedRect(radius: 26, interactive: false)
         .onAppear {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { isFocused = true }
@@ -1127,7 +1215,7 @@ private struct IOSQuickOpenView: View {
                 let name = store.folders.first(where: { $0.id == folderId })?.name ?? "Folder"
                 onNavigateRoute(.allDocs(folderId: folderId, title: name, isTrash: false), .home)
             case .tag(let name):
-                onNavigateRoute(.allDocs(folderId: nil, title: "#\(name)", isTrash: false), .home)
+                onNavigateRoute(.allDocs(folderId: nil, title: "#\(name)", isTrash: false, initialSearch: "#\(name)"), .home)
             case .connection:
                 onNavigateRoute(.connections, .home)
             case .sharedDocument:

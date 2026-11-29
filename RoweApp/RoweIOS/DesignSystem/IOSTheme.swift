@@ -565,17 +565,35 @@ struct AnimatedStrikethroughText: View {
     }
 }
 
-/// Re-enables UIKit's edge-swipe-back gesture on `NavigationStack` even when `.toolbar(.hidden, for: .navigationBar)` is used.
+/// Re-enables UIKit's edge-swipe-back gesture on `NavigationStack` when custom navigation chrome hides the bar,
+/// while strictly guarding `viewControllers.count > 1` so swiping at root never freezes `UINavigationController`.
 struct IOSSwipeBackEnabler: UIViewControllerRepresentable {
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
     func makeUIViewController(context: Context) -> SwipeBackController {
-        SwipeBackController()
+        let controller = SwipeBackController()
+        controller.coordinator = context.coordinator
+        return controller
     }
 
     func updateUIViewController(_ uiViewController: SwipeBackController, context: Context) {
+        uiViewController.coordinator = context.coordinator
         uiViewController.enableInteractivePop()
     }
 
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        weak var navigationController: UINavigationController?
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            (navigationController?.viewControllers.count ?? 0) > 1
+        }
+    }
+
     final class SwipeBackController: UIViewController {
+        weak var coordinator: Coordinator?
+
         override func didMove(toParent parent: UIViewController?) {
             super.didMove(toParent: parent)
             enableInteractivePop()
@@ -588,9 +606,12 @@ struct IOSSwipeBackEnabler: UIViewControllerRepresentable {
 
         func enableInteractivePop() {
             DispatchQueue.main.async { [weak self] in
-                guard let nav = self?.navigationController else { return }
+                guard let self, let nav = self.navigationController else { return }
+                self.coordinator?.navigationController = nav
                 nav.interactivePopGestureRecognizer?.isEnabled = true
-                nav.interactivePopGestureRecognizer?.delegate = nil
+                if let coordinator = self.coordinator {
+                    nav.interactivePopGestureRecognizer?.delegate = coordinator
+                }
             }
         }
     }

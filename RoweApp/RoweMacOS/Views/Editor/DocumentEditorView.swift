@@ -10,18 +10,20 @@ struct DocumentEditorView: View {
     @Binding var documentSidebarTab: DocumentSidebarTab
     @Binding var scrollTargetBlockId: String?
 
-    /// Non-observable frame cache so scrolling never mutates @State or triggers SwiftUI body re-evaluation.
+    /// Non-observable frame cache inside scroll-content space so scrolling at 120Hz triggers zero @State mutations.
     private final class BlockFrameStore {
         var frames: [String: CGRect] = [:]
     }
 
     @State private var isSlashMenuOpen = false
     @State private var slashTargetBlockId: String?
+    @State private var slashCaretWindowRect: CGRect?
     @State private var frameStore = BlockFrameStore()
     @State private var isSharePopoverOpen = false
     @State private var blockKeyMonitor: Any?
     @State private var blockMarqueeStart: CGPoint? = nil
     @State private var blockMarqueeCurrent: CGPoint? = nil
+    @State private var cachedCustomBackdropImage: NSImage? = nil
     @FocusState private var isTitleFocused: Bool
 
     private var blockMarqueeRect: CGRect? {
@@ -77,204 +79,219 @@ struct DocumentEditorView: View {
                             lockedDocumentCover(editorWidth: editorGeo.size.width)
                                 .transition(.opacity.combined(with: .scale(scale: 0.97)))
                         } else {
-                        ScrollViewReader { proxy in
-                            ScrollView {
-                                let pageWidth = min(
-                                    max(320, editorGeo.size.width - 56),
-                                    document.style.isWidePage ? CraftTheme.widePageWidth : CraftTheme.normalPageWidth
-                                )
-                                let blocks = visibleBlocks
-                                let listNumbers = computeAllListIndices(in: blocks)
-                                let segments = splitIntoPageSegments(blocks)
-                                let hasCardSurface = document.style.backdropKind != .none || document.style.customBackdropBase64 != nil || segments.count > 1
+                            ScrollViewReader { proxy in
+                                ScrollView {
+                                    let pageWidth = min(
+                                        max(320, editorGeo.size.width - 56),
+                                        document.style.isWidePage ? CraftTheme.widePageWidth : CraftTheme.normalPageWidth
+                                    )
+                                    let blocks = visibleBlocks
+                                    let listNumbers = computeAllListIndices(in: blocks)
+                                    let segments = splitIntoPageSegments(blocks)
+                                    let hasCardSurface = document.style.backdropKind != .none || document.style.customBackdropBase64 != nil || segments.count > 1
+                                    let selectedIds = store.selectedBlockIds
+                                    let activeId = store.activeBlockId
+                                    let caretReq = store.caretRequest
+                                    let taskStyle = store.settings.completedTaskStyle
 
-                                VStack(spacing: 20) {
-                                    ForEach(Array(segments.enumerated()), id: \.offset) { segIdx, segment in
-                                        if let breakId = segment.leadingBreakId {
-                                            HStack {
-                                                Spacer()
-                                                Button {
-                                                    HapticsManager.shared.tap()
-                                                    withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
-                                                        store.deleteBlock(in: document.id, blockId: breakId)
-                                                    }
-                                                } label: {
-                                                    HStack(spacing: 4) {
-                                                        Image(systemName: "xmark")
-                                                            .font(.system(size: 9, weight: .bold))
-                                                        Text("Remove Page Break")
-                                                            .font(.system(size: 10.5, weight: .medium))
-                                                    }
-                                                    .foregroundStyle(.secondary)
-                                                    .padding(.horizontal, 10)
-                                                    .padding(.vertical, 3.5)
-                                                }
-                                                .buttonStyle(RowePressScaleButtonStyle())
-                                                .roweGlassCapsule(interactive: true)
-                                                .opacity(0.65)
-                                                Spacer()
-                                            }
-                                            .padding(.vertical, -8)
-                                        }
-
-                                        VStack(alignment: .leading, spacing: 6) {
-                                            if segIdx == 0 {
-                                                TextField(
-                                                    "Page Title",
-                                                    text: Binding(
-                                                        get: { document.title },
-                                                        set: { store.updateDocumentTitle(docId: document.id, title: $0) }
-                                                    ),
-                                                    axis: .vertical
-                                                )
-                                                .textFieldStyle(.plain)
-                                                .focused($isTitleFocused)
-                                                .font(CraftTheme.font(for: .title, family: document.style.fontFamily, isBold: true))
-                                                .foregroundStyle(pageTextColor)
-                                                .padding(.leading, 27)
-                                                .padding(.bottom, 10)
-                                                .onSubmit {
-                                                    if let first = visibleBlocks.first {
-                                                        store.enterInlineEditing(blockId: first.id, utf16Offset: 0)
-                                                    }
-                                                }
-                                                .onChange(of: isTitleFocused) { _, focused in
-                                                    if focused && !store.selectedBlockIds.isEmpty {
-                                                        store.clearBlockSelection()
-                                                    }
-                                                }
-                                            }
-
-                                            LazyVStack(alignment: .leading, spacing: 4) {
-                                                ForEach(segment.blocks) { block in
-                                                    BlockRowView(
-                                                        store: store,
-                                                        document: document,
-                                                        block: block,
-                                                        listNumberIndex: listNumbers[block.id] ?? 1,
-                                                        onOpenSlashMenu: { blockId, _ in
-                                                            slashTargetBlockId = blockId
+                                    ZStack(alignment: .topLeading) {
+                                        VStack(spacing: 20) {
+                                            ForEach(Array(segments.enumerated()), id: \.offset) { segIdx, segment in
+                                                if let breakId = segment.leadingBreakId {
+                                                    HStack {
+                                                        Spacer()
+                                                        Button {
+                                                            HapticsManager.shared.tap()
                                                             withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
-                                                                isSlashMenuOpen = true
+                                                                store.deleteBlock(in: document.id, blockId: breakId)
+                                                            }
+                                                        } label: {
+                                                            HStack(spacing: 4) {
+                                                                Image(systemName: "xmark")
+                                                                    .font(.system(size: 9, weight: .bold))
+                                                                Text("Remove Page Break")
+                                                                    .font(.system(size: 10.5, weight: .medium))
+                                                            }
+                                                            .foregroundStyle(.secondary)
+                                                            .padding(.horizontal, 10)
+                                                            .padding(.vertical, 3.5)
+                                                        }
+                                                        .buttonStyle(RowePressScaleButtonStyle())
+                                                        .roweGlassCapsule(interactive: true)
+                                                        .opacity(0.65)
+                                                        Spacer()
+                                                    }
+                                                    .padding(.vertical, -8)
+                                                }
+
+                                                VStack(alignment: .leading, spacing: 6) {
+                                                    if segIdx == 0 {
+                                                        TextField(
+                                                            "Page Title",
+                                                            text: Binding(
+                                                                get: { document.title },
+                                                                set: { store.updateDocumentTitle(docId: document.id, title: $0) }
+                                                            ),
+                                                            axis: .vertical
+                                                        )
+                                                        .textFieldStyle(.plain)
+                                                        .focused($isTitleFocused)
+                                                        .font(CraftTheme.font(for: .title, family: document.style.fontFamily, isBold: true))
+                                                        .foregroundStyle(pageTextColor)
+                                                        .padding(.leading, 27)
+                                                        .padding(.bottom, 10)
+                                                        .onSubmit {
+                                                            if let first = blocks.first {
+                                                                store.enterInlineEditing(blockId: first.id, utf16Offset: 0)
                                                             }
                                                         }
-                                                    )
-                                                    .id(block.id)
-                                                    .onGeometryChange(for: CGRect.self) { geo in
-                                                        geo.frame(in: .named("editorCanvas"))
-                                                    } action: { rect in
-                                                        frameStore.frames[block.id] = rect
+                                                        .onChange(of: isTitleFocused) { _, focused in
+                                                            if focused && !store.selectedBlockIds.isEmpty {
+                                                                store.clearBlockSelection()
+                                                            }
+                                                        }
+                                                    }
+
+                                                    LazyVStack(alignment: .leading, spacing: 4) {
+                                                        ForEach(segment.blocks) { block in
+                                                            BlockRowView(
+                                                                store: store,
+                                                                documentId: document.id,
+                                                                documentStyle: document.style,
+                                                                block: block,
+                                                                listNumberIndex: listNumbers[block.id] ?? 1,
+                                                                isBlockSelected: selectedIds.contains(block.id),
+                                                                isActiveBlock: activeId == block.id,
+                                                                targetedCaretRequest: (caretReq?.blockId == block.id) ? caretReq : nil,
+                                                                evaluatedTableCells: block.kind == .table ? store.evaluatedTables[block.id] : nil,
+                                                                completedTaskStyle: taskStyle,
+                                                                reduceMotion: reduceMotion,
+                                                                onOpenSlashMenu: { blockId, caretWindowRect in
+                                                                    slashTargetBlockId = blockId
+                                                                    slashCaretWindowRect = caretWindowRect
+                                                                    withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
+                                                                        isSlashMenuOpen = true
+                                                                    }
+                                                                }
+                                                            )
+                                                            .id(block.id)
+                                                            .onGeometryChange(for: CGRect.self) { geo in
+                                                                geo.frame(in: .named("editorScrollContent"))
+                                                            } action: { rect in
+                                                                frameStore.frames[block.id] = rect
+                                                            }
+                                                        }
+                                                    }
+
+                                                    if segIdx == segments.count - 1 {
+                                                        Color.clear
+                                                            .frame(height: segments.count > 1 ? 80 : 180)
+                                                            .contentShape(Rectangle())
+                                                            .onTapGesture {
+                                                                if !store.selectedBlockIds.isEmpty {
+                                                                    store.clearBlockSelection()
+                                                                    return
+                                                                }
+                                                                if let last = blocks.last, last.content.isEmpty && last.isEditableTextBlock {
+                                                                    store.enterInlineEditing(blockId: last.id, utf16Offset: 0)
+                                                                } else {
+                                                                    _ = store.insertBlock(in: document.id, after: blocks.last?.id)
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                                .padding(.horizontal, 44)
+                                                .padding(.vertical, segIdx == 0 ? 36 : 28)
+                                                .frame(width: pageWidth, alignment: .leading)
+                                                .background {
+                                                    if hasCardSurface {
+                                                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                                            .fill(pageBackgroundColor)
+                                                            .shadow(color: .black.opacity(0.10), radius: 18, y: 6)
+                                                            .onTapGesture {
+                                                                if !store.selectedBlockIds.isEmpty { store.clearBlockSelection() }
+                                                            }
+                                                    }
+                                                }
+                                                .environment(\.colorScheme, paperColorScheme)
+                                            }
+                                        }
+                                        .animation(
+                                            reduceMotion ? .easeInOut(duration: 0.14) : .spring(response: 0.38, dampingFraction: 0.8),
+                                            value: document.style.isWidePage
+                                        )
+                                        .padding(.horizontal, 28)
+                                        .padding(.vertical, 16)
+                                        .frame(maxWidth: .infinity)
+                                        .background(
+                                            Color.clear
+                                                .contentShape(Rectangle())
+                                                .onTapGesture {
+                                                    if !store.selectedBlockIds.isEmpty { store.clearBlockSelection() }
+                                                }
+                                        )
+
+                                        if let marquee = blockMarqueeRect {
+                                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                                .fill(Color(hex: store.settings.accentColor.hex).opacity(0.14))
+                                                .overlay(
+                                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                                        .strokeBorder(Color(hex: store.settings.accentColor.hex).opacity(0.65), lineWidth: 1.1)
+                                                )
+                                                .frame(width: marquee.width, height: marquee.height)
+                                                .offset(x: marquee.minX, y: marquee.minY)
+                                                .allowsHitTesting(false)
+                                        }
+                                    }
+                                    .coordinateSpace(name: "editorScrollContent")
+                                    .simultaneousGesture(
+                                        DragGesture(minimumDistance: 14, coordinateSpace: .named("editorScrollContent"))
+                                            .onChanged { value in
+                                                let startBlock = frameStore.frames.first(where: { $0.value.contains(value.startLocation) })?.key
+                                                let currentBlock = frameStore.frames.first(where: { $0.value.contains(value.location) })?.key
+                                                let crossedBlocks = (startBlock == nil) || (currentBlock != nil && currentBlock != startBlock)
+                                                if blockMarqueeStart == nil && crossedBlocks {
+                                                    NSApp.keyWindow?.makeFirstResponder(nil)
+                                                    blockMarqueeStart = value.startLocation
+                                                }
+                                                if blockMarqueeStart != nil {
+                                                    blockMarqueeCurrent = value.location
+                                                    if let marquee = blockMarqueeRect {
+                                                        let hitIds = Set(frameStore.frames.compactMap { id, rect in
+                                                            rect.intersects(marquee) ? id : nil
+                                                        })
+                                                        if !hitIds.isEmpty && store.selectedBlockIds != hitIds {
+                                                            store.selectedBlockIds = hitIds
+                                                            store.activeBlockId = blocks.first(where: { hitIds.contains($0.id) })?.id
+                                                            store.editorSelectionMode = .blockSelection
+                                                        }
                                                     }
                                                 }
                                             }
-
-                                            if segIdx == segments.count - 1 {
-                                                Color.clear
-                                                    .frame(height: segments.count > 1 ? 80 : 180)
-                                                    .contentShape(Rectangle())
-                                                    .onTapGesture {
-                                                        if !store.selectedBlockIds.isEmpty {
-                                                            store.clearBlockSelection()
-                                                            return
-                                                        }
-                                                        if let last = visibleBlocks.last, last.content.isEmpty && last.isEditableTextBlock {
-                                                            store.enterInlineEditing(blockId: last.id, utf16Offset: 0)
-                                                        } else {
-                                                            _ = store.insertBlock(in: document.id, after: visibleBlocks.last?.id)
-                                                        }
-                                                    }
+                                            .onEnded { _ in
+                                                blockMarqueeStart = nil
+                                                blockMarqueeCurrent = nil
                                             }
-                                        }
-                                        .padding(.horizontal, 44)
-                                        .padding(.vertical, segIdx == 0 ? 36 : 28)
-                                        .frame(width: pageWidth, alignment: .leading)
-                                        .background {
-                                            if hasCardSurface {
-                                                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                                    .fill(pageBackgroundColor)
-                                                    .shadow(color: .black.opacity(0.10), radius: 18, y: 6)
-                                                    .onTapGesture {
-                                                        if !store.selectedBlockIds.isEmpty { store.clearBlockSelection() }
-                                                    }
-                                            }
-                                        }
-                                        .environment(\.colorScheme, paperColorScheme)
+                                    )
+                                }
+                                .onChange(of: scrollTargetBlockId) { _, target in
+                                    guard let target else { return }
+                                    withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
+                                        proxy.scrollTo(target, anchor: .center)
+                                    }
+                                    store.enterInlineEditing(blockId: target, utf16Offset: 0)
+                                    scrollTargetBlockId = nil
+                                }
+                                .onChange(of: store.caretRequest?.id) { _, _ in
+                                    if let req = store.caretRequest, req.blockId == nil {
+                                        isTitleFocused = true
                                     }
                                 }
-                                .animation(
-                                    reduceMotion ? .easeInOut(duration: 0.14) : .spring(response: 0.38, dampingFraction: 0.8),
-                                    value: document.style.isWidePage
-                                )
-                                .padding(.horizontal, 28)
-                                .padding(.vertical, 16)
-                                .frame(maxWidth: .infinity)
-                                .background(
-                                    Color.clear
-                                        .contentShape(Rectangle())
-                                        .onTapGesture {
-                                            if !store.selectedBlockIds.isEmpty { store.clearBlockSelection() }
-                                        }
-                                )
                             }
-                            .onChange(of: scrollTargetBlockId) { _, target in
-                                guard let target else { return }
-                                withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
-                                    proxy.scrollTo(target, anchor: .center)
-                                }
-                                store.enterInlineEditing(blockId: target, utf16Offset: 0)
-                                scrollTargetBlockId = nil
-                            }
-                            .onChange(of: store.caretRequest?.id) { _, _ in
-                                if let req = store.caretRequest, req.blockId == nil {
-                                    isTitleFocused = true
-                                }
-                            }
-                        }
-                        .transition(.opacity.combined(with: .scale(scale: 0.985)))
-                        .simultaneousGesture(
-                            DragGesture(minimumDistance: 12, coordinateSpace: .named("editorCanvas"))
-                                .onChanged { value in
-                                    let startBlock = frameStore.frames.first(where: { $0.value.contains(value.startLocation) })?.key
-                                    let currentBlock = frameStore.frames.first(where: { $0.value.contains(value.location) })?.key
-                                    let crossedBlocks = (startBlock == nil) || (currentBlock != nil && currentBlock != startBlock)
-                                    if blockMarqueeStart == nil && crossedBlocks {
-                                        NSApp.keyWindow?.makeFirstResponder(nil)
-                                        blockMarqueeStart = value.startLocation
-                                    }
-                                    if blockMarqueeStart != nil {
-                                        blockMarqueeCurrent = value.location
-                                        if let marquee = blockMarqueeRect {
-                                            let hitIds = Set(frameStore.frames.compactMap { id, rect in
-                                                rect.intersects(marquee) ? id : nil
-                                            })
-                                            if !hitIds.isEmpty {
-                                                store.selectedBlockIds = hitIds
-                                                store.activeBlockId = visibleBlocks.first(where: { hitIds.contains($0.id) })?.id
-                                                store.editorSelectionMode = .blockSelection
-                                            }
-                                        }
-                                    }
-                                }
-                                .onEnded { _ in
-                                    blockMarqueeStart = nil
-                                    blockMarqueeCurrent = nil
-                                }
-                        )
+                            .transition(.opacity.combined(with: .scale(scale: 0.985)))
                         }
                     }
                     .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: store.isDocumentUnlocked(document.id))
-
-                    if let marquee = blockMarqueeRect {
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(Color(hex: store.settings.accentColor.hex).opacity(0.14))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .strokeBorder(Color(hex: store.settings.accentColor.hex).opacity(0.65), lineWidth: 1.1)
-                            )
-                            .frame(width: marquee.width, height: marquee.height)
-                            .offset(x: marquee.minX, y: marquee.minY)
-                            .allowsHitTesting(false)
-                    }
 
                     // Bottom floating navigation pill (expands into a large interactive Liquid Glass bar when blocks are selected)
                     VStack {
@@ -348,6 +365,7 @@ struct DocumentEditorView: View {
                                     Button {
                                         HapticsManager.shared.tap()
                                         slashTargetBlockId = store.activeBlockId ?? visibleBlocks.last?.id
+                                        slashCaretWindowRect = nil
                                         withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
                                             isSlashMenuOpen.toggle()
                                         }
@@ -393,7 +411,7 @@ struct DocumentEditorView: View {
                                 }
                             }
 
-                        let pos = slashMenuOrigin(in: editorGeo.size)
+                        let pos = slashMenuOrigin(in: editorGeo)
                         SlashMenuView(isPresented: $isSlashMenuOpen) { action in
                             applySlashAction(action)
                         }
@@ -401,7 +419,6 @@ struct DocumentEditorView: View {
                         .transition(.rowePopoverUnblur)
                     }
                 }
-                .coordinateSpace(name: "editorCanvas")
             }
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
@@ -437,8 +454,24 @@ struct DocumentEditorView: View {
                 }
             )
         }
-        .onAppear { installBlockSelectionKeyMonitor() }
+        .onAppear {
+            decodeCustomBackdropIfNeeded()
+            installBlockSelectionKeyMonitor()
+        }
+        .onChange(of: document.style.customBackdropBase64) { _, _ in
+            decodeCustomBackdropIfNeeded()
+        }
         .onDisappear { removeBlockSelectionKeyMonitor() }
+    }
+
+    private func decodeCustomBackdropIfNeeded() {
+        if let b64 = document.style.customBackdropBase64,
+           let data = Data(base64Encoded: b64),
+           let img = NSImage(data: data) {
+            cachedCustomBackdropImage = img
+        } else {
+            cachedCustomBackdropImage = nil
+        }
     }
 
     // MARK: - Block Selection Keyboard Handler (Spec 04 & Spec 02)
@@ -446,12 +479,10 @@ struct DocumentEditorView: View {
     private func installBlockSelectionKeyMonitor() {
         removeBlockSelectionKeyMonitor()
         blockKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            // Let Slash Menu, Quick Open, Task Editor, Login, or PIN sheet handle keys when open
             guard !isSlashMenuOpen, !store.isQuickOpenPresented, store.activeTaskEditor == nil,
                   store.pinPromptRequest == nil, !store.isLoginSheetPresented else {
                 return event
             }
-            // If user is typing inside Title and presses Down Arrow, jump into first block
             if isTitleFocused && event.keyCode == 125 && event.modifierFlags.intersection([.command, .option, .control]).isEmpty {
                 if let first = visibleBlocks.first {
                     isTitleFocused = false
@@ -467,21 +498,18 @@ struct DocumentEditorView: View {
             let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
             let isEditingText = NSApp.keyWindow?.firstResponder is NSText
 
-            // Cmd+A when not actively typing inside a text field selects all blocks in the document
             if mods == .command, event.charactersIgnoringModifiers?.lowercased() == "a", !isEditingText {
                 HapticsManager.shared.tap()
                 store.selectAllBlocks(in: document.id)
                 return nil
             }
 
-            // Only intercept block-level keys when blocks are selected and user isn't typing inside an NSText
             guard !store.selectedBlockIds.isEmpty, !isEditingText else {
                 return event
             }
 
             let activeId = store.activeBlockId ?? store.selectedBlockIds.first
 
-            // Alt+Cmd+Up / Down: reorder selected blocks
             if mods == [.command, .option] {
                 if event.keyCode == 126 {
                     HapticsManager.shared.tap()
@@ -498,7 +526,6 @@ struct DocumentEditorView: View {
                 }
             }
 
-            // Cmd shortcuts in blockSelection
             if mods == .command, let ch = event.charactersIgnoringModifiers?.lowercased() {
                 switch ch {
                 case "a":
@@ -603,31 +630,31 @@ struct DocumentEditorView: View {
         NSPasteboard.general.setString(text, forType: .string)
     }
 
-    /// Anchors the slash menu directly under the active block (flipping above when near the bottom edge).
-    private func slashMenuOrigin(in canvasSize: CGSize) -> CGPoint {
+    /// Anchors the slash menu directly under the active caret (using AppKit window rect when available).
+    private func slashMenuOrigin(in editorGeo: GeometryProxy) -> CGPoint {
+        let canvasSize = editorGeo.size
         let menuWidth: CGFloat = 280
         let menuMaxHeight: CGFloat = 290
         let padding: CGFloat = 16
 
-        guard let targetId = slashTargetBlockId ?? store.activeBlockId,
-              let rect = frameStore.frames[targetId] else {
-            return CGPoint(
-                x: max(padding, (canvasSize.width - menuWidth) / 2),
-                y: max(60, (canvasSize.height - menuMaxHeight) / 3)
-            )
+        if let winRect = slashCaretWindowRect, let win = NSApp.keyWindow, let contentView = win.contentView {
+            // Convert AppKit bottom-left window rect into top-left window coordinates
+            let flippedY = contentView.bounds.height - winRect.maxY
+            let globalFrame = editorGeo.frame(in: .global)
+            let localX = winRect.minX - globalFrame.minX
+            let localY = flippedY - globalFrame.minY + winRect.height + 6
+
+            let clampedX = min(max(padding, localX), max(padding, canvasSize.width - menuWidth - padding))
+            let clampedY: CGFloat = (localY + menuMaxHeight <= canvasSize.height - padding)
+                ? max(56, localY)
+                : max(56, localY - winRect.height - menuMaxHeight - 10)
+            return CGPoint(x: clampedX, y: clampedY)
         }
 
-        let desiredX = rect.minX + 28
-        let clampedX = min(max(padding, desiredX), max(padding, canvasSize.width - menuWidth - padding))
-
-        let belowY = rect.maxY + 4
-        let clampedY: CGFloat
-        if belowY + menuMaxHeight <= canvasSize.height - padding {
-            clampedY = max(56, belowY)
-        } else {
-            clampedY = max(56, rect.minY - menuMaxHeight - 4)
-        }
-        return CGPoint(x: clampedX, y: clampedY)
+        return CGPoint(
+            x: max(padding, (canvasSize.width - menuWidth) / 2),
+            y: max(72, (canvasSize.height - menuMaxHeight) / 3)
+        )
     }
 
     private var floatingEditorHeader: some View {
@@ -639,6 +666,7 @@ struct DocumentEditorView: View {
 
             GlassCircleButton(systemImage: "plus", helpText: "Insert Block (/)") {
                 slashTargetBlockId = store.activeBlockId ?? visibleBlocks.last?.id
+                slashCaretWindowRect = nil
                 withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
                     isSlashMenuOpen.toggle()
                 }
@@ -794,9 +822,7 @@ struct DocumentEditorView: View {
 
     @ViewBuilder
     private var documentBackdrop: some View {
-        if let b64 = document.style.customBackdropBase64,
-           let data = Data(base64Encoded: b64),
-           let img = NSImage(data: data) {
+        if let img = cachedCustomBackdropImage {
             Image(nsImage: img)
                 .resizable()
                 .aspectRatio(contentMode: .fill)

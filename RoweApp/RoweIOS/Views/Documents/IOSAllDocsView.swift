@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import RoweCore
 
 enum IOSDocsDisplayStyle: String, CaseIterable {
@@ -15,6 +16,20 @@ enum IOSDocsDisplayStyle: String, CaseIterable {
     }
 }
 
+private struct ConditionalDraggableModifier: ViewModifier {
+    let enabled: Bool
+    let payload: String
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content.draggable(payload)
+        } else {
+            content
+        }
+    }
+}
+
 struct IOSAllDocsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
@@ -23,12 +38,51 @@ struct IOSAllDocsView: View {
     let folderId: String?
     let isTrashMode: Bool
     let zoomNamespace: Namespace.ID
+    let initialSearchText: String
     var onOpenDoc: (String) -> Void
 
-    @State private var searchText: String = ""
+    @State private var searchText: String
     @State private var isSelecting: Bool = false
     @State private var selectedIds: Set<String> = []
-    @FocusState private var isSearchFocused: Bool
+    @State private var dropTargetDocId: String? = nil
+    @State private var renamingDocId: String? = nil
+    @State private var renameDraft: String = ""
+    @State private var isRenamingFolder: Bool = false
+    @State private var renameFolderDraft: String = ""
+    @State private var showEmptyTrashDialog: Bool = false
+    @State private var showDeleteSelectedForeverDialog: Bool = false
+    @State private var docPendingPermanentDelete: RoweDocument? = nil
+    @State private var showDeleteFolderDialog: Bool = false
+
+    init(
+        store: WorkspaceStore,
+        filterTitle: String,
+        folderId: String?,
+        isTrashMode: Bool,
+        zoomNamespace: Namespace.ID,
+        initialSearchText: String = "",
+        onOpenDoc: @escaping (String) -> Void
+    ) {
+        self.store = store
+        self.filterTitle = filterTitle
+        self.folderId = folderId
+        self.isTrashMode = isTrashMode
+        self.zoomNamespace = zoomNamespace
+        self.initialSearchText = initialSearchText
+        self.onOpenDoc = onOpenDoc
+        self._searchText = State(initialValue: initialSearchText)
+    }
+
+    private var accentColor: Color {
+        Color(hex: store.settings.accentColor.resolvedHex(isDark: colorScheme == .dark))
+    }
+
+    private var resolvedTitle: String {
+        if let folderId, let folder = store.folders.first(where: { $0.id == folderId }) {
+            return folder.name
+        }
+        return filterTitle
+    }
 
     private var displayStyle: IOSDocsDisplayStyle {
         switch store.settings.allDocsViewStyleRaw {
@@ -50,22 +104,22 @@ struct IOSAllDocsView: View {
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if !q.isEmpty {
             list = list.filter {
-                $0.displayTitle.lowercased().contains(q) || $0.previewSnippet.lowercased().contains(q)
+                $0.displayTitle.lowercased().contains(q)
+                    || $0.previewSnippet.lowercased().contains(q)
+                    || $0.tags.contains(where: { "#\($0.lowercased())".contains(q) || $0.lowercased().contains(q) })
             }
         }
-        switch sortOrder {
-        case .updatedDesc: list.sort { $0.updatedAt > $1.updatedAt }
-        case .createdDesc: list.sort { $0.createdAt > $1.createdAt }
-        case .lastViewedDesc: list.sort { $0.lastViewedAt > $1.lastViewedAt }
-        case .titleAsc: list.sort { $0.displayTitle.localizedCaseInsensitiveCompare($1.displayTitle) == .orderedAscending }
-        }
-        return list
+        return WorkspaceStore.sortedDocuments(list, by: sortOrder)
     }
 
     private var groupedDocs: [(String, [RoweDocument])] {
+        let docs = filteredDocs
+        if sortOrder == .manual || sortOrder == .titleAsc {
+            return docs.isEmpty ? [] : [(sortOrder == .manual ? "Custom Order · Hold & Drag to Rearrange" : "Alphabetical", docs)]
+        }
         let cal = Calendar.current
-        let today = filteredDocs.filter { cal.isDateInToday($0.updatedAt) }
-        let rest = filteredDocs.filter { !cal.isDateInToday($0.updatedAt) }
+        let today = docs.filter { cal.isDateInToday($0.updatedAt) }
+        let rest = docs.filter { !cal.isDateInToday($0.updatedAt) }
         var groups: [(String, [RoweDocument])] = []
         if !today.isEmpty { groups.append(("Today", today)) }
         if !rest.isEmpty { groups.append(("Earlier", rest)) }
@@ -73,136 +127,52 @@ struct IOSAllDocsView: View {
     }
 
     var body: some View {
+        let docs = filteredDocs
+        let allIds = Set(docs.map(\.id))
+        let allSelected = !docs.isEmpty && selectedIds == allIds
+        let isSearching = !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                // Top Bar matching IMG_5042 & IMG_5043
-                HStack {
-                    IOSGlassCircleButton(systemImage: "chevron.left", size: 40, iconSize: 16) {
-                        IOSKeyboard.dismiss()
-                        dismiss()
-                    }
-
-                    Spacer()
-
-                    Button {
-                        IOSHaptics.shared.tap()
-                        withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
-                            isSelecting.toggle()
-                            if !isSelecting { selectedIds.removeAll() }
-                        }
-                    } label: {
-                        Text(isSelecting ? "Done" : "Select")
-                            .font(.system(size: 14.5, weight: .semibold))
-                            .foregroundStyle(.primary)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 9)
-                    }
-                    .buttonStyle(RowePressScaleStyle())
-                    .roweIOSGlassCapsule(interactive: true)
-
-                    Menu {
-                        Menu {
-                            ForEach(AllDocsSortOrder.allCases, id: \.self) { order in
-                                Button {
-                                    store.updateSettings { $0.allDocsSortOrderRaw = order.rawValue }
-                                } label: {
-                                    Label(order.rawValue, systemImage: sortOrder == order ? "checkmark" : "")
-                                }
-                            }
-                        } label: {
-                            Label("Sort By · \(sortOrder.rawValue)", systemImage: "arrow.up.arrow.down")
-                        }
-
-                        Menu {
-                            ForEach(IOSDocsDisplayStyle.allCases, id: \.self) { style in
-                                Button {
-                                    store.updateSettings {
-                                        $0.allDocsViewStyleRaw = style == .waterfall ? "gallery" : (style == .list ? "list" : "grid")
-                                    }
-                                } label: {
-                                    Label(style.rawValue, systemImage: displayStyle == style ? "checkmark" : style.icon)
-                                }
-                            }
-                        } label: {
-                            Label("Display Style · \(displayStyle.rawValue)", systemImage: "square.grid.2x2")
-                        }
-
-
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(.primary)
-                            .frame(width: 40, height: 40)
-                            .roweIOSGlass(in: Circle(), interactive: true)
-                    }
-                }
-                .padding(.horizontal, 18)
-                .padding(.top, 8)
-
-                HStack(alignment: .firstTextBaseline) {
-                    Text(filterTitle)
-                        .font(.system(size: 32, weight: .bold))
-                    Spacer()
-                    if isSelecting && !selectedIds.isEmpty {
+                if isTrashMode && !docs.isEmpty && !isSelecting {
+                    HStack {
+                        Text("\(docs.count) \(docs.count == 1 ? "document" : "documents") in Trash")
+                            .font(.system(size: 13.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                        Spacer()
                         Button(role: .destructive) {
-                            IOSHaptics.shared.destructive()
-                            withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
-                                for id in selectedIds {
-                                    if isTrashMode {
-                                        store.permanentlyDeleteDocument(docId: id)
-                                    } else {
-                                        store.moveDocumentToTrash(docId: id)
-                                    }
-                                }
-                                selectedIds.removeAll()
-                                isSelecting = false
-                            }
+                            showEmptyTrashDialog = true
                         } label: {
-                            Label("Delete (\(selectedIds.count))", systemImage: "trash")
+                            Text("Empty Trash")
                                 .font(.system(size: 13.5, weight: .semibold))
                                 .foregroundStyle(.red)
-                                .contentTransition(.numericText())
                         }
                     }
+                    .padding(.horizontal, 18)
                 }
-                .padding(.horizontal, 18)
 
-                // Search bar
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 15))
-                        .foregroundStyle(.secondary)
-                    TextField("Search", text: $searchText)
-                        .focused($isSearchFocused)
-                        .font(.system(size: 15))
-                    if !searchText.isEmpty {
-                        Button { searchText = "" } label: {
-                            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                if docs.isEmpty {
+                    if isSearching {
+                        ContentUnavailableView.search(text: searchText)
+                            .padding(.top, 56)
+                    } else {
+                        VStack(spacing: 14) {
+                            RoweEmptyStateArtwork(
+                                kind: isTrashMode ? .trashEmpty : .documents,
+                                accent: accentColor,
+                                size: 96
+                            )
+                            Text(isTrashMode ? "Trash is Empty" : "No Documents")
+                                .font(.system(size: 18, weight: .semibold, design: .rounded))
+                            Text(isTrashMode ? "Deleted documents appear here." : "Tap + to create a new document.")
+                                .font(.system(size: 14))
+                                .foregroundStyle(.secondary)
                         }
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 56)
                     }
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(Capsule().fill(Color.primary.opacity(0.08)))
-                .padding(.horizontal, 18)
-
-                if filteredDocs.isEmpty {
-                    VStack(spacing: 14) {
-                        RoweEmptyStateArtwork(
-                            kind: isTrashMode ? .trashEmpty : .documents,
-                            accent: Color(hex: store.settings.accentColor.hex),
-                            size: 96
-                        )
-                        Text(isTrashMode ? "Trash is Empty" : "No Documents")
-                            .font(.system(size: 18, weight: .semibold, design: .rounded))
-                        Text(isTrashMode ? "Deleted documents appear here." : "Tap + to create a new document.")
-                            .font(.system(size: 14))
-                            .foregroundStyle(.secondary)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 56)
                 } else {
-                    ForEach(groupedDocs, id: \.0) { sectionTitle, docs in
+                    ForEach(groupedDocs, id: \.0) { sectionTitle, sectionDocs in
                         VStack(alignment: .leading, spacing: 12) {
                             Text(sectionTitle)
                                 .font(.system(size: 14, weight: .medium))
@@ -211,51 +181,371 @@ struct IOSAllDocsView: View {
 
                             switch displayStyle {
                             case .list:
-                                VStack(spacing: 0) {
-                                    ForEach(docs) { doc in
+                                LazyVStack(spacing: 0) {
+                                    ForEach(sectionDocs) { doc in
                                         VStack(spacing: 0) {
-                                            listRow(doc)
+                                            listRow(doc, in: docs)
                                             Divider().opacity(0.2).padding(.leading, 18)
                                         }
-                                        .transition(.roweUnblur)
                                     }
                                 }
                             case .grid:
                                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 16) {
-                                    ForEach(docs) { doc in
-                                        gridCard(doc, height: 184)
-                                            .transition(.roweUnblur)
+                                    ForEach(sectionDocs) { doc in
+                                        gridCard(doc, in: docs, height: 184)
                                     }
                                 }
                                 .padding(.horizontal, 18)
                             case .waterfall:
-                                VStack(spacing: 16) {
-                                    ForEach(docs) { doc in
-                                        gridCard(doc, height: 220)
-                                            .transition(.roweUnblur)
+                                LazyVStack(spacing: 16) {
+                                    ForEach(sectionDocs) { doc in
+                                        gridCard(doc, in: docs, height: 220)
                                     }
                                 }
                                 .padding(.horizontal, 18)
                             }
                         }
-                        .transition(.roweUnblur)
                     }
                 }
             }
-            .animation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations), value: filteredDocs.map(\.id))
             .animation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations), value: displayStyle)
             .animation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations), value: isSelecting)
-            .padding(.bottom, 110)
+            .padding(.top, 6)
+            .padding(.bottom, 100)
         }
         .scrollDismissesKeyboard(.interactively)
         .iosPullDownToSearch(isPresented: $store.isQuickOpenPresented, reduceMotion: store.settings.reduceAnimations)
-        .onTapGesture {
-            if isSearchFocused {
-                isSearchFocused = false
-                IOSKeyboard.dismiss()
+        .navigationTitle(resolvedTitle)
+        .navigationBarTitleDisplayMode(.large)
+        .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search")
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if isSelecting && !docs.isEmpty {
+                    Button(allSelected ? "Deselect All" : "Select All") {
+                        IOSHaptics.shared.tap()
+                        withAnimation(IOSTheme.microSpring(reduceMotion: store.settings.reduceAnimations)) {
+                            if allSelected {
+                                selectedIds.removeAll()
+                            } else {
+                                selectedIds = allIds
+                            }
+                        }
+                    }
+                    .fontWeight(.semibold)
+                }
+
+                if !docs.isEmpty {
+                    Button(isSelecting ? "Done" : "Select") {
+                        IOSHaptics.shared.tap()
+                        withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                            isSelecting.toggle()
+                            if !isSelecting { selectedIds.removeAll() }
+                        }
+                    }
+                    .fontWeight(.semibold)
+                }
+
+                Menu {
+                    if !isTrashMode {
+                        Button("New Document", systemImage: "doc.badge.plus") {
+                            IOSHaptics.shared.tap()
+                            let doc = store.createDocument(folderId: folderId, openImmediately: false)
+                            onOpenDoc(doc.id)
+                        }
+                        Divider()
+                    }
+
+                    Menu {
+                        ForEach(AllDocsSortOrder.allCases, id: \.self) { order in
+                            Button {
+                                store.updateSettings { $0.allDocsSortOrderRaw = order.rawValue }
+                            } label: {
+                                Label(order == .manual ? "Custom (Drag Order)" : order.rawValue, systemImage: sortOrder == order ? "checkmark" : "")
+                            }
+                        }
+                    } label: {
+                        Label("Sort By · \(sortOrder.rawValue)", systemImage: "arrow.up.arrow.down")
+                    }
+
+                    Menu {
+                        ForEach(IOSDocsDisplayStyle.allCases, id: \.self) { style in
+                            Button {
+                                store.updateSettings {
+                                    $0.allDocsViewStyleRaw = style == .waterfall ? "gallery" : (style == .list ? "list" : "grid")
+                                }
+                            } label: {
+                                Label(style.rawValue, systemImage: displayStyle == style ? "checkmark" : style.icon)
+                            }
+                        }
+                    } label: {
+                        Label("Display Style · \(displayStyle.rawValue)", systemImage: "square.grid.2x2")
+                    }
+
+                    if let folderId, let folder = store.folders.first(where: { $0.id == folderId }) {
+                        Divider()
+                        Button("Rename Folder…", systemImage: "pencil") {
+                            renameFolderDraft = folder.name
+                            isRenamingFolder = true
+                        }
+                        Button("Delete Folder…", systemImage: "trash", role: .destructive) {
+                            showDeleteFolderDialog = true
+                        }
+                    }
+
+                    if isTrashMode && !docs.isEmpty {
+                        Divider()
+                        Button("Restore All", systemImage: "arrow.uturn.backward") {
+                            IOSHaptics.shared.tap()
+                            store.restoreDocuments(docIds: allIds)
+                        }
+                        Button("Empty Trash…", systemImage: "trash", role: .destructive) {
+                            showEmptyTrashDialog = true
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                }
             }
         }
-        .toolbar(.hidden, for: .navigationBar)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if isSelecting {
+                batchSelectionBar(docs: docs)
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 12)
+                    .transition(.roweConvergeUnblur)
+            }
+        }
+        .animation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations), value: isSelecting)
+        .alert("Rename Document", isPresented: Binding(
+            get: { renamingDocId != nil },
+            set: { if !$0 { renamingDocId = nil } }
+        )) {
+            TextField("Document title", text: $renameDraft)
+            Button("Save") {
+                if let id = renamingDocId {
+                    store.updateDocumentTitle(docId: id, title: renameDraft.trimmingCharacters(in: .whitespacesAndNewlines))
+                }
+                renamingDocId = nil
+            }
+            Button("Cancel", role: .cancel) { renamingDocId = nil }
+        }
+        .alert("Rename Folder", isPresented: $isRenamingFolder) {
+            TextField("Folder name", text: $renameFolderDraft)
+            Button("Save") {
+                if let folderId {
+                    store.renameFolder(id: folderId, name: renameFolderDraft)
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+        .confirmationDialog(
+            "Permanently delete all \(docs.count) documents in Recently Deleted?",
+            isPresented: $showEmptyTrashDialog,
+            titleVisibility: .visible
+        ) {
+            Button("Empty Trash", role: .destructive) {
+                IOSHaptics.shared.destructive()
+                withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                    store.emptyTrash()
+                    selectedIds.removeAll()
+                    isSelecting = false
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+        .confirmationDialog(
+            "Permanently delete \(selectedIds.count) selected \(selectedIds.count == 1 ? "document" : "documents")? This cannot be undone.",
+            isPresented: $showDeleteSelectedForeverDialog,
+            titleVisibility: .visible
+        ) {
+            Button("Delete Forever", role: .destructive) {
+                IOSHaptics.shared.destructive()
+                withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                    store.permanentlyDeleteDocuments(docIds: selectedIds)
+                    selectedIds.removeAll()
+                    isSelecting = false
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+        .confirmationDialog(
+            "Permanently delete \"\(docPendingPermanentDelete?.displayTitle ?? "")\"? This cannot be undone.",
+            isPresented: Binding(
+                get: { docPendingPermanentDelete != nil },
+                set: { if !$0 { docPendingPermanentDelete = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Delete Forever", role: .destructive) {
+                if let doc = docPendingPermanentDelete {
+                    IOSHaptics.shared.destructive()
+                    withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                        store.permanentlyDeleteDocument(docId: doc.id)
+                    }
+                }
+                docPendingPermanentDelete = nil
+            }
+            Button("Cancel", role: .cancel) { docPendingPermanentDelete = nil }
+        }
+        .confirmationDialog(
+            "Delete folder \"\(resolvedTitle)\"? Documents inside will stay in All Docs.",
+            isPresented: $showDeleteFolderDialog,
+            titleVisibility: .visible
+        ) {
+            Button("Delete Folder", role: .destructive) {
+                if let folderId {
+                    IOSHaptics.shared.destructive()
+                    store.deleteFolder(id: folderId)
+                    dismiss()
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+
+    private func batchSelectionBar(docs: [RoweDocument]) -> some View {
+        let hasSelection = !selectedIds.isEmpty
+        let allStarred = isAllSelectedStarred()
+
+        return HStack(spacing: 12) {
+            Text(hasSelection ? "\(selectedIds.count)" : "0")
+                .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                .foregroundStyle(.white)
+                .frame(minWidth: 24, minHeight: 24)
+                .padding(.horizontal, 4)
+                .background(Circle().fill(hasSelection ? accentColor : Color.secondary.opacity(0.45)))
+                .contentTransition(.numericText())
+
+            if isTrashMode {
+                Spacer()
+                Button {
+                    IOSHaptics.shared.tap()
+                    withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                        store.restoreDocuments(docIds: selectedIds)
+                        selectedIds.removeAll()
+                        isSelecting = false
+                    }
+                } label: {
+                    Label("Restore", systemImage: "arrow.uturn.backward")
+                        .font(.system(size: 13.5, weight: .semibold))
+                }
+                .disabled(!hasSelection)
+
+                Spacer()
+
+                Button(role: .destructive) {
+                    showDeleteSelectedForeverDialog = true
+                } label: {
+                    Label("Delete Forever", systemImage: "trash")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(hasSelection ? .red : .secondary)
+                }
+                .disabled(!hasSelection)
+            } else {
+                if selectedIds.count == 1, let onlyId = selectedIds.first,
+                   let idx = docs.firstIndex(where: { $0.id == onlyId }) {
+                    Button {
+                        IOSHaptics.shared.tap()
+                        withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                            store.moveDocumentByOffset(docId: onlyId, delta: -1, in: docs)
+                        }
+                    } label: {
+                        Image(systemName: displayStyle == .grid ? "arrow.left" : "arrow.up")
+                            .font(.system(size: 15, weight: .semibold))
+                            .frame(width: 30, height: 32)
+                    }
+                    .disabled(idx == 0)
+
+                    Button {
+                        IOSHaptics.shared.tap()
+                        withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                            store.moveDocumentByOffset(docId: onlyId, delta: 1, in: docs)
+                        }
+                    } label: {
+                        Image(systemName: displayStyle == .grid ? "arrow.right" : "arrow.down")
+                            .font(.system(size: 15, weight: .semibold))
+                            .frame(width: 30, height: 32)
+                    }
+                    .disabled(idx >= docs.count - 1)
+                }
+
+                Spacer(minLength: 4)
+
+                Menu {
+                    Button("All Docs (Unfiled)", systemImage: "tray") {
+                        IOSHaptics.shared.tap()
+                        store.moveDocuments(docIds: selectedIds, toFolderId: nil)
+                        selectedIds.removeAll()
+                        isSelecting = false
+                    }
+                    ForEach(store.folders.sorted(by: { $0.sortOrder < $1.sortOrder })) { folder in
+                        Button(folder.name, systemImage: folder.iconName) {
+                            IOSHaptics.shared.tap()
+                            store.moveDocuments(docIds: selectedIds, toFolderId: folder.id)
+                            selectedIds.removeAll()
+                            isSelecting = false
+                        }
+                    }
+                } label: {
+                    Image(systemName: "folder")
+                        .font(.system(size: 16, weight: .medium))
+                        .frame(width: 34, height: 34)
+                }
+                .disabled(!hasSelection)
+
+                Button {
+                    IOSHaptics.shared.toggle()
+                    store.setDocumentsStarred(docIds: selectedIds, starred: !allStarred)
+                } label: {
+                    Image(systemName: allStarred ? "star.slash" : "star")
+                        .font(.system(size: 16, weight: .medium))
+                        .frame(width: 34, height: 34)
+                }
+                .disabled(!hasSelection)
+
+                Button {
+                    IOSHaptics.shared.tap()
+                    let ordered = docs.filter { selectedIds.contains($0.id) }.map(\.id)
+                    withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                        _ = store.duplicateDocuments(docIds: ordered)
+                        selectedIds.removeAll()
+                        isSelecting = false
+                    }
+                } label: {
+                    Image(systemName: "plus.square.on.square")
+                        .font(.system(size: 16, weight: .medium))
+                        .frame(width: 34, height: 34)
+                }
+                .disabled(!hasSelection)
+
+                Button(role: .destructive) {
+                    IOSHaptics.shared.destructive()
+                    withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                        store.moveDocumentsToTrash(docIds: selectedIds)
+                        selectedIds.removeAll()
+                        isSelecting = false
+                    }
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(hasSelection ? .red : .secondary)
+                        .frame(width: 34, height: 34)
+                }
+                .disabled(!hasSelection)
+            }
+        }
+        .foregroundStyle(.primary)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(.regularMaterial, in: Capsule())
+        .roweIOSGlassCapsule(interactive: false)
+        .shadow(color: .black.opacity(0.18), radius: 14, y: 6)
+    }
+
+    private func isAllSelectedStarred() -> Bool {
+        guard !selectedIds.isEmpty else { return false }
+        let matching = store.documents.filter { selectedIds.contains($0.id) }
+        return !matching.isEmpty && matching.allSatisfy(\.isStarred)
     }
 
     private func handleTap(_ doc: RoweDocument) {
@@ -265,13 +555,46 @@ struct IOSAllDocsView: View {
             if selectedIds.contains(doc.id) { selectedIds.remove(doc.id) } else { selectedIds.insert(doc.id) }
         } else if !isTrashMode {
             onOpenDoc(doc.id)
+        } else {
+            isSelecting = true
+            selectedIds.insert(doc.id)
         }
     }
 
-    private func gridCard(_ doc: RoweDocument, height: CGFloat) -> some View {
+    private func dragPayload(for docId: String, in docs: [RoweDocument]) -> String {
+        let ids: [String]
+        if selectedIds.contains(docId) && selectedIds.count > 1 {
+            ids = docs.filter { selectedIds.contains($0.id) }.map(\.id)
+        } else {
+            ids = [docId]
+        }
+        return "doc:" + ids.joined(separator: ",")
+    }
+
+    private func handleDocDrop(items: [String], onto targetDoc: RoweDocument, in docs: [RoweDocument]) -> Bool {
+        guard !isTrashMode, let raw = items.first, raw.hasPrefix("doc:") else { return false }
+        let movingIds = raw.dropFirst("doc:".count).split(separator: ",").map(String.init)
+        guard !movingIds.isEmpty, !movingIds.contains(targetDoc.id) else { return false }
+        let firstIdx = docs.firstIndex(where: { $0.id == movingIds[0] }) ?? 0
+        let targetIdx = docs.firstIndex(where: { $0.id == targetDoc.id }) ?? 0
+        let placeAfter = firstIdx < targetIdx
+        IOSHaptics.shared.snap()
+        withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+            store.reorderDocuments(
+                movingIds: movingIds,
+                targetId: targetDoc.id,
+                placeAfter: placeAfter,
+                inOrderedList: docs
+            )
+        }
+        return true
+    }
+
+    private func gridCard(_ doc: RoweDocument, in docs: [RoweDocument], height: CGFloat) -> some View {
         let surface = doc.style.documentColorHex.map(Color.init(hex:)) ?? (colorScheme == .dark ? Color(hex: "#1E1F24") : .white)
         let ink = doc.style.textColorHex.map(Color.init(hex:)) ?? (colorScheme == .dark ? Color(hex: "#F2F3F5") : Color(hex: "#1C1E22"))
         let isPicked = selectedIds.contains(doc.id)
+        let isDropTarget = dropTargetDocId == doc.id
 
         return Button { handleTap(doc) } label: {
             ZStack(alignment: .topTrailing) {
@@ -288,6 +611,11 @@ struct IOSAllDocsView: View {
                                 Image(systemName: "lock.fill")
                                     .font(.system(size: 12))
                                     .foregroundStyle(.orange)
+                            }
+                            if doc.isStarred && !isSelecting {
+                                Image(systemName: "star.fill")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(.yellow)
                             }
                             Text(doc.displayTitle)
                                 .font(.system(size: 16, weight: .bold))
@@ -321,24 +649,35 @@ struct IOSAllDocsView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .strokeBorder(isPicked ? Color.accentColor : Color.primary.opacity(0.12), lineWidth: isPicked ? 2.5 : 0.75)
+                        .strokeBorder(
+                            isDropTarget ? Color.accentColor : (isPicked ? Color.accentColor : Color.primary.opacity(0.12)),
+                            lineWidth: isDropTarget ? 2.8 : (isPicked ? 2.5 : 0.75)
+                        )
                 )
+                .scaleEffect(isDropTarget ? 1.02 : 1.0)
 
                 if isSelecting {
                     Image(systemName: isPicked ? "checkmark.circle.fill" : "circle")
                         .font(.system(size: 22))
-                        .foregroundStyle(isPicked ? Color.accentColor : .white.opacity(0.8))
+                        .foregroundStyle(isPicked ? Color.accentColor : ink.opacity(0.55))
+                        .background(Circle().fill(surface.opacity(0.85)))
                         .padding(12)
                 }
             }
         }
         .buttonStyle(RowePressScaleStyle())
         .matchedTransitionSource(id: "doc-\(doc.id)", in: zoomNamespace)
-        .contextMenu { documentContextMenu(doc) }
+        .modifier(ConditionalDraggableModifier(enabled: !isTrashMode, payload: dragPayload(for: doc.id, in: docs)))
+        .dropDestination(for: String.self) { items, _ in
+            handleDocDrop(items: items, onto: doc, in: docs)
+        } isTargeted: { targeted in
+            dropTargetDocId = targeted ? doc.id : (dropTargetDocId == doc.id ? nil : dropTargetDocId)
+        }
+        .contextMenu { documentContextMenu(doc, in: docs) }
     }
 
     @ViewBuilder
-    private func documentContextMenu(_ doc: RoweDocument) -> some View {
+    private func documentContextMenu(_ doc: RoweDocument, in docs: [RoweDocument]) -> some View {
         if isTrashMode {
             Section {
                 Button("Restore", systemImage: "arrow.uturn.backward") {
@@ -347,13 +686,17 @@ struct IOSAllDocsView: View {
                         store.restoreDocument(docId: doc.id)
                     }
                 }
+                Button("Select Multiple", systemImage: "checkmark.circle") {
+                    IOSHaptics.shared.tap()
+                    withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                        isSelecting = true
+                        selectedIds.insert(doc.id)
+                    }
+                }
             }
             Section {
-                Button("Delete Permanently", systemImage: "trash", role: .destructive) {
-                    IOSHaptics.shared.destructive()
-                    withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
-                        store.permanentlyDeleteDocument(docId: doc.id)
-                    }
+                Button("Delete Permanently…", systemImage: "trash", role: .destructive) {
+                    docPendingPermanentDelete = doc
                 }
             }
         } else {
@@ -361,6 +704,10 @@ struct IOSAllDocsView: View {
                 Button("Open", systemImage: "arrow.right.circle.fill") {
                     IOSHaptics.shared.tap()
                     onOpenDoc(doc.id)
+                }
+                Button("Rename…", systemImage: "pencil") {
+                    renameDraft = doc.title
+                    renamingDocId = doc.id
                 }
                 Button(doc.isStarred ? "Unstar" : "Star", systemImage: doc.isStarred ? "star.slash" : "star") {
                     IOSHaptics.shared.toggle()
@@ -388,10 +735,36 @@ struct IOSAllDocsView: View {
                         }
                     }
                 }
+
+                if let idx = docs.firstIndex(where: { $0.id == doc.id }), docs.count > 1 {
+                    Menu("Arrange Order", systemImage: "arrow.up.arrow.down") {
+                        Button("Move Earlier", systemImage: "arrow.up") {
+                            withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                                store.moveDocumentByOffset(docId: doc.id, delta: -1, in: docs)
+                            }
+                        }
+                        .disabled(idx == 0)
+
+                        Button("Move Later", systemImage: "arrow.down") {
+                            withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                                store.moveDocumentByOffset(docId: doc.id, delta: 1, in: docs)
+                            }
+                        }
+                        .disabled(idx >= docs.count - 1)
+                    }
+                }
+
                 Button("Duplicate", systemImage: "plus.square.on.square") {
                     IOSHaptics.shared.tap()
                     withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
                         store.duplicateDocument(docId: doc.id)
+                    }
+                }
+                Button("Select Multiple", systemImage: "checkmark.circle") {
+                    IOSHaptics.shared.tap()
+                    withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                        isSelecting = true
+                        selectedIds.insert(doc.id)
                     }
                 }
                 Button("Copy Title", systemImage: "doc.on.doc") {
@@ -410,13 +783,16 @@ struct IOSAllDocsView: View {
         }
     }
 
-    private func listRow(_ doc: RoweDocument) -> some View {
-        Button { handleTap(doc) } label: {
+    private func listRow(_ doc: RoweDocument, in docs: [RoweDocument]) -> some View {
+        let isPicked = selectedIds.contains(doc.id)
+        let isDropTarget = dropTargetDocId == doc.id
+
+        return Button { handleTap(doc) } label: {
             HStack(spacing: 12) {
                 if isSelecting {
-                    Image(systemName: selectedIds.contains(doc.id) ? "checkmark.circle.fill" : "circle")
+                    Image(systemName: isPicked ? "checkmark.circle.fill" : "circle")
                         .font(.system(size: 20))
-                        .foregroundStyle(selectedIds.contains(doc.id) ? Color.accentColor : .secondary)
+                        .foregroundStyle(isPicked ? Color.accentColor : .secondary)
                 }
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 5) {
@@ -443,10 +819,17 @@ struct IOSAllDocsView: View {
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 12)
+            .background(isPicked ? Color.accentColor.opacity(0.12) : (isDropTarget ? Color.accentColor.opacity(0.16) : Color.clear))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .matchedTransitionSource(id: "doc-\(doc.id)", in: zoomNamespace)
-        .contextMenu { documentContextMenu(doc) }
+        .modifier(ConditionalDraggableModifier(enabled: !isTrashMode, payload: dragPayload(for: doc.id, in: docs)))
+        .dropDestination(for: String.self) { items, _ in
+            handleDocDrop(items: items, onto: doc, in: docs)
+        } isTargeted: { targeted in
+            dropTargetDocId = targeted ? doc.id : (dropTargetDocId == doc.id ? nil : dropTargetDocId)
+        }
+        .contextMenu { documentContextMenu(doc, in: docs) }
     }
 }

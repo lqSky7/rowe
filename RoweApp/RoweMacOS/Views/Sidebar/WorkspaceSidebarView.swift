@@ -6,6 +6,9 @@ struct WorkspaceSidebarView: View {
     @Bindable var store: WorkspaceStore
     @State private var isCreatingFolder = false
     @State private var newFolderName = ""
+    @State private var renamingFolderId: String? = nil
+    @State private var renameFolderDraft = ""
+    @State private var dropHighlightTarget: String? = nil
     @State private var isImportingMarkdown = false
 
     private var starredSection: SidebarSectionState {
@@ -18,7 +21,12 @@ struct WorkspaceSidebarView: View {
         store.sidebarSections.first(where: { $0.type == .tags }) ?? SidebarSectionState(type: .tags)
     }
 
+    private var activeVisibleDocs: [RoweDocument] {
+        store.visibleDocuments.filter { !$0.isTrashed }
+    }
+
     var body: some View {
+        let visibleDocs = activeVisibleDocs
         VStack(spacing: 0) {
             HStack(spacing: 6) {
                 Spacer()
@@ -44,7 +52,8 @@ struct WorkspaceSidebarView: View {
                     }
 
                     sidebarActionRow(title: "New Document", icon: "doc.badge.plus", isSelected: false) {
-                        store.createDocument()
+                        let currentFolder: String? = if case .folder(let fId) = store.currentDestination { fId } else { nil }
+                        store.createDocument(folderId: currentFolder)
                     }
 
                     Divider()
@@ -52,9 +61,24 @@ struct WorkspaceSidebarView: View {
                         .padding(.vertical, 6)
                         .padding(.horizontal, 8)
 
-                    sidebarActionRow(title: "All Docs", icon: "doc.text", isSelected: store.currentDestination == .allDocs) {
+                    sidebarActionRow(
+                        title: "All Docs",
+                        icon: "doc.text",
+                        badgeCount: visibleDocs.count,
+                        isSelected: store.currentDestination == .allDocs,
+                        isDropTarget: dropHighlightTarget == "allDocs"
+                    ) {
                         store.navigate(to: .allDocs)
                     }
+                    .dropDestination(for: String.self) { items, _ in
+                        guard let docIds = extractDroppedDocIds(from: items) else { return false }
+                        HapticsManager.shared.boundarySnap()
+                        store.moveDocuments(docIds: docIds, toFolderId: nil)
+                        return true
+                    } isTargeted: { targeted in
+                        dropHighlightTarget = targeted ? "allDocs" : (dropHighlightTarget == "allDocs" ? nil : dropHighlightTarget)
+                    }
+
                     sidebarActionRow(title: "Tasks", icon: "checkmark.circle", isSelected: store.currentDestination == .tasks) {
                         store.navigate(to: .tasks)
                     }
@@ -74,17 +98,29 @@ struct WorkspaceSidebarView: View {
                         store.navigate(to: .sharedWithMe)
                     }
 
-                    // Starred (drag to reorder, right-click to unstar)
+                    // Starred (drag to reorder, drop docs to star, right-click to unstar)
                     sectionHeader("Starred", type: .starred, isCollapsed: starredSection.isCollapsed)
+                        .dropDestination(for: String.self) { items, _ in
+                            guard let docIds = extractDroppedDocIds(from: items) else { return false }
+                            HapticsManager.shared.boundarySnap()
+                            store.setDocumentsStarred(docIds: docIds, starred: true)
+                            return true
+                        }
                     if !starredSection.isCollapsed {
-                        let starred = store.visibleDocuments.filter { $0.isStarred && !$0.isTrashed }
+                        let starred = visibleDocs.filter(\.isStarred)
                         if starred.isEmpty {
-                            Text("Star key documents for quick access")
+                            Text("Star or drag documents here for quick access")
                                 .font(.system(size: 11.5))
                                 .italic()
                                 .foregroundStyle(.secondary)
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 2)
+                                .dropDestination(for: String.self) { items, _ in
+                                    guard let docIds = extractDroppedDocIds(from: items) else { return false }
+                                    HapticsManager.shared.boundarySnap()
+                                    store.setDocumentsStarred(docIds: docIds, starred: true)
+                                    return true
+                                }
                         } else {
                             ForEach(starred) { doc in
                                 sidebarActionRow(
@@ -97,6 +133,11 @@ struct WorkspaceSidebarView: View {
                                 }
                                 .draggable("starred:\(doc.id)")
                                 .dropDestination(for: String.self) { items, _ in
+                                    if let docIds = extractDroppedDocIds(from: items) {
+                                        HapticsManager.shared.boundarySnap()
+                                        store.setDocumentsStarred(docIds: docIds, starred: true)
+                                        return true
+                                    }
                                     guard let raw = items.first, raw.hasPrefix("starred:") else { return false }
                                     let sourceId = String(raw.dropFirst("starred:".count))
                                     HapticsManager.shared.boundarySnap()
@@ -114,7 +155,7 @@ struct WorkspaceSidebarView: View {
                         }
                     }
 
-                    // Folders (drag to reorder, right-click to delete)
+                    // Folders (drag folders to reorder, drop documents onto a folder to move, right-click to rename/delete)
                     HStack {
                         sectionHeader("Folders", type: .folders, isCollapsed: foldersSection.isCollapsed)
                         Spacer()
@@ -133,7 +174,7 @@ struct WorkspaceSidebarView: View {
                                 .textFieldStyle(.roundedBorder)
                                 .font(.system(size: 12))
                                 .onSubmit {
-                                    store.createFolder(name: newFolderName)
+                                    _ = store.createFolder(name: newFolderName)
                                     newFolderName = ""
                                     isCreatingFolder = false
                                 }
@@ -144,16 +185,33 @@ struct WorkspaceSidebarView: View {
 
                     if !foldersSection.isCollapsed {
                         ForEach(store.folders.sorted(by: { $0.sortOrder < $1.sortOrder })) { folder in
-                            sidebarFolderRow(folder)
+                            let folderDocCount = visibleDocs.filter { $0.folderId == folder.id }.count
+                            sidebarFolderRow(folder, count: folderDocCount)
                                 .draggable("folder:\(folder.id)")
                                 .dropDestination(for: String.self) { items, _ in
+                                    if let docIds = extractDroppedDocIds(from: items) {
+                                        HapticsManager.shared.boundarySnap()
+                                        store.moveDocuments(docIds: docIds, toFolderId: folder.id)
+                                        return true
+                                    }
                                     guard let raw = items.first, raw.hasPrefix("folder:") else { return false }
                                     let sourceId = String(raw.dropFirst("folder:".count))
                                     HapticsManager.shared.boundarySnap()
                                     store.reorderFolder(sourceId: sourceId, targetId: folder.id)
                                     return true
+                                } isTargeted: { targeted in
+                                    let key = "folder:\(folder.id)"
+                                    dropHighlightTarget = targeted ? key : (dropHighlightTarget == key ? nil : dropHighlightTarget)
                                 }
                                 .contextMenu {
+                                    Button("New Document in Folder") {
+                                        store.createDocument(folderId: folder.id)
+                                    }
+                                    Button("Rename Folder…") {
+                                        renameFolderDraft = folder.name
+                                        renamingFolderId = folder.id
+                                    }
+                                    Divider()
                                     Button("Delete Folder", role: .destructive) {
                                         HapticsManager.shared.destructive()
                                         store.deleteFolder(id: folder.id)
@@ -216,6 +274,19 @@ struct WorkspaceSidebarView: View {
                 .padding(.top, 4)
                 .padding(.bottom, 16)
         }
+        .alert("Rename Folder", isPresented: Binding(
+            get: { renamingFolderId != nil },
+            set: { if !$0 { renamingFolderId = nil } }
+        )) {
+            TextField("Folder name", text: $renameFolderDraft)
+            Button("Save") {
+                if let id = renamingFolderId {
+                    store.renameFolder(id: id, name: renameFolderDraft)
+                }
+                renamingFolderId = nil
+            }
+            Button("Cancel", role: .cancel) { renamingFolderId = nil }
+        }
         .fileImporter(
             isPresented: $isImportingMarkdown,
             allowedContentTypes: [.plainText, UTType(filenameExtension: "md") ?? .plainText],
@@ -231,6 +302,12 @@ struct WorkspaceSidebarView: View {
                 }
             }
         }
+    }
+
+    private func extractDroppedDocIds(from items: [String]) -> Set<String>? {
+        guard let raw = items.first, raw.hasPrefix("doc:") else { return nil }
+        let ids = Set(raw.dropFirst("doc:".count).split(separator: ",").map(String.init))
+        return ids.isEmpty ? nil : ids
     }
 
     private var spaceHeader: some View {
@@ -289,7 +366,9 @@ struct WorkspaceSidebarView: View {
         title: String,
         icon: String,
         iconColor: Color = .secondary,
+        badgeCount: Int? = nil,
         isSelected: Bool,
+        isDropTarget: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
         Button {
@@ -306,20 +385,31 @@ struct WorkspaceSidebarView: View {
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                 Spacer()
+                if let badgeCount, badgeCount > 0 {
+                    Text("\(badgeCount)")
+                        .font(.system(size: 11, weight: .regular))
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(isSelected ? Color.primary.opacity(0.08) : Color.clear)
+                    .fill(isDropTarget ? Color.accentColor.opacity(0.18) : (isSelected ? Color.primary.opacity(0.08) : Color.clear))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(isDropTarget ? Color.accentColor : Color.clear, lineWidth: 1.2)
             )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
 
-    private func sidebarFolderRow(_ folder: Folder) -> some View {
+    private func sidebarFolderRow(_ folder: Folder, count: Int) -> some View {
         let isSelected = store.currentDestination == .folder(folder.id)
+        let isDropTarget = dropHighlightTarget == "folder:\(folder.id)"
         return Button {
             HapticsManager.shared.tap()
             store.navigate(to: .folder(folder.id))
@@ -338,12 +428,22 @@ struct WorkspaceSidebarView: View {
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                 Spacer()
+                if count > 0 {
+                    Text("\(count)")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 5.5)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(isSelected ? Color.primary.opacity(0.08) : Color.clear)
+                    .fill(isDropTarget ? Color.accentColor.opacity(0.18) : (isSelected ? Color.primary.opacity(0.08) : Color.clear))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(isDropTarget ? Color.accentColor : Color.clear, lineWidth: 1.2)
             )
             .contentShape(Rectangle())
         }
@@ -351,17 +451,28 @@ struct WorkspaceSidebarView: View {
     }
 
     private var bottomUtilityBar: some View {
-        HStack(spacing: 14) {
+        let isTrashDrop = dropHighlightTarget == "trash"
+        return HStack(spacing: 14) {
             Button {
                 HapticsManager.shared.tap()
                 store.navigate(to: .trash)
             } label: {
-                Image(systemName: "trash")
+                Image(systemName: isTrashDrop ? "trash.fill" : "trash")
                     .font(.system(size: 13))
-                    .foregroundStyle(store.currentDestination == .trash ? .primary : .secondary)
+                    .foregroundStyle(isTrashDrop ? .red : (store.currentDestination == .trash ? .primary : .secondary))
+                    .padding(4)
+                    .background(Circle().fill(isTrashDrop ? Color.red.opacity(0.15) : Color.clear))
             }
             .buttonStyle(.plain)
-            .help("Trash")
+            .help("Trash (Drop documents here to move to Trash)")
+            .dropDestination(for: String.self) { items, _ in
+                guard let docIds = extractDroppedDocIds(from: items) else { return false }
+                HapticsManager.shared.destructive()
+                store.moveDocumentsToTrash(docIds: docIds)
+                return true
+            } isTargeted: { targeted in
+                dropHighlightTarget = targeted ? "trash" : (dropHighlightTarget == "trash" ? nil : dropHighlightTarget)
+            }
 
             Button {
                 HapticsManager.shared.tap()
@@ -429,6 +540,4 @@ struct WorkspaceSidebarView: View {
             }
         }
     }
-
-
 }

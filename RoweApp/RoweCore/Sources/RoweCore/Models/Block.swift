@@ -286,16 +286,67 @@ public struct TableData: Codable, Hashable, Sendable {
     }
 
     public mutating func appendRow() {
-        let newRow = (0..<columnCount).map { _ in TableCell() }
+        let cols = max(1, cells.first?.count ?? columnCount)
+        let newRow = (0..<cols).map { _ in TableCell() }
         cells.append(newRow)
         rowCount = cells.count
+        columnCount = cols
+    }
+
+    public mutating func insertRow(at index: Int) {
+        let cols = max(1, cells.first?.count ?? columnCount)
+        let newRow = (0..<cols).map { _ in TableCell() }
+        let clamped = max(0, min(index, cells.count))
+        cells.insert(newRow, at: clamped)
+        rowCount = cells.count
+        columnCount = cols
+    }
+
+    public mutating func deleteRow(at index: Int) {
+        guard cells.count > 1, cells.indices.contains(index) else { return }
+        cells.remove(at: index)
+        rowCount = cells.count
+    }
+
+    public mutating func moveRow(from source: Int, to destination: Int) {
+        guard cells.indices.contains(source), cells.indices.contains(destination), source != destination else { return }
+        let row = cells.remove(at: source)
+        cells.insert(row, at: destination)
     }
 
     public mutating func appendColumn() {
         for r in 0..<cells.count {
             cells[r].append(TableCell())
         }
-        columnCount += 1
+        columnCount = cells.first?.count ?? (columnCount + 1)
+    }
+
+    public mutating func insertColumn(at index: Int) {
+        let cols = cells.first?.count ?? columnCount
+        let clamped = max(0, min(index, cols))
+        for r in 0..<cells.count {
+            let safeIdx = min(clamped, cells[r].count)
+            cells[r].insert(TableCell(), at: safeIdx)
+        }
+        columnCount = cells.first?.count ?? (cols + 1)
+    }
+
+    public mutating func deleteColumn(at index: Int) {
+        let cols = cells.first?.count ?? columnCount
+        guard cols > 1, index >= 0, index < cols else { return }
+        for r in 0..<cells.count where index < cells[r].count {
+            cells[r].remove(at: index)
+        }
+        columnCount = cells.first?.count ?? max(1, cols - 1)
+    }
+
+    public mutating func moveColumn(from source: Int, to destination: Int) {
+        let cols = cells.first?.count ?? columnCount
+        guard source >= 0, source < cols, destination >= 0, destination < cols, source != destination else { return }
+        for r in 0..<cells.count where source < cells[r].count && destination < cells[r].count {
+            let cell = cells[r].remove(at: source)
+            cells[r].insert(cell, at: destination)
+        }
     }
 }
 
@@ -354,6 +405,38 @@ public struct CollectionData: Codable, Hashable, Sendable {
         self.viewMode = viewMode
         self.columns = columns
         self.rows = rows
+    }
+
+    public mutating func appendColumn(title: String = "Column", type: CollectionFieldType = .text, width: Double = 140) {
+        columns.append(CollectionColumn(title: title, type: type, width: width))
+    }
+
+    public mutating func deleteColumn(id: String) {
+        guard columns.count > 1 else { return }
+        columns.removeAll { $0.id == id }
+        for r in rows.indices {
+            rows[r].values.removeValue(forKey: id)
+        }
+    }
+
+    public mutating func moveColumn(id: String, delta: Int) {
+        guard let idx = columns.firstIndex(where: { $0.id == id }) else { return }
+        let dest = idx + delta
+        guard columns.indices.contains(dest), dest != idx else { return }
+        let col = columns.remove(at: idx)
+        columns.insert(col, at: dest)
+    }
+
+    public mutating func deleteRow(id: String) {
+        rows.removeAll { $0.id == id }
+    }
+
+    public mutating func moveRow(id: String, delta: Int) {
+        guard let idx = rows.firstIndex(where: { $0.id == id }) else { return }
+        let dest = idx + delta
+        guard rows.indices.contains(dest), dest != idx else { return }
+        let row = rows.remove(at: idx)
+        rows.insert(row, at: dest)
     }
 }
 

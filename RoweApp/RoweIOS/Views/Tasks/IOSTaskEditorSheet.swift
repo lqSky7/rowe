@@ -30,7 +30,7 @@ struct IOSTaskEditorSheet: View {
     }
 
     private var selectedAccent: Color {
-        Color(hex: store.settings.accentColor.hex)
+        Color(hex: store.settings.accentColor.resolvedHex(isDark: colorScheme == .dark))
     }
 
     init(store: WorkspaceStore, item: ResolvedTaskItem, onClose: @escaping () -> Void) {
@@ -238,7 +238,7 @@ struct IOSTaskEditorSheet: View {
                     } label: {
                         Text("Done")
                             .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(store.settings.accentColor.prefersDarkForeground(isDark: colorScheme == .dark) ? Color.black : .white)
                             .padding(.horizontal, 20)
                             .padding(.vertical, 9)
                             .background(Capsule().fill(selectedAccent))

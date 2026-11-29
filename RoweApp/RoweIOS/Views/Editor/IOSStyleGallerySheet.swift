@@ -1,5 +1,6 @@
 import PhotosUI
 import SwiftUI
+import UIKit
 import RoweCore
 
 private enum IOSStyleSheetPage: Equatable {
@@ -12,22 +13,26 @@ private enum IOSStyleSheetPage: Equatable {
     case separators
 }
 
-/// Craft-inspired floating Liquid Glass Style Hub matching the iOS reference screenshots:
-/// - Hub grid: Text Color + Font, Cover + Backdrop + Paper (curled corner), Styles + Separators
-/// - Backdrop subview: 4-mode icon bar, 12 color swatches + rainbow picker, Immersive / Faded effect
-/// - Style Gallery subview: Search + 2-column visual style cards + bottom current-style bar
+/// Craft-inspired floating Liquid Glass Style Hub:
+/// - Hub grid: Text Color + Font, Cover + Backdrop + Paper, Styles + Separators
+/// - Backdrop subview: 4-mode segmented bar, 11 color swatches + rainbow picker, Immersive / Faded effect, Remove Wallpaper
+/// - Style Gallery subview: Search (auto-expands detent to .large) + 2-column visual style cards
 struct IOSStyleGallerySheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
     @Bindable var store: WorkspaceStore
     let document: RoweDocument
     @Binding var preferredHeight: CGFloat
+    @Binding var selectedDetent: PresentationDetent
 
     @State private var page: IOSStyleSheetPage = .hub
     @State private var styleSearch: String = ""
     @State private var backdropEffectFaded: Bool = false
     @State private var customColor: Color = .accentColor
+    @State private var isSyncingInitialCustomColor: Bool = true
     @State private var pickedCoverItem: PhotosPickerItem?
     @State private var showBackdropPhotoPicker: Bool = false
+    @FocusState private var isStyleSearchFocused: Bool
 
     private var reduceMotion: Bool { store.settings.reduceAnimations }
 
@@ -41,14 +46,30 @@ struct IOSStyleGallerySheet: View {
         "#1C1E26", "#151C28", "#201C1B", "#18181B", "#12142A"
     ]
 
+    private let washiPatterns: [(id: String, name: String)] = [
+        ("peachy_peach", "Peachy"),
+        ("groovy_water", "Groovy"),
+        ("childhood_clouds", "Clouds"),
+        ("botanical_ink", "Botanical"),
+        ("sage_linen", "Sage")
+    ]
+
+    private var fadedTargetHex: String {
+        if let docHex = document.style.documentColorHex {
+            return docHex
+        }
+        return colorScheme == .dark ? "#1C1E26" : "#FFFFFF"
+    }
+
     private func detentHeight(for target: IOSStyleSheetPage) -> CGFloat {
         switch target {
-        case .hub: 396
-        case .textColor: 224
-        case .paper: 224
-        case .font: 268
-        case .separators: 368
-        case .backdrop: 376
+        case .hub: 436
+        case .textColor: 236
+        case .paper: 236
+        case .font: 280
+        case .separators: 452
+        case .backdrop:
+            (document.style.customBackdropBase64 != nil || document.style.coverImageName != nil) ? 444 : 392
         case .styles: 540
         }
     }
@@ -56,7 +77,9 @@ struct IOSStyleGallerySheet: View {
     private func navigateTo(_ target: IOSStyleSheetPage) {
         withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
             page = target
-            preferredHeight = detentHeight(for: target)
+            let h = detentHeight(for: target)
+            preferredHeight = h
+            selectedDetent = .height(h)
         }
     }
 
@@ -91,23 +114,86 @@ struct IOSStyleGallerySheet: View {
         }
         .padding(.top, 14)
         .photosPicker(isPresented: $showBackdropPhotoPicker, selection: $pickedCoverItem, matching: .images)
-        .onAppear { preferredHeight = detentHeight(for: page) }
+        .onAppear {
+            isSyncingInitialCustomColor = true
+            backdropEffectFaded = (document.style.backdropKind == .gradient)
+            if let firstHex = document.style.backdropColorsHex.first {
+                customColor = Color(hex: firstHex)
+            }
+            let h = detentHeight(for: page)
+            preferredHeight = h
+            selectedDetent = .height(h)
+            DispatchQueue.main.async {
+                isSyncingInitialCustomColor = false
+            }
+        }
+        .onChange(of: customColor) { _, newColor in
+            guard !isSyncingInitialCustomColor else { return }
+            let hex = Self.hexString(from: newColor)
+            let fadeEnd = fadedTargetHex
+            store.updateDocumentStyle(docId: document.id) {
+                $0.backdropKind = backdropEffectFaded ? .gradient : .solid
+                $0.backdropColorsHex = backdropEffectFaded ? [hex, fadeEnd] : [hex]
+                $0.coverImageName = nil
+                $0.customBackdropBase64 = nil
+            }
+        }
+        .onChange(of: isStyleSearchFocused) { _, focused in
+            if focused {
+                withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+                    selectedDetent = .large
+                }
+            }
+        }
+        .onChange(of: styleSearch) { _, query in
+            if !query.isEmpty && selectedDetent != .large {
+                withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+                    selectedDetent = .large
+                }
+            }
+        }
         .onChange(of: pickedCoverItem) { _, item in
+            guard let item else { return }
             Task {
-                if let data = try? await item?.loadTransferable(type: Data.self) {
-                    store.updateDocumentStyle(docId: document.id) {
-                        $0.customBackdropBase64 = data.base64EncodedString()
-                        $0.backdropKind = .sketch
+                if let data = try? await item.loadTransferable(type: Data.self),
+                   let compressed = Self.downscaleAndCompressJPEG(data, maxDimension: 1600, quality: 0.78) {
+                    await MainActor.run {
+                        store.updateDocumentStyle(docId: document.id) {
+                            $0.customBackdropBase64 = compressed.base64EncodedString()
+                            $0.coverImageName = nil
+                            $0.backdropKind = .sketch
+                        }
+                        let h = detentHeight(for: page)
+                        preferredHeight = h
                     }
                 }
             }
         }
     }
 
-    // MARK: - 1. Main Style Hub (Matches 97B99754)
+    // MARK: - 1. Main Style Hub
 
     private var hubGridView: some View {
         VStack(spacing: 12) {
+            HStack {
+                Text("Document Style")
+                    .font(.system(size: 18, weight: .bold))
+                Spacer()
+                Button {
+                    IOSHaptics.shared.tap()
+                    dismiss()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 30, height: 30)
+                        .background(Circle().fill(Color.primary.opacity(0.08)))
+                }
+                .buttonStyle(RowePressScaleStyle())
+            }
+            .padding(.horizontal, 2)
+            .padding(.bottom, 2)
+
             // Row 1: Text Color (1/3) + Font (2/3)
             HStack(spacing: 12) {
                 Button {
@@ -122,7 +208,6 @@ struct IOSStyleGallerySheet: View {
                                 .foregroundStyle(.primary.opacity(0.85))
                             Spacer()
                         }
-                        // Pen nib silhouette at bottom center
                         Image(systemName: "pencil.tip")
                             .font(.system(size: 32, weight: .semibold))
                             .foregroundStyle(document.style.safeTextColorHex.map(Color.init(hex:)) ?? .primary)
@@ -165,9 +250,9 @@ struct IOSStyleGallerySheet: View {
                             .fill(Color.primary.opacity(0.10))
                             .frame(height: 44)
                             .overlay(
-                                Image(systemName: "photo")
+                                Image(systemName: document.style.customBackdropBase64 != nil ? "photo.fill" : "photo")
                                     .font(.system(size: 18))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(document.style.customBackdropBase64 != nil ? Color.accentColor : .secondary)
                             )
                             .padding(.horizontal, 12)
                         Text("Cover")
@@ -206,7 +291,6 @@ struct IOSStyleGallerySheet: View {
                     navigateTo(.paper)
                 } label: {
                     ZStack(alignment: .topLeading) {
-                        // Subtle ruled lines + curled corner
                         VStack(spacing: 9) {
                             ForEach(0..<6, id: \.self) { _ in
                                 Rectangle().fill(Color.primary.opacity(0.06)).frame(height: 1)
@@ -251,7 +335,6 @@ struct IOSStyleGallerySheet: View {
                             .padding(.top, 14)
                             .padding(.leading, 14)
                         Spacer()
-                        // Stacked mini style cards
                         ZStack {
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
                                 .fill(Color(hex: "#F6C8B8"))
@@ -317,10 +400,11 @@ struct IOSStyleGallerySheet: View {
         .padding(.bottom, 20)
     }
 
-    // MARK: - 2. Backdrop Subview (Matches 9AE90BD2)
+    // MARK: - 2. Backdrop Subview
 
     private var backdropEditorView: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        let hasWallpaper = document.style.customBackdropBase64 != nil || document.style.coverImageName != nil
+        return VStack(alignment: .leading, spacing: 16) {
             subviewHeader("Backdrop", showReset: true) {
                 store.updateDocumentStyle(docId: document.id) {
                     $0.backdropKind = .none
@@ -328,9 +412,10 @@ struct IOSStyleGallerySheet: View {
                     $0.coverImageName = nil
                     $0.customBackdropBase64 = nil
                 }
+                backdropEffectFaded = false
             }
 
-            // Native iOS 26 Liquid Glass hold-and-slide segmented control: None | Solid | Gradient | Image
+            // Native segmented control: None | Solid | Gradient | Image
             Picker("Backdrop Mode", selection: Binding(
                 get: { document.style.backdropKind },
                 set: { newKind in
@@ -338,13 +423,20 @@ struct IOSStyleGallerySheet: View {
                     if newKind == .sketch {
                         showBackdropPhotoPicker = true
                     } else {
+                        backdropEffectFaded = (newKind == .gradient)
+                        let fadeEnd = fadedTargetHex
                         store.updateDocumentStyle(docId: document.id) {
                             $0.backdropKind = newKind
                             $0.coverImageName = nil
-                            if newKind == .solid && $0.backdropColorsHex.isEmpty {
-                                $0.backdropColorsHex = ["#F5CBA7"]
-                            } else if newKind == .gradient && $0.backdropColorsHex.count < 2 {
-                                $0.backdropColorsHex = ["#FAF6EE", "#E6D9C3"]
+                            $0.customBackdropBase64 = nil
+                            if newKind == .solid {
+                                let first = $0.backdropColorsHex.first ?? "#F5CBA7"
+                                $0.backdropColorsHex = [first]
+                            } else if newKind == .gradient {
+                                let first = $0.backdropColorsHex.first ?? "#F5CBA7"
+                                $0.backdropColorsHex = [first, fadeEnd]
+                            } else if newKind == .none {
+                                $0.backdropColorsHex = []
                             }
                         }
                     }
@@ -364,10 +456,12 @@ struct IOSStyleGallerySheet: View {
                     let isSelected = document.style.backdropColorsHex.first?.uppercased() == hex.uppercased()
                     Button {
                         IOSHaptics.shared.tap()
+                        let fadeEnd = fadedTargetHex
                         store.updateDocumentStyle(docId: document.id) {
                             $0.backdropKind = backdropEffectFaded ? .gradient : .solid
-                            $0.backdropColorsHex = backdropEffectFaded ? [hex, "#1A1C22"] : [hex]
+                            $0.backdropColorsHex = backdropEffectFaded ? [hex, fadeEnd] : [hex]
                             $0.coverImageName = nil
+                            $0.customBackdropBase64 = nil
                         }
                     } label: {
                         Circle()
@@ -394,8 +488,8 @@ struct IOSStyleGallerySheet: View {
                         .labelsHidden()
                         .scaleEffect(1.2)
                         .opacity(0.02)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 12, weight: .semibold))
+                    Image(systemName: "eyedropper")
+                        .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.primary)
                         .allowsHitTesting(false)
                 }
@@ -408,30 +502,55 @@ struct IOSStyleGallerySheet: View {
                 HStack(spacing: 10) {
                     effectPill("Immersive", active: !backdropEffectFaded) {
                         backdropEffectFaded = false
-                        if let first = document.style.backdropColorsHex.first {
-                            store.updateDocumentStyle(docId: document.id) {
-                                $0.backdropKind = .solid
-                                $0.backdropColorsHex = [first]
-                            }
+                        let first = document.style.backdropColorsHex.first ?? "#F5CBA7"
+                        store.updateDocumentStyle(docId: document.id) {
+                            $0.backdropKind = .solid
+                            $0.backdropColorsHex = [first]
+                            $0.coverImageName = nil
+                            $0.customBackdropBase64 = nil
                         }
                     }
                     effectPill("Faded", active: backdropEffectFaded) {
                         backdropEffectFaded = true
-                        if let first = document.style.backdropColorsHex.first {
-                            store.updateDocumentStyle(docId: document.id) {
-                                $0.backdropKind = .gradient
-                                $0.backdropColorsHex = [first, "#1A1C22"]
-                            }
+                        let first = document.style.backdropColorsHex.first ?? "#F5CBA7"
+                        let fadeEnd = fadedTargetHex
+                        store.updateDocumentStyle(docId: document.id) {
+                            $0.backdropKind = .gradient
+                            $0.backdropColorsHex = [first, fadeEnd]
+                            $0.coverImageName = nil
+                            $0.customBackdropBase64 = nil
                         }
                     }
                 }
+            }
+
+            if hasWallpaper {
+                Button(role: .destructive) {
+                    IOSHaptics.shared.destructive()
+                    store.updateDocumentStyle(docId: document.id) {
+                        $0.customBackdropBase64 = nil
+                        $0.coverImageName = nil
+                        if $0.backdropKind == .sketch {
+                            $0.backdropKind = .none
+                        }
+                    }
+                    let h = detentHeight(for: .backdrop)
+                    preferredHeight = h
+                } label: {
+                    Label("Remove Wallpaper", systemImage: "trash")
+                        .font(.system(size: 14, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 40)
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.red.opacity(0.12)))
+                }
+                .buttonStyle(RowePressScaleStyle())
             }
         }
         .padding(.horizontal, 18)
         .padding(.bottom, 22)
     }
 
-    // MARK: - 3. Style Gallery Subview (Matches BD8D5493)
+    // MARK: - 3. Style Gallery Subview
 
     private var styleGalleryView: some View {
         let presets = ThemePreset.builtInPresets.filter {
@@ -446,7 +565,17 @@ struct IOSStyleGallerySheet: View {
                     .font(.system(size: 14))
                     .foregroundStyle(.secondary)
                 TextField("Search", text: $styleSearch)
+                    .focused($isStyleSearchFocused)
                     .font(.system(size: 15))
+                if !styleSearch.isEmpty {
+                    Button {
+                        styleSearch = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 14))
+                            .foregroundStyle(.secondary)
+                    }
+                }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
@@ -553,6 +682,8 @@ struct IOSStyleGallerySheet: View {
             }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 6), spacing: 14) {
                 ForEach(BlockColor.allCases, id: \.self) { c in
+                    let isSelected = (c == .primary && document.style.textColorHex == nil)
+                        || (c != .primary && document.style.textColorHex?.uppercased() == c.hex.uppercased())
                     Button {
                         IOSHaptics.shared.tap()
                         store.updateDocumentStyle(docId: document.id) {
@@ -560,9 +691,17 @@ struct IOSStyleGallerySheet: View {
                         }
                     } label: {
                         Circle()
-                            .fill(Color(hex: c.hex))
+                            .fill(c == .primary ? Color.primary : Color(hex: c.hex))
                             .frame(width: 40, height: 40)
-                            .overlay(Circle().strokeBorder(Color.primary.opacity(0.2), lineWidth: 1))
+                            .overlay(
+                                Circle()
+                                    .strokeBorder(Color(uiColor: .systemBackground), lineWidth: isSelected ? 3 : 0)
+                                    .padding(3)
+                            )
+                            .overlay(
+                                Circle()
+                                    .strokeBorder(isSelected ? Color.accentColor : Color.primary.opacity(0.2), lineWidth: isSelected ? 2 : 1)
+                            )
                     }
                     .buttonStyle(RowePressScaleStyle())
                 }
@@ -608,24 +747,33 @@ struct IOSStyleGallerySheet: View {
     }
 
     private var separatorsPickerView: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let activePattern = document.style.washiPatternId ?? "peachy_peach"
+        return VStack(alignment: .leading, spacing: 12) {
             subviewHeader("Separators", showReset: false) {}
+
             ForEach([SeparatorStyle.regular, .strong, .dotted, .doodle, .washi], id: \.self) { style in
                 let active = document.style.separatorStyle == style
                 Button {
                     IOSHaptics.shared.tap()
                     store.updateDocumentStyle(docId: document.id) { $0.separatorStyle = style }
                 } label: {
-                    HStack {
+                    HStack(spacing: 12) {
                         Text(style.rawValue)
-                            .font(.system(size: 15, weight: active ? .semibold : .regular))
-                        Spacer()
+                            .font(.system(size: 14.5, weight: active ? .semibold : .regular))
+                            .foregroundStyle(.primary)
+                            .frame(width: 78, alignment: .leading)
+
+                        separatorPreview(for: style, washiId: activePattern)
+                            .frame(maxWidth: .infinity)
+
                         if active {
-                            Image(systemName: "checkmark").font(.system(size: 13, weight: .bold)).foregroundStyle(Color.accentColor)
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(Color.accentColor)
                         }
                     }
                     .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
+                    .padding(.vertical, 10)
                     .background(
                         RoundedRectangle(cornerRadius: 13, style: .continuous)
                             .fill(active ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.06))
@@ -633,9 +781,68 @@ struct IOSStyleGallerySheet: View {
                 }
                 .buttonStyle(RowePressScaleStyle())
             }
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("WASHI TAPE PATTERN")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    ForEach(washiPatterns, id: \.id) { pattern in
+                        let isSelected = activePattern == pattern.id && document.style.separatorStyle == .washi
+                        Button {
+                            IOSHaptics.shared.tap()
+                            store.updateDocumentStyle(docId: document.id) {
+                                $0.separatorStyle = .washi
+                                $0.washiPatternId = pattern.id
+                            }
+                        } label: {
+                            VStack(spacing: 4) {
+                                IOSWashiSeparatorView(patternId: pattern.id, height: 18)
+                                    .frame(maxWidth: .infinity)
+                                Text(pattern.name)
+                                    .font(.system(size: 10.5, weight: isSelected ? .semibold : .regular))
+                                    .foregroundStyle(isSelected ? Color.accentColor : .secondary)
+                                    .lineLimit(1)
+                            }
+                            .padding(.vertical, 6)
+                            .padding(.horizontal, 5)
+                            .background(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(isSelected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.05))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .strokeBorder(isSelected ? Color.accentColor : Color.clear, lineWidth: 1.5)
+                            )
+                        }
+                        .buttonStyle(RowePressScaleStyle())
+                    }
+                }
+            }
+            .padding(.top, 2)
         }
         .padding(.horizontal, 18)
         .padding(.bottom, 22)
+    }
+
+    @ViewBuilder
+    private func separatorPreview(for style: SeparatorStyle, washiId: String) -> some View {
+        switch style {
+        case .strong:
+            Rectangle().fill(Color.primary.opacity(0.55)).frame(height: 2.5)
+        case .dotted:
+            HStack(spacing: 6) {
+                ForEach(0..<3, id: \.self) { _ in
+                    Circle().fill(Color.primary.opacity(0.5)).frame(width: 4, height: 4)
+                }
+            }
+        case .doodle:
+            IOSDoodleSeparatorView(color: .primary)
+        case .washi:
+            IOSWashiSeparatorView(patternId: washiId, height: 16)
+        default:
+            Rectangle().fill(Color.primary.opacity(0.32)).frame(height: 1.5)
+        }
     }
 
     // MARK: - Helpers
@@ -702,21 +909,6 @@ struct IOSStyleGallerySheet: View {
         }
     }
 
-    private func backdropModeButton(icon: String, active: Bool, action: @escaping () -> Void) -> some View {
-        Button {
-            IOSHaptics.shared.tap()
-            action()
-        } label: {
-            Image(systemName: icon)
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(active ? .primary : .secondary)
-                .frame(maxWidth: .infinity)
-                .frame(height: 36)
-                .background(Capsule().fill(active ? Color.primary.opacity(0.16) : Color.clear))
-        }
-        .buttonStyle(RowePressScaleStyle())
-    }
-
     private func effectPill(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
         Button {
             IOSHaptics.shared.tap()
@@ -733,5 +925,38 @@ struct IOSStyleGallerySheet: View {
                 )
         }
         .buttonStyle(RowePressScaleStyle())
+    }
+
+    private static func hexString(from color: Color) -> String {
+        let uiColor = UIColor(color)
+        var r: CGFloat = 0
+        var g: CGFloat = 0
+        var b: CGFloat = 0
+        var a: CGFloat = 0
+        uiColor.getRed(&r, green: &g, blue: &b, alpha: &a)
+        let ri = Int(round(max(0, min(1, r)) * 255))
+        let gi = Int(round(max(0, min(1, g)) * 255))
+        let bi = Int(round(max(0, min(1, b)) * 255))
+        return String(format: "#%02X%02X%02X", ri, gi, bi)
+    }
+
+    private static func downscaleAndCompressJPEG(_ data: Data, maxDimension: CGFloat, quality: CGFloat) -> Data? {
+        guard let image = UIImage(data: data) else { return nil }
+        let size = image.size
+        let longest = max(size.width, size.height)
+        let finalImage: UIImage
+        if longest > maxDimension && longest > 0 {
+            let scale = maxDimension / longest
+            let newSize = CGSize(width: floor(size.width * scale), height: floor(size.height * scale))
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1.0
+            let renderer = UIGraphicsImageRenderer(size: newSize, format: format)
+            finalImage = renderer.image { _ in
+                image.draw(in: CGRect(origin: .zero, size: newSize))
+            }
+        } else {
+            finalImage = image
+        }
+        return finalImage.jpegData(compressionQuality: quality) ?? data
     }
 }
