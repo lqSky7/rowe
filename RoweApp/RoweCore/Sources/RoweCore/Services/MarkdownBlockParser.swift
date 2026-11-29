@@ -5,6 +5,15 @@ import Foundation
 /// bold, italic, strikethrough, inline code, highlights, and links).
 public enum MarkdownBlockParser {
 
+    public static func containsMarkdownSyntax(_ text: String) -> Bool {
+        if text.contains("\n") || text.contains("\r") { return true }
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        let blockPrefixes = ["# ", "## ", "### ", "#### ", "- ", "* ", "+ ", "• ", "◦ ", "▪ ", "▸ ", "‣ ", "> ", "```", "~~~", "---", "***", "- [ ] ", "- [x] "]
+        if blockPrefixes.contains(where: { trimmed.hasPrefix($0) }) { return true }
+        let inlineMarkers = ["**", "__", "~~", "==", "`", "]("]
+        return inlineMarkers.contains(where: { text.contains($0) })
+    }
+
     public static func parseBlocks(
         from markdown: String,
         documentId: String,
@@ -23,15 +32,20 @@ public enum MarkdownBlockParser {
             let line = rawLines[i]
             let trimmed = line.trimmingCharacters(in: .whitespaces)
 
-            // 1. Fenced code block (```lang ... ```)
-            if trimmed.hasPrefix("```") {
-                let langRaw = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces).lowercased()
+            // 1. Fenced code block (```lang ... ``` or ~~~lang ... ~~~)
+            if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
+                let fence = trimmed.hasPrefix("```") ? "```" : "~~~"
+                let langRaw = String(trimmed.dropFirst(3))
+                    .trimmingCharacters(in: .whitespaces)
+                    .split(whereSeparator: { $0.isWhitespace })
+                    .first
+                    .map { String($0).lowercased() } ?? ""
                 let baseIndent = line.prefix(while: { $0 == " " || $0 == "\t" }).count
                 var codeLines: [String] = []
                 i += 1
                 while i < rawLines.count {
                     let candidate = rawLines[i]
-                    if candidate.trimmingCharacters(in: .whitespaces).hasPrefix("```") {
+                    if candidate.trimmingCharacters(in: .whitespaces).hasPrefix(fence) {
                         i += 1
                         break
                     }
@@ -163,15 +177,20 @@ public enum MarkdownBlockParser {
                     task: TaskMetadata(state: .canceled, checkedDate: Date())
                 ))
             }
-            // 8. Bullet lists
-            else if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") || trimmed.hasPrefix("+ ") {
-                let parsed = parseInline(String(trimmed.dropFirst(2)))
+            // 8. Bullet lists (Markdown -, *, + and Unicode bullets •, ◦, ▪, ▸, ‣)
+            else if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") || trimmed.hasPrefix("+ ") ||
+                    trimmed.hasPrefix("• ") || trimmed.hasPrefix("◦ ") || trimmed.hasPrefix("▪ ") ||
+                    trimmed.hasPrefix("▸ ") || trimmed.hasPrefix("‣ ") {
+                let isNestedGlyph = trimmed.hasPrefix("◦ ") || trimmed.hasPrefix("▪ ")
+                let effectiveIndent = (isNestedGlyph && indent == 0) ? 1 : indent
+                let body = String(trimmed.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+                let parsed = parseInline(body)
                 blocks.append(Block(
                     documentId: documentId,
                     content: parsed.text,
                     runs: parsed.runs,
                     listStyle: .bullet,
-                    indentLevel: indent
+                    indentLevel: effectiveIndent
                 ))
             }
             // 9. Numbered lists
@@ -252,11 +271,12 @@ public enum MarkdownBlockParser {
                             output.append(innerParsed.text)
                             let utf16Len = output.utf16.count - utf16Start
                             if utf16Len > 0 {
+                                runs.append(TextRunAttributes(location: utf16Start, length: utf16Len, linkURL: url))
                                 for var r in innerParsed.runs {
                                     r.location += utf16Start
+                                    r.linkURL = url
                                     runs.append(r)
                                 }
-                                runs.append(TextRunAttributes(location: utf16Start, length: utf16Len, linkURL: url))
                             }
                             cursor = input.index(after: closeParen)
                             continue
