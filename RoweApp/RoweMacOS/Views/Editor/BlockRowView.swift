@@ -333,8 +333,15 @@ struct BlockRowView: View {
                         onApplyPrefixTransform: { transform in
                             applyPrefixTransform(transform)
                         },
-                        onPasteMultiline: { offset, text in
-                            store.pasteMultilineText(in: document.id, blockId: block.id, atUTF16Offset: offset, text: text)
+                        onPasteContent: { offset, length, text, html in
+                            store.pasteContent(
+                                in: document.id,
+                                blockId: block.id,
+                                atUTF16Offset: offset,
+                                selectionLength: length,
+                                text: text,
+                                html: html
+                            )
                         }
                     )
                 }

@@ -1277,19 +1277,28 @@ public final class WorkspaceStore {
         }
     }
 
-    /// Multi-line Markdown-aware paste helper: parses headings, code blocks, lists, quotes,
-    /// tables, and inline formatting (**bold**, *italic*, `code`, ~~strike~~, [link](url))
-    /// into structured blocks in a single undo step without creating blank-line gaps.
-    public func pasteMultilineText(in docId: String, blockId: String, atUTF16Offset offset: Int, text: String) {
-        let normalized = text
+    /// Multi-line or rich Markdown/HTML paste helper: converts clipboard HTML (when available)
+    /// into canonical Markdown, parses headings, code blocks, lists, quotes, tables, and inline
+    /// formatting (**bold**, *italic*, `code`, ~~strike~~, [link](url)) into structured blocks in
+    /// a single undo step without creating blank-line gaps.
+    public func pasteContent(
+        in docId: String,
+        blockId: String,
+        atUTF16Offset offset: Int,
+        selectionLength: Int = 0,
+        text: String,
+        html: String? = nil
+    ) {
+        let convertedHTML = html.flatMap { HTMLToMarkdownConverter.convert($0) }
+        let sourceText = (convertedHTML?.isEmpty == false ? convertedHTML! : text)
             .replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
-        guard normalized.contains("\n") else { return }
+        guard !sourceText.isEmpty else { return }
         guard let doc = documents.first(where: { $0.id == docId }),
               let idx = doc.blocks.firstIndex(where: { $0.id == blockId }) else { return }
 
         let parsed = MarkdownBlockParser.parseBlocks(
-            from: normalized,
+            from: sourceText,
             documentId: docId,
             extractFirstH1AsTitle: false
         )
@@ -1298,10 +1307,12 @@ public final class WorkspaceStore {
 
         let block = doc.blocks[idx]
         let nsContent = block.content as NSString
-        let clamped = max(0, min(offset, nsContent.length))
-        let head = nsContent.substring(to: clamped)
-        let tail = nsContent.substring(from: clamped)
-        let (headRuns, tailRuns) = TextRunAttributes.split(block.runs, at: clamped, totalLength: nsContent.length)
+        let clampedStart = max(0, min(offset, nsContent.length))
+        let clampedEnd = max(clampedStart, min(offset + max(0, selectionLength), nsContent.length))
+        let head = nsContent.substring(to: clampedStart)
+        let tail = nsContent.substring(from: clampedEnd)
+        let (headRuns, _) = TextRunAttributes.split(block.runs, at: clampedStart, totalLength: nsContent.length)
+        let (_, tailRuns) = TextRunAttributes.split(block.runs, at: clampedEnd, totalLength: nsContent.length)
 
         var lastBlockId = blockId
         var lastCaretOffset = 0
@@ -1316,7 +1327,6 @@ public final class WorkspaceStore {
                 blocks[i].decoration == .none
 
             if canReplaceCurrent {
-                // Replace the empty/whitespace-only block cleanly with parsed Markdown blocks
                 if !tail.isEmpty {
                     if parsedBlocks[parsedBlocks.count - 1].isEditableTextBlock {
                         let tailShift = parsedBlocks[parsedBlocks.count - 1].content.utf16.count
@@ -1345,8 +1355,7 @@ public final class WorkspaceStore {
                 lastIsEditable = last.isEditableTextBlock
                 blocks.replaceSubrange(i...i, with: parsedBlocks)
             } else {
-                // Pasting mid-block: keep head on blocks[i] if first parsed block isn't mergeable,
-                // or merge first parsed plain paragraph into head.
+                // Pasting mid-block: merge first parsed plain paragraph into head.
                 if parsedBlocks[0].kind == .text &&
                     parsedBlocks[0].textStyle == .body &&
                     parsedBlocks[0].listStyle == .none &&
@@ -1408,6 +1417,11 @@ public final class WorkspaceStore {
         } else {
             selectSingleBlock(lastBlockId)
         }
+    }
+
+    /// Backwards-compatible wrapper for multi-line plain/Markdown paste.
+    public func pasteMultilineText(in docId: String, blockId: String, atUTF16Offset offset: Int, text: String) {
+        pasteContent(in: docId, blockId: blockId, atUTF16Offset: offset, selectionLength: 0, text: text, html: nil)
     }
 
     // MARK: - Tasks & Calendar (Per-Day Hidden Documents)

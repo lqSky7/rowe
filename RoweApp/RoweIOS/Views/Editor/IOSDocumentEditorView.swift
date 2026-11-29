@@ -429,6 +429,36 @@ struct IOSDocumentEditorView: View {
                                     .strokeBorder(pageInkColor.opacity(0.10), lineWidth: 1)
                             )
                     )
+                } else if block.kind == .table, let table = block.tableData {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        VStack(spacing: 0) {
+                            ForEach(0..<table.cells.count, id: \.self) { rowIdx in
+                                HStack(spacing: 0) {
+                                    ForEach(0..<table.cells[rowIdx].count, id: \.self) { colIdx in
+                                        let cell = table.cells[rowIdx][colIdx]
+                                        let isHeader = (rowIdx == 0 && table.hasHeaderRow) || (colIdx == 0 && table.hasHeaderColumn)
+                                        TextField("", text: Binding(
+                                            get: { cell.rawContent },
+                                            set: { newVal in
+                                                store.updateBlock(in: document.id, blockId: block.id, coalesceUndo: true) { blk in
+                                                    blk.tableData?.cells[rowIdx][colIdx].rawContent = newVal
+                                                }
+                                            }
+                                        ))
+                                        .font(.system(size: 13.5, weight: isHeader ? .semibold : .regular))
+                                        .foregroundStyle(pageInkColor)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 8)
+                                        .frame(minWidth: 110, alignment: .leading)
+                                        .background(isHeader ? pageInkColor.opacity(0.06) : Color.clear)
+                                        .overlay(Rectangle().stroke(pageInkColor.opacity(0.12), lineWidth: 0.5))
+                                    }
+                                }
+                            }
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(pageInkColor.opacity(0.16), lineWidth: 0.75))
+                    }
                 } else {
                     HStack(alignment: .top, spacing: 8) {
                         if block.listStyle == .todo {
@@ -526,10 +556,17 @@ struct IOSDocumentEditorView: View {
                                     }
                                     focusedBlockId = store.activeBlockId
                                 },
-                                onPasteMultiline: { utf16Offset, pastedText in
+                                onPasteContent: { utf16Offset, selectionLength, pastedText, pastedHTML in
                                     IOSHaptics.shared.tap()
                                     withAnimation(IOSTheme.microSpring(reduceMotion: reduceMotion)) {
-                                        store.pasteMultilineText(in: document.id, blockId: block.id, atUTF16Offset: utf16Offset, text: pastedText)
+                                        store.pasteContent(
+                                            in: document.id,
+                                            blockId: block.id,
+                                            atUTF16Offset: utf16Offset,
+                                            selectionLength: selectionLength,
+                                            text: pastedText,
+                                            html: pastedHTML
+                                        )
                                     }
                                     focusedBlockId = store.activeBlockId
                                 }
@@ -1457,7 +1494,7 @@ private struct IOSBlockTextView: UIViewRepresentable {
     var onFocusLost: () -> Void
     var onReturnSplit: (_ utf16Offset: Int) -> Void
     var onBackspaceAtStart: () -> Void
-    var onPasteMultiline: (_ utf16Offset: Int, _ text: String) -> Void
+    var onPasteContent: (_ utf16Offset: Int, _ selectionLength: Int, _ text: String, _ html: String?) -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -1579,14 +1616,16 @@ private struct IOSBlockTextView: UIViewRepresentable {
                 guard len > 0 else { continue }
                 let range = NSRange(location: loc, length: len)
 
-                let runFont = IOSTheme.uiFont(
-                    for: parent.block.textStyle,
-                    family: parent.fontFamily,
-                    isBold: parent.block.isBold || run.isBold,
-                    isItalic: parent.block.isItalic || run.isItalic,
-                    isCode: parent.block.isInlineCode || run.isCode
-                )
-                result.addAttribute(.font, value: runFont, range: range)
+                if run.isBold || run.isItalic || run.isCode {
+                    let runFont = IOSTheme.uiFont(
+                        for: parent.block.textStyle,
+                        family: parent.fontFamily,
+                        isBold: parent.block.isBold || run.isBold,
+                        isItalic: parent.block.isItalic || run.isItalic,
+                        isCode: parent.block.isInlineCode || run.isCode
+                    )
+                    result.addAttribute(.font, value: runFont, range: range)
+                }
 
                 if run.isStrikethrough {
                     result.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: range)
@@ -1618,8 +1657,8 @@ private struct IOSBlockTextView: UIViewRepresentable {
         }
 
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
-            if text.count > 1 && text.contains("\n") {
-                parent.onPasteMultiline(range.location, text)
+            if text.count > 1 && MarkdownBlockParser.containsMarkdownSyntax(text) {
+                parent.onPasteContent(range.location, range.length, text, nil)
                 return false
             }
             if text == "\n" {
@@ -1639,6 +1678,91 @@ private struct IOSBlockTextView: UIViewRepresentable {
 
 private final class RoweIOSUITextView: UITextView {
     weak var coordinator: IOSBlockTextView.Coordinator?
+
+    override func paste(_ sender: Any?) {
+        let pb = UIPasteboard.general
+        let htmlString: String? = {
+            if let data = pb.data(forPasteboardType: "public.html"),
+               let s = String(data: data, encoding: .utf8), !s.isEmpty {
+                return s
+            }
+            if let s = pb.value(forPasteboardType: "public.html") as? String, !s.isEmpty {
+                return s
+            }
+            return nil
+        }()
+        let plainString = pb.string
+
+        let rtfMarkdown: String? = {
+            guard htmlString == nil,
+                  let rtfData = pb.data(forPasteboardType: "public.rtf"),
+                  let attr = try? NSAttributedString(
+                      data: rtfData,
+                      options: [.documentType: NSAttributedString.DocumentType.rtf],
+                      documentAttributes: nil
+                  ) else {
+                return nil
+            }
+            return Self.attributedStringToMarkdown(attr)
+        }()
+
+        let shouldRouteRich =
+            (htmlString != nil) ||
+            (rtfMarkdown != nil) ||
+            (plainString != nil && MarkdownBlockParser.containsMarkdownSyntax(plainString!))
+
+        if shouldRouteRich, let coord = coordinator {
+            let sel = selectedRange
+            coord.parent.onPasteContent(
+                sel.location,
+                sel.length,
+                rtfMarkdown ?? plainString ?? "",
+                htmlString
+            )
+            return
+        }
+        super.paste(sender)
+    }
+
+    private static func attributedStringToMarkdown(_ attr: NSAttributedString) -> String? {
+        guard attr.length > 0 else { return nil }
+        var out = ""
+        let full = NSRange(location: 0, length: attr.length)
+        var hasFormatting = false
+
+        attr.enumerateAttributes(in: full, options: []) { attrs, range, _ in
+            let piece = (attr.string as NSString).substring(with: range)
+            guard !piece.isEmpty else { return }
+            if piece.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                out.append(piece)
+                return
+            }
+
+            let font = attrs[.font] as? UIFont
+            let traits = font?.fontDescriptor.symbolicTraits ?? []
+            let isMono = traits.contains(.traitMonoSpace) || (font?.fontName.lowercased().contains("mono") == true)
+            let isBold = traits.contains(.traitBold)
+            let isItalic = traits.contains(.traitItalic)
+            let isStrike = (attrs[.strikethroughStyle] as? Int ?? 0) != 0
+            let link = (attrs[.link] as? URL)?.absoluteString ?? (attrs[.link] as? String)
+
+            var formatted = piece
+            if isMono {
+                hasFormatting = true
+                formatted = "`\(piece)`"
+            } else {
+                if isBold { hasFormatting = true; formatted = "**\(formatted)**" }
+                if isItalic { hasFormatting = true; formatted = "*\(formatted)*" }
+                if isStrike { hasFormatting = true; formatted = "~~\(formatted)~~" }
+            }
+            if let link, !link.isEmpty {
+                hasFormatting = true
+                formatted = "[\(formatted)](\(link))"
+            }
+            out.append(formatted)
+        }
+        return hasFormatting ? out : nil
+    }
 
     override func deleteBackward() {
         let sel = selectedRange

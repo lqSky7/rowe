@@ -31,7 +31,7 @@ struct RoweBlockTextView: NSViewRepresentable {
     var onEscapeToBlockSelection: () -> Void
     var onOpenSlashMenu: (_ caretRectInWindow: CGRect?) -> Void
     var onApplyPrefixTransform: (_ transform: BlockPrefixTransform) -> Void
-    var onPasteMultiline: (_ utf16Offset: Int, _ text: String) -> Void
+    var onPasteContent: (_ utf16Offset: Int, _ selectionLength: Int, _ text: String, _ html: String?) -> Void
 
     enum BlockPrefixTransform {
         case textStyle(BlockTextStyle)
@@ -222,14 +222,16 @@ struct RoweBlockTextView: NSViewRepresentable {
                 guard len > 0 else { continue }
                 let range = NSRange(location: loc, length: len)
 
-                let runFont = CraftTheme.nsFont(
-                    for: block.textStyle,
-                    family: parent.fontFamily,
-                    isBold: block.isBold || run.isBold,
-                    isItalic: block.isItalic || run.isItalic,
-                    isCode: block.isInlineCode || run.isCode
-                )
-                result.addAttribute(.font, value: runFont, range: range)
+                if run.isBold || run.isItalic || run.isCode {
+                    let runFont = CraftTheme.nsFont(
+                        for: block.textStyle,
+                        family: parent.fontFamily,
+                        isBold: block.isBold || run.isBold,
+                        isItalic: block.isItalic || run.isItalic,
+                        isCode: block.isInlineCode || run.isCode
+                    )
+                    result.addAttribute(.font, value: runFont, range: range)
+                }
 
                 if run.isStrikethrough {
                     result.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: range)
@@ -277,9 +279,9 @@ struct RoweBlockTextView: NSViewRepresentable {
         func textView(_ textView: NSTextView, shouldChangeTextIn affectedCharRange: NSRange, replacementString: String?) -> Bool {
             guard let replacement = replacementString else { return true }
 
-            // Multi-line paste -> split into structured blocks in one undo step (Spec 04 §4.2)
-            if replacement.count > 1 && replacement.contains("\n") {
-                parent.onPasteMultiline(affectedCharRange.location, replacement)
+            // Multi-line or Markdown paste -> parse into structured blocks in one undo step (Spec 04 §4.2)
+            if replacement.count > 1 && MarkdownBlockParser.containsMarkdownSyntax(replacement) {
+                parent.onPasteContent(affectedCharRange.location, affectedCharRange.length, replacement, nil)
                 return false
             }
 
@@ -524,6 +526,83 @@ struct RoweBlockTextView: NSViewRepresentable {
 /// Esc escalation, and inline formatting shortcuts.
 final class RoweNSTextView: NSTextView {
     weak var coordinator: RoweBlockTextView.Coordinator?
+
+    override func paste(_ sender: Any?) {
+        let pb = NSPasteboard.general
+        let htmlString: String? = {
+            if let s = pb.string(forType: .html), !s.isEmpty { return s }
+            if let d = pb.data(forType: .html), let s = String(data: d, encoding: .utf8), !s.isEmpty { return s }
+            return nil
+        }()
+        let plainString = pb.string(forType: .string)
+
+        let rtfMarkdown: String? = {
+            guard htmlString == nil,
+                  let rtfData = pb.data(forType: .rtf),
+                  let attr = NSAttributedString(rtf: rtfData, documentAttributes: nil) else {
+                return nil
+            }
+            return Self.attributedStringToMarkdown(attr)
+        }()
+
+        let shouldRouteRich =
+            (htmlString != nil) ||
+            (rtfMarkdown != nil) ||
+            (plainString != nil && MarkdownBlockParser.containsMarkdownSyntax(plainString!))
+
+        if shouldRouteRich, let coord = coordinator {
+            let sel = selectedRange()
+            coord.parent.onPasteContent(
+                sel.location,
+                sel.length,
+                rtfMarkdown ?? plainString ?? "",
+                htmlString
+            )
+            return
+        }
+        super.paste(sender)
+    }
+
+    private static func attributedStringToMarkdown(_ attr: NSAttributedString) -> String? {
+        guard attr.length > 0 else { return nil }
+        var out = ""
+        let full = NSRange(location: 0, length: attr.length)
+        var hasFormatting = false
+
+        attr.enumerateAttributes(in: full, options: []) { attrs, range, _ in
+            let piece = (attr.string as NSString).substring(with: range)
+            guard !piece.isEmpty else { return }
+            let trimmed = piece.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty {
+                out.append(piece)
+                return
+            }
+
+            let font = attrs[.font] as? NSFont
+            let traits = font?.fontDescriptor.symbolicTraits ?? []
+            let isMono = traits.contains(.monoSpace) || (font?.fontName.lowercased().contains("mono") == true)
+            let isBold = traits.contains(.bold)
+            let isItalic = traits.contains(.italic)
+            let isStrike = (attrs[.strikethroughStyle] as? Int ?? 0) != 0
+            let link = (attrs[.link] as? URL)?.absoluteString ?? (attrs[.link] as? String)
+
+            var formatted = piece
+            if isMono {
+                hasFormatting = true
+                formatted = "`\(piece)`"
+            } else {
+                if isBold { hasFormatting = true; formatted = "**\(formatted)**" }
+                if isItalic { hasFormatting = true; formatted = "*\(formatted)*" }
+                if isStrike { hasFormatting = true; formatted = "~~\(formatted)~~" }
+            }
+            if let link, !link.isEmpty {
+                hasFormatting = true
+                formatted = "[\(formatted)](\(link))"
+            }
+            out.append(formatted)
+        }
+        return hasFormatting ? out : nil
+    }
 
     override var intrinsicContentSize: NSSize {
         guard let lm = layoutManager, let tc = textContainer else {
