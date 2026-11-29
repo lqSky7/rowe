@@ -31,6 +31,9 @@ struct IOSCalendarTasksView: View {
     @State private var expandedCompletedDays: Set<Date> = []
     @State private var lingeringTaskIds: Set<String> = []
     @State private var lingerTimers: [String: Task<Void, Never>] = [:]
+    @State private var cachedTasksById: [String: ResolvedTaskItem] = [:]
+    @State private var exitingDeletedTasks: [ResolvedTaskItem] = []
+    @State private var deletedExitTask: Task<Void, Never>? = nil
     @State private var dropTargetedTaskId: String? = nil
     @State private var dropTargetedDay: Date? = nil
 
@@ -121,8 +124,18 @@ struct IOSCalendarTasksView: View {
             .ignoresSafeArea()
             .allowsHitTesting(false)
         }
+        .onAppear {
+            refreshCachedTasks()
+        }
+        .onChange(of: allTasks.map(\.id)) {
+            refreshCachedTasks()
+        }
+        .onChange(of: store.downsyncWaveId) {
+            handleRemoteTaskDownsyncAnimations()
+        }
         .onDisappear {
             showPreviousDays = false
+            deletedExitTask?.cancel()
         }
         .toolbar(.hidden, for: .navigationBar)
     }
@@ -149,9 +162,20 @@ struct IOSCalendarTasksView: View {
             return isToday
         }
 
-        let pendingTasks = dayTasks.filter {
+        let livePendingTasks = dayTasks.filter {
             ($0.block.task?.state ?? .pending) == .pending || lingeringTaskIds.contains($0.block.id)
         }
+        let liveIds = Set(livePendingTasks.map(\.block.id))
+        let dayExitingDeleted = exitingDeletedTasks.filter { item in
+            guard !liveIds.contains(item.block.id) else { return false }
+            if let sched = item.block.task?.scheduleDate {
+                let schedDay = cal.startOfDay(for: sched)
+                if isToday { return cal.isDate(schedDay, inSameDayAs: day) || schedDay < startOfToday }
+                return cal.isDate(schedDay, inSameDayAs: day)
+            }
+            return isToday
+        }
+        let pendingTasks = livePendingTasks + dayExitingDeleted
         let finishedTasks = dayTasks.filter {
             ($0.block.task?.state ?? .pending) != .pending && !lingeringTaskIds.contains($0.block.id)
         }
@@ -272,12 +296,15 @@ struct IOSCalendarTasksView: View {
                             }
                         }
                         .opacity(isHidden ? 0 : 1)
+                        .scaleEffect(isHiddenForReveal ? 0.90 : 1.0)
+                        .blur(radius: isHiddenForReveal ? 6 : 0)
+                        .offset(y: isHiddenForReveal ? -6 : 0)
                         .onGeometryChange(for: CGRect.self) { proxy in
                             proxy.frame(in: .global)
                         } action: { frame in
                             flightCoordinator?.reportRowFrame(frame, for: item.block.id)
                         }
-                        .transition((isDownsynced || isHiddenForReveal) ? .opacity : .roweUnblur)
+                        .transition(.roweUnblur)
                     }
                 }
                 .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: pendingTasks.map(\.id))
@@ -317,6 +344,7 @@ struct IOSCalendarTasksView: View {
                             .transition(.roweUnblur)
                         }
                     }
+                    .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: finishedTasks.map(\.id))
                 }
             }
         }
@@ -347,9 +375,11 @@ struct IOSCalendarTasksView: View {
 
     @ViewBuilder
     private var allTasksBody: some View {
-        let pending = allTasks.filter {
+        let livePending = allTasks.filter {
             ($0.block.task?.state ?? .pending) == .pending || lingeringTaskIds.contains($0.block.id)
         }
+        let livePendingIds = Set(livePending.map(\.block.id))
+        let pending = livePending + exitingDeletedTasks.filter { !livePendingIds.contains($0.block.id) }
         let completed = allTasks.filter {
             ($0.block.task?.state ?? .pending) != .pending && !lingeringTaskIds.contains($0.block.id)
         }
@@ -389,12 +419,15 @@ struct IOSCalendarTasksView: View {
                         handleTaskStateChange(item: item, newState: newState)
                     }
                     .opacity(isHidden ? 0 : 1)
+                    .scaleEffect(isHiddenForReveal ? 0.90 : 1.0)
+                    .blur(radius: isHiddenForReveal ? 6 : 0)
+                    .offset(y: isHiddenForReveal ? -6 : 0)
                     .onGeometryChange(for: CGRect.self) { proxy in
                         proxy.frame(in: .global)
                     } action: { frame in
                         flightCoordinator?.reportRowFrame(frame, for: item.block.id)
                     }
-                    .transition((isDownsynced || isHiddenForReveal) ? .opacity : .roweUnblur)
+                    .transition(.roweUnblur)
                 }
                 .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: pending.map(\.id))
             }
@@ -443,6 +476,57 @@ struct IOSCalendarTasksView: View {
             lingerTimers.removeValue(forKey: id)
         }
     }
+
+    private func refreshCachedTasks() {
+        var updated = cachedTasksById
+        for item in allTasks {
+            updated[item.block.id] = item
+        }
+        let liveOrExitingIds = Set(allTasks.map(\.block.id)).union(exitingDeletedTasks.map(\.block.id))
+        cachedTasksById = updated.filter { liveOrExitingIds.contains($0.key) }
+    }
+
+    /// Smoothly animates remote task deletions and remote tickmarks/cancellations as the downsync wave passes.
+    private func handleRemoteTaskDownsyncAnimations() {
+        let currentById = Dictionary(allTasks.map { ($0.block.id, $0) }, uniquingKeysWith: { first, _ in first })
+
+        // 1. Remote tickmarks/cancellations: keep the row visible long enough for checkbox + strikethrough to animate,
+        //    then smoothly collapse it out of the pending list.
+        for id in store.downsyncedStateChangedTaskIds {
+            guard let item = currentById[id] else { continue }
+            let newState = item.block.task?.state ?? .pending
+            if newState != .pending {
+                lingerTimers[id]?.cancel()
+                lingeringTaskIds.insert(id)
+                lingerTimers[id] = Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 1_650_000_000)
+                    guard !Task.isCancelled else { return }
+                    _ = withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+                        lingeringTaskIds.remove(id)
+                    }
+                    lingerTimers.removeValue(forKey: id)
+                }
+            }
+        }
+
+        // 2. Remote deletions: keep deleted rows alive for ~260ms until the wave clears, then smoothly blur/collapse them out.
+        let deletedItems = store.downsyncedDeletedTaskIds.compactMap { cachedTasksById[$0] }
+        if !deletedItems.isEmpty {
+            deletedExitTask?.cancel()
+            exitingDeletedTasks = deletedItems
+            let deletedIds = Set(deletedItems.map(\.block.id))
+            deletedExitTask = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 260_000_000)
+                guard !Task.isCancelled else { return }
+                withAnimation(reduceMotion ? .easeOut(duration: 0.16) : .spring(response: 0.46, dampingFraction: 0.84)) {
+                    exitingDeletedTasks.removeAll { deletedIds.contains($0.block.id) }
+                }
+                for id in deletedIds {
+                    cachedTasksById.removeValue(forKey: id)
+                }
+            }
+        }
+    }
 }
 
 struct IOSTaskRow: View {
@@ -455,6 +539,7 @@ struct IOSTaskRow: View {
     @State private var accentFlash = false
     @State private var popScale: CGFloat = 1.0
     @State private var lastTapDate: Date = .distantPast
+    @State private var lastLocalToggleDate: Date = .distantPast
 
     private var state: TaskCompletionState {
         item.block.task?.state ?? .pending
@@ -582,6 +667,9 @@ struct IOSTaskRow: View {
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 9)
+        .onChange(of: state) { _, newState in
+            animateRemoteStateTransition(to: newState)
+        }
         .contextMenu {
             Section {
                 Menu("Schedule Task", systemImage: "calendar") {
@@ -645,7 +733,26 @@ struct IOSTaskRow: View {
         }
     }
 
+    private func animateRemoteStateTransition(to newState: TaskCompletionState) {
+        guard Date().timeIntervalSince(lastLocalToggleDate) > 0.25 else { return }
+        triggerPop()
+        if newState == .completed {
+            withAnimation(.easeOut(duration: 0.10)) { accentFlash = true }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 360_000_000)
+                withAnimation(.easeInOut(duration: 0.26)) { accentFlash = false }
+            }
+        } else if newState == .canceled {
+            withAnimation(.easeOut(duration: 0.10)) { redFlash = true }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 360_000_000)
+                withAnimation(.easeInOut(duration: 0.26)) { redFlash = false }
+            }
+        }
+    }
+
     private func triggerCompleteToggle() {
+        lastLocalToggleDate = Date()
         triggerPop()
         let next: TaskCompletionState = state == .pending ? .completed : .pending
         if next == .completed {
@@ -662,6 +769,7 @@ struct IOSTaskRow: View {
     }
 
     private func triggerCrossOut() {
+        lastLocalToggleDate = Date()
         triggerPop()
         IOSHaptics.shared.errorBuzz()
         withAnimation(.easeOut(duration: 0.08)) { redFlash = true }
@@ -740,6 +848,7 @@ struct IOSQuickAddTaskCard: View {
     @State private var dragOffsetY: CGFloat = 0
     @State private var dismissOpacity: Double = 1.0
     @State private var isDismissingBySwipe: Bool = false
+    @State private var showDeleteConfirmation: Bool = false
     @State private var promptPlaceholder: String
     @State private var undoStack: [String] = []
     @State private var redoStack: [String] = []
@@ -920,9 +1029,9 @@ struct IOSQuickAddTaskCard: View {
         }
         .padding(18)
         .modifier(OptionalComposerGlassModifier(enabled: embedGlassBackground))
-        .scaleEffect(max(0.94, 1.0 - max(0, dragOffsetY) / 1800.0))
-        .offset(y: dragOffsetY)
-        .opacity(dismissOpacity)
+        .scaleEffect(embedGlassBackground ? max(0.94, 1.0 - max(0, dragOffsetY) / 1800.0) : 1.0)
+        .offset(y: embedGlassBackground ? dragOffsetY : 0)
+        .opacity(embedGlassBackground ? dismissOpacity : 1.0)
         .highPriorityGesture(
             DragGesture(minimumDistance: 8, coordinateSpace: .global)
                 .onChanged { value in
@@ -957,7 +1066,8 @@ struct IOSQuickAddTaskCard: View {
                             dragOffsetY = 0
                         }
                     }
-                }
+                },
+            including: embedGlassBackground ? .all : .subviews
         )
         .onGeometryChange(for: CGRect.self) { proxy in
             proxy.frame(in: .global)
@@ -965,6 +1075,26 @@ struct IOSQuickAddTaskCard: View {
             cardFrame = frame
         }
         .photosPicker(isPresented: $showPhotosPicker, selection: $selectedPhotoItem, matching: .images)
+        .confirmationDialog(
+            "Delete Task?",
+            isPresented: $showDeleteConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("Delete Task", role: .destructive) {
+                guard let item = editingItem else { return }
+                IOSHaptics.shared.errorBuzz()
+                store.deleteBlock(in: item.documentId, blockId: item.block.id)
+                onClose()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                Text("\"\(String(trimmed.prefix(60)))\" will be permanently deleted.")
+            } else {
+                Text("This task will be permanently deleted.")
+            }
+        }
         .sheet(isPresented: Binding(
             get: { previewImageIndex != nil },
             set: { if !$0 { previewImageIndex = nil; didCopyPreviewImage = false } }
@@ -1112,11 +1242,10 @@ struct IOSQuickAddTaskCard: View {
                     )
             }
 
-            if isEditing, let item = editingItem {
+            if isEditing, editingItem != nil {
                 Button(role: .destructive) {
-                    IOSHaptics.shared.errorBuzz()
-                    store.deleteBlock(in: item.documentId, blockId: item.block.id)
-                    onClose()
+                    IOSHaptics.shared.tap()
+                    showDeleteConfirmation = true
                 } label: {
                     Image(systemName: "trash")
                         .font(.system(size: 14, weight: .medium))

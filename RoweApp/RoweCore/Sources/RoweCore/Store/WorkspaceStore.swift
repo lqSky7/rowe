@@ -146,6 +146,9 @@ public final class WorkspaceStore {
     public var manualSyncWaveId: UUID = UUID()
     public var downsyncWaveId: UUID = UUID()
     public var downsyncedTaskIds: Set<String> = []
+    public var downsyncedAddedTaskIds: Set<String> = []
+    public var downsyncedStateChangedTaskIds: Set<String> = []
+    public var downsyncedDeletedTaskIds: Set<String> = []
     public var hasLoadedFromDisk: Bool = false
     public var isSyncing: Bool = false
     public var isRealtimeSyncConnected: Bool = false
@@ -2334,10 +2337,13 @@ public final class WorkspaceStore {
                 syncPulseId = UUID()
                 rebuildSearchIndex()
                 if previousWatermark > 0 {
-                    let delta = Self.computeTaskSyncDelta(before: tasksBeforePull, after: allTasks().map(\.block))
+                    let delta = Self.computeDetailedTaskSyncDelta(before: tasksBeforePull, after: allTasks().map(\.block))
                     // Play downsync wave ONLY when tasks were added, updated, reordered, or deleted (never for non-task changes)
                     if !delta.addedOrUpdated.isEmpty || !delta.deleted.isEmpty {
                         downsyncedTaskIds = delta.addedOrUpdated
+                        downsyncedAddedTaskIds = delta.added
+                        downsyncedStateChangedTaskIds = delta.stateChanged
+                        downsyncedDeletedTaskIds = delta.deleted
                         downsyncWaveId = UUID()
                     }
                 }
@@ -2423,20 +2429,33 @@ public final class WorkspaceStore {
     }
 
     public static func computeTaskSyncDelta(before: [Block], after: [Block]) -> (addedOrUpdated: Set<String>, deleted: Set<String>) {
-        let beforeMap = Dictionary(before.filter(\.isTask).map { ($0.id, taskSyncFingerprint(for: $0)) }, uniquingKeysWith: { first, _ in first })
-        let afterMap = Dictionary(after.filter(\.isTask).map { ($0.id, taskSyncFingerprint(for: $0)) }, uniquingKeysWith: { first, _ in first })
+        let detailed = computeDetailedTaskSyncDelta(before: before, after: after)
+        return (detailed.addedOrUpdated, detailed.deleted)
+    }
+
+    public static func computeDetailedTaskSyncDelta(before: [Block], after: [Block]) -> (added: Set<String>, stateChanged: Set<String>, addedOrUpdated: Set<String>, deleted: Set<String>) {
+        let beforeBlocks = Dictionary(before.filter(\.isTask).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let afterBlocks = Dictionary(after.filter(\.isTask).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var added: Set<String> = []
+        var stateChanged: Set<String> = []
         var addedOrUpdated: Set<String> = []
-        for (id, afterFP) in afterMap {
-            if let beforeFP = beforeMap[id] {
-                if beforeFP != afterFP {
+        for (id, afterBlock) in afterBlocks {
+            if let beforeBlock = beforeBlocks[id] {
+                let beforeState = beforeBlock.task?.state ?? .pending
+                let afterState = afterBlock.task?.state ?? .pending
+                if beforeState != afterState {
+                    stateChanged.insert(id)
+                }
+                if taskSyncFingerprint(for: beforeBlock) != taskSyncFingerprint(for: afterBlock) {
                     addedOrUpdated.insert(id)
                 }
             } else {
+                added.insert(id)
                 addedOrUpdated.insert(id)
             }
         }
-        let deleted = Set(beforeMap.keys).subtracting(afterMap.keys)
-        return (addedOrUpdated, deleted)
+        let deleted = Set(beforeBlocks.keys).subtracting(afterBlocks.keys)
+        return (added, stateChanged, addedOrUpdated, deleted)
     }
 
     private func mergeRemoteDocuments(_ remoteDocs: [SyncDocumentDTO], localDirtyIds: Set<String>) {

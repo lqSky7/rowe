@@ -107,6 +107,9 @@ struct IOSRootShellView: View {
     @State private var keyboardHeight: CGFloat = 0
     @State private var lastKnownKeyboardHeight: CGFloat = 312
     @State private var liveComposerFrame: CGRect = .zero
+    @State private var composerDragOffsetY: CGFloat = 0
+    @State private var composerDismissOpacity: Double = 1.0
+    @State private var isDismissingComposerBySwipe: Bool = false
     @State private var flightCoordinator = IOSTaskFlightCoordinator()
     @State private var downsyncWaveCoordinator = IOSDownsyncWaveCoordinator()
     @State private var showOnboarding: Bool = !UserDefaults.standard.bool(forKey: "rowe.hasCompletedOnboarding")
@@ -167,6 +170,9 @@ struct IOSRootShellView: View {
                 flightCoordinator: flightCoordinator,
                 downsyncWaveCoordinator: downsyncWaveCoordinator,
                 onOpenQuickAdd: { targetDate in
+                    composerDragOffsetY = 0
+                    composerDismissOpacity = 1.0
+                    isDismissingComposerBySwipe = false
                     editingTaskItem = nil
                     quickAddDefaultDate = Calendar.current.startOfDay(for: targetDate ?? Date())
                     withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
@@ -174,6 +180,9 @@ struct IOSRootShellView: View {
                     }
                 },
                 onEditTask: { item in
+                    composerDragOffsetY = 0
+                    composerDismissOpacity = 1.0
+                    isDismissingComposerBySwipe = false
                     editingTaskItem = item
                     flightCoordinator.activeEditingBlockId = item.block.id
                     quickAddDefaultDate = item.block.task?.scheduleDate ?? Calendar.current.startOfDay(for: Date())
@@ -189,7 +198,7 @@ struct IOSRootShellView: View {
             .ignoresSafeArea()
 
             // Smooth scrim behind expanded Task Composer (tapping outside does NOT dismiss; close via swipe-down or X)
-            Color.black.opacity(showQuickAddSheet ? 0.32 : 0)
+            Color.black.opacity(showQuickAddSheet ? 0.32 * composerDismissOpacity * max(0.25, 1.0 - max(0, composerDragOffsetY) / 280.0) : 0)
                 .ignoresSafeArea()
                 .allowsHitTesting(showQuickAddSheet)
                 .animation(.easeInOut(duration: 0.18), value: showQuickAddSheet)
@@ -217,6 +226,9 @@ struct IOSRootShellView: View {
                                 Button {
                                     if selectedTab == .calendar || selectedTab == .tasks {
                                         IOSHaptics.shared.playComposerMorphHaptic(expanding: true)
+                                        composerDragOffsetY = 0
+                                        composerDismissOpacity = 1.0
+                                        isDismissingComposerBySwipe = false
                                         editingTaskItem = nil
                                         quickAddDefaultDate = Calendar.current.startOfDay(for: Date())
                                         withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
@@ -314,10 +326,54 @@ struct IOSRootShellView: View {
                                 .onGeometryChange(for: CGRect.self) { proxy in
                                     proxy.frame(in: .global)
                                 } action: { frame in
-                                    if frame.width > 100 && frame.height > 60 {
+                                    if frame.width > 100 && frame.height > 60 && composerDragOffsetY == 0 {
                                         liveComposerFrame = frame
                                     }
                                 }
+                                .scaleEffect(max(0.94, 1.0 - max(0, composerDragOffsetY) / 1800.0))
+                                .offset(y: composerDragOffsetY)
+                                .opacity(composerDismissOpacity)
+                                .highPriorityGesture(
+                                    DragGesture(minimumDistance: 8, coordinateSpace: .global)
+                                        .onChanged { value in
+                                            guard !isDismissingComposerBySwipe else { return }
+                                            let dy = value.translation.height
+                                            let dx = value.translation.width
+                                            guard abs(dy) > abs(dx) * 0.9 || composerDragOffsetY > 0 else { return }
+                                            composerDragOffsetY = dy > 0 ? dy : dy * 0.14
+                                        }
+                                        .onEnded { value in
+                                            guard !isDismissingComposerBySwipe else { return }
+                                            let dy = value.translation.height
+                                            let predicted = value.predictedEndTranslation.height
+                                            if dy > 44 || predicted > 95 {
+                                                isDismissingComposerBySwipe = true
+                                                IOSHaptics.shared.tap()
+                                                IOSKeyboard.dismiss()
+                                                withAnimation(.easeIn(duration: 0.18)) {
+                                                    composerDragOffsetY = 280
+                                                    composerDismissOpacity = 0.0
+                                                }
+                                                Task { @MainActor in
+                                                    try? await Task.sleep(nanoseconds: 185_000_000)
+                                                    flightCoordinator.activeEditingBlockId = nil
+                                                    var noAnim = Transaction()
+                                                    noAnim.disablesAnimations = true
+                                                    withTransaction(noAnim) {
+                                                        showQuickAddSheet = false
+                                                        editingTaskItem = nil
+                                                        composerDragOffsetY = 0
+                                                        composerDismissOpacity = 1.0
+                                                        isDismissingComposerBySwipe = false
+                                                    }
+                                                }
+                                            } else {
+                                                withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
+                                                    composerDragOffsetY = 0
+                                                }
+                                            }
+                                        }
+                                )
                                 .padding(.trailing, 14)
                                 .padding(.bottom, expandedBottom)
                             }
@@ -476,6 +532,7 @@ struct IOSRootShellView: View {
                   store.settings.crazySyncAnimation else { return }
             downsyncWaveCoordinator.trigger(
                 taskIds: store.downsyncedTaskIds,
+                addedTaskIds: store.downsyncedAddedTaskIds,
                 isDarkMode: isDarkMode,
                 sourceView: flightCoordinator.snapshotSourceView
             )

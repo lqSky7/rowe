@@ -6,16 +6,20 @@ import SwiftUI
 import RoweCore
 
 enum MacDownsyncWavePhase {
-    /// Phase 1: Full-spectrum rainbow converging toward the top edge on manual sync (⌘R)
+    /// Phase 1: Converging rainbow wave on manual sync (⌘R).
+    /// Smoothly crossfades the Metal snapshot in and out early (~0.66s) so macOS Liquid Glass buttons
+    /// never snap back in 1 frame, while pure additive top-edge rainbow lights stay glowing until sync finishes.
     case converging(id: UUID, startTime: Date, fadeOutStartTime: Date?, isDarkMode: Bool, backdropCGImage: CGImage?)
-    /// Phase 2: Full-spectrum rainbow wave expanding downward when tasks are added/updated/reordered/deleted
+    /// Phase 2: Expanding rainbow wave when tasks are added/updated/reordered/deleted.
+    /// Smoothly crossfades the Metal snapshot in and out via premultiplied alpha so Liquid Glass buttons dissolve cleanly.
     case expanding(id: UUID, taskIds: Set<String>, startTime: Date, isDarkMode: Bool, backdropCGImage: CGImage?)
 }
 
 /// Coordinates the 2-phase optical sync animation on macOS (Calendar page only):
-/// - Phase 1 (manual sync ⌘R): Full-spectrum rainbow arc converging toward the top edge.
-/// - Phase 2 (task downsync): Full-spectrum rainbow wave expanding smoothly with zero ghosting;
-///   newly synced tasks fade in cleanly without excess border glow, shimmering, or dim cutouts.
+/// - Phase 1 (manual sync ⌘R): Converging rainbow wave with smooth premultiplied alpha crossfade
+///   leaving early (~0.66s) while pure top-edge rainbow lights glow until upsync completes.
+/// - Phase 2 (task downsync): Expanding rainbow wave with smooth premultiplied alpha crossfade
+///   so macOS Liquid Glass buttons never snap when returning to live compositing.
 @MainActor
 @Observable
 final class MacDownsyncWaveCoordinator {
@@ -29,9 +33,11 @@ final class MacDownsyncWaveCoordinator {
     @ObservationIgnored private var revealTask: Task<Void, Never>?
     @ObservationIgnored private var cleanupTask: Task<Void, Never>?
 
-    static let convergeDuration: TimeInterval = 0.78
-    static let minConvergeDuration: TimeInterval = 0.56
-    static let convergeFadeOutDuration: TimeInterval = 0.44
+    static let convergeStretchDuration: TimeInterval = 0.62
+    static let convergeSnapFadeOutStart: TimeInterval = 0.38
+    static let convergeSnapFadeOutDuration: TimeInterval = 0.28
+    static let minConvergeLightsDuration: TimeInterval = 0.56
+    static let convergeFadeOutDuration: TimeInterval = 0.42
     static let waveDuration: TimeInterval = 0.96
     static let expandTotalDuration: TimeInterval = 1.04
 
@@ -48,7 +54,7 @@ final class MacDownsyncWaveCoordinator {
         highlightedTaskIds = []
     }
 
-    /// Phase 1: Manual-sync-only (⌘R) converging rainbow wave.
+    /// Phase 1: Manual-sync-only (⌘R) converging rainbow wave + persistent top lights until sync completes.
     func beginConverging(isDarkMode: Bool) {
         if case .expanding = activePhase { return }
         cleanupTask?.cancel()
@@ -65,7 +71,7 @@ final class MacDownsyncWaveCoordinator {
         )
 
         cleanupTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            try? await Task.sleep(nanoseconds: 6_000_000_000)
             guard !Task.isCancelled, let self else { return }
             self.finishConvergingIfIdle()
         }
@@ -77,7 +83,7 @@ final class MacDownsyncWaveCoordinator {
               existingFade == nil else { return }
         cleanupTask?.cancel()
         let now = Date()
-        let earliestFadeStart = startTime.addingTimeInterval(Self.minConvergeDuration)
+        let earliestFadeStart = startTime.addingTimeInterval(Self.minConvergeLightsDuration)
         let fadeStart = max(now, earliestFadeStart)
         activePhase = .converging(
             id: id,
@@ -106,7 +112,7 @@ final class MacDownsyncWaveCoordinator {
         highlightedTaskIds = []
 
         launchTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 32_000_000)
+            try? await Task.sleep(nanoseconds: 24_000_000)
             guard !Task.isCancelled, let self else { return }
 
             let snap = self.capturePaneSnapshot()
@@ -123,9 +129,9 @@ final class MacDownsyncWaveCoordinator {
             HapticsManager.shared.boundarySnap()
 
             self.revealTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: 180_000_000)
+                try? await Task.sleep(nanoseconds: 220_000_000)
                 guard !Task.isCancelled, let self else { return }
-                withAnimation(.easeOut(duration: 0.24)) {
+                withAnimation(.spring(response: 0.46, dampingFraction: 0.82)) {
                     self.pendingRevealTaskIds.subtract(taskIds)
                 }
             }
@@ -192,6 +198,8 @@ private struct MacDownsyncUniforms {
     var intensity: Float
     var isDarkMode: Float
     var phaseMode: Float
+    var overlayAlpha: Float
+    var _pad: Float = 0
 }
 
 @MainActor
@@ -213,6 +221,8 @@ final class MacDownsyncMetalCache {
         float intensity;
         float isDarkMode;
         float phaseMode;
+        float overlayAlpha;
+        float _pad;
     };
 
     struct VSOut {
@@ -258,9 +268,15 @@ final class MacDownsyncMetalCache {
         constant Uniforms& u [[buffer(0)]]
     ) {
         constexpr sampler s(filter::linear, mip_filter::linear, address::clamp_to_edge);
+        float a = clamp(u.overlayAlpha, 0.0f, 1.0f);
+        if (a <= 0.001f || u.resolution.x < 1.0f || u.resolution.y < 1.0f) {
+            return float4(0.0f);
+        }
+
         float env = clamp(u.intensity, 0.0f, 1.0f);
-        if (env <= 0.001f || u.resolution.x < 1.0f || u.resolution.y < 1.0f) {
-            return float4(backdrop.sample(s, in.uv, level(0.0f)).rgb, 1.0f);
+        if (env <= 0.001f) {
+            float3 baseRGB = backdrop.sample(s, in.uv, level(0.0f)).rgb;
+            return float4(baseRGB * a, a);
         }
 
         float2 uv = in.uv;
@@ -357,7 +373,8 @@ final class MacDownsyncMetalCache {
         float3 screened = 1.0f - (1.0f - clamp(refracted, 0.0f, 1.0f)) * (1.0f - clamp(glowRGB, 0.0f, 0.80f));
         float3 outRGB = mix(refracted, screened, blendAmt);
 
-        return float4(clamp(outRGB, 0.0f, 1.0f), 1.0f);
+        // Premultiplied alpha crossfade so macOS Liquid Glass buttons dissolve in/out with zero snap!
+        return float4(clamp(outRGB, 0.0f, 1.0f) * a, a);
     }
     """
 
@@ -423,7 +440,7 @@ private struct MacDownsyncWaveMetalView: NSViewRepresentable {
     final class Renderer: NSObject, MTKViewDelegate {
         private var backdropTexture: MTLTexture?
         private var lastBackdropId: ObjectIdentifier?
-        var uniforms = MacDownsyncUniforms(resolution: .init(1, 1), progress: 0, intensity: 0, isDarkMode: 1, phaseMode: 1)
+        var uniforms = MacDownsyncUniforms(resolution: .init(1, 1), progress: 0, intensity: 0, isDarkMode: 1, phaseMode: 1, overlayAlpha: 0)
 
         func updateBackdropIfNeeded(image: CGImage?, device: MTLDevice?) {
             guard let image, let device else { return }
@@ -461,7 +478,120 @@ private struct MacDownsyncWaveMetalView: NSViewRepresentable {
     }
 }
 
-/// Calendar-page-only macOS overlay rendering the hardware-mipmapped sync wave with zero ghosting or pixelation.
+/// Pure transparent additive top-edge rainbow lights on macOS that stay glowing until upsync finishes,
+/// without covering live Liquid Glass buttons or blocking interaction.
+private struct MacTopSyncLightsBand: View {
+    let elapsed: Double
+    let intensity: Double
+    let isDarkMode: Bool
+
+    private static let prismColors: [Color] = [
+        Color(red: 1.00, green: 0.36, blue: 0.42),
+        Color(red: 1.00, green: 0.66, blue: 0.30),
+        Color(red: 1.00, green: 0.90, blue: 0.36),
+        Color(red: 0.38, green: 0.92, blue: 0.60),
+        Color(red: 0.32, green: 0.86, blue: 1.00),
+        Color(red: 0.46, green: 0.60, blue: 1.00),
+        Color(red: 0.80, green: 0.48, blue: 1.00),
+        Color(red: 1.00, green: 0.36, blue: 0.42)
+    ]
+
+    var body: some View {
+        let breathe = 0.86 + 0.14 * sin(elapsed * 4.2)
+        let drift = CGFloat(sin(elapsed * 1.9) * 0.16)
+        let effectiveAlpha = intensity * breathe
+
+        VStack(spacing: 0) {
+            ZStack(alignment: .top) {
+                LinearGradient(
+                    colors: Self.prismColors,
+                    startPoint: UnitPoint(x: -0.20 + drift, y: 0.5),
+                    endPoint: UnitPoint(x: 1.20 + drift, y: 0.5)
+                )
+                .frame(height: 82)
+                .blur(radius: 26)
+                .opacity((isDarkMode ? 0.54 : 0.36) * effectiveAlpha)
+
+                RadialGradient(
+                    colors: [
+                        Color.white.opacity((isDarkMode ? 0.66 : 0.48) * effectiveAlpha),
+                        Color.white.opacity((isDarkMode ? 0.20 : 0.12) * effectiveAlpha),
+                        Color.clear
+                    ],
+                    center: UnitPoint(x: 0.5 + Double(drift) * 0.35, y: 0.0),
+                    startRadius: 4,
+                    endRadius: 170
+                )
+                .frame(height: 105)
+            }
+            .mask(
+                LinearGradient(
+                    colors: [.white, .white.opacity(0.60), .clear],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+            .blendMode(.screen)
+
+            Spacer(minLength: 0)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+/// Pure transparent additive rainbow light tail for macOS downsync once the snapshot dissolves back to live UI.
+private struct MacDownsyncLightTail: View {
+    let progress: Double
+    let intensity: Double
+    let isDarkMode: Bool
+
+    private static let prismColors: [Color] = [
+        Color(red: 1.00, green: 0.36, blue: 0.42),
+        Color(red: 1.00, green: 0.66, blue: 0.30),
+        Color(red: 1.00, green: 0.90, blue: 0.36),
+        Color(red: 0.38, green: 0.92, blue: 0.60),
+        Color(red: 0.32, green: 0.86, blue: 1.00),
+        Color(red: 0.46, green: 0.60, blue: 1.00),
+        Color(red: 0.80, green: 0.48, blue: 1.00)
+    ]
+
+    var body: some View {
+        GeometryReader { geo in
+            let bandY = geo.size.height * CGFloat(-0.04 + 0.78 * progress)
+            let bandHeight = max(110, geo.size.height * 0.24)
+            let fade = intensity * (1.0 - smoothstep(min(max((progress - 0.52) / 0.48, 0), 1)))
+
+            if fade > 0.005 {
+                LinearGradient(
+                    colors: Self.prismColors,
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+                .frame(width: geo.size.width * 1.12, height: bandHeight)
+                .mask(
+                    RadialGradient(
+                        colors: [.white, .white.opacity(0.42), .clear],
+                        center: .center,
+                        startRadius: 8,
+                        endRadius: geo.size.width * 0.56
+                    )
+                )
+                .blur(radius: 32)
+                .opacity((isDarkMode ? 0.32 : 0.22) * fade)
+                .position(x: geo.size.width * 0.5, y: bandY)
+                .blendMode(.screen)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
+    private func smoothstep(_ t: Double) -> Double {
+        t * t * (3.0 - 2.0 * t)
+    }
+}
+
+/// Calendar-page-only macOS overlay rendering the hardware-mipmapped sync wave with smooth premultiplied alpha
+/// crossfade so macOS Liquid Glass buttons dissolve softly instead of snapping.
 struct MacDownsyncWaveOverlay: View {
     @Bindable var waveCoordinator: MacDownsyncWaveCoordinator
     @Bindable var flightCoordinator: MacTaskFlightCoordinator
@@ -473,10 +603,6 @@ struct MacDownsyncWaveOverlay: View {
                     switch phase {
                     case .converging(_, let startTime, let fadeOutStart, let isDarkMode, let snap):
                         let elapsed = max(0, timeline.date.timeIntervalSince(startTime))
-                        let rawP = min(max(elapsed / MacDownsyncWaveCoordinator.convergeDuration, 0), 1)
-                        // Smooth S-curve (zero initial velocity snap) so the wave swells gently from the bottom
-                        let easedProgress = smoothstep(rawP)
-                        let fadeIn = pow(smoothstep(min(max(elapsed / 0.26, 0), 1)), 1.35)
                         let fadeOut: Double = {
                             guard let fStart = fadeOutStart else { return 1.0 }
                             let fe = timeline.date.timeIntervalSince(fStart)
@@ -484,21 +610,44 @@ struct MacDownsyncWaveOverlay: View {
                             let t = min(max(fe / MacDownsyncWaveCoordinator.convergeFadeOutDuration, 0), 1)
                             return pow(1.0 - t, 2.2)
                         }()
-                        let intensity = fadeIn * fadeOut
 
-                        if intensity > 0.001, let snap {
-                            MacDownsyncWaveMetalView(
-                                backdropImage: snap,
-                                uniforms: MacDownsyncUniforms(
-                                    resolution: SIMD2(Float(max(geo.size.width, 1)), Float(max(geo.size.height, 1))),
-                                    progress: Float(easedProgress),
-                                    intensity: Float(intensity),
-                                    isDarkMode: isDarkMode ? 1.0 : 0.0,
-                                    phaseMode: 0.0
+                        // 1. Smoothly crossfade the stretch/blur Metal layer IN (0->0.16s) and OUT early (0.38->0.66s)
+                        // after stretch decays, so Liquid Glass buttons never snap and the pane stays immediately live.
+                        let stretchRawP = min(max(elapsed / MacDownsyncWaveCoordinator.convergeStretchDuration, 0), 1)
+                        let easedProgress = smoothstep(stretchRawP)
+                        let alphaIn = smoothstep(min(max(elapsed / 0.16, 0), 1))
+                        let alphaOut = 1.0 - smoothstep(min(max((elapsed - MacDownsyncWaveCoordinator.convergeSnapFadeOutStart) / MacDownsyncWaveCoordinator.convergeSnapFadeOutDuration, 0), 1))
+                        let overlayAlpha = alphaIn * alphaOut * fadeOut
+                        let stretchIntensity = pow(smoothstep(min(max(elapsed / 0.20, 0), 1)), 1.2) * (1.0 - smoothstep(min(max((elapsed - 0.30) / 0.24, 0), 1))) * fadeOut
+
+                        // 2. Pure additive top-edge rainbow lights stay glowing until sync finishes
+                        let lightsIn = smoothstep(min(max((elapsed - 0.18) / 0.26, 0), 1))
+                        let lightsIntensity = lightsIn * fadeOut
+
+                        ZStack {
+                            if overlayAlpha > 0.002, let snap {
+                                MacDownsyncWaveMetalView(
+                                    backdropImage: snap,
+                                    uniforms: MacDownsyncUniforms(
+                                        resolution: SIMD2(Float(max(geo.size.width, 1)), Float(max(geo.size.height, 1))),
+                                        progress: Float(easedProgress),
+                                        intensity: Float(stretchIntensity),
+                                        isDarkMode: isDarkMode ? 1.0 : 0.0,
+                                        phaseMode: 0.0,
+                                        overlayAlpha: Float(overlayAlpha)
+                                    )
                                 )
-                            )
-                            .frame(width: geo.size.width, height: geo.size.height)
-                            .allowsHitTesting(false)
+                                .frame(width: geo.size.width, height: geo.size.height)
+                                .allowsHitTesting(false)
+                            }
+
+                            if lightsIntensity > 0.002 {
+                                MacTopSyncLightsBand(
+                                    elapsed: elapsed,
+                                    intensity: lightsIntensity,
+                                    isDarkMode: isDarkMode
+                                )
+                            }
                         }
 
                     case .expanding(_, _, let startTime, let isDarkMode, let snap):
@@ -506,23 +655,41 @@ struct MacDownsyncWaveOverlay: View {
                         let rawP = min(max(elapsed / MacDownsyncWaveCoordinator.waveDuration, 0), 1)
                         let easedProgress = 1.0 - pow(1.0 - rawP, 2.15)
 
-                        let waveIn = smoothstep(min(max(elapsed / 0.09, 0), 1))
-                        let waveOut = 1.0 - smoothstep(min(max((elapsed - 0.36) / 0.60, 0), 1))
-                        let waveIntensity = waveIn * waveOut
+                        // Smooth premultiplied alpha crossfade IN (0->0.10s) and OUT (0.30->0.60s)
+                        // AFTER stretch/blur decays, so macOS Liquid Glass buttons dissolve back smoothly with zero snap!
+                        let alphaIn = smoothstep(min(max(elapsed / 0.10, 0), 1))
+                        let stretchOut = 1.0 - smoothstep(min(max((elapsed - 0.20) / 0.24, 0), 1))
+                        let stretchIntensity = alphaIn * stretchOut
+                        let alphaOut = 1.0 - smoothstep(min(max((elapsed - 0.30) / 0.30, 0), 1))
+                        let overlayAlpha = alphaIn * alphaOut
 
-                        if waveIntensity > 0.001, let snap {
-                            MacDownsyncWaveMetalView(
-                                backdropImage: snap,
-                                uniforms: MacDownsyncUniforms(
-                                    resolution: SIMD2(Float(max(geo.size.width, 1)), Float(max(geo.size.height, 1))),
-                                    progress: Float(easedProgress),
-                                    intensity: Float(waveIntensity),
-                                    isDarkMode: isDarkMode ? 1.0 : 0.0,
-                                    phaseMode: 1.0
+                        let tailOut = 1.0 - smoothstep(min(max((elapsed - 0.38) / 0.58, 0), 1))
+                        let tailIntensity = smoothstep(min(max((elapsed - 0.14) / 0.18, 0), 1)) * tailOut
+
+                        ZStack {
+                            if overlayAlpha > 0.002, let snap {
+                                MacDownsyncWaveMetalView(
+                                    backdropImage: snap,
+                                    uniforms: MacDownsyncUniforms(
+                                        resolution: SIMD2(Float(max(geo.size.width, 1)), Float(max(geo.size.height, 1))),
+                                        progress: Float(easedProgress),
+                                        intensity: Float(stretchIntensity),
+                                        isDarkMode: isDarkMode ? 1.0 : 0.0,
+                                        phaseMode: 1.0,
+                                        overlayAlpha: Float(overlayAlpha)
+                                    )
                                 )
-                            )
-                            .frame(width: geo.size.width, height: geo.size.height)
-                            .allowsHitTesting(false)
+                                .frame(width: geo.size.width, height: geo.size.height)
+                                .allowsHitTesting(false)
+                            }
+
+                            if tailIntensity > 0.002 {
+                                MacDownsyncLightTail(
+                                    progress: easedProgress,
+                                    intensity: tailIntensity,
+                                    isDarkMode: isDarkMode
+                                )
+                            }
                         }
                     }
                 }
