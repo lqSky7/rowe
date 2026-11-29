@@ -111,6 +111,7 @@ public enum BackendError: Error, LocalizedError, Sendable {
 /// Async HTTP client for RoweServer (Auth, Zero-Knowledge Vault Envelope, Delta Sync, SSE Hooks, and Focus State).
 public actor RoweBackendClient {
     private let session: URLSession
+    private let sseSession: URLSession
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
 
@@ -123,8 +124,20 @@ public actor RoweBackendClient {
         return plain.date(from: raw)
     }
 
+    private static func makeStreamingSession() -> URLSession {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.urlCache = nil
+        cfg.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        cfg.timeoutIntervalForRequest = 38
+        cfg.timeoutIntervalForResource = 0
+        cfg.waitsForConnectivity = true
+        cfg.httpAdditionalHeaders = ["Accept-Encoding": "identity"]
+        return URLSession(configuration: cfg)
+    }
+
     public init(session: URLSession = .shared) {
         self.session = session
+        self.sseSession = Self.makeStreamingSession()
         let enc = JSONEncoder()
         enc.dateEncodingStrategy = .custom { date, encoder in
             let fmt = ISO8601DateFormatter()
@@ -366,16 +379,19 @@ public actor RoweBackendClient {
         }
         var req = URLRequest(url: url)
         req.httpMethod = "GET"
-        // Server sends `: ping` every 25s; 65s timeout detects half-open/stalled sockets instead of hanging 1 hour.
-        req.timeoutInterval = 65
+        // Server sends `: ping` every 15s; 38s timeout detects half-open/stalled sockets quickly.
+        req.timeoutInterval = 38
+        req.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        req.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
         req.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
         if let deviceId, !deviceId.isEmpty {
             req.setValue(deviceId, forHTTPHeaderField: "X-Rowe-Device-Id")
         }
 
-        let (bytes, response) = try await session.bytes(for: req)
+        // Use dedicated ephemeral streaming URLSession + raw byte-level LF reader (no AsyncLineSequence lookahead buffering)
+        let (bytes, response) = try await sseSession.bytes(for: req)
         guard let http = response as? HTTPURLResponse else {
             throw BackendError.serverError("No HTTP response")
         }
@@ -388,16 +404,25 @@ public actor RoweBackendClient {
 
         await onConnected?()
 
-        for try await line in bytes.lines {
+        var lineBuffer: [UInt8] = []
+        lineBuffer.reserveCapacity(256)
+        for try await byte in bytes {
             try Task.checkCancellation()
-            await onHeartbeat?()
-            guard line.hasPrefix("data:") else { continue }
-            let jsonStr = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
-            guard let data = jsonStr.data(using: .utf8),
-                  let evt = try? decoder.decode(RemoteSyncEvent.self, from: data) else {
-                continue
+            if byte == 0x0A { // '\n'
+                if lineBuffer.last == 0x0D { lineBuffer.removeLast() } // strip '\r'
+                let line = String(decoding: lineBuffer, as: UTF8.self)
+                lineBuffer.removeAll(keepingCapacity: true)
+                await onHeartbeat?()
+                guard line.hasPrefix("data:") else { continue }
+                let jsonStr = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+                guard let data = jsonStr.data(using: .utf8),
+                      let evt = try? decoder.decode(RemoteSyncEvent.self, from: data) else {
+                    continue
+                }
+                await onEvent(evt)
+            } else {
+                lineBuffer.append(byte)
             }
-            await onEvent(evt)
         }
     }
 

@@ -150,6 +150,7 @@ func (h *SyncHandler) Events(w http.ResponseWriter, r *http.Request) {
 	_ = rc.SetWriteDeadline(time.Time{})
 
 	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Content-Encoding", "identity")
 	w.Header().Set("Cache-Control", "no-cache, no-transform")
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no")
@@ -162,7 +163,7 @@ func (h *SyncHandler) Events(w http.ResponseWriter, r *http.Request) {
 	ch, unsub := h.hub.Subscribe(userID, deviceID)
 	defer unsub()
 
-	ticker := time.NewTicker(25 * time.Second)
+	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
 
 	ctx := r.Context()

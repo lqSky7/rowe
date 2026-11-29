@@ -2092,7 +2092,7 @@ public final class WorkspaceStore {
         isRealtimeSyncConnected = false
 
         sseStreamTask = Task { @MainActor [weak self] in
-            var retryDelay: Double = 2.0
+            var retryDelay: Double = 1.0
             while !Task.isCancelled {
                 guard let self, self.isSignedIn else { return }
                 do {
@@ -2126,29 +2126,29 @@ public final class WorkspaceStore {
                         }
                     }
                     self.isRealtimeSyncConnected = false
-                    retryDelay = 2.0
+                    retryDelay = 1.0
                 } catch BackendError.unauthorized {
                     self.isRealtimeSyncConnected = false
                     // Immediately refresh and reconnect with zero backoff on token expiry.
                     if (try? await self.refreshSessionSerialized()) != nil {
-                        retryDelay = 2.0
+                        retryDelay = 1.0
                         continue
                     }
                 } catch {
                     self.isRealtimeSyncConnected = false
                 }
                 try? await Task.sleep(nanoseconds: UInt64(retryDelay * 1_000_000_000))
-                retryDelay = min(30.0, retryDelay * 1.8)
+                retryDelay = min(15.0, retryDelay * 1.6)
             }
         }
 
-        // Watchdog & fallback poll: if SSE is disconnected OR silent for >65s (server pings every 25s),
+        // Watchdog & fallback poll: if SSE is disconnected OR silent for >40s (server pings every 15s),
         // pull immediately and restart a stalled SSE socket so downsyncing never silently hangs.
         fallbackPollTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 20_000_000_000)
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
                 guard !Task.isCancelled, let self, self.isSignedIn else { return }
-                let staleSSE = Date().timeIntervalSince(self.lastSSEActivityAt) > 65.0
+                let staleSSE = Date().timeIntervalSince(self.lastSSEActivityAt) > 40.0
                 if !self.isRealtimeSyncConnected || staleSSE {
                     await self.syncWithBackend()
                     if staleSSE && self.isRealtimeSyncConnected {
