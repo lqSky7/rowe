@@ -66,6 +66,8 @@ struct DocumentEditorView: View {
                 ZStack(alignment: .topLeading) {
                     documentBackdrop
                         .frame(width: editorGeo.size.width, height: editorGeo.size.height)
+                        .clipped()
+                        .allowsHitTesting(false)
 
                     VStack(spacing: 0) {
                         floatingEditorHeader
@@ -421,6 +423,7 @@ struct DocumentEditorView: View {
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
             if store.isRightInspectorVisible {
                 Divider().opacity(0.35)

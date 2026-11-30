@@ -214,6 +214,7 @@ struct IOSRootShellView: View {
                 tasksPath: $tasksPath,
                 calendarPath: $calendarPath,
                 hidesTabBar: shouldHideBottomControls,
+                preferredScheme: preferredScheme,
                 resolvedAccent: resolvedAccent,
                 flightCoordinator: flightCoordinator,
                 downsyncWaveCoordinator: downsyncWaveCoordinator,
@@ -486,6 +487,7 @@ struct IOSRootShellView: View {
                 .transition(.roweConvergeUnblur)
             }
         }
+        .background(Color(uiColor: .systemBackground).ignoresSafeArea())
         .preferredColorScheme(preferredScheme)
         .tint(resolvedAccent)
         .animation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations), value: shouldHideBottomControls)
@@ -712,6 +714,7 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
     @Binding var tasksPath: [IOSRoute]
     @Binding var calendarPath: [IOSRoute]
     let hidesTabBar: Bool
+    let preferredScheme: ColorScheme?
     let resolvedAccent: Color
     let flightCoordinator: IOSTaskFlightCoordinator
     let downsyncWaveCoordinator: IOSDownsyncWaveCoordinator
@@ -723,6 +726,26 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
     @Namespace private var homeZoomNS
     @Namespace private var tasksZoomNS
     @Namespace private var calendarZoomNS
+
+    private var uiInterfaceStyle: UIUserInterfaceStyle {
+        switch preferredScheme {
+        case .dark: .dark
+        case .light: .light
+        case nil: .unspecified
+        }
+    }
+
+    private func applyAppearanceStyle(to controller: CompactTabBarController) {
+        let style = uiInterfaceStyle
+        controller.overrideUserInterfaceStyle = style
+        controller.view.backgroundColor = .systemBackground
+        controller.view.window?.overrideUserInterfaceStyle = style
+        controller.view.window?.backgroundColor = .systemBackground
+        for child in controller.viewControllers ?? [] {
+            child.overrideUserInterfaceStyle = style
+            child.view.backgroundColor = .systemBackground
+        }
+    }
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -741,6 +764,7 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
         controller.tabBar.tintColor = UIColor(resolvedAccent)
         controller.hidesCompactTabBar = hidesTabBar
         controller.onTabBarFrameChange = onTabBarFrameChange
+        applyAppearanceStyle(to: controller)
         flightCoordinator.snapshotSourceView = controller.view
         return controller
     }
@@ -753,6 +777,7 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
         uiViewController.tabBar.tintColor = UIColor(resolvedAccent)
         uiViewController.hidesCompactTabBar = hidesTabBar
         uiViewController.onTabBarFrameChange = onTabBarFrameChange
+        applyAppearanceStyle(to: uiViewController)
         flightCoordinator.snapshotSourceView = uiViewController.view
 
         if let vcs = uiViewController.viewControllers, vcs.count == 3 {
@@ -764,6 +789,8 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
 
     private func makeTabHostingController(tab: IOSTab, rootView: AnyView) -> UIHostingController<AnyView> {
         let vc = UIHostingController(rootView: rootView)
+        vc.overrideUserInterfaceStyle = uiInterfaceStyle
+        vc.view.backgroundColor = .systemBackground
         let item = UITabBarItem(title: nil, image: UIImage(systemName: tab.icon), tag: tab.rawValue)
         item.accessibilityLabel = tab.label
         if #unavailable(iOS 26.0) {

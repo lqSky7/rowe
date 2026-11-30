@@ -240,6 +240,10 @@ public final class WorkspaceStore {
         if UserDefaults.standard.bool(forKey: "rowe.hasCompletedOnboarding") {
             initialSettings.hasCompletedOnboarding = true
         }
+        if let rawAppearance = UserDefaults.standard.string(forKey: "rowe.appearanceMode"),
+           let savedAppearance = AppearanceMode(rawValue: rawAppearance) {
+            initialSettings.appearanceMode = savedAppearance
+        }
         self.settings = initialSettings
 
         let initialTab = BrowserTab(destination: .allDocs)
@@ -290,6 +294,7 @@ public final class WorkspaceStore {
             self.connections = loaded.connections
             self.settings = loaded.settings
             UserDefaults.standard.set(loaded.settings.hasCompletedOnboarding, forKey: "rowe.hasCompletedOnboarding")
+            UserDefaults.standard.set(loaded.settings.appearanceMode.rawValue, forKey: "rowe.appearanceMode")
             self.vaultEnvelope = loaded.vaultEnvelope
             self.authSession = loaded.authSession
             self.lastSyncServerTimeMs = loaded.lastSyncServerTimeMs
@@ -2052,6 +2057,7 @@ public final class WorkspaceStore {
         let prevLimit = settings.searchCacheLimit
         mutate(&settings)
         UserDefaults.standard.set(settings.hasCompletedOnboarding, forKey: "rowe.hasCompletedOnboarding")
+        UserDefaults.standard.set(settings.appearanceMode.rawValue, forKey: "rowe.appearanceMode")
         if settings.searchCacheLimit != prevLimit {
             let limit = settings.searchCacheLimit
             Task {

@@ -82,6 +82,7 @@ struct CraftWindowShell: View {
                                         }
                                 )
                         }
+                        .zIndex(2)
                         .ignoresSafeArea(edges: .top)
                     }
 
@@ -111,6 +112,8 @@ struct CraftWindowShell: View {
                         }
                     )
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .zIndex(1)
                     .padding(.top, 8)
                     .padding(.leading, sidebarShown ? 0 : 8)
                     .padding(.trailing, 8)
