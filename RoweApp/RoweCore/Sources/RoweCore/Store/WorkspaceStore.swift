@@ -2382,7 +2382,7 @@ public final class WorkspaceStore {
         do {
             let resp = try await backendClient.register(serverURL: normalizedURL, email: email, password: password, displayName: displayName)
             self.serverURL = normalizedURL
-            self.authSession = AuthSession(serverURL: normalizedURL, accessToken: resp.accessToken, refreshToken: resp.refreshToken, user: resp.user)
+            self.authSession = AuthSession(serverURL: normalizedURL, accessToken: resp.accessToken, refreshToken: resp.refreshToken, user: resp.user, accessTokenExpiresAt: Date().addingTimeInterval(TimeInterval(resp.expiresIn)))
             self.lastSyncServerTimeMs = 0
             self.space.authorName = resp.user.displayName
             self.space.email = resp.user.email
@@ -2413,7 +2413,7 @@ public final class WorkspaceStore {
         do {
             let resp = try await backendClient.login(serverURL: normalizedURL, email: email, password: password)
             self.serverURL = normalizedURL
-            self.authSession = AuthSession(serverURL: normalizedURL, accessToken: resp.accessToken, refreshToken: resp.refreshToken, user: resp.user)
+            self.authSession = AuthSession(serverURL: normalizedURL, accessToken: resp.accessToken, refreshToken: resp.refreshToken, user: resp.user, accessTokenExpiresAt: Date().addingTimeInterval(TimeInterval(resp.expiresIn)))
             self.lastSyncServerTimeMs = 0
             self.space.authorName = resp.user.displayName
             self.space.email = resp.user.email
@@ -2493,9 +2493,15 @@ public final class WorkspaceStore {
                 } catch BackendError.unauthorized {
                     self.isRealtimeSyncConnected = false
                     // Immediately refresh and reconnect with zero backoff on token expiry.
-                    if (try? await self.refreshSessionSerialized()) != nil {
+                    do {
+                        _ = try await self.refreshSessionSerialized()
                         retryDelay = 1.0
                         continue
+                    } catch BackendError.unauthorized {
+                        self.lastSyncStatusMessage = "Session expired — please sign in again"
+                        return
+                    } catch {
+                        // Transient network error while refreshing; back off and retry.
                     }
                 } catch {
                     self.isRealtimeSyncConnected = false
@@ -2505,12 +2511,15 @@ public final class WorkspaceStore {
             }
         }
 
-        // Watchdog & fallback poll: if SSE is disconnected OR silent for >40s (server pings every 15s),
-        // pull immediately and restart a stalled SSE socket so downsyncing never silently hangs.
+        // Watchdog & fallback poll: proactively renew expiring access tokens, and if SSE is disconnected
+        // OR silent for >40s (server pings every 15s), pull immediately and restart a stalled SSE socket.
         fallbackPollTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 10_000_000_000)
                 guard !Task.isCancelled, let self, self.isSignedIn else { return }
+                if let sess = self.authSession, sess.isAccessTokenExpiringSoon() {
+                    _ = try? await self.refreshSessionSerialized()
+                }
                 let staleSSE = Date().timeIntervalSince(self.lastSSEActivityAt) > 40.0
                 if !self.isRealtimeSyncConnected || staleSSE {
                     await self.syncWithBackend()
@@ -2531,8 +2540,8 @@ public final class WorkspaceStore {
         isRealtimeSyncConnected = false
     }
 
-    /// Coalesces concurrent 401 token refreshes behind a single in-flight task so rotating
-    /// refresh tokens are never consumed twice by parallel sync/SSE/focus requests.
+    /// Coalesces concurrent token refreshes behind a single in-flight task and immediately flushes
+    /// the renewed session to disk so tokens are never lost on crash or quit.
     private func refreshSessionSerialized() async throws -> AuthSession {
         if let existing = inFlightRefreshTask {
             return try await existing.value
@@ -2544,8 +2553,9 @@ public final class WorkspaceStore {
             var updated = current
             updated.accessToken = refreshed.accessToken
             updated.refreshToken = refreshed.refreshToken
+            updated.accessTokenExpiresAt = Date().addingTimeInterval(TimeInterval(refreshed.expiresIn))
             self.authSession = updated
-            await self.database.scheduleSave(self.makeSnapshot())
+            await self.database.flushNow(self.makeSnapshot())
             return updated
         }
         inFlightRefreshTask = task
@@ -2554,7 +2564,13 @@ public final class WorkspaceStore {
     }
 
     private func withAuthorizedSession<T>(_ operation: @Sendable (AuthSession) async throws -> T) async throws -> T {
-        guard let sess = authSession else { throw BackendError.unauthorized }
+        guard var sess = authSession else { throw BackendError.unauthorized }
+        // Proactively refresh before the access token expires so requests never hit 401.
+        if sess.isAccessTokenExpiringSoon() {
+            if let renewed = try? await refreshSessionSerialized() {
+                sess = renewed
+            }
+        }
         do {
             return try await operation(sess)
         } catch BackendError.unauthorized {
@@ -2769,10 +2785,17 @@ public final class WorkspaceStore {
             lastSuccessfulSyncAt = now
             lastSyncStatusMessage = "Synced at \(now.formatted(date: .omitted, time: .shortened))"
             await database.scheduleSave(makeSnapshot())
+        } catch BackendError.unauthorized {
+            consecutiveSyncFailures = 0
+            lastSyncStatusMessage = "Session expired — please sign in again"
         } catch {
             consecutiveSyncFailures += 1
             let backoffSecs = min(30.0, 2.0 * pow(2.0, Double(consecutiveSyncFailures - 1)))
-            lastSyncStatusMessage = "Offline · retrying in \(Int(backoffSecs))s"
+            if case BackendError.serverError(let msg) = error {
+                lastSyncStatusMessage = "Sync error (\(msg)) · retrying in \(Int(backoffSecs))s"
+            } else {
+                lastSyncStatusMessage = "Offline · retrying in \(Int(backoffSecs))s"
+            }
             syncDebounceTask = Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: UInt64(backoffSecs * 1_000_000_000))
                 guard !Task.isCancelled, let self, self.isSignedIn else { return }

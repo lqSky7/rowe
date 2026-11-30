@@ -41,12 +41,15 @@ func Load() Config {
 		}
 	}
 
+	accessTTLHours := envIntOr("ROWE_ACCESS_TOKEN_TTL_HOURS", 30*24)   // 30 days by default
+	refreshTTLDays := envIntOr("ROWE_REFRESH_TOKEN_TTL_DAYS", 3650)    // ~10 years (until explicit sign-out)
+
 	return Config{
 		Addr:               addr,
 		DBPath:             dbPath,
 		JWTSecret:          []byte(secret),
-		AccessTokenTTL:     15 * time.Minute,
-		RefreshTokenTTL:    30 * 24 * time.Hour,
+		AccessTokenTTL:     time.Duration(accessTTLHours) * time.Hour,
+		RefreshTokenTTL:    time.Duration(refreshTTLDays) * 24 * time.Hour,
 		CORSAllowedOrigins: cors,
 		RateLimitPerMin:    ratePerMin,
 		AuthRatePerMin:     authRatePerMin,

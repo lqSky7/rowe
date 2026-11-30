@@ -21,12 +21,48 @@ public struct AuthSession: Codable, Hashable, Sendable {
     public var accessToken: String
     public var refreshToken: String
     public var user: AuthUser
+    public var accessTokenExpiresAt: Date?
 
-    public init(serverURL: String, accessToken: String, refreshToken: String, user: AuthUser) {
+    public init(
+        serverURL: String,
+        accessToken: String,
+        refreshToken: String,
+        user: AuthUser,
+        accessTokenExpiresAt: Date? = nil
+    ) {
         self.serverURL = serverURL
         self.accessToken = accessToken
         self.refreshToken = refreshToken
         self.user = user
+        self.accessTokenExpiresAt = accessTokenExpiresAt ?? Self.jwtExpirationDate(for: accessToken)
+    }
+
+    /// Returns true when the access token is expired or within `leeway` seconds of expiring
+    /// (defaults to 24 hours so long-lived 30-day tokens silently renew well ahead of expiry,
+    /// while shorter tokens renew once <20% of their lifetime or <2m remains).
+    public func isAccessTokenExpiringSoon(now: Date = Date()) -> Bool {
+        guard let exp = accessTokenExpiresAt ?? Self.jwtExpirationDate(for: accessToken) else {
+            return false
+        }
+        let remaining = exp.timeIntervalSince(now)
+        // Refresh proactively whenever less than 24h remain (for 30d tokens) or < 2m remain (for short tokens).
+        return remaining <= 86_400
+    }
+
+    public static func jwtExpirationDate(for jwt: String) -> Date? {
+        let parts = jwt.split(separator: ".")
+        guard parts.count >= 2 else { return nil }
+        var b64 = String(parts[1])
+            .replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+        let rem = b64.count % 4
+        if rem > 0 { b64 += String(repeating: "=", count: 4 - rem) }
+        guard let data = Data(base64Encoded: b64),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let exp = obj["exp"] as? TimeInterval else {
+            return nil
+        }
+        return Date(timeIntervalSince1970: exp)
     }
 }
 

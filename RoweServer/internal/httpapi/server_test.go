@@ -94,7 +94,7 @@ func TestEndToEndAuthVaultAndZeroKnowledgeSync(t *testing.T) {
 		t.Fatalf("duplicate register expected 409, got %d", dup.Code)
 	}
 
-	// 4. Refresh token rotation
+	// 4. Idempotent refresh token (keeps refresh token valid across retries/restarts until logout)
 	ref := doJSON(t, handler, http.MethodPost, "/api/v1/auth/refresh", "", map[string]any{
 		"refreshToken": regResp.RefreshToken,
 	})
@@ -107,12 +107,12 @@ func TestEndToEndAuthVaultAndZeroKnowledgeSync(t *testing.T) {
 	}
 	_ = json.Unmarshal(ref.Body.Bytes(), &refResp)
 
-	// Reusing old refresh token must fail
+	// Reusing refresh token must continue succeeding until explicit logout
 	reused := doJSON(t, handler, http.MethodPost, "/api/v1/auth/refresh", "", map[string]any{
 		"refreshToken": regResp.RefreshToken,
 	})
-	if reused.Code != http.StatusUnauthorized {
-		t.Fatalf("reused refresh token expected 401, got %d", reused.Code)
+	if reused.Code != http.StatusOK {
+		t.Fatalf("idempotent refresh token expected 200, got %d", reused.Code)
 	}
 
 	token := refResp.AccessToken

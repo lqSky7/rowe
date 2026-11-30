@@ -136,20 +136,16 @@ func (h *AuthHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Rotate refresh token: revoke old token immediately.
-	_ = h.store.DeleteRefreshSessionByHash(r.Context(), hash)
-
 	user, err := h.store.GetUserByID(r.Context(), sess.UserID)
 	if err != nil {
 		writeError(w, http.StatusUnauthorized, "account not found")
 		return
 	}
 
-	device := req.Device
-	if device == "" {
-		device = sess.Device
-	}
-	resp, err := h.issueTokens(r, user, device)
+	// Keep the existing refresh token valid (idempotent refresh) so dropped responses,
+	// concurrent device refreshes, or app crashes never brick a signed-in session.
+	// Refresh tokens are revoked only on explicit Logout or expiry.
+	resp, err := h.issueAccessForExistingRefresh(r, user, req.RefreshToken)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not refresh session")
 		return
@@ -301,6 +297,28 @@ func (h *AuthHandler) issueTokens(r *http.Request, user *model.User, device stri
 	return &authResponse{
 		AccessToken:  accessToken,
 		RefreshToken: rawRefresh,
+		ExpiresIn:    int64(h.cfg.AccessTokenTTL.Seconds()),
+		User:         user,
+		Vault:        vault,
+	}, nil
+}
+
+func (h *AuthHandler) issueAccessForExistingRefresh(r *http.Request, user *model.User, existingRefresh string) (*authResponse, error) {
+	now := time.Now().UTC()
+	accessToken, err := crypto.SignJWT(h.cfg.JWTSecret, crypto.JWTClaims{
+		Subject:   user.ID,
+		Email:     user.Email,
+		TokenType: "access",
+		IssuedAt:  now.Unix(),
+		ExpiresAt: now.Add(h.cfg.AccessTokenTTL).Unix(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	vault, _ := h.store.GetVaultKey(r.Context(), user.ID)
+	return &authResponse{
+		AccessToken:  accessToken,
+		RefreshToken: existingRefresh,
 		ExpiresIn:    int64(h.cfg.AccessTokenTTL.Seconds()),
 		User:         user,
 		Vault:        vault,
