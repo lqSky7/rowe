@@ -206,6 +206,131 @@ struct IOSRootShellView: View {
     }
 
     var body: some View {
+        shellZStack
+            .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+            .preferredColorScheme(preferredScheme)
+            .tint(resolvedAccent)
+            .animation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations), value: shouldHideBottomControls)
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
+                handleKeyboardFrameChange(note)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+                if keyboardHeight > 0 {
+                    withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
+                        keyboardHeight = 0
+                    }
+                }
+            }
+            .overlay {
+                if showOnboarding {
+                    RoweOnboardingView(
+                        store: store,
+                        onSignInRequested: { store.isLoginSheetPresented = true },
+                        onFinish: {
+                            withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                                showOnboarding = false
+                            }
+                        }
+                    )
+                    .ignoresSafeArea()
+                    .transition(.opacity)
+                }
+            }
+            .sheet(isPresented: $store.isLoginSheetPresented) {
+                IOSLoginSheet(store: store)
+                    .presentationDetents([.large])
+                    .presentationCornerRadius(28)
+            }
+            .sheet(item: $store.pinPromptRequest) { req in
+                IOSPinLockSheet(store: store, request: req) {
+                    store.pinPromptRequest = nil
+                }
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+                .presentationCornerRadius(28)
+            }
+            .onChange(of: store.hasLoadedFromDisk) { _, loaded in
+                IOSHaptics.shared.isEnabled = store.settings.enableHaptics
+                if loaded {
+                    if !store.settings.hasCompletedOnboarding {
+                        showOnboarding = true
+                    }
+                    sanitizePersistedPaths()
+                }
+            }
+            .onChange(of: store.settings.enableHaptics) { _, enabled in
+                IOSHaptics.shared.isEnabled = enabled
+            }
+            .onChange(of: selectedTab) { _, tab in
+                IOSNavigationPersistence.saveTab(tab)
+            }
+            .onChange(of: homePath) { _, path in
+                IOSNavigationPersistence.savePath(path, for: .home)
+            }
+            .onChange(of: tasksPath) { _, path in
+                IOSNavigationPersistence.savePath(path, for: .tasks)
+            }
+            .onChange(of: calendarPath) { _, path in
+                IOSNavigationPersistence.savePath(path, for: .calendar)
+            }
+            .onChange(of: store.settings.hasCompletedOnboarding) { _, completed in
+                showOnboarding = !completed
+            }
+            .onChange(of: isCalendarPageOpen) { _, open in
+                if !open {
+                    downsyncWaveCoordinator.reset()
+                }
+            }
+            .onChange(of: store.manualSyncWaveId) { _, _ in
+                handleManualSyncWaveTrigger()
+            }
+            .onChange(of: store.isSyncing) { _, syncing in
+                if !syncing {
+                    downsyncWaveCoordinator.finishConvergingIfIdle()
+                }
+            }
+            .onChange(of: store.downsyncWaveId) { _, _ in
+                handleDownsyncWaveTrigger()
+            }
+            .onAppear {
+                handleShellAppear()
+            }
+    }
+
+    private func handleKeyboardFrameChange(_ note: Notification) {
+        guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+        let screenH = currentWindowScreenHeight()
+        let newHeight = max(0, screenH - frame.minY)
+        let isOverlayActive = showQuickAddSheet || store.isQuickOpenPresented || flightCoordinator.activeFlight != nil
+        guard isOverlayActive else {
+            if newHeight <= 0.5 && keyboardHeight > 0 {
+                keyboardHeight = 0
+            }
+            return
+        }
+        if newHeight > 120 && abs(newHeight - lastKnownKeyboardHeight) > 0.5 {
+            lastKnownKeyboardHeight = newHeight
+        }
+        if abs(newHeight - keyboardHeight) > 0.5 {
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
+                keyboardHeight = newHeight
+            }
+        }
+    }
+
+    private func handleManualSyncWaveTrigger() {
+        guard store.isSignedIn,
+              isCalendarPageOpen,
+              !store.settings.reduceAnimations,
+              store.settings.crazySyncAnimation,
+              flightCoordinator.activeFlight == nil else { return }
+        downsyncWaveCoordinator.beginConverging(
+            isDarkMode: isDarkMode,
+            sourceView: flightCoordinator.snapshotSourceView
+        )
+    }
+
+    private var shellZStack: some View {
         ZStack(alignment: .bottomTrailing) {
             CompactTabBarContainer(
                 store: store,
@@ -487,133 +612,28 @@ struct IOSRootShellView: View {
                 .transition(.roweConvergeUnblur)
             }
         }
-        .background(Color(uiColor: .systemBackground).ignoresSafeArea())
-        .preferredColorScheme(preferredScheme)
-        .tint(resolvedAccent)
-        .animation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations), value: shouldHideBottomControls)
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
-            guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
-            let screenH = currentWindowScreenHeight()
-            let newHeight = max(0, screenH - frame.minY)
-            let isOverlayActive = showQuickAddSheet || store.isQuickOpenPresented || flightCoordinator.activeFlight != nil
-            guard isOverlayActive else {
-                if newHeight <= 0.5 && keyboardHeight > 0 {
-                    keyboardHeight = 0
-                }
-                return
+    }
+
+    private func handleDownsyncWaveTrigger() {
+        guard isCalendarPageOpen,
+              !store.settings.reduceAnimations,
+              store.settings.crazySyncAnimation else { return }
+        downsyncWaveCoordinator.trigger(
+            taskIds: store.downsyncedTaskIds,
+            addedTaskIds: store.downsyncedAddedTaskIds,
+            rowFrames: flightCoordinator.rowFrames,
+            isDarkMode: isDarkMode,
+            sourceView: flightCoordinator.snapshotSourceView
+        )
+    }
+
+    private func handleShellAppear() {
+        IOSHaptics.shared.isEnabled = store.settings.enableHaptics
+        if store.hasLoadedFromDisk {
+            if !store.settings.hasCompletedOnboarding {
+                showOnboarding = true
             }
-            if newHeight > 120 && abs(newHeight - lastKnownKeyboardHeight) > 0.5 {
-                lastKnownKeyboardHeight = newHeight
-            }
-            if abs(newHeight - keyboardHeight) > 0.5 {
-                withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
-                    keyboardHeight = newHeight
-                }
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
-            if keyboardHeight > 0 {
-                withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
-                    keyboardHeight = 0
-                }
-            }
-        }
-        .overlay {
-            if showOnboarding {
-                RoweOnboardingView(
-                    store: store,
-                    onSignInRequested: { store.isLoginSheetPresented = true },
-                    onFinish: {
-                        withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
-                            showOnboarding = false
-                        }
-                    }
-                )
-                .ignoresSafeArea()
-                .transition(.opacity)
-            }
-        }
-        .sheet(isPresented: $store.isLoginSheetPresented) {
-            IOSLoginSheet(store: store)
-                .presentationDetents([.large])
-                .presentationCornerRadius(28)
-        }
-        .sheet(item: $store.pinPromptRequest) { req in
-            IOSPinLockSheet(store: store, request: req) {
-                store.pinPromptRequest = nil
-            }
-            .presentationDetents([.large])
-            .presentationDragIndicator(.visible)
-            .presentationCornerRadius(28)
-        }
-        .onChange(of: store.hasLoadedFromDisk) { _, loaded in
-            IOSHaptics.shared.isEnabled = store.settings.enableHaptics
-            if loaded {
-                if !store.settings.hasCompletedOnboarding {
-                    showOnboarding = true
-                }
-                sanitizePersistedPaths()
-            }
-        }
-        .onChange(of: store.settings.enableHaptics) { _, enabled in
-            IOSHaptics.shared.isEnabled = enabled
-        }
-        .onChange(of: selectedTab) { _, tab in
-            IOSNavigationPersistence.saveTab(tab)
-        }
-        .onChange(of: homePath) { _, path in
-            IOSNavigationPersistence.savePath(path, for: .home)
-        }
-        .onChange(of: tasksPath) { _, path in
-            IOSNavigationPersistence.savePath(path, for: .tasks)
-        }
-        .onChange(of: calendarPath) { _, path in
-            IOSNavigationPersistence.savePath(path, for: .calendar)
-        }
-        .onChange(of: store.settings.hasCompletedOnboarding) { _, completed in
-            showOnboarding = !completed
-        }
-        .onChange(of: isCalendarPageOpen) { _, open in
-            if !open {
-                downsyncWaveCoordinator.reset()
-            }
-        }
-        .onChange(of: store.manualSyncWaveId) { _, _ in
-            guard store.isSignedIn,
-                  isCalendarPageOpen,
-                  !store.settings.reduceAnimations,
-                  store.settings.crazySyncAnimation,
-                  flightCoordinator.activeFlight == nil else { return }
-            downsyncWaveCoordinator.beginConverging(
-                isDarkMode: isDarkMode,
-                sourceView: flightCoordinator.snapshotSourceView
-            )
-        }
-        .onChange(of: store.isSyncing) { _, syncing in
-            if !syncing {
-                downsyncWaveCoordinator.finishConvergingIfIdle()
-            }
-        }
-        .onChange(of: store.downsyncWaveId) { _, _ in
-            guard isCalendarPageOpen,
-                  !store.settings.reduceAnimations,
-                  store.settings.crazySyncAnimation else { return }
-            downsyncWaveCoordinator.trigger(
-                taskIds: store.downsyncedTaskIds,
-                addedTaskIds: store.downsyncedAddedTaskIds,
-                rowFrames: flightCoordinator.rowFrames,
-                isDarkMode: isDarkMode,
-                sourceView: flightCoordinator.snapshotSourceView
-            )
-        }
-        .onAppear {
-            IOSHaptics.shared.isEnabled = store.settings.enableHaptics
-            if store.hasLoadedFromDisk {
-                if !store.settings.hasCompletedOnboarding {
-                    showOnboarding = true
-                }
-                sanitizePersistedPaths()
-            }
+            sanitizePersistedPaths()
         }
     }
 }

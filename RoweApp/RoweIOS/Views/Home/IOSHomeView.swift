@@ -164,66 +164,7 @@ struct IOSHomeView: View {
                             VStack(spacing: 0) {
                                 ForEach(Array(orderedFolders.enumerated()), id: \.element.id) { idx, folder in
                                     let count = unfiltered.filter { $0.folderId == folder.id }.count
-                                    let isDropTarget = dropTargetFolderId == folder.id
-
-                                    homeRow(icon: folder.iconName, title: folder.name, count: count) {
-                                        onOpenAllDocs(folder.id, folder.name, false)
-                                    }
-                                    .padding(.horizontal, 8)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                            .fill(isDropTarget ? Color.accentColor.opacity(0.16) : Color.clear)
-                                    )
-                                    .matchedTransitionSource(id: "folder-\(folder.id)", in: zoomNamespace)
-                                    .draggable("folder:\(folder.id)")
-                                    .dropDestination(for: String.self) { items, _ in
-                                        guard let raw = items.first else { return false }
-                                        if raw.hasPrefix("doc:") {
-                                            let ids = Set(raw.dropFirst("doc:".count).split(separator: ",").map(String.init))
-                                            guard !ids.isEmpty else { return false }
-                                            IOSHaptics.shared.snap()
-                                            store.moveDocuments(docIds: ids, toFolderId: folder.id)
-                                            return true
-                                        } else if raw.hasPrefix("folder:") {
-                                            let sourceId = String(raw.dropFirst("folder:".count))
-                                            IOSHaptics.shared.snap()
-                                            store.reorderFolder(sourceId: sourceId, targetId: folder.id)
-                                            return true
-                                        }
-                                        return false
-                                    } isTargeted: { targeted in
-                                        dropTargetFolderId = targeted ? folder.id : (dropTargetFolderId == folder.id ? nil : dropTargetFolderId)
-                                    }
-                                    .contextMenu {
-                                        Button("New Document in Folder", systemImage: "doc.badge.plus") {
-                                            let doc = store.createDocument(folderId: folder.id, openImmediately: false)
-                                            onOpenDoc(doc.id)
-                                        }
-                                        Button("Rename Folder…", systemImage: "pencil") {
-                                            renameFolderDraft = folder.name
-                                            renamingFolderId = folder.id
-                                        }
-                                        if orderedFolders.count > 1 {
-                                            if idx > 0 {
-                                                Button("Move Up", systemImage: "arrow.up") {
-                                                    store.reorderFolder(sourceId: folder.id, targetId: orderedFolders[idx - 1].id)
-                                                }
-                                            }
-                                            if idx + 1 < orderedFolders.count {
-                                                Button("Move Down", systemImage: "arrow.down") {
-                                                    store.reorderFolder(sourceId: folder.id, targetId: orderedFolders[idx + 1].id)
-                                                }
-                                            }
-                                        }
-                                        Divider()
-                                        Button("Delete Folder", systemImage: "trash", role: .destructive) {
-                                            folderPendingDelete = folder
-                                        }
-                                    }
-
-                                    if idx < orderedFolders.count - 1 {
-                                        Divider().opacity(0.2).padding(.leading, 50)
-                                    }
+                                    folderListRow(folder: folder, index: idx, orderedFolders: orderedFolders, count: count)
                                 }
                             }
                             .padding(.horizontal, 10)
@@ -441,6 +382,74 @@ struct IOSHomeView: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private func folderListRow(folder: Folder, index idx: Int, orderedFolders: [Folder], count: Int) -> some View {
+        let isDropTarget = dropTargetFolderId == folder.id
+
+        homeRow(icon: folder.iconName, title: folder.name, count: count) {
+            onOpenAllDocs(folder.id, folder.name, false)
+        }
+        .padding(.horizontal, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(isDropTarget ? Color.accentColor.opacity(0.16) : Color.clear)
+        )
+        .matchedTransitionSource(id: "folder-\(folder.id)", in: zoomNamespace)
+        .draggable("folder:\(folder.id)")
+        .dropDestination(for: String.self) { items, _ in
+            handleFolderDrop(items: items, targetFolderId: folder.id)
+        } isTargeted: { targeted in
+            dropTargetFolderId = targeted ? folder.id : (dropTargetFolderId == folder.id ? nil : dropTargetFolderId)
+        }
+        .contextMenu {
+            Button("New Document in Folder", systemImage: "doc.badge.plus") {
+                let doc = store.createDocument(folderId: folder.id, openImmediately: false)
+                onOpenDoc(doc.id)
+            }
+            Button("Rename Folder…", systemImage: "pencil") {
+                renameFolderDraft = folder.name
+                renamingFolderId = folder.id
+            }
+            if orderedFolders.count > 1 {
+                if idx > 0 {
+                    Button("Move Up", systemImage: "arrow.up") {
+                        store.reorderFolder(sourceId: folder.id, targetId: orderedFolders[idx - 1].id)
+                    }
+                }
+                if idx + 1 < orderedFolders.count {
+                    Button("Move Down", systemImage: "arrow.down") {
+                        store.reorderFolder(sourceId: folder.id, targetId: orderedFolders[idx + 1].id)
+                    }
+                }
+            }
+            Divider()
+            Button("Delete Folder", systemImage: "trash", role: .destructive) {
+                folderPendingDelete = folder
+            }
+        }
+
+        if idx < orderedFolders.count - 1 {
+            Divider().opacity(0.2).padding(.leading, 50)
+        }
+    }
+
+    private func handleFolderDrop(items: [String], targetFolderId: String) -> Bool {
+        guard let raw = items.first else { return false }
+        if raw.hasPrefix("doc:") {
+            let ids = Set(raw.dropFirst("doc:".count).split(separator: ",").map(String.init))
+            guard !ids.isEmpty else { return false }
+            IOSHaptics.shared.snap()
+            store.moveDocuments(docIds: ids, toFolderId: targetFolderId)
+            return true
+        } else if raw.hasPrefix("folder:") {
+            let sourceId = String(raw.dropFirst("folder:".count))
+            IOSHaptics.shared.snap()
+            store.reorderFolder(sourceId: sourceId, targetId: targetFolderId)
+            return true
+        }
+        return false
     }
 
     private func homeRow(icon: String, title: String, count: Int, action: @escaping () -> Void) -> some View {

@@ -245,66 +245,7 @@ struct IOSAllDocsView: View {
                     .fontWeight(.semibold)
                 }
 
-                Menu {
-                    if !isTrashMode {
-                        Button("New Document", systemImage: "doc.badge.plus") {
-                            IOSHaptics.shared.tap()
-                            let doc = store.createDocument(folderId: folderId, openImmediately: false)
-                            onOpenDoc(doc.id)
-                        }
-                        Divider()
-                    }
-
-                    Menu {
-                        ForEach(AllDocsSortOrder.allCases, id: \.self) { order in
-                            Button {
-                                store.updateSettings { $0.allDocsSortOrderRaw = order.rawValue }
-                            } label: {
-                                Label(order == .manual ? "Custom (Drag Order)" : order.rawValue, systemImage: sortOrder == order ? "checkmark" : "")
-                            }
-                        }
-                    } label: {
-                        Label("Sort By · \(sortOrder.rawValue)", systemImage: "arrow.up.arrow.down")
-                    }
-
-                    Menu {
-                        ForEach(IOSDocsDisplayStyle.allCases, id: \.self) { style in
-                            Button {
-                                store.updateSettings {
-                                    $0.allDocsViewStyleRaw = style == .waterfall ? "gallery" : (style == .list ? "list" : "grid")
-                                }
-                            } label: {
-                                Label(style.rawValue, systemImage: displayStyle == style ? "checkmark" : style.icon)
-                            }
-                        }
-                    } label: {
-                        Label("Display Style · \(displayStyle.rawValue)", systemImage: "square.grid.2x2")
-                    }
-
-                    if let folderId, let folder = store.folders.first(where: { $0.id == folderId }) {
-                        Divider()
-                        Button("Rename Folder…", systemImage: "pencil") {
-                            renameFolderDraft = folder.name
-                            isRenamingFolder = true
-                        }
-                        Button("Delete Folder…", systemImage: "trash", role: .destructive) {
-                            showDeleteFolderDialog = true
-                        }
-                    }
-
-                    if isTrashMode && !docs.isEmpty {
-                        Divider()
-                        Button("Restore All", systemImage: "arrow.uturn.backward") {
-                            IOSHaptics.shared.tap()
-                            store.restoreDocuments(docIds: allIds)
-                        }
-                        Button("Empty Trash…", systemImage: "trash", role: .destructive) {
-                            showEmptyTrashDialog = true
-                        }
-                    }
-                } label: {
-                    Image(systemName: "ellipsis")
-                }
+                optionsMenu(docs: docs, allIds: allIds)
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -400,6 +341,76 @@ struct IOSAllDocsView: View {
                 }
             }
             Button("Cancel", role: .cancel) {}
+        }
+    }
+
+    @ViewBuilder
+    private func optionsMenu(docs: [RoweDocument], allIds: Set<String>) -> some View {
+        Menu {
+            if !isTrashMode {
+                Button("New Document", systemImage: "doc.badge.plus") {
+                    IOSHaptics.shared.tap()
+                    let doc = store.createDocument(folderId: folderId, openImmediately: false)
+                    onOpenDoc(doc.id)
+                }
+                Divider()
+            }
+
+            Menu {
+                ForEach(AllDocsSortOrder.allCases, id: \.self) { order in
+                    Button {
+                        store.updateSettings { $0.allDocsSortOrderRaw = order.rawValue }
+                    } label: {
+                        Label(
+                            order == .manual ? "Custom (Drag Order)" : order.rawValue,
+                            systemImage: sortOrder == order ? "checkmark" : ""
+                        )
+                    }
+                }
+            } label: {
+                Label("Sort By · \(sortOrder.rawValue)", systemImage: "arrow.up.arrow.down")
+            }
+
+            Menu {
+                ForEach(IOSDocsDisplayStyle.allCases, id: \.self) { style in
+                    Button {
+                        let rawValue: String = switch style {
+                        case .waterfall: "gallery"
+                        case .list: "list"
+                        case .grid: "grid"
+                        }
+                        store.updateSettings { $0.allDocsViewStyleRaw = rawValue }
+                    } label: {
+                        Label(style.rawValue, systemImage: displayStyle == style ? "checkmark" : style.icon)
+                    }
+                }
+            } label: {
+                Label("Display Style · \(displayStyle.rawValue)", systemImage: "square.grid.2x2")
+            }
+
+            if let folderId, let folder = store.folders.first(where: { $0.id == folderId }) {
+                Divider()
+                Button("Rename Folder…", systemImage: "pencil") {
+                    renameFolderDraft = folder.name
+                    isRenamingFolder = true
+                }
+                Button("Delete Folder…", systemImage: "trash", role: .destructive) {
+                    showDeleteFolderDialog = true
+                }
+            }
+
+            if isTrashMode && !docs.isEmpty {
+                Divider()
+                Button("Restore All", systemImage: "arrow.uturn.backward") {
+                    IOSHaptics.shared.tap()
+                    store.restoreDocuments(docIds: allIds)
+                }
+                Button("Empty Trash…", systemImage: "trash", role: .destructive) {
+                    showEmptyTrashDialog = true
+                }
+            }
+        } label: {
+            Image(systemName: "ellipsis")
         }
     }
 
