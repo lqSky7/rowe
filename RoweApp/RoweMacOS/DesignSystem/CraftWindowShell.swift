@@ -111,13 +111,7 @@ struct CraftWindowShell: View {
                             downsyncWaveCoordinator.captureAnchorView = view
                         }
                     )
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .zIndex(1)
-                    .padding(.top, 8)
-                    .padding(.leading, sidebarShown ? 0 : 8)
-                    .padding(.trailing, 8)
-                    .padding(.bottom, 8)
                 }
                 .ignoresSafeArea(edges: .top)
 
@@ -128,8 +122,8 @@ struct CraftWindowShell: View {
                             store.toggleLeftSidebar()
                         }
                     }
-                    .padding(.leading, 20)
-                    .padding(.top, 22)
+                    .padding(.leading, 18)
+                    .padding(.top, 14)
                     .ignoresSafeArea(edges: .top)
                 }
 
@@ -284,6 +278,8 @@ struct CraftWindowShell: View {
                   store.settings.crazySyncAnimation else { return }
             downsyncWaveCoordinator.trigger(
                 taskIds: store.downsyncedTaskIds,
+                addedTaskIds: store.downsyncedAddedTaskIds,
+                rowFrames: taskFlightCoordinator.rowFrames,
                 isDarkMode: isDarkAppearance
             )
         }

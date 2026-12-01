@@ -7,7 +7,7 @@ private struct TableCellCoord: Hashable {
     let col: Int
 }
 
-struct BlockRowView: View {
+struct BlockRowView: View, Equatable {
     @Environment(\.colorScheme) private var effectiveColorScheme
     /// Non-bound store reference used strictly in action closures so SwiftUI never subscribes
     /// every visible BlockRowView to WorkspaceStore's @Observable document mutations!
@@ -23,6 +23,19 @@ struct BlockRowView: View {
     let completedTaskStyle: CompletedTaskStyle
     let reduceMotion: Bool
     var onOpenSlashMenu: (_ blockId: String, _ caretWindowRect: CGRect?) -> Void
+
+    nonisolated static func == (lhs: BlockRowView, rhs: BlockRowView) -> Bool {
+        lhs.documentId == rhs.documentId &&
+        lhs.documentStyle == rhs.documentStyle &&
+        lhs.block == rhs.block &&
+        lhs.listNumberIndex == rhs.listNumberIndex &&
+        lhs.isBlockSelected == rhs.isBlockSelected &&
+        lhs.isActiveBlock == rhs.isActiveBlock &&
+        lhs.targetedCaretRequest?.id == rhs.targetedCaretRequest?.id &&
+        lhs.evaluatedTableCells == rhs.evaluatedTableCells &&
+        lhs.completedTaskStyle == rhs.completedTaskStyle &&
+        lhs.reduceMotion == rhs.reduceMotion
+    }
 
     @State private var isHovered = false
     @State private var isDropTargeted = false
@@ -71,7 +84,6 @@ struct BlockRowView: View {
                         }
                     }
                     .animation(CraftTheme.hoverEase(reduceMotion: reduceMotion), value: isBlockSelected)
-                    .animation(CraftTheme.hoverEase(reduceMotion: reduceMotion), value: isActiveBlock)
             }
             .overlay(alignment: .bottom) {
                 if isDropTargeted {
@@ -83,11 +95,6 @@ struct BlockRowView: View {
                 }
             }
             .contentShape(Rectangle())
-            .onHover { hovering in
-                if isHovered != hovering {
-                    isHovered = hovering
-                }
-            }
             .dropDestination(for: String.self) { items, _ in
                 guard let raw = items.first, raw.hasPrefix("block:") else { return false }
                 let sourceId = String(raw.dropFirst("block:".count))
@@ -155,6 +162,11 @@ struct BlockRowView: View {
                     )
             )
             .contentShape(Rectangle())
+            .onHover { hovering in
+                if isHovered != hovering {
+                    isHovered = hovering
+                }
+            }
             .draggable("block:\(block.id)") {
                 HStack(spacing: 6) {
                     Image(systemName: "line.3.horizontal")
@@ -192,6 +204,61 @@ struct BlockRowView: View {
                 }
             }
             .help("Click to select · Drag to reorder · Right-click for options")
+    }
+
+    @ViewBuilder
+    private func inactiveLightweightTextView(shouldStrike: Bool) -> some View {
+        let attr = RoweBlockTextView.cachedDisplayAttributedString(
+            for: block,
+            fontFamily: effectiveFontFamily,
+            textColor: resolvedNSColor,
+            isStruckCompletedTask: shouldStrike
+        )
+        let textAlignment: TextAlignment = {
+            switch block.alignment {
+            case .leading, .justified: return .leading
+            case .center: return .center
+            case .trailing: return .trailing
+            }
+        }()
+        let minHeight: CGFloat = {
+            switch block.textStyle {
+            case .title: return 34
+            case .subtitle: return 27
+            case .heading: return 24
+            case .strong: return 22
+            case .body: return 22
+            case .caption: return 18
+            default: return 22
+            }
+        }()
+
+        Text(block.content.isEmpty ? AttributedString(" ") : attr)
+            .multilineTextAlignment(textAlignment)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 2)
+            .padding(.vertical, 2)
+            .frame(maxWidth: .infinity, minHeight: minHeight, alignment: blockFrameAlignment)
+            .overlay {
+                GeometryReader { geo in
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .gesture(
+                            SpatialTapGesture()
+                                .onEnded { value in
+                                    let offset = RoweBlockTextView.characterIndex(
+                                        at: value.location,
+                                        width: geo.size.width,
+                                        block: block,
+                                        fontFamily: effectiveFontFamily,
+                                        textColor: resolvedNSColor,
+                                        isStruckCompletedTask: shouldStrike
+                                    )
+                                    store.enterInlineEditing(blockId: block.id, utf16Offset: offset)
+                                }
+                        )
+                }
+            }
     }
 
     private var blockFrameAlignment: Alignment {
@@ -263,105 +330,109 @@ struct BlockRowView: View {
                             .allowsHitTesting(false)
                     }
 
-                    RoweBlockTextView(
-                        block: block,
-                        fontFamily: effectiveFontFamily,
-                        textColor: resolvedNSColor,
-                        isStruckCompletedTask: shouldStrike,
-                        isActiveBlock: isActiveBlock,
-                        caretRequest: targetedCaretRequest,
-                        onContentChange: { newText, newRuns, caretOffset in
-                            store.activeCaretUTF16Offset = caretOffset
-                            store.updateBlock(in: documentId, blockId: block.id, coalesceUndo: true) { blk in
-                                blk.content = newText
-                                blk.runs = newRuns
-                            }
-                        },
-                        onSelectionRangeChange: { offset, length in
-                            store.activeCaretUTF16Offset = offset
-                            store.activeSelectionLength = length
-                        },
-                        onFocusGained: {
-                            if store.activeBlockId != block.id {
-                                store.activeBlockId = block.id
-                            }
-                            if !store.selectedBlockIds.isEmpty {
-                                store.selectedBlockIds.removeAll()
-                            }
-                            if store.editorSelectionMode != .inlineSelection {
-                                store.editorSelectionMode = .inlineSelection
-                            }
-                        },
-                        onReturnSplit: { utf16Offset in
-                            HapticsManager.shared.tap()
-                            withAnimation(CraftTheme.microSpring(reduceMotion: reduceMotion)) {
-                                store.splitBlock(in: documentId, blockId: block.id, atUTF16Offset: utf16Offset)
-                            }
-                        },
-                        onCmdReturn: {
-                            if block.listStyle == .todo {
-                                let next: TaskCompletionState = (block.task?.state ?? .pending) == .pending ? .completed : .pending
-                                if next == .completed { HapticsManager.shared.taskComplete() } else { HapticsManager.shared.tap() }
-                                store.setTaskState(docId: documentId, blockId: block.id, state: next)
-                            } else if block.listStyle == .toggle {
-                                HapticsManager.shared.toggle()
-                                withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
-                                    store.updateBlock(in: documentId, blockId: block.id) { $0.isToggleExpanded.toggle() }
+                    if isActiveBlock || targetedCaretRequest != nil {
+                        RoweBlockTextView(
+                            block: block,
+                            fontFamily: effectiveFontFamily,
+                            textColor: resolvedNSColor,
+                            isStruckCompletedTask: shouldStrike,
+                            isActiveBlock: isActiveBlock,
+                            caretRequest: targetedCaretRequest,
+                            onContentChange: { newText, newRuns, caretOffset in
+                                store.activeCaretUTF16Offset = caretOffset
+                                store.updateBlock(in: documentId, blockId: block.id, coalesceUndo: true) { blk in
+                                    blk.content = newText
+                                    blk.runs = newRuns
                                 }
+                            },
+                            onSelectionRangeChange: { offset, length in
+                                store.activeCaretUTF16Offset = offset
+                                store.activeSelectionLength = length
+                            },
+                            onFocusGained: {
+                                if store.activeBlockId != block.id {
+                                    store.activeBlockId = block.id
+                                }
+                                if !store.selectedBlockIds.isEmpty {
+                                    store.selectedBlockIds.removeAll()
+                                }
+                                if store.editorSelectionMode != .inlineSelection {
+                                    store.editorSelectionMode = .inlineSelection
+                                }
+                            },
+                            onReturnSplit: { utf16Offset in
+                                HapticsManager.shared.tap()
+                                withAnimation(CraftTheme.microSpring(reduceMotion: reduceMotion)) {
+                                    store.splitBlock(in: documentId, blockId: block.id, atUTF16Offset: utf16Offset)
+                                }
+                            },
+                            onCmdReturn: {
+                                if block.listStyle == .todo {
+                                    let next: TaskCompletionState = (block.task?.state ?? .pending) == .pending ? .completed : .pending
+                                    if next == .completed { HapticsManager.shared.taskComplete() } else { HapticsManager.shared.tap() }
+                                    store.setTaskState(docId: documentId, blockId: block.id, state: next)
+                                } else if block.listStyle == .toggle {
+                                    HapticsManager.shared.toggle()
+                                    withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
+                                        store.updateBlock(in: documentId, blockId: block.id) { $0.isToggleExpanded.toggle() }
+                                    }
+                                }
+                            },
+                            onBackspaceAtStart: {
+                                HapticsManager.shared.tap()
+                                withAnimation(CraftTheme.microSpring(reduceMotion: reduceMotion)) {
+                                    store.backspaceAtStart(in: documentId, blockId: block.id)
+                                }
+                            },
+                            onForwardDeleteAtEnd: {
+                                HapticsManager.shared.tap()
+                                withAnimation(CraftTheme.microSpring(reduceMotion: reduceMotion)) {
+                                    store.forwardDeleteAtEnd(in: documentId, blockId: block.id)
+                                }
+                            },
+                            onIndent: { delta in
+                                HapticsManager.shared.tap()
+                                withAnimation(CraftTheme.microSpring(reduceMotion: reduceMotion)) {
+                                    store.indentBlocks(in: documentId, blockIds: [block.id], delta: delta)
+                                }
+                            },
+                            onMoveVertical: { direction, desiredX, extendSelection in
+                                store.focusAdjacentBlock(
+                                    in: documentId,
+                                    from: block.id,
+                                    direction: direction,
+                                    desiredX: desiredX,
+                                    extendSelection: extendSelection
+                                )
+                            },
+                            onEscalateSelectAll: {
+                                HapticsManager.shared.tap()
+                                store.selectAllBlocks(in: documentId)
+                            },
+                            onEscapeToBlockSelection: {
+                                HapticsManager.shared.tap()
+                                store.selectSingleBlock(block.id)
+                            },
+                            onOpenSlashMenu: { caretWindowRect in
+                                onOpenSlashMenu(block.id, caretWindowRect)
+                            },
+                            onApplyPrefixTransform: { transform in
+                                applyPrefixTransform(transform)
+                            },
+                            onPasteContent: { offset, length, text, html in
+                                store.pasteContent(
+                                    in: documentId,
+                                    blockId: block.id,
+                                    atUTF16Offset: offset,
+                                    selectionLength: length,
+                                    text: text,
+                                    html: html
+                                )
                             }
-                        },
-                        onBackspaceAtStart: {
-                            HapticsManager.shared.tap()
-                            withAnimation(CraftTheme.microSpring(reduceMotion: reduceMotion)) {
-                                store.backspaceAtStart(in: documentId, blockId: block.id)
-                            }
-                        },
-                        onForwardDeleteAtEnd: {
-                            HapticsManager.shared.tap()
-                            withAnimation(CraftTheme.microSpring(reduceMotion: reduceMotion)) {
-                                store.forwardDeleteAtEnd(in: documentId, blockId: block.id)
-                            }
-                        },
-                        onIndent: { delta in
-                            HapticsManager.shared.tap()
-                            withAnimation(CraftTheme.microSpring(reduceMotion: reduceMotion)) {
-                                store.indentBlocks(in: documentId, blockIds: [block.id], delta: delta)
-                            }
-                        },
-                        onMoveVertical: { direction, desiredX, extendSelection in
-                            store.focusAdjacentBlock(
-                                in: documentId,
-                                from: block.id,
-                                direction: direction,
-                                desiredX: desiredX,
-                                extendSelection: extendSelection
-                            )
-                        },
-                        onEscalateSelectAll: {
-                            HapticsManager.shared.tap()
-                            store.selectAllBlocks(in: documentId)
-                        },
-                        onEscapeToBlockSelection: {
-                            HapticsManager.shared.tap()
-                            store.selectSingleBlock(block.id)
-                        },
-                        onOpenSlashMenu: { caretWindowRect in
-                            onOpenSlashMenu(block.id, caretWindowRect)
-                        },
-                        onApplyPrefixTransform: { transform in
-                            applyPrefixTransform(transform)
-                        },
-                        onPasteContent: { offset, length, text, html in
-                            store.pasteContent(
-                                in: documentId,
-                                blockId: block.id,
-                                atUTF16Offset: offset,
-                                selectionLength: length,
-                                text: text,
-                                html: html
-                            )
-                        }
-                    )
+                        )
+                    } else {
+                        inactiveLightweightTextView(shouldStrike: shouldStrike)
+                    }
                 }
 
                 let formulas = extractInlineFormulas(from: block.content)

@@ -519,7 +519,10 @@ struct IOSDocumentEditorView: View {
                             if hasCardSurface {
                                 RoundedRectangle(cornerRadius: 20, style: .continuous)
                                     .fill(pageSurfaceColor)
-                                    .shadow(color: .black.opacity(0.14), radius: 14, y: 6)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                                    )
                             }
                         }
                         .environment(\.colorScheme, paperColorScheme)
@@ -1587,25 +1590,15 @@ private struct IOSBlockRowView: View {
                 .fill(isSelected ? Color.accentColor.opacity(0.22) : Color.clear)
         )
         .contentShape(Rectangle())
-        .onTapGesture {
+        .overlay {
             if isBlockSelectionMode {
-                onToggleSelection()
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        onToggleSelection()
+                    }
             }
         }
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 34)
-                .onEnded { val in
-                    guard block.kind != .table && block.kind != .objectList && block.kind != .code else { return }
-                    guard val.startLocation.x >= 28 else { return }
-                    let dx = val.translation.width
-                    let dy = val.translation.height
-                    if dx < -46 && abs(dx) > abs(dy) * 2.0 {
-                        onEnterBlockSelection()
-                    } else if isBlockSelectionMode && dx > 52 && abs(dx) > abs(dy) * 2.0 {
-                        onExitBlockSelection()
-                    }
-                }
-        )
         .onChange(of: isCodeFocused) { _, focused in
             if focused { store.activeBlockId = block.id }
             onFocusChanged(focused)
@@ -1829,6 +1822,8 @@ private struct IOSBlockRowView: View {
             .autocorrectionDisabled()
             .textInputAutocapitalization(.never)
             .scrollContentBackground(.hidden)
+            .scrollDisabled(true)
+            .fixedSize(horizontal: false, vertical: true)
             .frame(minHeight: 56)
         }
         .padding(12)

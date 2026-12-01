@@ -8,6 +8,7 @@ struct CalendarTasksView: View {
     var downsyncWaveCoordinator: MacDownsyncWaveCoordinator? = nil
     @State private var showTasks = true
     @State private var showEvents = false
+    @State private var showCompleted = false
     @State private var showPreviousDays = false
     @State private var expandedCompletedDays: Set<Date> = []
     @State private var lingeringTaskIds: Set<String> = []
@@ -124,6 +125,29 @@ struct CalendarTasksView: View {
                     store.isQuickOpenPresented = true
                 }
             }
+
+            Menu {
+                Toggle("Show Completed", isOn: $showCompleted)
+                Toggle("Show Previous Days", isOn: $showPreviousDays)
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .frame(width: 32, height: 32)
+                    .contentShape(Circle())
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .frame(width: 32, height: 32)
+            .roweGlass(in: Circle(), interactive: true)
+            .help("Calendar Options")
+        }
+        .onChange(of: showCompleted) { _, enabled in
+            if !enabled {
+                withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
+                    expandedCompletedDays.removeAll()
+                }
+            }
         }
     }
 
@@ -151,11 +175,11 @@ struct CalendarTasksView: View {
 
     private func dayCard(for day: Date, tasks: [ResolvedTaskItem]) -> some View {
         let isToday = calendar.isDateInToday(day)
-        let showCompleted = expandedCompletedDays.contains(day)
+        let showDayCompleted = showCompleted && expandedCompletedDays.contains(day)
         var seenIds: Set<String> = []
         let uniqueTasks = tasks.filter { seenIds.insert($0.block.id).inserted }
         let pendingTasks = uniqueTasks.filter {
-            ($0.block.task?.state ?? .pending) == .pending || (!showCompleted && lingeringTaskIds.contains($0.block.id))
+            ($0.block.task?.state ?? .pending) == .pending || (!showDayCompleted && lingeringTaskIds.contains($0.block.id))
         }
         let pendingIdSet = Set(pendingTasks.map(\.block.id))
         let finishedTasks = uniqueTasks.filter {
@@ -196,11 +220,11 @@ struct CalendarTasksView: View {
                             .transition((isDownsynced || isHiddenForReveal) ? .opacity : .roweUnblur)
                     }
 
-                    if (pendingTasks.isEmpty && !finishedTasks.isEmpty) || showCompleted {
+                    if showCompleted && !finishedTasks.isEmpty {
                         Button {
                             HapticsManager.shared.tap()
                             withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
-                                if showCompleted {
+                                if showDayCompleted {
                                     expandedCompletedDays.remove(day)
                                 } else {
                                     expandedCompletedDays.insert(day)
@@ -210,15 +234,16 @@ struct CalendarTasksView: View {
                             HStack(spacing: 6) {
                                 Image(systemName: "tray.full")
                                     .font(.system(size: 11.5))
-                                Text(showCompleted ? "Hide Completed (\(finishedTasks.count))" : "View Completed (\(finishedTasks.count))")
+                                Text(showDayCompleted ? "Hide Completed (\(finishedTasks.count))" : "View Completed (\(finishedTasks.count))")
                                     .font(.system(size: 12.5, weight: .medium))
                             }
                             .foregroundStyle(.secondary)
                             .padding(.top, 2)
                         }
                         .buttonStyle(.plain)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
 
-                        if showCompleted {
+                        if showDayCompleted {
                             ForEach(finishedTasks) { item in
                                 calendarTaskRow(item, day: day)
                                     .id("done-\(item.block.id)")
@@ -239,7 +264,9 @@ struct CalendarTasksView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, 4)
-            .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: pendingTasks.map(\.id))
+            .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: pendingTasks.map(taskVisualSignature))
+            .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: finishedTasks.map(taskVisualSignature))
+            .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: showDayCompleted)
         }
         .padding(.horizontal, 18)
         .padding(.vertical, isToday ? 18 : 10)
@@ -306,6 +333,15 @@ struct CalendarTasksView: View {
         }
     }
 
+    private func taskVisualSignature(_ item: ResolvedTaskItem) -> String {
+        let state = item.block.task?.state.rawValue ?? 0
+        let imgs = item.block.task?.attachedImagesBase64.count ?? 0
+        let rep = item.block.task?.repeatRule?.frequency.rawValue ?? ""
+        let notes = item.block.task?.notes.isEmpty == false ? "1" : "0"
+        let rem = item.block.task?.reminderDate != nil ? "1" : "0"
+        return "\(item.id)|\(item.block.content)|\(state)|\(imgs)|\(rep)|\(notes)|\(rem)"
+    }
+
     private func calendarTaskRow(_ item: ResolvedTaskItem, day: Date, isDownsynced: Bool = false, isHiddenForReveal: Bool = false) -> some View {
         let state = item.block.task?.state ?? .pending
         let isDone = state != .pending
@@ -348,12 +384,14 @@ struct CalendarTasksView: View {
 
                     ForEach(Array(images.enumerated()), id: \.offset) { idx, b64 in
                         TaskImageChip(index: idx + 1, base64: b64)
+                            .transition(.scale(scale: 0.78).combined(with: .opacity))
                     }
 
                     if !(item.block.task?.notes.isEmpty ?? true) {
                         Image(systemName: "doc.text")
                             .font(.system(size: 10.5))
                             .foregroundStyle(.tertiary)
+                            .transition(.scale(scale: 0.78).combined(with: .opacity))
                     }
 
                     Text(item.isInbox ? "Inbox" : item.documentTitle)
@@ -362,21 +400,25 @@ struct CalendarTasksView: View {
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
                         .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.primary.opacity(0.05)))
+                        .transition(.scale(scale: 0.78).combined(with: .opacity))
 
                     if item.block.task?.reminderDate != nil {
                         Image(systemName: "alarm")
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
+                            .transition(.scale(scale: 0.78).combined(with: .opacity))
                     }
 
                     if item.block.task?.repeatRule != nil {
                         Image(systemName: "repeat")
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
+                            .transition(.scale(scale: 0.78).combined(with: .opacity))
                     }
 
                     Spacer(minLength: 0)
                 }
+                .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: taskVisualSignature(item))
                 .contentShape(Rectangle())
                 .draggable("task:\(item.block.id)") {
                     HStack(spacing: 6) {
@@ -393,7 +435,13 @@ struct CalendarTasksView: View {
                 }
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 3)
+        .padding(.horizontal, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(flightCoordinator?.isEditingRow(item.block.id) == true ? selectedAccent.opacity(0.10) : Color.clear)
+        )
+        .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: flightCoordinator?.isEditingRow(item.block.id) == true)
         .opacity(((flightCoordinator?.shouldHideRow(item.block.id) == true) || isHiddenForReveal) ? 0 : 1)
         .onGeometryChange(for: CGRect.self) { proxy in
             proxy.frame(in: .named("macWindowSpace"))

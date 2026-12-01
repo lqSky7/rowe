@@ -81,6 +81,187 @@ struct RoweBlockTextView: NSViewRepresentable {
         }
     }
 
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: RoweNSTextView, context: Context) -> CGSize? {
+        guard let proposedWidth = proposal.width, proposedWidth.isFinite, proposedWidth > 0 else {
+            return nil
+        }
+        let height = nsView.measuredHeight(forWidth: proposedWidth)
+        return CGSize(width: proposedWidth, height: height)
+    }
+
+    // MARK: - Lightweight Display Rendering & Click Hit-Testing for Inactive Blocks
+
+    @MainActor
+    private static var displayStringCache: [Int: AttributedString] = [:]
+
+    @MainActor
+    static func cachedDisplayAttributedString(
+        for block: Block,
+        fontFamily: FontFamily,
+        textColor: NSColor,
+        isStruckCompletedTask: Bool
+    ) -> AttributedString {
+        var hasher = Hasher()
+        hasher.combine(block.id)
+        hasher.combine(block.content)
+        hasher.combine(block.runs)
+        hasher.combine(block.textStyle)
+        hasher.combine(block.alignment)
+        hasher.combine(block.isBold)
+        hasher.combine(block.isItalic)
+        hasher.combine(block.isStrikethrough)
+        hasher.combine(block.isInlineCode)
+        hasher.combine(fontFamily)
+        hasher.combine(textColor.hash)
+        hasher.combine(isStruckCompletedTask)
+        let key = hasher.finalize()
+
+        if let cached = displayStringCache[key] {
+            return cached
+        }
+        let nsAttr = buildSharedAttributedString(
+            for: block,
+            fontFamily: fontFamily,
+            textColor: textColor,
+            isStruckCompletedTask: isStruckCompletedTask,
+            strikeFraction: isStruckCompletedTask ? 1.0 : 0.0
+        )
+        let swiftAttr = (try? AttributedString(nsAttr, including: \.appKit)) ?? AttributedString(block.content)
+        if displayStringCache.count > 1200 {
+            displayStringCache.removeAll(keepingCapacity: true)
+        }
+        displayStringCache[key] = swiftAttr
+        return swiftAttr
+    }
+
+    @MainActor
+    static func characterIndex(
+        at localPoint: CGPoint,
+        width: CGFloat,
+        block: Block,
+        fontFamily: FontFamily,
+        textColor: NSColor,
+        isStruckCompletedTask: Bool
+    ) -> Int {
+        let len = (block.content as NSString).length
+        guard len > 0, width > 4 else { return 0 }
+        let nsAttr = buildSharedAttributedString(
+            for: block,
+            fontFamily: fontFamily,
+            textColor: textColor,
+            isStruckCompletedTask: isStruckCompletedTask,
+            strikeFraction: isStruckCompletedTask ? 1.0 : 0.0
+        )
+        let storage = NSTextStorage(attributedString: nsAttr)
+        let layoutManager = NSLayoutManager()
+        let container = NSTextContainer(size: NSSize(width: max(20, width), height: CGFloat.greatestFiniteMagnitude))
+        container.lineFragmentPadding = 2
+        layoutManager.addTextContainer(container)
+        storage.addLayoutManager(layoutManager)
+        layoutManager.ensureLayout(for: container)
+
+        let pt = NSPoint(x: max(0, localPoint.x), y: max(0, localPoint.y - 2))
+        var fraction: CGFloat = 0
+        let glyphIdx = layoutManager.glyphIndex(for: pt, in: container, fractionOfDistanceThroughGlyph: &fraction)
+        var charIdx = layoutManager.characterIndexForGlyph(at: glyphIdx)
+        if fraction > 0.5 && charIdx < len {
+            charIdx += 1
+        }
+        return max(0, min(charIdx, len))
+    }
+
+    static func buildSharedAttributedString(
+        for block: Block,
+        fontFamily: FontFamily,
+        textColor: NSColor,
+        isStruckCompletedTask: Bool,
+        strikeFraction: Double = 1.0
+    ) -> NSAttributedString {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineHeightMultiple = block.textStyle == .body ? 1.25 : 1.12
+        switch block.alignment {
+        case .leading: paragraph.alignment = .left
+        case .center: paragraph.alignment = .center
+        case .trailing: paragraph.alignment = .right
+        case .justified: paragraph.alignment = .justified
+        }
+
+        let font = CraftTheme.nsFont(
+            for: block.textStyle,
+            family: fontFamily,
+            isBold: block.isBold,
+            isItalic: block.isItalic,
+            isCode: block.isInlineCode
+        )
+        var baseAttrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: isStruckCompletedTask ? textColor.withAlphaComponent(0.5) : textColor,
+            .paragraphStyle: paragraph
+        ]
+        if block.isStrikethrough {
+            baseAttrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
+        }
+        if block.isInlineCode {
+            baseAttrs[.backgroundColor] = NSColor.labelColor.withAlphaComponent(0.08)
+        }
+
+        let result = NSMutableAttributedString(string: block.content, attributes: baseAttrs)
+        let utf16Len = result.length
+
+        if utf16Len > 0 && strikeFraction > 0 && (isStruckCompletedTask || strikeFraction < 1.0) {
+            let struckLen = min(utf16Len, max(0, Int((Double(utf16Len) * strikeFraction).rounded())))
+            if struckLen > 0 {
+                result.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: NSRange(location: 0, length: struckLen))
+            }
+        }
+
+        for run in block.runs {
+            let loc = max(0, min(run.location, utf16Len))
+            let len = max(0, min(run.length, utf16Len - loc))
+            guard len > 0 else { continue }
+            let range = NSRange(location: loc, length: len)
+
+            if run.isBold || run.isItalic || run.isCode {
+                let runFont = CraftTheme.nsFont(
+                    for: block.textStyle,
+                    family: fontFamily,
+                    isBold: block.isBold || run.isBold,
+                    isItalic: block.isItalic || run.isItalic,
+                    isCode: block.isInlineCode || run.isCode
+                )
+                result.addAttribute(.font, value: runFont, range: range)
+            }
+
+            if run.isStrikethrough {
+                result.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: range)
+            }
+            if run.isCode {
+                result.addAttribute(.backgroundColor, value: NSColor.labelColor.withAlphaComponent(0.09), range: range)
+            }
+            if let hlHex = run.highlightColor {
+                result.addAttribute(.backgroundColor, value: NSColor(hex: hlHex).withAlphaComponent(0.32), range: range)
+            }
+            if let colorHex = run.textColorHex {
+                result.addAttribute(.foregroundColor, value: NSColor(hex: colorHex), range: range)
+            }
+            if let urlStr = run.linkURL, let url = URL(string: urlStr) {
+                result.addAttribute(.link, value: url, range: range)
+                result.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: range)
+            }
+        }
+
+        if utf16Len > 1 && block.content.contains("#"),
+           let regex = Coordinator.hashtagRegex {
+            let matches = regex.matches(in: block.content, range: NSRange(location: 0, length: utf16Len))
+            for m in matches {
+                result.addAttribute(.foregroundColor, value: NSColor.controlAccentColor, range: m.range)
+                result.addAttribute(.backgroundColor, value: NSColor.controlAccentColor.withAlphaComponent(0.11), range: m.range)
+            }
+        }
+
+        return result
+    }
+
     // MARK: - Coordinator
 
     @MainActor
@@ -88,12 +269,12 @@ struct RoweBlockTextView: NSViewRepresentable {
         var parent: RoweBlockTextView
         var isApplyingModelSync = false
         var lastHandledRequestId: UUID?
-        var lastStyleSignature: String = ""
+        var lastStyleSignature: Int = 0
         var lastStruckState: Bool
         var strikeSweepTask: Task<Void, Never>?
         var stickyDesiredX: CGFloat?
 
-        private static let hashtagRegex = try? NSRegularExpression(pattern: #"(?<!#)(?<=^|\s|\p{P})#([A-Za-z0-9_/\-]+)(?=\s|\p{P}|$)"#)
+        static let hashtagRegex = try? NSRegularExpression(pattern: #"(?<!#)(?<=^|\s|\p{P})#([A-Za-z0-9_/\-]+)(?=\s|\p{P}|$)"#)
 
         private struct CompiledInlineRule {
             let regex: NSRegularExpression
@@ -147,8 +328,19 @@ struct RoweBlockTextView: NSViewRepresentable {
             self.lastStruckState = parent.isStruckCompletedTask
         }
 
-        private func styleOnlySignature(for block: Block) -> String {
-            "\(block.runs.hashValue)|\(block.textStyle.rawValue)|\(block.alignment.rawValue)|\(block.isBold)|\(block.isItalic)|\(block.isStrikethrough)|\(block.isInlineCode)|\(parent.fontFamily.rawValue)|\(parent.textColor.description)|\(parent.isStruckCompletedTask)"
+        private func styleOnlySignature(for block: Block) -> Int {
+            var hasher = Hasher()
+            hasher.combine(block.runs)
+            hasher.combine(block.textStyle)
+            hasher.combine(block.alignment)
+            hasher.combine(block.isBold)
+            hasher.combine(block.isItalic)
+            hasher.combine(block.isStrikethrough)
+            hasher.combine(block.isInlineCode)
+            hasher.combine(parent.fontFamily)
+            hasher.combine(parent.textColor.hash)
+            hasher.combine(parent.isStruckCompletedTask)
+            return hasher.finalize()
         }
 
         func syncFromModel(textView: RoweNSTextView, block: Block, force: Bool) {
@@ -660,10 +852,30 @@ final class RoweNSTextView: NSTextView {
         return hasFormatting ? out : nil
     }
 
+    func measuredHeight(forWidth width: CGFloat) -> CGFloat {
+        if let cached = cachedHeight, width > 0, abs(width - cachedMeasuredWidth) < 0.5 {
+            return cached
+        }
+        guard let lm = layoutManager, let tc = textContainer else {
+            return 24
+        }
+        let targetWidth = max(20, width - textContainerInset.width * 2)
+        if abs(tc.containerSize.width - targetWidth) > 0.5 {
+            tc.containerSize = NSSize(width: targetWidth, height: CGFloat.greatestFiniteMagnitude)
+        }
+        lm.ensureLayout(for: tc)
+        let used = lm.usedRect(for: tc)
+        let minLineHeight = (font?.ascender ?? 15) - (font?.descender ?? -4) + (font?.leading ?? 2) + 6
+        let height = max(minLineHeight, ceil(used.height + textContainerInset.height * 2 + 2))
+        cachedHeight = height
+        cachedMeasuredWidth = width
+        return height
+    }
+
     override var intrinsicContentSize: NSSize {
-        let currentWidth = bounds.width
-        if let cached = cachedHeight, currentWidth > 0, abs(currentWidth - cachedMeasuredWidth) < 0.5 {
-            return NSSize(width: NSView.noIntrinsicMetric, height: cached)
+        let currentWidth = bounds.width > 0 ? bounds.width : cachedMeasuredWidth
+        if currentWidth > 0 {
+            return NSSize(width: NSView.noIntrinsicMetric, height: measuredHeight(forWidth: currentWidth))
         }
         guard let lm = layoutManager, let tc = textContainer else {
             return super.intrinsicContentSize
@@ -672,10 +884,6 @@ final class RoweNSTextView: NSTextView {
         let used = lm.usedRect(for: tc)
         let minLineHeight = (font?.ascender ?? 15) - (font?.descender ?? -4) + (font?.leading ?? 2) + 6
         let height = max(minLineHeight, ceil(used.height + textContainerInset.height * 2 + 2))
-        if currentWidth > 0 {
-            cachedHeight = height
-            cachedMeasuredWidth = currentWidth
-        }
         return NSSize(width: NSView.noIntrinsicMetric, height: height)
     }
 

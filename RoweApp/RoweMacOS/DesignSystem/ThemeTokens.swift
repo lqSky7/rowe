@@ -135,9 +135,15 @@ struct AnimatedStrikethroughText: View {
             .foregroundStyle(isStruck ? .secondary : .primary)
             .opacity(isStruck ? 0.56 : 1.0)
             .lineLimit(lineLimit)
+            .truncationMode(.tail)
+            .contentTransition(.interpolate)
             .animation(
                 reduceMotion ? .easeInOut(duration: 0.1) : .easeOut(duration: 0.22),
                 value: isStruck
+            )
+            .animation(
+                reduceMotion ? .easeInOut(duration: 0.12) : .spring(response: 0.34, dampingFraction: 0.84),
+                value: text
             )
             .onChange(of: isStruck) { _, newValue in
                 runSweep(to: newValue ? 1.0 : 0.0)

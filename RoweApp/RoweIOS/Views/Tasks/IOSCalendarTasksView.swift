@@ -126,6 +126,13 @@ struct IOSCalendarTasksView: View {
         .onChange(of: allTasks.map(\.id)) {
             refreshCachedTasks()
         }
+        .onChange(of: showCompleted) { _, enabled in
+            if !enabled {
+                withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+                    expandedCompletedDays.removeAll()
+                }
+            }
+        }
         .onChange(of: store.downsyncWaveId) {
             handleRemoteTaskDownsyncAnimations()
         }
@@ -174,7 +181,7 @@ struct IOSCalendarTasksView: View {
         let finishedTasks = dayTasks.filter {
             ($0.block.task?.state ?? .pending) != .pending && !lingeringTaskIds.contains($0.block.id)
         }
-        let showDayCompleted = showCompleted || expandedCompletedDays.contains(day)
+        let showDayCompleted = showCompleted && expandedCompletedDays.contains(day)
 
         let monthDay = day.formatted(.dateTime.month(.abbreviated).day())
         let weekday = day.formatted(.dateTime.weekday(.wide))
@@ -259,6 +266,12 @@ struct IOSCalendarTasksView: View {
                             }) { newState in
                                 handleTaskStateChange(item: item, newState: newState)
                             }
+                            .background(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(flightCoordinator?.isEditingRow(item.block.id) == true ? selectedAccent.opacity(0.10) : Color.clear)
+                                    .padding(.horizontal, 8)
+                            )
+                            .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: flightCoordinator?.isEditingRow(item.block.id) == true)
                             .draggable("task:\(item.block.id)") {
                                 HStack(spacing: 8) {
                                     Image(systemName: "checkmark.square")
@@ -302,10 +315,10 @@ struct IOSCalendarTasksView: View {
                         .transition(.roweUnblur)
                     }
                 }
-                .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: pendingTasks.map(\.id))
+                .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: pendingTasks.map(taskVisualSignature))
             }
 
-            if (pendingTasks.isEmpty && !finishedTasks.isEmpty) || (showDayCompleted && !finishedTasks.isEmpty) {
+            if showCompleted && !finishedTasks.isEmpty {
                 Button {
                     IOSHaptics.shared.tap()
                     withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
@@ -326,6 +339,7 @@ struct IOSCalendarTasksView: View {
                     .padding(.horizontal, 18)
                     .padding(.top, 2)
                 }
+                .transition(.opacity.combined(with: .move(edge: .top)))
 
                 if showDayCompleted {
                     VStack(spacing: 2) {
@@ -339,7 +353,7 @@ struct IOSCalendarTasksView: View {
                             .transition(.roweUnblur)
                         }
                     }
-                    .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: finishedTasks.map(\.id))
+                    .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: finishedTasks.map(taskVisualSignature))
                 }
             }
         }
@@ -422,11 +436,16 @@ struct IOSCalendarTasksView: View {
                     }
                     .transition(.roweUnblur)
                 }
-                .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: pending.map(\.id))
+                .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: pending.map(taskVisualSignature))
             }
 
-            if !completed.isEmpty {
-                DisclosureGroup("Completed (\(completed.count))", isExpanded: $showCompleted) {
+            if showCompleted && !completed.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Completed (\(completed.count))")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 18)
+                        .padding(.top, 12)
                     ForEach(completed) { item in
                         IOSTaskRow(store: store, item: item, onSelectTask: {
                             IOSHaptics.shared.tap()
@@ -434,14 +453,22 @@ struct IOSCalendarTasksView: View {
                         }) { newState in
                             handleTaskStateChange(item: item, newState: newState)
                         }
+                        .transition(.roweUnblur)
                     }
                 }
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 18)
-                .padding(.top, 12)
+                .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: completed.map(taskVisualSignature))
+                .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
+    }
+
+    private func taskVisualSignature(_ item: ResolvedTaskItem) -> String {
+        let state = item.block.task?.state.rawValue ?? 0
+        let imgs = item.block.task?.attachedImagesBase64.count ?? 0
+        let rep = item.block.task?.repeatRule?.frequency.rawValue ?? ""
+        let notes = item.block.task?.notes.isEmpty == false ? "1" : "0"
+        let rem = item.block.task?.reminderDate != nil ? "1" : "0"
+        return "\(item.id)|\(item.block.content)|\(state)|\(imgs)|\(rep)|\(notes)|\(rem)"
     }
 
     private func handleTaskStateChange(item: ResolvedTaskItem, newState: TaskCompletionState) {
@@ -629,11 +656,13 @@ struct IOSTaskRow: View {
                             .font(.system(size: 10.5))
                         Text("\(imgs.count)")
                             .font(.system(size: 11, weight: .medium))
+                            .contentTransition(.numericText())
                     }
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 3)
                     .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.08)))
+                    .transition(.scale(scale: 0.78).combined(with: .opacity))
                 }
 
                 if item.block.task?.repeatRule != nil {
@@ -642,6 +671,7 @@ struct IOSTaskRow: View {
                         .foregroundStyle(.secondary)
                         .padding(5)
                         .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.08)))
+                        .transition(.scale(scale: 0.78).combined(with: .opacity))
                 }
 
                 if item.isInbox {
@@ -651,8 +681,13 @@ struct IOSTaskRow: View {
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
                         .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.08)))
+                        .transition(.scale(scale: 0.78).combined(with: .opacity))
                 }
             }
+            .animation(
+                IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations),
+                value: "\(item.block.content)|\(item.block.task?.attachedImagesBase64.count ?? 0)|\(item.block.task?.repeatRule?.frequency.rawValue ?? "")|\(item.block.task?.notes.isEmpty ?? true)"
+            )
             .contentShape(Rectangle())
             .onTapGesture {
                 onSelectTask?()

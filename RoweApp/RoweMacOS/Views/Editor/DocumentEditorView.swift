@@ -69,16 +69,10 @@ struct DocumentEditorView: View {
                         .clipped()
                         .allowsHitTesting(false)
 
-                    VStack(spacing: 0) {
-                        floatingEditorHeader
-                            .padding(.leading, store.isLeftSidebarVisible ? 18 : 58)
-                            .padding(.trailing, 18)
-                            .padding(.top, 12)
-                            .padding(.bottom, 8)
-                            .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: store.isLeftSidebarVisible)
-
+                    Group {
                         if document.isLocked && !store.isDocumentUnlocked(document.id) {
                             lockedDocumentCover(editorWidth: editorGeo.size.width)
+                                .padding(.top, 56)
                                 .transition(.opacity.combined(with: .scale(scale: 0.97)))
                         } else {
                             ScrollViewReader { proxy in
@@ -176,6 +170,7 @@ struct DocumentEditorView: View {
                                                                     }
                                                                 }
                                                             )
+                                                            .equatable()
                                                             .id(block.id)
                                                             .onGeometryChange(for: CGRect.self) { geo in
                                                                 geo.frame(in: .named("editorScrollContent"))
@@ -209,7 +204,10 @@ struct DocumentEditorView: View {
                                                     if hasCardSurface {
                                                         RoundedRectangle(cornerRadius: 16, style: .continuous)
                                                             .fill(pageBackgroundColor)
-                                                            .shadow(color: .black.opacity(0.10), radius: 18, y: 6)
+                                                            .overlay(
+                                                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                                                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                                                            )
                                                             .onTapGesture {
                                                                 if !store.selectedBlockIds.isEmpty { store.clearBlockSelection() }
                                                             }
@@ -218,12 +216,9 @@ struct DocumentEditorView: View {
                                                 .environment(\.colorScheme, paperColorScheme)
                                             }
                                         }
-                                        .animation(
-                                            reduceMotion ? .easeInOut(duration: 0.14) : .spring(response: 0.38, dampingFraction: 0.8),
-                                            value: document.style.isWidePage
-                                        )
                                         .padding(.horizontal, 28)
-                                        .padding(.vertical, 16)
+                                        .padding(.top, 60)
+                                        .padding(.bottom, 24)
                                         .frame(maxWidth: .infinity)
                                         .background(
                                             Color.clear
@@ -294,6 +289,12 @@ struct DocumentEditorView: View {
                         }
                     }
                     .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: store.isDocumentUnlocked(document.id))
+
+                    floatingEditorHeader
+                        .padding(.leading, store.isLeftSidebarVisible ? 18 : 58)
+                        .padding(.trailing, 18)
+                        .padding(.top, 14)
+                        .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: store.isLeftSidebarVisible)
 
                     // Bottom floating navigation pill (expands into a large interactive Liquid Glass bar when blocks are selected)
                     VStack {

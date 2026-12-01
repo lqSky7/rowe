@@ -27,15 +27,15 @@ final class IOSDownsyncWaveCoordinator {
     var shimmerTriggerId: UUID = UUID()
 
     @ObservationIgnored private var launchTask: Task<Void, Never>?
-    @ObservationIgnored private var revealTask: Task<Void, Never>?
+    @ObservationIgnored private var revealTasks: [Task<Void, Never>] = []
     @ObservationIgnored private var cleanupTask: Task<Void, Never>?
 
-    static let convergeStretchDuration: TimeInterval = 0.50
-    static let minConvergeLightsDuration: TimeInterval = 0.56
-    static let convergeFadeOutDuration: TimeInterval = 0.42
-    static let expandStretchDuration: TimeInterval = 0.46
-    static let waveDuration: TimeInterval = 0.92
-    static let expandTotalDuration: TimeInterval = 1.00
+    static let convergeStretchDuration: TimeInterval = 0.85
+    static let minConvergeLightsDuration: TimeInterval = 0.90
+    static let convergeFadeOutDuration: TimeInterval = 0.45
+    static let expandStretchDuration: TimeInterval = 0.82
+    static let waveDuration: TimeInterval = 1.35
+    static let expandTotalDuration: TimeInterval = 1.45
 
     func shouldHidePendingReveal(_ blockId: String) -> Bool {
         pendingRevealTaskIds.contains(blockId)
@@ -43,7 +43,8 @@ final class IOSDownsyncWaveCoordinator {
 
     func reset() {
         launchTask?.cancel()
-        revealTask?.cancel()
+        revealTasks.forEach { $0.cancel() }
+        revealTasks.removeAll()
         cleanupTask?.cancel()
         activePhase = nil
         pendingRevealTaskIds = []
@@ -101,17 +102,20 @@ final class IOSDownsyncWaveCoordinator {
     }
 
     /// Phase 2: Expanding rainbow wave when tasks are added, updated, reordered, ticked, or deleted.
+    /// Newly added tasks reveal in a staggered top-to-bottom wave as the rainbow crest passes their row.
     func trigger(
         taskIds: Set<String>,
         addedTaskIds: Set<String> = [],
+        rowFrames: [String: CGRect] = [:],
         isDarkMode: Bool,
         sourceView: UIView?
     ) {
         launchTask?.cancel()
-        revealTask?.cancel()
+        revealTasks.forEach { $0.cancel() }
+        revealTasks.removeAll()
         cleanupTask?.cancel()
 
-        // Only hold brand-new tasks hidden for bloom-in; state-changed tasks stay visible so their checkboxes animate.
+        // Only hold brand-new tasks hidden for staggered bloom-in; state-changed/edited tasks stay visible and animate live.
         let revealIds = addedTaskIds.isEmpty ? [] : addedTaskIds
         pendingRevealTaskIds = revealIds
         highlightedTaskIds = []
@@ -121,6 +125,7 @@ final class IOSDownsyncWaveCoordinator {
             guard !Task.isCancelled, let self else { return }
 
             let snap = Self.captureSnapshot(from: sourceView)
+            let screenHeight = max(sourceView?.bounds.height ?? 852, 400)
             let id = UUID()
             self.highlightedTaskIds = taskIds
             self.shimmerTriggerId = id
@@ -134,12 +139,31 @@ final class IOSDownsyncWaveCoordinator {
             IOSHaptics.shared.playDownsyncWaveHaptic()
 
             if !revealIds.isEmpty {
-                self.revealTask = Task { @MainActor [weak self] in
-                    try? await Task.sleep(nanoseconds: 450_000_000)
-                    guard !Task.isCancelled, let self else { return }
-                    withAnimation(.spring(response: 0.48, dampingFraction: 0.80)) {
-                        self.pendingRevealTaskIds.subtract(revealIds)
+                // Sort newly added tasks top-to-bottom by their measured row frame (falling back to stable ID order)
+                let orderedRevealIds = revealIds.sorted { a, b in
+                    let ya = rowFrames[a]?.midY ?? .greatestFiniteMagnitude
+                    let yb = rowFrames[b]?.midY ?? .greatestFiniteMagnitude
+                    if abs(ya - yb) > 1.0 { return ya < yb }
+                    return a < b
+                }
+                for (index, revealId) in orderedRevealIds.enumerated() {
+                    let yNorm: Double
+                    if let frame = rowFrames[revealId], frame.midY > 0 {
+                        yNorm = min(max(Double(frame.midY / screenHeight), 0.05), 0.95)
+                    } else {
+                        yNorm = min(0.15 + Double(index) * 0.14, 0.90)
                     }
+                    // Snapshot clears at 0.72s while the rainbow tail glides down through 1.35s;
+                    // stagger each new task right behind the crest (0.68s -> 1.04s) for a crisp wave-front bloom.
+                    let delaySeconds = 0.68 + 0.34 * yNorm + Double(index) * 0.025
+                    let task = Task { @MainActor [weak self] in
+                        try? await Task.sleep(nanoseconds: UInt64(delaySeconds * 1_000_000_000))
+                        guard !Task.isCancelled, let self else { return }
+                        withAnimation(.spring(response: 0.48, dampingFraction: 0.78)) {
+                            _ = self.pendingRevealTaskIds.remove(revealId)
+                        }
+                    }
+                    self.revealTasks.append(task)
                 }
             }
 
@@ -150,6 +174,7 @@ final class IOSDownsyncWaveCoordinator {
                     self.activePhase = nil
                     self.highlightedTaskIds = []
                     self.pendingRevealTaskIds = []
+                    self.revealTasks.removeAll()
                 }
             }
         }
@@ -282,6 +307,11 @@ private struct IOSDownsyncLightTail: View {
     private func smoothstep(_ t: Double) -> Double {
         t * t * (3.0 - 2.0 * t)
     }
+
+    /// Starts gentle and weighty, then accelerates smoothly into full velocity at the top edge.
+    private func acceleratingEaseIn(_ t: Double) -> Double {
+        0.16 * t + 0.84 * pow(t, 2.15)
+    }
 }
 
 /// Calendar-page-only iOS overlay rendering the 2-pass separable Gaussian sync wave with zero ghosting or pixelation.
@@ -304,18 +334,17 @@ struct IOSDownsyncWaveOverlay: View {
                             return pow(1.0 - t, 2.2)
                         }()
 
-                        // 1. Keep snapshot at 100% opacity throughout stretch/blur (0->0.50s) -> ZERO ghosting.
-                        // At 0.50s stretchIntensity reaches 0.0 (1:1 pixel match with live UI), so snapshot removes cleanly
-                        // with zero freeze and zero double-image ghosting while top lights keep breathing.
+                        // 1. Accelerating ease-in curve (~0.85s): starts slow & weighty at the bottom,
+                        // builds momentum and whips cleanly into the top-edge lingering lights.
                         let stretchRawP = min(max(elapsed / IOSDownsyncWaveCoordinator.convergeStretchDuration, 0), 1)
-                        let easedProgress = smoothstep(stretchRawP)
-                        let stretchIn = smoothstep(min(max(elapsed / 0.14, 0), 1))
-                        let stretchOut = 1.0 - smoothstep(min(max((elapsed - 0.28) / 0.22, 0), 1))
+                        let easedProgress = acceleratingEaseIn(stretchRawP)
+                        let stretchIn = smoothstep(min(max(elapsed / 0.22, 0), 1))
+                        let stretchOut = 1.0 - smoothstep(min(max((elapsed - 0.56) / 0.29, 0), 1))
                         let stretchIntensity = stretchIn * stretchOut * fadeOut
                         let showSnapshot = elapsed < IOSDownsyncWaveCoordinator.convergeStretchDuration && fadeOut > 0.01
 
-                        // 2. Pure top-edge rainbow lights bloom seamlessly as the wave arrives at the top edge
-                        let lightsIn = smoothstep(min(max((elapsed - 0.28) / 0.20, 0), 1))
+                        // 2. Pure top-edge rainbow lights bloom seamlessly as the accelerating wave arrives at the top edge
+                        let lightsIn = smoothstep(min(max((elapsed - 0.54) / 0.28, 0), 1))
                         let lightsIntensity = lightsIn * fadeOut
 
                         ZStack {
@@ -358,20 +387,21 @@ struct IOSDownsyncWaveOverlay: View {
                     case .expanding(_, _, let startTime, let isDarkMode, let snap):
                         let elapsed = max(0, timeline.date.timeIntervalSince(startTime))
                         let stretchRawP = min(max(elapsed / IOSDownsyncWaveCoordinator.expandStretchDuration, 0), 1)
-                        let stretchProgress = 1.0 - pow(1.0 - stretchRawP, 2.0)
+                        let stretchProgress = 1.0 - pow(1.0 - stretchRawP, 1.65)
                         let tailRawP = min(max(elapsed / IOSDownsyncWaveCoordinator.waveDuration, 0), 1)
-                        let tailProgress = 1.0 - pow(1.0 - tailRawP, 2.15)
+                        let tailProgress = 1.0 - pow(1.0 - tailRawP, 1.85)
 
-                        // Snapshot stays 100% opaque during stretch/blur (0->0.46s) -> ZERO ghosting.
-                        // At 0.46s stretchIntensity hits 0.0 (1:1 alignment), snapshot removes cleanly, and live row
-                        // animations (bloom-in, tickmark sweep, deletion collapse) play unobstructed under the rainbow tail.
-                        let stretchIn = smoothstep(min(max(elapsed / 0.10, 0), 1))
-                        let stretchOut = 1.0 - smoothstep(min(max((elapsed - 0.24) / 0.22, 0), 1))
+                        // Snapshot stays 100% opaque during the optical stretch sweep (0->0.72s) -> ZERO ghosting.
+                        // At 0.72s stretchIntensity hits 0.0 (1:1 alignment), snapshot removes cleanly, and staggered
+                        // wave-front blooms + live edits/checkbox animations play cleanly under the gliding rainbow tail.
+                        let snapshotClearAt: Double = 0.72
+                        let stretchIn = smoothstep(min(max(elapsed / 0.16, 0), 1))
+                        let stretchOut = 1.0 - smoothstep(min(max((elapsed - 0.42) / (snapshotClearAt - 0.42), 0), 1))
                         let stretchIntensity = stretchIn * stretchOut
-                        let showSnapshot = elapsed < IOSDownsyncWaveCoordinator.expandStretchDuration
+                        let showSnapshot = elapsed < snapshotClearAt
 
-                        let tailOut = 1.0 - smoothstep(min(max((elapsed - 0.42) / 0.50, 0), 1))
-                        let tailIntensity = smoothstep(min(max((elapsed - 0.22) / 0.16, 0), 1)) * tailOut
+                        let tailOut = 1.0 - smoothstep(min(max((elapsed - 0.72) / 0.63, 0), 1))
+                        let tailIntensity = smoothstep(min(max((elapsed - 0.34) / 0.24, 0), 1)) * tailOut
 
                         ZStack {
                             if showSnapshot, let snap {
@@ -419,5 +449,10 @@ struct IOSDownsyncWaveOverlay: View {
 
     private func smoothstep(_ t: Double) -> Double {
         t * t * (3.0 - 2.0 * t)
+    }
+
+    /// Starts gentle and weighty, then accelerates smoothly into full velocity at the top edge.
+    private func acceleratingEaseIn(_ t: Double) -> Double {
+        0.16 * t + 0.84 * pow(t, 2.15)
     }
 }

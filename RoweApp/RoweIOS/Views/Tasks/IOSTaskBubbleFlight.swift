@@ -41,7 +41,11 @@ final class IOSTaskFlightCoordinator {
     nonisolated static let forwardTotalDuration: TimeInterval = 0.48
 
     func shouldHideRow(_ blockId: String) -> Bool {
-        hiddenLandingBlockId == blockId || activeEditingBlockId == blockId
+        hiddenLandingBlockId == blockId
+    }
+
+    func isEditingRow(_ blockId: String) -> Bool {
+        activeEditingBlockId == blockId
     }
 
     func reportRowFrame(_ frame: CGRect, for blockId: String) {

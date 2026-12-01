@@ -601,6 +601,7 @@ struct IOSRootShellView: View {
             downsyncWaveCoordinator.trigger(
                 taskIds: store.downsyncedTaskIds,
                 addedTaskIds: store.downsyncedAddedTaskIds,
+                rowFrames: flightCoordinator.rowFrames,
                 isDarkMode: isDarkMode,
                 sourceView: flightCoordinator.snapshotSourceView
             )
@@ -622,7 +623,11 @@ struct IOSRootShellView: View {
 final class CompactTabBarController: UITabBarController {
     var hidesCompactTabBar: Bool = false {
         didSet {
-            if tabBar.isHidden != hidesCompactTabBar {
+            if #available(iOS 18.0, *) {
+                if isTabBarHidden != hidesCompactTabBar {
+                    setTabBarHidden(hidesCompactTabBar, animated: false)
+                }
+            } else if tabBar.isHidden != hidesCompactTabBar {
                 tabBar.isHidden = hidesCompactTabBar
             }
         }
@@ -731,7 +736,7 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
         switch preferredScheme {
         case .dark: .dark
         case .light: .light
-        case nil: .unspecified
+        default: .unspecified
         }
     }
 

@@ -2644,6 +2644,22 @@ public final class WorkspaceStore {
         return enc
     }
 
+    private struct SyncDocumentPayloadEnvelope: Codable {
+        let blocks: [Block]
+        let style: DocumentStyle?
+    }
+
+    private func decodeSyncPayload(from rawJson: String?, decoder: JSONDecoder) -> (blocks: [Block], style: DocumentStyle?)? {
+        guard let raw = rawJson?.data(using: .utf8) else { return nil }
+        if let envelope = try? decoder.decode(SyncDocumentPayloadEnvelope.self, from: raw) {
+            return (envelope.blocks, envelope.style)
+        }
+        if let legacyBlocks = try? decoder.decode([Block].self, from: raw) {
+            return (legacyBlocks, nil)
+        }
+        return nil
+    }
+
     private func buildSyncDTOs(for ids: Set<String>, encoder: JSONEncoder) -> [SyncDocumentDTO] {
         let sealedDocs = sealedDocumentsForPersistence().filter { ids.contains($0.id) }
         return sealedDocs.map { doc in
@@ -2654,7 +2670,13 @@ public final class WorkspaceStore {
                     isStarred: doc.isStarred, isTrashed: doc.isTrashed, updatedAt: doc.updatedAt
                 )
             } else {
-                let payload = (try? String(data: encoder.encode(doc.blocks), encoding: .utf8)) ?? "[]"
+                let payload: String
+                if doc.isHiddenTaskDocument {
+                    payload = (try? String(data: encoder.encode(doc.blocks), encoding: .utf8)) ?? "[]"
+                } else {
+                    let env = SyncDocumentPayloadEnvelope(blocks: doc.blocks, style: doc.style)
+                    payload = (try? String(data: encoder.encode(env), encoding: .utf8)) ?? "[]"
+                }
                 return SyncDocumentDTO(
                     id: doc.id, spaceId: doc.spaceId, folderId: doc.folderId, title: doc.title,
                     isLocked: false, payloadJson: payload, encryptedPayload: nil,
@@ -2704,20 +2726,23 @@ public final class WorkspaceStore {
 
             // Step 1: Pull delta first so tombstones and concurrent edits on another device are applied safely
             let previousWatermark = lastSyncServerTimeMs
-            let tasksBeforePull = allTasks().map(\.block)
             let pulled = try await withAuthorizedSession { sess in
                 try await self.backendClient.syncPull(serverURL: sess.serverURL, accessToken: sess.accessToken, sinceMs: sinceWatermark)
             }
             let deletedRemoteIds = Set(pulled.documents.filter { $0.deletedAt != nil }.map(\.id))
             pendingIds.subtract(deletedRemoteIds)
-            mergeRemoteDocuments(pulled.documents, localDirtyIds: pendingIds)
-            if !pulled.documents.isEmpty {
+            // Snapshot local tasks synchronously RIGHT BEFORE mergeRemoteDocuments (after network await)
+            // so local task creations/edits/toggles performed while syncPull was in flight are NEVER
+            // misclassified as remote downsync changes.
+            let tasksBeforeMerge = allTasks().map(\.block)
+            let mergedAnyRemoteChange = mergeRemoteDocuments(pulled.documents, localDirtyIds: pendingIds)
+            if mergedAnyRemoteChange {
                 syncPulseDirection = .received
                 syncPulseId = UUID()
                 rebuildSearchIndex()
                 if previousWatermark > 0 {
-                    let delta = Self.computeDetailedTaskSyncDelta(before: tasksBeforePull, after: allTasks().map(\.block))
-                    // Play downsync wave ONLY when tasks were added, updated, reordered, or deleted (never for non-task changes)
+                    let delta = Self.computeDetailedTaskSyncDelta(before: tasksBeforeMerge, after: allTasks().map(\.block))
+                    // Play downsync wave ONLY when remote pull actually added, updated, reordered, or deleted tasks
                     if !delta.addedOrUpdated.isEmpty || !delta.deleted.isEmpty {
                         downsyncedTaskIds = delta.addedOrUpdated
                         downsyncedAddedTaskIds = delta.added
@@ -2806,7 +2831,7 @@ public final class WorkspaceStore {
 
     public static func taskSyncFingerprint(for block: Block) -> String {
         let state = block.task?.state.rawValue ?? 0
-        let sched = block.task?.scheduleDate.map { String(Int($0.timeIntervalSince1970)) } ?? "none"
+        let sched = block.task?.scheduleDate.map { String(Int($0.timeIntervalSince1970.rounded())) } ?? "none"
         let repeatFreq = block.task?.repeatRule?.frequency.rawValue ?? "none"
         let imgCount = block.task?.attachedImagesBase64.count ?? 0
         let notes = block.task?.notes ?? ""
@@ -2844,16 +2869,20 @@ public final class WorkspaceStore {
         return (added, stateChanged, addedOrUpdated, deleted)
     }
 
-    private func mergeRemoteDocuments(_ remoteDocs: [SyncDocumentDTO], localDirtyIds: Set<String>) {
+    @discardableResult
+    private func mergeRemoteDocuments(_ remoteDocs: [SyncDocumentDTO], localDirtyIds: Set<String>) -> Bool {
         let decoder = Self.makeFractionalISO8601Decoder()
+        var mergedAny = false
         for r in remoteDocs {
             // Respect server tombstones and queued local permanent deletes so deleted docs never resurrect.
             if r.deletedAt != nil || pendingRemoteDeleteIds.contains(r.id) {
+                let existed = documents.contains(where: { $0.id == r.id })
                 documents.removeAll(where: { $0.id == r.id })
                 dirtyDocumentIds.remove(r.id)
                 if case .document(let currentId) = currentDestination, currentId == r.id {
                     navigate(to: .allDocs)
                 }
+                if existed { mergedAny = true }
                 continue
             }
             if let idx = documents.firstIndex(where: { $0.id == r.id }) {
@@ -2861,10 +2890,17 @@ public final class WorkspaceStore {
                 let localDoc = documents[idx]
                 let isLocalDirty = localDirtyIds.contains(r.id)
 
+                // Skip exact echoes of our own recent pushes returned by the 5s overlap pull window.
+                if let knownServerTs = lastServerUpdatedAtByDoc[r.id],
+                   abs(knownServerTs.timeIntervalSince(remoteUpdated)) < 0.002 {
+                    continue
+                }
+
                 var decodedRemoteBlocks: [Block]? = nil
-                if !r.isLocked, let raw = r.payloadJson?.data(using: .utf8),
-                   let decoded = try? decoder.decode([Block].self, from: raw) {
-                    decodedRemoteBlocks = decoded
+                var decodedRemoteStyle: DocumentStyle? = nil
+                if !r.isLocked, let decoded = decodeSyncPayload(from: r.payloadJson, decoder: decoder) {
+                    decodedRemoteBlocks = decoded.blocks
+                    decodedRemoteStyle = decoded.style
                 }
 
                 let isTaskContainer = localDoc.isHiddenTaskDocument || r.id.hasPrefix(RoweDocument.taskDayDocumentIdPrefix)
@@ -2872,9 +2908,6 @@ public final class WorkspaceStore {
                     || localDoc.blocks.contains(where: \.isTaskOrTombstone)
                     || (decodedRemoteBlocks?.contains(where: \.isTaskOrTombstone) ?? false)
 
-                if !isTaskContainer, isLocalDirty, let knownServerTs = lastServerUpdatedAtByDoc[r.id], knownServerTs == remoteUpdated {
-                    continue
-                }
                 if let rTs = r.updatedAt {
                     lastServerUpdatedAtByDoc[r.id] = rTs
                 }
@@ -2883,6 +2916,7 @@ public final class WorkspaceStore {
                     // True per-task CRDT merge: NEVER fork Tasks Inbox into (Sync Conflict) and NEVER drop tasks
                     // created or edited on either device. Each block resolves by newest updatedAt + tombstones.
                     let merged = Self.mergeTaskBlocksCRDT(local: localDoc.blocks, remote: remoteBlocks, documentId: localDoc.id)
+                    let blocksChanged = (merged != localDoc.blocks)
                     documents[idx].blocks = merged
                     documents[idx].encryptedPayload = nil
                     documents[idx].title = r.title.isEmpty ? localDoc.title : r.title
@@ -2895,6 +2929,7 @@ public final class WorkspaceStore {
                         dirtyDocumentIds.insert(localDoc.id)
                         dirtyDocumentVersions[localDoc.id, default: 0] &+= 1
                     }
+                    if blocksChanged { mergedAny = true }
                     continue
                 }
 
@@ -2906,13 +2941,14 @@ public final class WorkspaceStore {
                         folderId: localDoc.folderId,
                         title: "\(r.title.isEmpty ? localDoc.displayTitle : r.title) (Sync Conflict)",
                         blocks: decodedRemoteBlocks ?? [],
-                        style: localDoc.style,
+                        style: decodedRemoteStyle ?? localDoc.style,
                         isLocked: r.isLocked,
                         encryptedPayload: r.isLocked ? r.encryptedPayload : nil,
                         authorName: space.authorName,
                         updatedAt: remoteUpdated
                     )
                     documents.insert(conflictDoc, at: 0)
+                    mergedAny = true
                 } else if !isLocalDirty || remoteUpdated > localDoc.updatedAt {
                     documents[idx].title = r.title
                     documents[idx].folderId = (r.folderId?.isEmpty == false) ? r.folderId : nil
@@ -2920,6 +2956,9 @@ public final class WorkspaceStore {
                     documents[idx].isStarred = r.isStarred
                     documents[idx].isTrashed = r.isTrashed
                     documents[idx].updatedAt = remoteUpdated
+                    if let remoteStyle = decodedRemoteStyle {
+                        documents[idx].style = remoteStyle
+                    }
                     if r.isLocked {
                         documents[idx].encryptedPayload = r.encryptedPayload
                         if !unlockedDocumentIds.contains(r.id) {
@@ -2929,12 +2968,14 @@ public final class WorkspaceStore {
                         documents[idx].blocks = decoded
                         documents[idx].encryptedPayload = nil
                     }
+                    mergedAny = true
                 }
             } else {
                 var blocks: [Block] = []
-                if !r.isLocked, let raw = r.payloadJson?.data(using: .utf8),
-                   let decoded = try? decoder.decode([Block].self, from: raw) {
-                    blocks = decoded
+                var remoteStyle: DocumentStyle? = nil
+                if !r.isLocked, let decoded = decodeSyncPayload(from: r.payloadJson, decoder: decoder) {
+                    blocks = decoded.blocks
+                    remoteStyle = decoded.style
                 }
                 let newDoc = RoweDocument(
                     id: r.id,
@@ -2942,6 +2983,7 @@ public final class WorkspaceStore {
                     folderId: (r.folderId?.isEmpty == false) ? r.folderId : nil,
                     title: r.title,
                     blocks: blocks,
+                    style: remoteStyle ?? DocumentStyle(),
                     isStarred: r.isStarred,
                     isTrashed: r.isTrashed,
                     isLocked: r.isLocked,
@@ -2950,10 +2992,17 @@ public final class WorkspaceStore {
                     updatedAt: r.updatedAt ?? Date()
                 )
                 documents.append(newDoc)
+                if let rTs = r.updatedAt {
+                    lastServerUpdatedAtByDoc[r.id] = rTs
+                }
+                mergedAny = true
             }
         }
-        deduplicateInboxAndSeedDocuments()
-        rolloverOverduePendingTasksToToday()
+        if mergedAny {
+            deduplicateInboxAndSeedDocuments()
+            rolloverOverduePendingTasksToToday()
+        }
+        return mergedAny
     }
 
     /// Deterministic per-block CRDT merge for task containers:
@@ -2965,7 +3014,7 @@ public final class WorkspaceStore {
 
         func pickWinner(_ a: Block, _ b: Block) -> Block {
             let delta = a.updatedAt.timeIntervalSince(b.updatedAt)
-            if abs(delta) > 1e-6 {
+            if abs(delta) > 0.002 {
                 return delta > 0 ? a : b
             }
             if (a.deletedAt != nil) != (b.deletedAt != nil) {
