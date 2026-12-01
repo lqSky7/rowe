@@ -475,6 +475,10 @@ struct TaskEditorPopover: View {
 
     private func persistExistingChanges() {
         guard let item = existingItem else { return }
+        let prevState = store.documents
+            .first(where: { $0.id == item.documentId })?
+            .blocks.first(where: { $0.id == item.block.id })?
+            .task?.state ?? .pending
         store.updateBlock(in: item.documentId, blockId: item.block.id, coalesceUndo: true) { block in
             block.content = text
             block.listStyle = .todo
@@ -486,6 +490,9 @@ struct TaskEditorPopover: View {
             meta.attachedImagesBase64 = attachedImages
             meta.applyStateTransition(to: taskState)
             block.task = meta
+        }
+        if prevState != .completed && taskState == .completed {
+            store.spawnNextRecurringOccurrenceIfNeeded(docId: item.documentId, blockId: item.block.id)
         }
     }
 

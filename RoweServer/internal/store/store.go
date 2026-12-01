@@ -47,4 +47,16 @@ type Store interface {
 	// Adaptive Focus Behavioral State
 	GetFocusState(ctx context.Context, userID string) (string, int64, error)
 	UpsertFocusState(ctx context.Context, userID, stateJSON string, updatedAt int64) (int64, error)
+
+	// Workspace Folders
+	ListFolders(ctx context.Context, userID string) ([]model.SyncFolder, error)
+	ReplaceFolders(ctx context.Context, userID string, folders []model.SyncFolder) ([]model.SyncFolder, error)
+
+	// Scoped MCP & REST API Connections
+	ListConnections(ctx context.Context, userID string) ([]model.Connection, error)
+	GetConnection(ctx context.Context, userID, connID string) (*model.Connection, error)
+	GetConnectionBySlug(ctx context.Context, slug string) (*model.Connection, error)
+	GetConnectionByID(ctx context.Context, connID string) (*model.Connection, error)
+	UpsertConnection(ctx context.Context, conn *model.Connection) (*model.Connection, error)
+	DeleteConnection(ctx context.Context, userID, connID string) error
 }

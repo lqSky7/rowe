@@ -52,7 +52,41 @@ type SyncDocument struct {
 	EncryptedPayload string    `json:"encryptedPayload,omitempty"`
 	IsStarred        bool      `json:"isStarred"`
 	IsTrashed        bool      `json:"isTrashed"`
-	Version          int64     `json:"version"`
-	UpdatedAt        time.Time `json:"updatedAt"`
+	Version          int64      `json:"version"`
+	UpdatedAt        time.Time  `json:"updatedAt"`
 	DeletedAt        *time.Time `json:"deletedAt,omitempty"`
+}
+
+// SyncFolder synchronizes workspace folders so Connections ("Selected Folders") and MCP/REST tools
+// can filter and organize documents by folder across devices.
+type SyncFolder struct {
+	ID        string     `json:"id"`
+	UserID    string     `json:"userId,omitempty"`
+	Name      string     `json:"name"`
+	IconName  string     `json:"iconName"`
+	SortOrder float64    `json:"sortOrder"`
+	UpdatedAt time.Time  `json:"updatedAt"`
+	DeletedAt *time.Time `json:"deletedAt,omitempty"`
+}
+
+// Connection represents a server-backed, account-bound MCP or REST API integration endpoint
+// configured from macOS or iOS. Each connection carries its own unique URL slug or Bearer secret hash,
+// permission level ("Read Only" vs "Read and Write"), and document scope.
+type Connection struct {
+	ID                string     `json:"id"`
+	UserID            string     `json:"userId,omitempty"`
+	Kind              string     `json:"kind"`              // "MCP" | "API"
+	Name              string     `json:"name"`
+	EndpointURL       string     `json:"endpointURL"`       // Computed external URL for the client
+	DocumentScope     string     `json:"documentScope"`     // "All Documents" | "Tasks Only" | "Selected Folders"
+	SelectedFolderIDs []string   `json:"selectedFolderIds,omitempty"`
+	Permission        string     `json:"permission"`        // "Read Only" | "Read and Write"
+	AccessMode        string     `json:"accessMode"`        // "Public" | "Token Required" | "OAuth (Sign-In Required)"
+	EndpointSlug      string     `json:"endpointSlug,omitempty"`
+	TokenPrefix       string     `json:"tokenPrefix,omitempty"`
+	SecretHash        string     `json:"-"`
+	HasSecret         bool       `json:"hasSecret"`
+	CreatedAt         time.Time  `json:"createdAt"`
+	UpdatedAt         time.Time  `json:"updatedAt"`
+	RevokedAt         *time.Time `json:"revokedAt,omitempty"`
 }

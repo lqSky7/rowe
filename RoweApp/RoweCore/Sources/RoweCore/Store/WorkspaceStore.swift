@@ -207,6 +207,12 @@ public final class WorkspaceStore {
     public var inDocumentMatches: [InDocumentMatch] = []
     public var evaluatedTables: [String: [[EvaluatedTableCell]]] = [:]
 
+    /// In-memory one-time secret tokens returned by RoweServer when creating or rotating
+    /// a `Token Required` connection (never persisted to SQLite in plaintext).
+    @ObservationIgnored public var lastIssuedConnectionSecrets: [String: String] = [:]
+    public var lastConnectionSecretRevision: Int = 0
+    public var connectionOperationError: String? = nil
+
     private let database: RoweDatabaseActor
     private let searchIndex: SearchIndexActor
     private let syncScheduler: SyncSchedulerActor
@@ -1816,6 +1822,11 @@ public final class WorkspaceStore {
     }
 
     public func setTaskState(docId: String, blockId: String, state: TaskCompletionState) {
+        let previousState = documents
+            .first(where: { $0.id == docId })?
+            .blocks.first(where: { $0.id == blockId })?
+            .task?.state ?? .pending
+
         updateBlock(in: docId, blockId: blockId) { block in
             if block.task == nil {
                 block.task = TaskMetadata(state: .pending)
@@ -1823,7 +1834,106 @@ public final class WorkspaceStore {
             block.listStyle = .todo
             block.task?.applyStateTransition(to: state)
         }
+        if previousState != .completed && state == .completed {
+            spawnNextRecurringOccurrenceIfNeeded(docId: docId, blockId: blockId)
+        }
         scheduleDebouncedCloudSync(delayOverride: 0.05)
+    }
+
+    /// Spawns the next pending occurrence for a completed recurring task onto the target day document
+    /// (for Inbox/Calendar tasks) or inside the same document (for document-embedded tasks), deduplicating
+    /// so unchecking & rechecking the same task never creates duplicates.
+    public func spawnNextRecurringOccurrenceIfNeeded(docId: String, blockId: String, now: Date = Date()) {
+        guard let sourceDoc = documents.first(where: { $0.id == docId }),
+              let sourceBlock = sourceDoc.blocks.first(where: { $0.id == blockId }),
+              let task = sourceBlock.task,
+              task.state == .completed,
+              var rule = task.repeatRule else {
+            return
+        }
+
+        let cal = Calendar.current
+        let todayStart = cal.startOfDay(for: now)
+        let schedStart = cal.startOfDay(for: task.scheduleDate ?? todayStart)
+        if rule.startDate == nil {
+            rule.startDate = schedStart
+        }
+        let anchorDay = max(todayStart, schedStart)
+        let nextDay = rule.nextOccurrenceDate(after: anchorDay, calendar: cal)
+
+        let shiftTimeDelta: (Date?) -> Date? = { original in
+            guard let original else { return nil }
+            let comps = cal.dateComponents([.hour, .minute, .second], from: original)
+            return cal.date(bySettingHour: comps.hour ?? 9, minute: comps.minute ?? 0, second: comps.second ?? 0, of: nextDay) ?? nextDay
+        }
+        let nextDeadline: Date? = {
+            guard let deadline = task.deadlineDate else { return nil }
+            let dayOffset = cal.dateComponents([.day], from: schedStart, to: cal.startOfDay(for: deadline)).day ?? 0
+            return cal.date(byAdding: .day, value: max(0, dayOffset), to: nextDay) ?? nextDay
+        }()
+
+        let targetDocId: String
+        if sourceDoc.isHiddenTaskDocument || task.isInbox {
+            targetDocId = ensureTaskDayDocument(for: nextDay).id
+        } else {
+            targetDocId = sourceDoc.id
+        }
+        guard let targetIdx = documents.firstIndex(where: { $0.id == targetDocId }) else { return }
+
+        // Deduplicate: skip if an active pending copy of the same repeating task already exists on `nextDay`.
+        let alreadyScheduled = documents[targetIdx].blocks.contains { candidate in
+            guard candidate.deletedAt == nil,
+                  candidate.id != sourceBlock.id,
+                  let cTask = candidate.task,
+                  cTask.state == .pending,
+                  cTask.repeatRule?.frequency == rule.frequency,
+                  candidate.content.trimmingCharacters(in: .whitespacesAndNewlines) == sourceBlock.content.trimmingCharacters(in: .whitespacesAndNewlines) else {
+                return false
+            }
+            if let cSched = cTask.scheduleDate {
+                return cal.isDate(cSched, inSameDayAs: nextDay)
+            }
+            return false
+        }
+        guard !alreadyScheduled else { return }
+
+        let nextMeta = TaskMetadata(
+            state: .pending,
+            scheduleDate: nextDay,
+            deadlineDate: nextDeadline,
+            reminderDate: shiftTimeDelta(task.reminderDate),
+            repeatRule: rule,
+            checkedDate: nil,
+            notes: task.notes,
+            isInbox: task.isInbox || sourceDoc.isHiddenTaskDocument,
+            attachedImagesBase64: task.attachedImagesBase64
+        )
+
+        let maxExistingOrder = documents[targetIdx].blocks
+            .filter(\.isTaskOrTombstone)
+            .map(\.effectiveSortOrder)
+            .max()
+        let nextSortOrder = max(now.timeIntervalSince1970, (maxExistingOrder ?? (now.timeIntervalSince1970 - 1.0)) + 1.0)
+
+        let nextBlock = Block(
+            documentId: targetDocId,
+            content: sourceBlock.content,
+            runs: sourceBlock.runs,
+            listStyle: .todo,
+            indentLevel: sourceBlock.indentLevel,
+            task: nextMeta,
+            updatedAt: now,
+            sortOrder: nextSortOrder
+        )
+
+        mutateBlocks(in: targetDocId) { blocks in
+            if sourceDoc.id == targetDocId, let srcPos = blocks.firstIndex(where: { $0.id == sourceBlock.id }) {
+                blocks.insert(nextBlock, at: min(srcPos + 1, blocks.count))
+            } else {
+                blocks.append(nextBlock)
+                blocks.sort(by: Block.canonicalTaskOrderComparator)
+            }
+        }
     }
 
     @discardableResult
@@ -1876,6 +1986,7 @@ public final class WorkspaceStore {
         let created = Folder(spaceId: space.id, name: trimmed, sortOrder: folders.count)
         folders.append(created)
         schedulePersistence()
+        syncFoldersToBackendInBackground()
         return created
     }
 
@@ -1884,6 +1995,7 @@ public final class WorkspaceStore {
         guard !trimmed.isEmpty, let idx = folders.firstIndex(where: { $0.id == id }) else { return }
         folders[idx].name = trimmed
         schedulePersistence()
+        syncFoldersToBackendInBackground()
     }
 
     public func deleteFolder(id: String) {
@@ -1895,6 +2007,7 @@ public final class WorkspaceStore {
             navigate(to: .allDocs)
         }
         schedulePersistence()
+        syncFoldersToBackendInBackground()
     }
 
     public func reorderFolder(sourceId: String, targetId: String) {
@@ -1907,6 +2020,18 @@ public final class WorkspaceStore {
         for i in ordered.indices { ordered[i].sortOrder = i }
         folders = ordered
         schedulePersistence()
+        syncFoldersToBackendInBackground()
+    }
+
+    private func syncFoldersToBackendInBackground() {
+        guard authSession != nil else { return }
+        let snapshot = folders
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            _ = try? await self.withAuthorizedSession { sess in
+                try await self.backendClient.putFolders(serverURL: sess.serverURL, accessToken: sess.accessToken, folders: snapshot)
+            }
+        }
     }
 
     public func reorderStarredDocument(sourceId: String, targetId: String) {
@@ -2014,38 +2139,178 @@ public final class WorkspaceStore {
         return ConnectionItem(
             kind: kind,
             name: name ?? defaultName,
-            endpointURL: kind == .mcp ? "\(base)/mcp" : "\(base)/api/v1",
+            endpointURL: kind == .mcp ? "\(base)/mcp/c/pending" : "\(base)/api/v1/ext/c/pending",
             documentScope: kind == .mcp ? .allDocuments : .dailyNotesAndTasks,
+            selectedFolderIds: [],
             permission: .readAndWrite,
-            accessMode: .publicAccess
+            accessMode: .tokenRequired,
+            tokenPrefix: nil,
+            hasSecret: false,
+            isSyncedWithServer: false
         )
     }
 
     public func saveConnection(_ item: ConnectionItem) {
-        if let idx = connections.firstIndex(where: { $0.id == item.id }) {
-            connections[idx] = item
+        let existedSynced = connections.first(where: { $0.id == item.id })?.isSyncedWithServer ?? item.isSyncedWithServer
+        var localCopy = item
+        localCopy.endpointURL = resolvedPreviewEndpoint(for: localCopy)
+        if let idx = connections.firstIndex(where: { $0.id == localCopy.id }) {
+            connections[idx] = localCopy
         } else {
-            connections.append(item)
+            connections.append(localCopy)
         }
+        connectionOperationError = nil
         schedulePersistence()
+        guard authSession != nil else { return }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            _ = await self.pushConnectionToBackend(localCopy, isCreate: !existedSynced, rotateSecret: false)
+        }
     }
 
     public func addConnection(kind: ConnectionKind, name: String? = nil) -> ConnectionItem {
         let item = makeDraftConnection(kind: kind, name: name)
-        connections.append(item)
-        schedulePersistence()
+        saveConnection(item)
         return item
     }
 
     public func updateConnection(_ updated: ConnectionItem) {
-        guard let idx = connections.firstIndex(where: { $0.id == updated.id }) else { return }
-        connections[idx] = updated
-        schedulePersistence()
+        saveConnection(updated)
+    }
+
+    public func rotateConnectionSecret(id: String) async {
+        guard let existing = connections.first(where: { $0.id == id }) else { return }
+        connectionOperationError = nil
+        _ = await pushConnectionToBackend(existing, isCreate: !existing.isSyncedWithServer, rotateSecret: true)
     }
 
     public func deleteConnection(id: String) {
         connections.removeAll(where: { $0.id == id })
+        lastIssuedConnectionSecrets.removeValue(forKey: id)
+        lastConnectionSecretRevision &+= 1
+        connectionOperationError = nil
         schedulePersistence()
+        guard authSession != nil else { return }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            try? await self.withAuthorizedSession { sess in
+                try await self.backendClient.deleteConnection(serverURL: sess.serverURL, accessToken: sess.accessToken, id: id)
+            }
+        }
+    }
+
+    private func resolvedPreviewEndpoint(for item: ConnectionItem) -> String {
+        if item.isSyncedWithServer && !item.endpointURL.isEmpty && !item.endpointURL.hasSuffix("/pending") {
+            return item.endpointURL
+        }
+        let base = (authSession?.serverURL ?? serverURL).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        if item.accessMode == .publicAccess && !item.endpointURL.contains("/mcp/c/") && !item.endpointURL.contains("/api/v1/ext/c/") {
+            return item.kind == .mcp ? "\(base)/mcp/c/pending" : "\(base)/api/v1/ext/c/pending"
+        }
+        if item.isSyncedWithServer {
+            return item.endpointURL
+        }
+        return item.kind == .mcp ? "\(base)/mcp/c/pending" : "\(base)/api/v1/ext/c/pending"
+    }
+
+    @discardableResult
+    public func pushConnectionToBackend(_ item: ConnectionItem, isCreate: Bool, rotateSecret: Bool) async -> ConnectionItem? {
+        guard authSession != nil else { return nil }
+        do {
+            if item.documentScope == .selectedFolders && !folders.isEmpty {
+                let localFolders = folders
+                _ = try? await withAuthorizedSession { sess in
+                    try await self.backendClient.putFolders(serverURL: sess.serverURL, accessToken: sess.accessToken, folders: localFolders)
+                }
+            }
+            let result: (connection: ConnectionItem, secretToken: String?) = try await withAuthorizedSession { sess in
+                if isCreate {
+                    return try await self.backendClient.createConnection(serverURL: sess.serverURL, accessToken: sess.accessToken, item: item)
+                } else {
+                    return try await self.backendClient.updateConnection(serverURL: sess.serverURL, accessToken: sess.accessToken, item: item, rotateSecret: rotateSecret)
+                }
+            }
+            if let idx = connections.firstIndex(where: { $0.id == result.connection.id }) {
+                connections[idx] = result.connection
+            } else {
+                connections.append(result.connection)
+            }
+            if let secret = result.secretToken, !secret.isEmpty {
+                lastIssuedConnectionSecrets[result.connection.id] = secret
+                lastConnectionSecretRevision &+= 1
+            } else if result.connection.accessMode != .tokenRequired {
+                if lastIssuedConnectionSecrets.removeValue(forKey: result.connection.id) != nil {
+                    lastConnectionSecretRevision &+= 1
+                }
+            }
+            connectionOperationError = nil
+            schedulePersistence()
+            return result.connection
+        } catch {
+            connectionOperationError = error.localizedDescription
+            return nil
+        }
+    }
+
+    public func syncConnectionsAndFoldersFromBackend() async {
+        guard authSession != nil else { return }
+        do {
+            // 1. Reconcile folders so Selected Folders scopes share the same IDs across devices.
+            let remoteFolders = try await withAuthorizedSession { sess in
+                try await self.backendClient.listFolders(serverURL: sess.serverURL, accessToken: sess.accessToken)
+            }
+            if remoteFolders.isEmpty && !folders.isEmpty {
+                let snapshot = folders
+                _ = try? await withAuthorizedSession { sess in
+                    try await self.backendClient.putFolders(serverURL: sess.serverURL, accessToken: sess.accessToken, folders: snapshot)
+                }
+            } else if !remoteFolders.isEmpty {
+                let defaultSpaceId = space.id
+                var changedFolders = false
+                let existingIds = Set(folders.map(\.id))
+                let remoteIds = Set(remoteFolders.map(\.id))
+                for rf in remoteFolders where !existingIds.contains(rf.id) {
+                    folders.append(Folder(
+                        id: rf.id,
+                        spaceId: defaultSpaceId,
+                        name: rf.name,
+                        iconName: rf.iconName.isEmpty ? "folder" : rf.iconName,
+                        parentId: nil,
+                        sortOrder: Int(rf.sortOrder)
+                    ))
+                    changedFolders = true
+                }
+                let unsyncedLocalFolders = folders.filter { !remoteIds.contains($0.id) }
+                if !unsyncedLocalFolders.isEmpty {
+                    let snapshot = folders
+                    _ = try? await withAuthorizedSession { sess in
+                        try await self.backendClient.putFolders(serverURL: sess.serverURL, accessToken: sess.accessToken, folders: snapshot)
+                    }
+                }
+                if changedFolders {
+                    schedulePersistence()
+                }
+            }
+
+            // 2. Push any locally created offline connections first, then adopt server list.
+            let pendingLocal = connections.filter { !$0.isSyncedWithServer }
+            for local in pendingLocal {
+                _ = await pushConnectionToBackend(local, isCreate: true, rotateSecret: false)
+            }
+            let remoteConnections = try await withAuthorizedSession { sess in
+                try await self.backendClient.listConnections(serverURL: sess.serverURL, accessToken: sess.accessToken)
+            }
+            let remoteIdSet = Set(remoteConnections.map(\.id))
+            let stillPending = connections.filter { !$0.isSyncedWithServer && !remoteIdSet.contains($0.id) }
+            let merged = remoteConnections + stillPending
+            if merged != connections {
+                connections = merged
+                schedulePersistence()
+            }
+            connectionOperationError = nil
+        } catch {
+            connectionOperationError = error.localizedDescription
+        }
     }
 
     public func removeSharedDocument(id: String) {
@@ -2444,6 +2709,9 @@ public final class WorkspaceStore {
         authSession = nil
         lastSyncServerTimeMs = 0
         lastSyncStatusMessage = "Signed out"
+        lastIssuedConnectionSecrets.removeAll()
+        lastConnectionSecretRevision &+= 1
+        connectionOperationError = nil
         relockAllDocuments()
         schedulePersistence()
     }
@@ -2780,7 +3048,8 @@ public final class WorkspaceStore {
             }
 
             let shouldCheckVault = forceFullPull || self.vaultEnvelope == nil
-            if shouldCheckVault || forceFullPull {
+            let shouldSyncConnections = forceFullPull || !self.connections.allSatisfy(\.isSyncedWithServer)
+            if shouldCheckVault || forceFullPull || shouldSyncConnections {
                 Task { @MainActor [weak self] in
                     guard let self else { return }
                     if shouldCheckVault,
@@ -2791,6 +3060,9 @@ public final class WorkspaceStore {
                     }
                     if forceFullPull {
                         await self.pullFocusStateFromBackend()
+                    }
+                    if shouldSyncConnections {
+                        await self.syncConnectionsAndFoldersFromBackend()
                     }
                 }
             }

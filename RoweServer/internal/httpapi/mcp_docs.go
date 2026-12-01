@@ -1,0 +1,431 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"rowe-server/internal/model"
+)
+
+// Single authoritative specification of Rowe app conventions synchronized with RoweCore.
+// Updating tool specs or model constants here automatically updates tools/list AND rowe://docs/agent-guide.
+var roweAppSchemaVersion = "2026.12"
+
+var supportedRepeatFrequencies = []string{
+	"Daily",
+	"Weekdays",
+	"Weekly",
+	"Every 2 Weeks",
+	"Monthly",
+	"Yearly",
+}
+
+type mcpToolSpec struct {
+	Name          string
+	Title         string
+	Description   string
+	Category      string // "meta" | "documents" | "folders" | "tasks"
+	ReadOnly      bool
+	Destructive   bool
+	Idempotent    bool
+	RequiresDocs  bool
+	RequiresWrite bool
+	InputSchema   map[string]any
+}
+
+func allMCPToolSpecs() []mcpToolSpec {
+	return []mcpToolSpec{
+		{
+			Name:        "get_workspace_context",
+			Title:       "Get Workspace Context",
+			Description: "Return caller's active permissions, document scope, current server UTC date, accessible folders, and task/document summary.",
+			Category:    "meta",
+			ReadOnly:    true,
+			Idempotent:  true,
+			InputSchema: map[string]any{
+				"type":       "object",
+				"properties": map[string]any{},
+			},
+		},
+		{
+			Name:         "list_folders",
+			Title:        "List Folders",
+			Description:  "List accessible workspace folders (with folder IDs, names, and document counts).",
+			Category:     "folders",
+			ReadOnly:     true,
+			Idempotent:   true,
+			RequiresDocs: true,
+			InputSchema: map[string]any{
+				"type":       "object",
+				"properties": map[string]any{},
+			},
+		},
+		{
+			Name:         "list_documents",
+			Title:        "List Documents",
+			Description:  "List accessible notes/documents in Rowe (excludes hidden daily task containers).",
+			Category:     "documents",
+			ReadOnly:     true,
+			Idempotent:   true,
+			RequiresDocs: true,
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"include_trashed": map[string]any{"type": "boolean", "description": "Include trashed documents (default false)."},
+					"folder_id":       map[string]any{"type": "string", "description": "Optional folder ID filter."},
+					"query":           map[string]any{"type": "string", "description": "Optional case-insensitive title filter."},
+				},
+			},
+		},
+		{
+			Name:         "read_document",
+			Title:        "Read Document",
+			Description:  "Read the full Markdown content of an unlocked accessible Rowe document by document_id or title.",
+			Category:     "documents",
+			ReadOnly:     true,
+			Idempotent:   true,
+			RequiresDocs: true,
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"document_id": map[string]any{"type": "string", "description": "Document ID to read."},
+					"title":       map[string]any{"type": "string", "description": "Case-insensitive title lookup if document_id is omitted."},
+				},
+			},
+		},
+		{
+			Name:        "search_documents",
+			Title:       "Search Workspace",
+			Description: "Search across unlocked accessible Rowe documents and/or tasks by keyword.",
+			Category:    "meta",
+			ReadOnly:    true,
+			Idempotent:  true,
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"query"},
+				"properties": map[string]any{
+					"query": map[string]any{"type": "string", "description": "Search keyword or phrase."},
+				},
+			},
+		},
+		{
+			Name:          "create_document",
+			Title:         "Create Document",
+			Description:   "Create a new Rowe document from a title and Markdown body (optionally in a folder). Syncs immediately to macOS and iOS.",
+			Category:      "documents",
+			RequiresDocs:  true,
+			RequiresWrite: true,
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"title"},
+				"properties": map[string]any{
+					"title":     map[string]any{"type": "string", "description": "Document title."},
+					"markdown":  map[string]any{"type": "string", "description": "Markdown body supporting headings (#/##/###), checklists (- [ ]), bullets (- ), code blocks (```lang), quotes (> ), and dividers (---)."},
+					"folder_id": map[string]any{"type": "string", "description": "Optional target folder ID (must be within Selected Folders if scoped)."},
+				},
+			},
+		},
+		{
+			Name:          "update_document",
+			Title:         "Update Document",
+			Description:   "Update an unlocked document's title and/or append or replace its Markdown blocks while preserving document style/theme.",
+			Category:      "documents",
+			Idempotent:    true,
+			RequiresDocs:  true,
+			RequiresWrite: true,
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"document_id"},
+				"properties": map[string]any{
+					"document_id": map[string]any{"type": "string", "description": "ID of the document to update."},
+					"title":       map[string]any{"type": "string", "description": "Optional new title."},
+					"markdown":    map[string]any{"type": "string", "description": "Markdown content to append or replace."},
+					"mode":        map[string]any{"type": "string", "enum": []string{"append", "replace"}, "description": "Whether to append or replace blocks (default append)."},
+				},
+			},
+		},
+		{
+			Name:          "delete_document",
+			Title:         "Trash Document",
+			Description:   "Move an accessible Rowe document to Trash (reversible in app).",
+			Category:      "documents",
+			Destructive:   true,
+			Idempotent:    true,
+			RequiresDocs:  true,
+			RequiresWrite: true,
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"document_id"},
+				"properties": map[string]any{
+					"document_id": map[string]any{"type": "string", "description": "ID of the document to move to Trash."},
+				},
+			},
+		},
+		{
+			Name:        "list_tasks",
+			Title:       "List Tasks",
+			Description: "List tasks in Rowe. Filter by date (YYYY-MM-DD, 'today', 'tomorrow') or list all accessible tasks with repeat rules.",
+			Category:    "tasks",
+			ReadOnly:    true,
+			Idempotent:  true,
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"date":              map[string]any{"type": "string", "description": "Optional date filter: YYYY-MM-DD, 'today', 'tomorrow', or 'yesterday'."},
+					"include_completed": map[string]any{"type": "boolean", "description": "Include completed/canceled tasks (default true)."},
+				},
+			},
+		},
+		{
+			Name:          "create_task",
+			Title:         "Create Task",
+			Description:   "Create a new task on a given day (defaults to today) with optional notes and repeat frequency, syncing live to macOS and iOS.",
+			Category:      "tasks",
+			RequiresWrite: true,
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"title"},
+				"properties": map[string]any{
+					"title":            map[string]any{"type": "string", "description": "Task title."},
+					"date":             map[string]any{"type": "string", "description": "Schedule date YYYY-MM-DD, 'today', or 'tomorrow' (default today)."},
+					"notes":            map[string]any{"type": "string", "description": "Optional task notes."},
+					"repeat_frequency": map[string]any{"type": "string", "enum": supportedRepeatFrequencies, "description": "Optional repeat schedule (e.g. 'Daily', 'Weekdays', 'Weekly', 'Every 2 Weeks', 'Monthly', 'Yearly')."},
+				},
+			},
+		},
+		{
+			Name:          "update_task",
+			Title:         "Update Task",
+			Description:   "Update a task's completion state (pending/completed/canceled), title, notes, schedule date, or repeat frequency. Completing a repeating task automatically spawns its next pending occurrence.",
+			Category:      "tasks",
+			Idempotent:    true,
+			RequiresWrite: true,
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"task_id"},
+				"properties": map[string]any{
+					"task_id":          map[string]any{"type": "string", "description": "Task block ID."},
+					"title":            map[string]any{"type": "string", "description": "Optional new title."},
+					"notes":            map[string]any{"type": "string", "description": "Optional updated notes."},
+					"state":            map[string]any{"type": "string", "enum": []string{"pending", "completed", "canceled"}, "description": "New completion state."},
+					"schedule_date":    map[string]any{"type": "string", "description": "Optional new schedule date YYYY-MM-DD, 'today', or 'tomorrow'."},
+					"repeat_frequency": map[string]any{"type": "string", "enum": append([]string{"None"}, supportedRepeatFrequencies...), "description": "Optional repeat frequency ('None' clears repeat)."},
+				},
+			},
+		},
+		{
+			Name:          "delete_task",
+			Title:         "Delete Task",
+			Description:   "Delete a task (CRDT tombstone) and sync immediately across devices.",
+			Category:      "tasks",
+			Destructive:   true,
+			Idempotent:    true,
+			RequiresWrite: true,
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"task_id"},
+				"properties": map[string]any{
+					"task_id": map[string]any{"type": "string", "description": "Task block ID to delete."},
+				},
+			},
+		},
+	}
+}
+
+func mcpToolSpecsForPolicy(p accessPolicy) []mcpToolSpec {
+	var filtered []mcpToolSpec
+	for _, spec := range allMCPToolSpecs() {
+		if spec.RequiresWrite && !p.canWrite() {
+			continue
+		}
+		if spec.RequiresDocs && !p.canReadDocuments() {
+			continue
+		}
+		filtered = append(filtered, spec)
+	}
+	return filtered
+}
+
+func mcpToolDefinitionsForPolicy(p accessPolicy) []map[string]any {
+	specs := mcpToolSpecsForPolicy(p)
+	out := make([]map[string]any, 0, len(specs))
+	for _, spec := range specs {
+		out = append(out, map[string]any{
+			"name":        spec.Name,
+			"description": spec.Description,
+			"inputSchema": spec.InputSchema,
+			"annotations": map[string]any{
+				"title":           spec.Title,
+				"readOnlyHint":    spec.ReadOnly,
+				"destructiveHint": spec.Destructive,
+				"idempotentHint":  spec.Idempotent,
+				"openWorldHint":   false,
+			},
+		})
+	}
+	return out
+}
+
+func buildMCPInstructions(p accessPolicy) string {
+	connLabel := "OAuth Session (Full Account)"
+	permLabel := permReadAndWrite
+	scopeLabel := scopeAllDocuments
+	if p.Connection != nil {
+		connLabel = p.Connection.Name
+		permLabel = p.Connection.Permission
+		scopeLabel = p.DocumentScope
+	}
+	return fmt.Sprintf(
+		"Rowe Workspace MCP (%s · %s · %s). All writes sync live over SSE to macOS & iOS. "+
+			"Call get_workspace_context or read resource rowe://docs/agent-guide before complex edits. "+
+			"PIN-locked notes use client-side AES-256-GCM encryption and are unreadable/unwritable here. "+
+			"Marking a repeating task completed automatically schedules its next occurrence.",
+		connLabel, permLabel, scopeLabel,
+	)
+}
+
+func mcpResourceDefinitions(p accessPolicy) []map[string]any {
+	resources := []map[string]any{
+		{
+			"uri":         "rowe://docs/agent-guide",
+			"name":        "Rowe MCP Agent Guide",
+			"description": "Live reference for Rowe MCP tools, Markdown block syntax, repeating task rules, scopes, and encryption boundaries (auto-generated from server schema).",
+			"mimeType":    "text/markdown",
+		},
+		{
+			"uri":         "rowe://workspace/overview",
+			"name":        "Workspace Overview",
+			"description": "Live JSON snapshot of accessible folders, document counts, and today's pending tasks.",
+			"mimeType":    "application/json",
+		},
+	}
+	_ = p
+	return resources
+}
+
+func (h *MCPHandler) buildDynamicAgentGuide(ctx context.Context, p accessPolicy) string {
+	var b strings.Builder
+	b.WriteString("# Rowe Workspace MCP — Agent Guide\n")
+	b.WriteString(fmt.Sprintf("_Schema version `%s` · Today (UTC): `%s`_\n\n", roweAppSchemaVersion, time.Now().UTC().Format("2006-01-02")))
+
+	b.WriteString("## 1. Active Session Scope\n")
+	if p.Connection != nil {
+		b.WriteString(fmt.Sprintf("- **Connection**: `%s` (`%s`)\n", p.Connection.Name, p.Connection.Kind))
+		b.WriteString(fmt.Sprintf("- **Permission**: `%s`\n", p.Connection.Permission))
+		b.WriteString(fmt.Sprintf("- **Document Scope**: `%s`\n", p.DocumentScope))
+		if p.DocumentScope == scopeSelectedFolders {
+			folders, _ := h.store.ListFolders(ctx, p.UserID)
+			var allowed []string
+			for _, f := range folders {
+				if p.SelectedFolderIDs[f.ID] {
+					allowed = append(allowed, fmt.Sprintf("`%s` (`%s`)", f.Name, f.ID))
+				}
+			}
+			if len(allowed) > 0 {
+				b.WriteString("- **Allowed Folders**: " + strings.Join(allowed, ", ") + "\n")
+			} else {
+				b.WriteString("- **Allowed Folders**: _(none configured yet)_\n")
+			}
+		}
+	} else {
+		b.WriteString("- **Connection**: Authenticated OAuth Session (`Read and Write` · `All Documents`)\n")
+	}
+	b.WriteString("- **Zero-Knowledge Locked Docs**: Notes locked with a PIN use client-side AES-256-GCM; MCP cannot inspect or edit them.\n")
+	b.WriteString("- **Live Sync**: All mutations push immediately via SSE to macOS & iOS.\n\n")
+
+	b.WriteString("## 2. Available Tools\n")
+	for _, spec := range mcpToolSpecsForPolicy(p) {
+		mode := "write"
+		if spec.ReadOnly {
+			mode = "read-only"
+		} else if spec.Destructive {
+			mode = "destructive"
+		}
+		b.WriteString(fmt.Sprintf("- **`%s`** (%s): %s\n", spec.Name, mode, spec.Description))
+	}
+	b.WriteString("\n")
+
+	b.WriteString("## 3. Rowe Content & Task Conventions\n")
+	b.WriteString("- **Markdown Blocks**: `# Title`, `## Subtitle`, `### Heading`, `- [ ] Pending Task`, `- [x] Done Task`, `- Bullet`, `> Focus Callout`, `---` Divider, and fenced ```` ```lang ```` code blocks.\n")
+	b.WriteString("- **Style/Theme Preservation**: `update_document` updates blocks while keeping the document's existing theme, paper color, font family, and backdrop intact.\n")
+	b.WriteString("- **Repeating Tasks**: Supported `repeat_frequency` values are `" + strings.Join(supportedRepeatFrequencies, "`, `") + "`. Setting `state: \"completed\"` keeps the completed row on its day and automatically creates the next pending occurrence.\n")
+	b.WriteString("- **Workflow**: Prefer `search_documents` or `list_documents` / `list_tasks(date: \"today\")` first rather than modifying docs blindly.\n")
+	return b.String()
+}
+
+func (h *MCPHandler) buildWorkspaceOverviewJSON(ctx context.Context, p accessPolicy) string {
+	docs, err := h.store.ListDocumentsSince(ctx, p.UserID, time.Time{})
+	if err != nil {
+		return `{"error":"could not load workspace"}`
+	}
+	folders, _ := h.store.ListFolders(ctx, p.UserID)
+
+	accessibleFolders := make([]model.SyncFolder, 0, len(folders))
+	if p.canReadDocuments() {
+		for _, f := range folders {
+			if p.canAccessFolder(f.ID) {
+				accessibleFolders = append(accessibleFolders, f)
+			}
+		}
+	}
+
+	todayKey := time.Now().UTC().Format("2006-01-02")
+	docCount, lockedCount, pendingTasksTotal, todayPending := 0, 0, 0, 0
+	for i := range docs {
+		d := &docs[i]
+		if d.DeletedAt != nil || d.IsTrashed {
+			continue
+		}
+		if strings.HasPrefix(d.ID, taskDayDocPrefix) {
+			if p.canAccessTaskContainer(d) {
+				for _, blk := range decodeRoweBlocks(d.PayloadJSON) {
+					if blk.DeletedAt == nil && (blk.ListStyle == "todo" || blk.Task != nil) {
+						st := 0
+						if blk.Task != nil {
+							st = blk.Task.State
+						}
+						if st == 0 {
+							pendingTasksTotal++
+							day := strings.TrimPrefix(d.ID, taskDayDocPrefix)
+							if day == todayKey {
+								todayPending++
+							}
+						}
+					}
+				}
+			}
+			continue
+		}
+		if p.canAccessDocument(d) {
+			docCount++
+			if d.IsLocked {
+				lockedCount++
+			}
+		}
+	}
+
+	out := map[string]any{
+		"serverDateUTC":       todayKey,
+		"permission":          permLabelForPolicy(p),
+		"documentScope":       p.DocumentScope,
+		"accessibleDocs":      docCount,
+		"lockedDocsSkipped":   lockedCount,
+		"accessibleFolders":   accessibleFolders,
+		"pendingTasksTotal":   pendingTasksTotal,
+		"pendingTasksToday":   todayPending,
+		"repeatFrequencies":   supportedRepeatFrequencies,
+		"schemaVersion":       roweAppSchemaVersion,
+	}
+	b, _ := json.MarshalIndent(out, "", "  ")
+	return string(b)
+}
+
+func permLabelForPolicy(p accessPolicy) string {
+	if p.ReadOnly {
+		return permReadOnly
+	}
+	return permReadAndWrite
+}

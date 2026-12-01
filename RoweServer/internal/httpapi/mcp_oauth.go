@@ -73,11 +73,15 @@ func requestOrigin(r *http.Request) string {
 	return scheme + "://" + host
 }
 
-// ProtectedResourceMetadata serves RFC 9728 metadata at /.well-known/oauth-protected-resource.
+// ProtectedResourceMetadata serves RFC 9728 metadata at /.well-known/oauth-protected-resource/*.
 func (h *MCPOAuthHandler) ProtectedResourceMetadata(w http.ResponseWriter, r *http.Request) {
 	origin := requestOrigin(r)
+	resourcePath := strings.TrimPrefix(r.URL.Path, "/.well-known/oauth-protected-resource")
+	if resourcePath == "" || resourcePath == "/" {
+		resourcePath = "/mcp"
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"resource":                 origin + "/mcp",
+		"resource":                 origin + resourcePath,
 		"authorization_servers":    []string{origin},
 		"bearer_methods_supported": []string{"header"},
 		"scopes_supported":         []string{"rowe:read", "rowe:write"},

@@ -155,6 +155,8 @@ func (s *sqliteDB) queryRowsLocked(query string, args []any, scan func(cols []an
 			switch C.sqlite3_column_type(stmt, C.int(i)) {
 			case C.SQLITE_INTEGER:
 				vals[i] = int64(C.sqlite3_column_int64(stmt, C.int(i)))
+			case C.SQLITE_FLOAT:
+				vals[i] = float64(C.sqlite3_column_double(stmt, C.int(i)))
 			case C.SQLITE_TEXT:
 				ptr := C.sqlite3_column_text(stmt, C.int(i))
 				n := C.sqlite3_column_bytes(stmt, C.int(i))
@@ -197,6 +199,8 @@ func (s *sqliteDB) prepareLocked(query string, args ...any) (*C.sqlite3_stmt, er
 			rc = C.sqlite3_bind_int64(stmt, pos, C.sqlite3_int64(v))
 		case int64:
 			rc = C.sqlite3_bind_int64(stmt, pos, C.sqlite3_int64(v))
+		case float64:
+			rc = C.sqlite3_bind_double(stmt, pos, C.double(v))
 		case bool:
 			if v {
 				rc = C.sqlite3_bind_int64(stmt, pos, 1)

@@ -18,10 +18,8 @@ import (
 
 const taskDayDocPrefix = "tasks-day-"
 
-// MCPHandler implements the Model Context Protocol (MCP) Streamable HTTP transport
-// directly on RoweServer so remote AI clients (ChatGPT Web, Claude Web, Cursor, etc.)
-// can read and manage the authenticated user's unlocked documents and tasks with
-// real-time SSE sync to macOS and iOS.
+// MCPHandler implements the Model Context Protocol (MCP 2025-03-26) Streamable HTTP transport
+// directly on RoweServer for both OAuth (/mcp) and account-bound Connection endpoints (/mcp/c/{connKey}).
 type MCPHandler struct {
 	store store.Store
 	hub   *EventHub
@@ -51,35 +49,43 @@ type mcpError struct {
 	Message string `json:"message"`
 }
 
+type roweRepeatRule struct {
+	Frequency    string     `json:"frequency"`
+	WeekdayIndex *int       `json:"weekdayIndex,omitempty"`
+	StartDate    *time.Time `json:"startDate,omitempty"`
+}
+
 // Rowe block JSON schema matching RoweCore/Models/Block.swift
 type roweTaskMeta struct {
-	State        int        `json:"state"`
-	ScheduleDate *time.Time `json:"scheduleDate,omitempty"`
-	CheckedDate  *time.Time `json:"checkedDate,omitempty"`
-	DeadlineDate *time.Time `json:"deadlineDate,omitempty"`
-	Notes        string     `json:"notes,omitempty"`
-	IsInbox      bool       `json:"isInbox"`
+	State        int             `json:"state"`
+	ScheduleDate *time.Time      `json:"scheduleDate,omitempty"`
+	CheckedDate  *time.Time      `json:"checkedDate,omitempty"`
+	DeadlineDate *time.Time      `json:"deadlineDate,omitempty"`
+	ReminderDate *time.Time      `json:"reminderDate,omitempty"`
+	RepeatRule   *roweRepeatRule `json:"repeatRule,omitempty"`
+	Notes        string          `json:"notes,omitempty"`
+	IsInbox      bool            `json:"isInbox"`
 }
 
 type roweBlock struct {
-	ID             string        `json:"id"`
-	DocumentID     string        `json:"documentId"`
-	Kind           string        `json:"kind"`
-	Content        string        `json:"content"`
-	TextStyle      string        `json:"textStyle"`
-	ListStyle      string        `json:"listStyle"`
-	IndentLevel    int           `json:"indentLevel"`
-	Alignment      string        `json:"alignment"`
-	Decoration     string        `json:"decoration"`
-	Color          string        `json:"color"`
-	CodeLanguage   string        `json:"codeLanguage,omitempty"`
-	Task           *roweTaskMeta `json:"task,omitempty"`
-	UpdatedAt      time.Time     `json:"updatedAt"`
-	DeletedAt      *time.Time    `json:"deletedAt,omitempty"`
-	SortOrder      *float64      `json:"sortOrder,omitempty"`
+	ID           string        `json:"id"`
+	DocumentID   string        `json:"documentId"`
+	Kind         string        `json:"kind"`
+	Content      string        `json:"content"`
+	TextStyle    string        `json:"textStyle"`
+	ListStyle    string        `json:"listStyle"`
+	IndentLevel  int           `json:"indentLevel"`
+	Alignment    string        `json:"alignment"`
+	Decoration   string        `json:"decoration"`
+	Color        string        `json:"color"`
+	CodeLanguage string        `json:"codeLanguage,omitempty"`
+	Task         *roweTaskMeta `json:"task,omitempty"`
+	UpdatedAt    time.Time     `json:"updatedAt"`
+	DeletedAt    *time.Time    `json:"deletedAt,omitempty"`
+	SortOrder    *float64      `json:"sortOrder,omitempty"`
 }
 
-func (h *MCPHandler) authenticate(w http.ResponseWriter, r *http.Request) (string, bool) {
+func (h *MCPHandler) authenticateOAuth(w http.ResponseWriter, r *http.Request) (string, bool) {
 	authHeader := r.Header.Get("Authorization")
 	if !strings.HasPrefix(authHeader, "Bearer ") {
 		origin := requestOrigin(r)
@@ -98,23 +104,38 @@ func (h *MCPHandler) authenticate(w http.ResponseWriter, r *http.Request) (strin
 	return claims.Subject, true
 }
 
-// Handle serves POST/GET/DELETE /mcp (MCP Streamable HTTP).
+// Handle serves POST/GET/DELETE /mcp (OAuth Bearer Streamable HTTP).
 func (h *MCPHandler) Handle(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodOptions {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	userID, ok := h.authenticate(w, r)
+	userID, ok := h.authenticateOAuth(w, r)
 	if !ok {
 		return
 	}
+	h.handleWithPolicy(w, r, fullUserPolicy(userID))
+}
 
+// HandleConnection serves POST/GET/DELETE /mcp/c/{connKey} (Public secret slug, Token Bearer, or scoped OAuth).
+func (h *MCPHandler) HandleConnection(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	policy, ok := resolveExternalConnection(r.Context(), h.store, h.cfg, w, r, r.PathValue("connKey"), connKindMCP)
+	if !ok {
+		return
+	}
+	h.handleWithPolicy(w, r, policy)
+}
+
+func (h *MCPHandler) handleWithPolicy(w http.ResponseWriter, r *http.Request, policy accessPolicy) {
 	switch r.Method {
 	case http.MethodDelete:
 		w.WriteHeader(http.StatusNoContent)
 		return
 	case http.MethodGet:
-		// Streamable HTTP optional GET SSE endpoint for server-initiated notifications
 		flusher, ok := w.(http.Flusher)
 		if !ok {
 			writeError(w, http.StatusMethodNotAllowed, "streaming unsupported")
@@ -150,13 +171,13 @@ func (h *MCPHandler) Handle(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
-		h.dispatchRPC(w, r, userID, req)
+		h.dispatchRPC(w, r, policy, req)
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
 	}
 }
 
-func (h *MCPHandler) dispatchRPC(w http.ResponseWriter, r *http.Request, userID string, req mcpRequest) {
+func (h *MCPHandler) dispatchRPC(w http.ResponseWriter, r *http.Request, policy accessPolicy, req mcpRequest) {
 	sessionID := r.Header.Get("Mcp-Session-Id")
 	if sessionID == "" {
 		sessionID = crypto.NewID()
@@ -171,12 +192,14 @@ func (h *MCPHandler) dispatchRPC(w http.ResponseWriter, r *http.Request, userID 
 			Result: map[string]any{
 				"protocolVersion": "2025-03-26",
 				"capabilities": map[string]any{
-					"tools": map[string]any{"listChanged": false},
+					"tools":     map[string]any{"listChanged": false},
+					"resources": map[string]any{"subscribe": false, "listChanged": false},
 				},
 				"serverInfo": map[string]any{
 					"name":    "Rowe Workspace",
-					"version": "1.0.0",
+					"version": "2.0.0",
 				},
+				"instructions": buildMCPInstructions(policy),
 			},
 		})
 	case "notifications/initialized":
@@ -192,9 +215,65 @@ func (h *MCPHandler) dispatchRPC(w http.ResponseWriter, r *http.Request, userID 
 			JSONRPC: "2.0",
 			ID:      req.ID,
 			Result: map[string]any{
-				"tools": mcpToolDefinitions(),
+				"tools": mcpToolDefinitionsForPolicy(policy),
 			},
 		})
+	case "resources/list":
+		writeJSON(w, http.StatusOK, mcpResponse{
+			JSONRPC: "2.0",
+			ID:      req.ID,
+			Result: map[string]any{
+				"resources": mcpResourceDefinitions(policy),
+			},
+		})
+	case "resources/read":
+		var params struct {
+			URI string `json:"uri"`
+		}
+		if err := json.Unmarshal(req.Params, &params); err != nil || strings.TrimSpace(params.URI) == "" {
+			writeJSON(w, http.StatusOK, mcpResponse{
+				JSONRPC: "2.0",
+				ID:      req.ID,
+				Error:   &mcpError{Code: -32602, Message: "uri is required"},
+			})
+			return
+		}
+		switch params.URI {
+		case "rowe://docs/agent-guide":
+			writeJSON(w, http.StatusOK, mcpResponse{
+				JSONRPC: "2.0",
+				ID:      req.ID,
+				Result: map[string]any{
+					"contents": []map[string]any{
+						{
+							"uri":      params.URI,
+							"mimeType": "text/markdown",
+							"text":     h.buildDynamicAgentGuide(r.Context(), policy),
+						},
+					},
+				},
+			})
+		case "rowe://workspace/overview":
+			writeJSON(w, http.StatusOK, mcpResponse{
+				JSONRPC: "2.0",
+				ID:      req.ID,
+				Result: map[string]any{
+					"contents": []map[string]any{
+						{
+							"uri":      params.URI,
+							"mimeType": "application/json",
+							"text":     h.buildWorkspaceOverviewJSON(r.Context(), policy),
+						},
+					},
+				},
+			})
+		default:
+			writeJSON(w, http.StatusOK, mcpResponse{
+				JSONRPC: "2.0",
+				ID:      req.ID,
+				Error:   &mcpError{Code: -32602, Message: "unknown resource URI: " + params.URI},
+			})
+		}
 	case "tools/call":
 		var callParams struct {
 			Name      string          `json:"name"`
@@ -208,7 +287,7 @@ func (h *MCPHandler) dispatchRPC(w http.ResponseWriter, r *http.Request, userID 
 			})
 			return
 		}
-		text, isErr := h.executeTool(r.Context(), userID, callParams.Name, callParams.Arguments)
+		text, isErr := h.executeToolPolicy(r.Context(), policy, callParams.Name, callParams.Arguments)
 		writeJSON(w, http.StatusOK, mcpResponse{
 			JSONRPC: "2.0",
 			ID:      req.ID,
@@ -228,170 +307,92 @@ func (h *MCPHandler) dispatchRPC(w http.ResponseWriter, r *http.Request, userID 
 	}
 }
 
-func mcpToolDefinitions() []map[string]any {
-	return []map[string]any{
-		{
-			"name":        "list_documents",
-			"description": "List all non-trashed notes/documents in the user's Rowe workspace (excluding hidden daily task containers).",
-			"inputSchema": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"include_trashed": map[string]any{"type": "boolean", "description": "Include trashed documents (default false)."},
-				},
-			},
-		},
-		{
-			"name":        "read_document",
-			"description": "Read the full Markdown content of an unlocked Rowe document by document_id or title.",
-			"inputSchema": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"document_id": map[string]any{"type": "string", "description": "Document ID to read."},
-					"title":       map[string]any{"type": "string", "description": "Case-insensitive title lookup if document_id is omitted."},
-				},
-			},
-		},
-		{
-			"name":        "search_documents",
-			"description": "Search across all unlocked Rowe documents and tasks by keyword.",
-			"inputSchema": map[string]any{
-				"type":     "object",
-				"required": []string{"query"},
-				"properties": map[string]any{
-					"query": map[string]any{"type": "string", "description": "Search keyword or phrase."},
-				},
-			},
-		},
-		{
-			"name":        "create_document",
-			"description": "Create a new Rowe document from a title and Markdown body. Syncs immediately to macOS and iOS.",
-			"inputSchema": map[string]any{
-				"type":     "object",
-				"required": []string{"title"},
-				"properties": map[string]any{
-					"title":    map[string]any{"type": "string", "description": "Document title."},
-					"markdown": map[string]any{"type": "string", "description": "Markdown body content."},
-				},
-			},
-		},
-		{
-			"name":        "update_document",
-			"description": "Update an unlocked Rowe document's title and/or append or replace its Markdown content.",
-			"inputSchema": map[string]any{
-				"type":     "object",
-				"required": []string{"document_id"},
-				"properties": map[string]any{
-					"document_id": map[string]any{"type": "string", "description": "ID of the document to update."},
-					"title":       map[string]any{"type": "string", "description": "Optional new title."},
-					"markdown":    map[string]any{"type": "string", "description": "Markdown content to append or replace."},
-					"mode":        map[string]any{"type": "string", "enum": []string{"append", "replace"}, "description": "Whether to append or replace blocks (default append)."},
-				},
-			},
-		},
-		{
-			"name":        "delete_document",
-			"description": "Move a Rowe document to Trash.",
-			"inputSchema": map[string]any{
-				"type":     "object",
-				"required": []string{"document_id"},
-				"properties": map[string]any{
-					"document_id": map[string]any{"type": "string", "description": "ID of the document to trash."},
-				},
-			},
-		},
-		{
-			"name":        "list_tasks",
-			"description": "List tasks in the user's Rowe account. Filter by date (YYYY-MM-DD, 'today', 'tomorrow') or list all tasks.",
-			"inputSchema": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"date":              map[string]any{"type": "string", "description": "Optional date filter: YYYY-MM-DD, 'today', or 'tomorrow'."},
-					"include_completed": map[string]any{"type": "boolean", "description": "Include completed/canceled tasks (default true)."},
-				},
-			},
-		},
-		{
-			"name":        "create_task",
-			"description": "Create a new task in Rowe on a given day (defaults to today) and sync immediately to macOS and iOS.",
-			"inputSchema": map[string]any{
-				"type":     "object",
-				"required": []string{"title"},
-				"properties": map[string]any{
-					"title": map[string]any{"type": "string", "description": "Task title."},
-					"date":  map[string]any{"type": "string", "description": "Schedule date YYYY-MM-DD, 'today', or 'tomorrow' (default today)."},
-					"notes": map[string]any{"type": "string", "description": "Optional task notes."},
-				},
-			},
-		},
-		{
-			"name":        "update_task",
-			"description": "Update a task's completion state (pending/completed/canceled), title, or schedule date (YYYY-MM-DD).",
-			"inputSchema": map[string]any{
-				"type":     "object",
-				"required": []string{"task_id"},
-				"properties": map[string]any{
-					"task_id":       map[string]any{"type": "string", "description": "Task block ID."},
-					"title":         map[string]any{"type": "string", "description": "Optional new title."},
-					"state":         map[string]any{"type": "string", "enum": []string{"pending", "completed", "canceled"}, "description": "New completion state."},
-					"schedule_date": map[string]any{"type": "string", "description": "Optional new schedule date YYYY-MM-DD."},
-				},
-			},
-		},
-		{
-			"name":        "delete_task",
-			"description": "Delete a task (CRDT tombstone) and sync immediately across devices.",
-			"inputSchema": map[string]any{
-				"type":     "object",
-				"required": []string{"task_id"},
-				"properties": map[string]any{
-					"task_id": map[string]any{"type": "string", "description": "Task block ID to delete."},
-				},
-			},
-		},
-	}
-}
-
-func (h *MCPHandler) executeTool(ctx context.Context, userID, name string, rawArgs json.RawMessage) (string, bool) {
+func (h *MCPHandler) executeToolPolicy(ctx context.Context, p accessPolicy, name string, rawArgs json.RawMessage) (string, bool) {
 	switch name {
+	case "get_workspace_context":
+		return h.buildWorkspaceOverviewJSON(ctx, p), false
+	case "list_folders":
+		return h.toolListFoldersPolicy(ctx, p)
 	case "list_documents":
-		return h.toolListDocuments(ctx, userID, rawArgs)
+		return h.toolListDocumentsPolicy(ctx, p, rawArgs)
 	case "read_document":
-		return h.toolReadDocument(ctx, userID, rawArgs)
+		return h.toolReadDocumentPolicy(ctx, p, rawArgs)
 	case "search_documents":
-		return h.toolSearchDocuments(ctx, userID, rawArgs)
+		return h.toolSearchDocumentsPolicy(ctx, p, rawArgs)
 	case "create_document":
-		return h.toolCreateDocument(ctx, userID, rawArgs)
+		return h.toolCreateDocumentPolicy(ctx, p, rawArgs)
 	case "update_document":
-		return h.toolUpdateDocument(ctx, userID, rawArgs)
+		return h.toolUpdateDocumentPolicy(ctx, p, rawArgs)
 	case "delete_document":
-		return h.toolDeleteDocument(ctx, userID, rawArgs)
+		return h.toolDeleteDocumentPolicy(ctx, p, rawArgs)
 	case "list_tasks":
-		return h.toolListTasks(ctx, userID, rawArgs)
+		return h.toolListTasksPolicy(ctx, p, rawArgs)
 	case "create_task":
-		return h.toolCreateTask(ctx, userID, rawArgs)
+		return h.toolCreateTaskPolicy(ctx, p, rawArgs)
 	case "update_task":
-		return h.toolUpdateTask(ctx, userID, rawArgs)
+		return h.toolUpdateTaskPolicy(ctx, p, rawArgs)
 	case "delete_task":
-		return h.toolDeleteTask(ctx, userID, rawArgs)
+		return h.toolDeleteTaskPolicy(ctx, p, rawArgs)
 	default:
 		return "unknown tool: " + name, true
 	}
 }
 
-// MARK: - Document Tools
+// MARK: - Folders & Document Tools
 
-func (h *MCPHandler) toolListDocuments(ctx context.Context, userID string, rawArgs json.RawMessage) (string, bool) {
+func (h *MCPHandler) toolListFoldersPolicy(ctx context.Context, p accessPolicy) (string, bool) {
+	if !p.canReadDocuments() {
+		return "this connection has 'Tasks Only' scope and cannot access folders", true
+	}
+	folders, err := h.store.ListFolders(ctx, p.UserID)
+	if err != nil {
+		return "failed to list folders: " + err.Error(), true
+	}
+	docs, _ := h.store.ListDocumentsSince(ctx, p.UserID, time.Time{})
+	counts := map[string]int{}
+	for i := range docs {
+		d := &docs[i]
+		if d.DeletedAt == nil && !d.IsTrashed && !strings.HasPrefix(d.ID, taskDayDocPrefix) && d.FolderID != "" {
+			counts[d.FolderID]++
+		}
+	}
+	type folderOut struct {
+		ID            string `json:"id"`
+		Name          string `json:"name"`
+		DocumentCount int    `json:"documentCount"`
+	}
+	var out []folderOut
+	for _, f := range folders {
+		if p.canAccessFolder(f.ID) {
+			out = append(out, folderOut{ID: f.ID, Name: f.Name, DocumentCount: counts[f.ID]})
+		}
+	}
+	b, _ := json.MarshalIndent(map[string]any{"count": len(out), "folders": out}, "", "  ")
+	return string(b), false
+}
+
+func (h *MCPHandler) toolListDocumentsPolicy(ctx context.Context, p accessPolicy, rawArgs json.RawMessage) (string, bool) {
+	if !p.canReadDocuments() {
+		return "this connection has 'Tasks Only' scope and cannot list documents", true
+	}
 	var args struct {
-		IncludeTrashed bool `json:"include_trashed"`
+		IncludeTrashed bool   `json:"include_trashed"`
+		FolderID       string `json:"folder_id"`
+		Query          string `json:"query"`
 	}
 	_ = json.Unmarshal(rawArgs, &args)
+	if args.FolderID != "" && !p.canAccessFolder(args.FolderID) {
+		return "requested folder_id is outside this connection's scope", true
+	}
 
-	docs, err := h.store.ListDocumentsSince(ctx, userID, time.Time{})
+	docs, err := h.store.ListDocumentsSince(ctx, p.UserID, time.Time{})
 	if err != nil {
 		return "failed to list documents: " + err.Error(), true
 	}
+	q := strings.ToLower(strings.TrimSpace(args.Query))
 	type docSummary struct {
 		ID        string `json:"id"`
+		FolderID  string `json:"folderId,omitempty"`
 		Title     string `json:"title"`
 		IsLocked  bool   `json:"isLocked"`
 		IsStarred bool   `json:"isStarred"`
@@ -399,19 +400,30 @@ func (h *MCPHandler) toolListDocuments(ctx context.Context, userID string, rawAr
 		UpdatedAt string `json:"updatedAt"`
 	}
 	var out []docSummary
-	for _, d := range docs {
+	for i := range docs {
+		d := &docs[i]
 		if d.DeletedAt != nil || strings.HasPrefix(d.ID, taskDayDocPrefix) {
 			continue
 		}
+		if !p.canAccessDocument(d) {
+			continue
+		}
 		if d.IsTrashed && !args.IncludeTrashed {
+			continue
+		}
+		if args.FolderID != "" && d.FolderID != args.FolderID {
 			continue
 		}
 		title := d.Title
 		if strings.TrimSpace(title) == "" {
 			title = "Untitled"
 		}
+		if q != "" && !strings.Contains(strings.ToLower(title), q) {
+			continue
+		}
 		out = append(out, docSummary{
 			ID:        d.ID,
+			FolderID:  d.FolderID,
 			Title:     title,
 			IsLocked:  d.IsLocked,
 			IsStarred: d.IsStarred,
@@ -424,7 +436,10 @@ func (h *MCPHandler) toolListDocuments(ctx context.Context, userID string, rawAr
 	return string(b), false
 }
 
-func (h *MCPHandler) toolReadDocument(ctx context.Context, userID string, rawArgs json.RawMessage) (string, bool) {
+func (h *MCPHandler) toolReadDocumentPolicy(ctx context.Context, p accessPolicy, rawArgs json.RawMessage) (string, bool) {
+	if !p.canReadDocuments() {
+		return "this connection has 'Tasks Only' scope and cannot read documents", true
+	}
 	var args struct {
 		DocumentID string `json:"document_id"`
 		Title      string `json:"title"`
@@ -433,23 +448,26 @@ func (h *MCPHandler) toolReadDocument(ctx context.Context, userID string, rawArg
 
 	var doc *model.SyncDocument
 	if args.DocumentID != "" {
-		d, err := h.store.GetDocument(ctx, userID, args.DocumentID)
+		d, err := h.store.GetDocument(ctx, p.UserID, args.DocumentID)
 		if err != nil {
 			if errors.Is(err, store.ErrNotFound) {
 				return "document not found", true
 			}
 			return "failed to load document: " + err.Error(), true
 		}
+		if !p.canAccessDocument(d) {
+			return "document is outside this connection's scope", true
+		}
 		doc = d
 	} else if args.Title != "" {
-		docs, err := h.store.ListDocumentsSince(ctx, userID, time.Time{})
+		docs, err := h.store.ListDocumentsSince(ctx, p.UserID, time.Time{})
 		if err != nil {
 			return "failed to search documents: " + err.Error(), true
 		}
 		needle := strings.ToLower(strings.TrimSpace(args.Title))
 		for i := range docs {
 			d := &docs[i]
-			if d.DeletedAt != nil || d.IsTrashed || strings.HasPrefix(d.ID, taskDayDocPrefix) {
+			if d.DeletedAt != nil || d.IsTrashed || strings.HasPrefix(d.ID, taskDayDocPrefix) || !p.canAccessDocument(d) {
 				continue
 			}
 			if strings.ToLower(strings.TrimSpace(d.Title)) == needle || strings.Contains(strings.ToLower(d.Title), needle) {
@@ -468,6 +486,7 @@ func (h *MCPHandler) toolReadDocument(ctx context.Context, userID string, rawArg
 	md := renderBlocksToMarkdown(doc.Title, blocks)
 	b, _ := json.MarshalIndent(map[string]any{
 		"id":        doc.ID,
+		"folderId":  doc.FolderID,
 		"title":     doc.Title,
 		"updatedAt": doc.UpdatedAt.UTC().Format(time.RFC3339),
 		"markdown":  md,
@@ -475,7 +494,7 @@ func (h *MCPHandler) toolReadDocument(ctx context.Context, userID string, rawArg
 	return string(b), false
 }
 
-func (h *MCPHandler) toolSearchDocuments(ctx context.Context, userID string, rawArgs json.RawMessage) (string, bool) {
+func (h *MCPHandler) toolSearchDocumentsPolicy(ctx context.Context, p accessPolicy, rawArgs json.RawMessage) (string, bool) {
 	var args struct {
 		Query string `json:"query"`
 	}
@@ -484,7 +503,7 @@ func (h *MCPHandler) toolSearchDocuments(ctx context.Context, userID string, raw
 	if q == "" {
 		return "query is required", true
 	}
-	docs, err := h.store.ListDocumentsSince(ctx, userID, time.Time{})
+	docs, err := h.store.ListDocumentsSince(ctx, p.UserID, time.Time{})
 	if err != nil {
 		return "search failed: " + err.Error(), true
 	}
@@ -495,11 +514,19 @@ func (h *MCPHandler) toolSearchDocuments(ctx context.Context, userID string, raw
 		Snippet    string `json:"snippet"`
 	}
 	var hits []hit
-	for _, d := range docs {
+	for i := range docs {
+		d := &docs[i]
 		if d.DeletedAt != nil || d.IsTrashed || d.IsLocked {
 			continue
 		}
 		isTaskDay := strings.HasPrefix(d.ID, taskDayDocPrefix)
+		if isTaskDay {
+			if !p.canAccessTaskContainer(d) {
+				continue
+			}
+		} else if !p.canAccessDocument(d) {
+			continue
+		}
 		blocks := decodeRoweBlocks(d.PayloadJSON)
 		if !isTaskDay && strings.Contains(strings.ToLower(d.Title), q) {
 			hits = append(hits, hit{Type: "document", DocumentID: d.ID, Title: d.Title, Snippet: d.Title})
@@ -530,42 +557,59 @@ func (h *MCPHandler) toolSearchDocuments(ctx context.Context, userID string, raw
 	return string(b), false
 }
 
-func (h *MCPHandler) toolCreateDocument(ctx context.Context, userID string, rawArgs json.RawMessage) (string, bool) {
+func (h *MCPHandler) toolCreateDocumentPolicy(ctx context.Context, p accessPolicy, rawArgs json.RawMessage) (string, bool) {
+	if !p.canWrite() {
+		return "this connection is Read Only and cannot create documents", true
+	}
 	var args struct {
 		Title    string `json:"title"`
 		Markdown string `json:"markdown"`
+		FolderID string `json:"folder_id"`
 	}
 	if err := json.Unmarshal(rawArgs, &args); err != nil || strings.TrimSpace(args.Title) == "" {
 		return "title is required", true
 	}
+	targetFolder, err := p.defaultTargetFolderID(strings.TrimSpace(args.FolderID))
+	if err != nil {
+		return err.Error(), true
+	}
+
 	docID := crypto.NewID()
 	blocks := parseMarkdownToRoweBlocks(docID, args.Markdown)
-	payloadBytes, _ := json.Marshal(blocks)
+	payloadStr := encodePayloadWithBlocks("", marshalBlocksToRaw(blocks), false)
 	now := time.Now().UTC()
 	doc := &model.SyncDocument{
 		ID:          docID,
-		UserID:      userID,
+		UserID:      p.UserID,
 		SpaceID:     "default-space",
+		FolderID:    targetFolder,
 		Title:       strings.TrimSpace(args.Title),
 		IsLocked:    false,
-		PayloadJSON: string(payloadBytes),
+		PayloadJSON: payloadStr,
 		UpdatedAt:   now,
 	}
 	saved, err := h.store.UpsertDocument(ctx, doc)
 	if err != nil {
 		return "failed to create document: " + err.Error(), true
 	}
-	h.publishDocEvent(userID, saved.ID)
+	h.publishDocEvent(p.UserID, saved.ID)
 	b, _ := json.MarshalIndent(map[string]any{
 		"ok":         true,
 		"documentId": saved.ID,
+		"folderId":   saved.FolderID,
 		"title":      saved.Title,
 		"blockCount": len(blocks),
 	}, "", "  ")
 	return string(b), false
 }
 
-func (h *MCPHandler) toolUpdateDocument(ctx context.Context, userID string, rawArgs json.RawMessage) (string, bool) {
+func (h *MCPHandler) toolUpdateDocumentPolicy(ctx context.Context, p accessPolicy, rawArgs json.RawMessage) (string, bool) {
+	if !p.canWrite() {
+		return "this connection is Read Only and cannot update documents", true
+	}
+	if !p.canReadDocuments() {
+		return "this connection has 'Tasks Only' scope and cannot update documents", true
+	}
 	var args struct {
 		DocumentID string `json:"document_id"`
 		Title      string `json:"title"`
@@ -575,9 +619,12 @@ func (h *MCPHandler) toolUpdateDocument(ctx context.Context, userID string, rawA
 	if err := json.Unmarshal(rawArgs, &args); err != nil || args.DocumentID == "" {
 		return "document_id is required", true
 	}
-	doc, err := h.store.GetDocument(ctx, userID, args.DocumentID)
+	doc, err := h.store.GetDocument(ctx, p.UserID, args.DocumentID)
 	if err != nil {
 		return "document not found", true
+	}
+	if !p.canAccessDocument(doc) {
+		return "document is outside this connection's scope", true
 	}
 	if doc.IsLocked {
 		return "cannot update PIN-locked document via MCP", true
@@ -586,24 +633,22 @@ func (h *MCPHandler) toolUpdateDocument(ctx context.Context, userID string, rawA
 		doc.Title = strings.TrimSpace(args.Title)
 	}
 	if args.Markdown != "" {
-		newBlocks := parseMarkdownToRoweBlocks(doc.ID, args.Markdown)
+		newBlocks := marshalBlocksToRaw(parseMarkdownToRoweBlocks(doc.ID, args.Markdown))
 		if strings.ToLower(args.Mode) == "replace" {
-			payloadBytes, _ := json.Marshal(newBlocks)
-			doc.PayloadJSON = string(payloadBytes)
+			doc.PayloadJSON = encodePayloadWithBlocks(doc.PayloadJSON, newBlocks, strings.HasPrefix(doc.ID, taskDayDocPrefix))
 		} else {
-			existing := decodeRoweBlocks(doc.PayloadJSON)
-			merged := append(existing, newBlocks...)
-			payloadBytes, _ := json.Marshal(merged)
-			doc.PayloadJSON = string(payloadBytes)
+			existingRaw, _ := decodeRawBlockSlice(doc.PayloadJSON)
+			merged := append(existingRaw, newBlocks...)
+			doc.PayloadJSON = encodePayloadWithBlocks(doc.PayloadJSON, merged, strings.HasPrefix(doc.ID, taskDayDocPrefix))
 		}
 	}
-	doc.UserID = userID
+	doc.UserID = p.UserID
 	doc.UpdatedAt = time.Now().UTC()
 	saved, err := h.store.UpsertDocument(ctx, doc)
 	if err != nil {
 		return "failed to update document: " + err.Error(), true
 	}
-	h.publishDocEvent(userID, saved.ID)
+	h.publishDocEvent(p.UserID, saved.ID)
 	b, _ := json.MarshalIndent(map[string]any{
 		"ok":         true,
 		"documentId": saved.ID,
@@ -613,24 +658,33 @@ func (h *MCPHandler) toolUpdateDocument(ctx context.Context, userID string, rawA
 	return string(b), false
 }
 
-func (h *MCPHandler) toolDeleteDocument(ctx context.Context, userID string, rawArgs json.RawMessage) (string, bool) {
+func (h *MCPHandler) toolDeleteDocumentPolicy(ctx context.Context, p accessPolicy, rawArgs json.RawMessage) (string, bool) {
+	if !p.canWrite() {
+		return "this connection is Read Only and cannot delete documents", true
+	}
+	if !p.canReadDocuments() {
+		return "this connection has 'Tasks Only' scope and cannot delete documents", true
+	}
 	var args struct {
 		DocumentID string `json:"document_id"`
 	}
 	if err := json.Unmarshal(rawArgs, &args); err != nil || args.DocumentID == "" {
 		return "document_id is required", true
 	}
-	doc, err := h.store.GetDocument(ctx, userID, args.DocumentID)
+	doc, err := h.store.GetDocument(ctx, p.UserID, args.DocumentID)
 	if err != nil {
 		return "document not found", true
 	}
+	if !p.canAccessDocument(doc) {
+		return "document is outside this connection's scope", true
+	}
 	doc.IsTrashed = true
-	doc.UserID = userID
+	doc.UserID = p.UserID
 	doc.UpdatedAt = time.Now().UTC()
 	if _, err := h.store.UpsertDocument(ctx, doc); err != nil {
 		return "failed to trash document: " + err.Error(), true
 	}
-	h.publishDocEvent(userID, doc.ID)
+	h.publishDocEvent(p.UserID, doc.ID)
 	return fmt.Sprintf(`{"ok":true,"documentId":"%s","trashed":true}`, doc.ID), false
 }
 
@@ -672,7 +726,64 @@ func taskStateName(state int) string {
 	}
 }
 
-func (h *MCPHandler) toolListTasks(ctx context.Context, userID string, rawArgs json.RawMessage) (string, bool) {
+func normalizeRepeatFrequency(raw string) string {
+	clean := strings.TrimSpace(raw)
+	for _, f := range supportedRepeatFrequencies {
+		if strings.EqualFold(clean, f) {
+			return f
+		}
+	}
+	switch strings.ToLower(clean) {
+	case "biweekly":
+		return "Every 2 Weeks"
+	default:
+		return ""
+	}
+}
+
+func nextRepeatOccurrenceUTC(rule *roweRepeatRule, scheduleDate *time.Time, now time.Time) (string, time.Time) {
+	todayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	base := todayStart
+	if scheduleDate != nil {
+		s := scheduleDate.UTC()
+		sd := time.Date(s.Year(), s.Month(), s.Day(), 0, 0, 0, 0, time.UTC)
+		if sd.After(base) {
+			base = sd
+		}
+	}
+	var next time.Time
+	switch rule.Frequency {
+	case "Daily":
+		next = base.AddDate(0, 0, 1)
+	case "Weekdays":
+		next = base.AddDate(0, 0, 1)
+		for next.Weekday() == time.Saturday || next.Weekday() == time.Sunday {
+			next = next.AddDate(0, 0, 1)
+		}
+	case "Weekly":
+		if rule.WeekdayIndex != nil && *rule.WeekdayIndex >= 1 && *rule.WeekdayIndex <= 7 {
+			// Rowe uses Calendar.weekday (1 = Sunday ... 7 = Saturday), Go uses time.Weekday (0 = Sunday ... 6 = Saturday)
+			targetWD := time.Weekday(*rule.WeekdayIndex - 1)
+			next = base.AddDate(0, 0, 1)
+			for i := 0; i < 7 && next.Weekday() != targetWD; i++ {
+				next = next.AddDate(0, 0, 1)
+			}
+		} else {
+			next = base.AddDate(0, 0, 7)
+		}
+	case "Every 2 Weeks":
+		next = base.AddDate(0, 0, 14)
+	case "Monthly":
+		next = base.AddDate(0, 1, 0)
+	case "Yearly":
+		next = base.AddDate(1, 0, 0)
+	default:
+		next = base.AddDate(0, 0, 1)
+	}
+	return next.Format("2006-01-02"), next
+}
+
+func (h *MCPHandler) toolListTasksPolicy(ctx context.Context, p accessPolicy, rawArgs json.RawMessage) (string, bool) {
 	var args struct {
 		Date             string `json:"date"`
 		IncludeCompleted *bool  `json:"include_completed"`
@@ -687,22 +798,27 @@ func (h *MCPHandler) toolListTasks(ctx context.Context, userID string, rawArgs j
 		filterDate, _ = resolveDateKey(args.Date)
 	}
 
-	docs, err := h.store.ListDocumentsSince(ctx, userID, time.Time{})
+	docs, err := h.store.ListDocumentsSince(ctx, p.UserID, time.Time{})
 	if err != nil {
 		return "failed to list tasks: " + err.Error(), true
 	}
 
 	type taskOut struct {
-		ID           string `json:"id"`
-		DocumentID   string `json:"documentId"`
-		Title        string `json:"title"`
-		State        string `json:"state"`
-		ScheduleDate string `json:"scheduleDate,omitempty"`
-		Notes        string `json:"notes,omitempty"`
+		ID              string `json:"id"`
+		DocumentID      string `json:"documentId"`
+		Title           string `json:"title"`
+		State           string `json:"state"`
+		ScheduleDate    string `json:"scheduleDate,omitempty"`
+		RepeatFrequency string `json:"repeatFrequency,omitempty"`
+		Notes           string `json:"notes,omitempty"`
 	}
 	var tasks []taskOut
-	for _, d := range docs {
+	for i := range docs {
+		d := &docs[i]
 		if d.DeletedAt != nil || d.IsTrashed || d.IsLocked {
+			continue
+		}
+		if !p.canAccessTaskContainer(d) {
 			continue
 		}
 		blocks := decodeRoweBlocks(d.PayloadJSON)
@@ -713,9 +829,13 @@ func (h *MCPHandler) toolListTasks(ctx context.Context, userID string, rawArgs j
 			st := 0
 			schedStr := ""
 			notes := ""
+			repeatFreq := ""
 			if blk.Task != nil {
 				st = blk.Task.State
 				notes = blk.Task.Notes
+				if blk.Task.RepeatRule != nil {
+					repeatFreq = blk.Task.RepeatRule.Frequency
+				}
 				if blk.Task.ScheduleDate != nil {
 					schedStr = blk.Task.ScheduleDate.UTC().Format("2006-01-02")
 				}
@@ -730,12 +850,13 @@ func (h *MCPHandler) toolListTasks(ctx context.Context, userID string, rawArgs j
 				continue
 			}
 			tasks = append(tasks, taskOut{
-				ID:           blk.ID,
-				DocumentID:   d.ID,
-				Title:        blk.Content,
-				State:        taskStateName(st),
-				ScheduleDate: schedStr,
-				Notes:        notes,
+				ID:              blk.ID,
+				DocumentID:      d.ID,
+				Title:           blk.Content,
+				State:           taskStateName(st),
+				ScheduleDate:    schedStr,
+				RepeatFrequency: repeatFreq,
+				Notes:           notes,
 			})
 		}
 	}
@@ -743,11 +864,18 @@ func (h *MCPHandler) toolListTasks(ctx context.Context, userID string, rawArgs j
 	return string(b), false
 }
 
-func (h *MCPHandler) toolCreateTask(ctx context.Context, userID string, rawArgs json.RawMessage) (string, bool) {
+func (h *MCPHandler) toolCreateTaskPolicy(ctx context.Context, p accessPolicy, rawArgs json.RawMessage) (string, bool) {
+	if !p.canWrite() {
+		return "this connection is Read Only and cannot create tasks", true
+	}
+	if p.DocumentScope == scopeSelectedFolders {
+		return "Selected Folders connections cannot write to global calendar inbox tasks; update a task inside an allowed folder document instead", true
+	}
 	var args struct {
-		Title string `json:"title"`
-		Date  string `json:"date"`
-		Notes string `json:"notes"`
+		Title           string `json:"title"`
+		Date            string `json:"date"`
+		Notes           string `json:"notes"`
+		RepeatFrequency string `json:"repeat_frequency"`
 	}
 	if err := json.Unmarshal(rawArgs, &args); err != nil || strings.TrimSpace(args.Title) == "" {
 		return "title is required", true
@@ -756,17 +884,22 @@ func (h *MCPHandler) toolCreateTask(ctx context.Context, userID string, rawArgs 
 	docID := taskDayDocPrefix + dateKey
 	now := time.Now().UTC()
 
-	doc, err := h.store.GetDocument(ctx, userID, docID)
+	doc, err := h.store.GetDocument(ctx, p.UserID, docID)
 	var blocks []roweBlock
 	if err == nil && doc != nil {
 		blocks = decodeRoweBlocks(doc.PayloadJSON)
 	} else {
 		doc = &model.SyncDocument{
 			ID:      docID,
-			UserID:  userID,
+			UserID:  p.UserID,
 			SpaceID: "default-space",
 			Title:   "Tasks · " + dayStart.Format("Jan 2, 2006"),
 		}
+	}
+
+	var rule *roweRepeatRule
+	if freq := normalizeRepeatFrequency(args.RepeatFrequency); freq != "" {
+		rule = &roweRepeatRule{Frequency: freq, StartDate: &dayStart}
 	}
 
 	maxOrder := float64(now.UnixNano()) / 1e9
@@ -788,6 +921,7 @@ func (h *MCPHandler) toolCreateTask(ctx context.Context, userID string, rawArgs 
 		Task: &roweTaskMeta{
 			State:        0,
 			ScheduleDate: &dayStart,
+			RepeatRule:   rule,
 			Notes:        args.Notes,
 			IsInbox:      true,
 		},
@@ -796,55 +930,83 @@ func (h *MCPHandler) toolCreateTask(ctx context.Context, userID string, rawArgs 
 	}
 	blocks = append(blocks, newBlock)
 	payloadBytes, _ := json.Marshal(blocks)
-	doc.UserID = userID
+	doc.UserID = p.UserID
 	doc.IsTrashed = false
 	doc.PayloadJSON = string(payloadBytes)
 	doc.UpdatedAt = now
 	if _, err := h.store.UpsertDocument(ctx, doc); err != nil {
 		return "failed to create task: " + err.Error(), true
 	}
-	h.publishDocEvent(userID, docID)
-	b, _ := json.MarshalIndent(map[string]any{
+	h.publishDocEvent(p.UserID, docID)
+	resp := map[string]any{
 		"ok":           true,
 		"taskId":       newBlock.ID,
 		"documentId":   docID,
 		"title":        newBlock.Content,
 		"scheduleDate": dateKey,
 		"state":        "pending",
-	}, "", "  ")
+	}
+	if rule != nil {
+		resp["repeatFrequency"] = rule.Frequency
+	}
+	b, _ := json.MarshalIndent(resp, "", "  ")
 	return string(b), false
 }
 
-func (h *MCPHandler) toolUpdateTask(ctx context.Context, userID string, rawArgs json.RawMessage) (string, bool) {
+func (h *MCPHandler) toolUpdateTaskPolicy(ctx context.Context, p accessPolicy, rawArgs json.RawMessage) (string, bool) {
+	if !p.canWrite() {
+		return "this connection is Read Only and cannot update tasks", true
+	}
 	var args struct {
-		TaskID       string `json:"task_id"`
-		Title        string `json:"title"`
-		State        string `json:"state"`
-		ScheduleDate string `json:"schedule_date"`
+		TaskID          string  `json:"task_id"`
+		Title           string  `json:"title"`
+		Notes           *string `json:"notes"`
+		State           string  `json:"state"`
+		ScheduleDate    string  `json:"schedule_date"`
+		RepeatFrequency string  `json:"repeat_frequency"`
 	}
 	if err := json.Unmarshal(rawArgs, &args); err != nil || args.TaskID == "" {
 		return "task_id is required", true
 	}
-	docs, err := h.store.ListDocumentsSince(ctx, userID, time.Time{})
+	docs, err := h.store.ListDocumentsSince(ctx, p.UserID, time.Time{})
 	if err != nil {
 		return "failed to load tasks: " + err.Error(), true
 	}
 	now := time.Now().UTC()
 	for i := range docs {
 		d := &docs[i]
-		if d.DeletedAt != nil || d.IsTrashed || d.IsLocked {
+		if d.DeletedAt != nil || d.IsTrashed || d.IsLocked || !p.canAccessTaskContainer(d) {
 			continue
 		}
 		blocks := decodeRoweBlocks(d.PayloadJSON)
+		rawBlocks, _ := decodeRawBlockSlice(d.PayloadJSON)
 		for bi := range blocks {
 			if blocks[bi].ID != args.TaskID || blocks[bi].DeletedAt != nil {
 				continue
 			}
+			prevState := 0
+			if blocks[bi].Task != nil {
+				prevState = blocks[bi].Task.State
+			} else {
+				blocks[bi].Task = &roweTaskMeta{IsInbox: strings.HasPrefix(d.ID, taskDayDocPrefix)}
+			}
 			if strings.TrimSpace(args.Title) != "" {
 				blocks[bi].Content = strings.TrimSpace(args.Title)
 			}
-			if blocks[bi].Task == nil {
-				blocks[bi].Task = &roweTaskMeta{IsInbox: strings.HasPrefix(d.ID, taskDayDocPrefix)}
+			if args.Notes != nil {
+				blocks[bi].Task.Notes = *args.Notes
+			}
+			if strings.TrimSpace(args.RepeatFrequency) != "" {
+				if strings.EqualFold(strings.TrimSpace(args.RepeatFrequency), "none") {
+					blocks[bi].Task.RepeatRule = nil
+				} else if freq := normalizeRepeatFrequency(args.RepeatFrequency); freq != "" {
+					sched := blocks[bi].Task.ScheduleDate
+					if sched == nil {
+						_, today := resolveDateKey("today")
+						sched = &today
+					}
+					blocks[bi].Task.RepeatRule = &roweRepeatRule{Frequency: freq, StartDate: sched}
+				}
 			}
 			switch strings.ToLower(strings.TrimSpace(args.State)) {
 			case "pending":
@@ -859,8 +1021,10 @@ func (h *MCPHandler) toolUpdateTask(ctx context.Context, userID string, rawArgs 
 			}
 			blocks[bi].UpdatedAt = now
 
+			isTaskDay := strings.HasPrefix(d.ID, taskDayDocPrefix)
+
 			// Handle cross-day reschedule if requested
-			if strings.TrimSpace(args.ScheduleDate) != "" && strings.HasPrefix(d.ID, taskDayDocPrefix) {
+			if strings.TrimSpace(args.ScheduleDate) != "" && isTaskDay {
 				newKey, newDay := resolveDateKey(args.ScheduleDate)
 				targetDocID := taskDayDocPrefix + newKey
 				blocks[bi].Task.ScheduleDate = &newDay
@@ -869,79 +1033,198 @@ func (h *MCPHandler) toolUpdateTask(ctx context.Context, userID string, rawArgs 
 					moved.DocumentID = targetDocID
 					blocks[bi].DeletedAt = &now
 					blocks[bi].UpdatedAt = now
-					oldPayload, _ := json.Marshal(blocks)
-					d.UserID = userID
-					d.PayloadJSON = string(oldPayload)
+					if bi < len(rawBlocks) {
+						rawBlocks[bi], _ = mergeBlockPatch(rawBlocks[bi], blocks[bi])
+					}
+					d.UserID = p.UserID
+					d.PayloadJSON = encodePayloadWithBlocks(d.PayloadJSON, rawBlocks, true)
 					d.UpdatedAt = now
 					_, _ = h.store.UpsertDocument(ctx, d)
 
-					targetDoc, tErr := h.store.GetDocument(ctx, userID, targetDocID)
-					var targetBlocks []roweBlock
+					targetDoc, tErr := h.store.GetDocument(ctx, p.UserID, targetDocID)
+					var targetBlocks []json.RawMessage
 					if tErr == nil && targetDoc != nil {
-						targetBlocks = decodeRoweBlocks(targetDoc.PayloadJSON)
+						targetBlocks, _ = decodeRawBlockSlice(targetDoc.PayloadJSON)
 					} else {
 						targetDoc = &model.SyncDocument{
 							ID:      targetDocID,
-							UserID:  userID,
+							UserID:  p.UserID,
 							SpaceID: "default-space",
 							Title:   "Tasks · " + newDay.Format("Jan 2, 2006"),
 						}
 					}
-					targetBlocks = append(targetBlocks, moved)
-					newPayload, _ := json.Marshal(targetBlocks)
-					targetDoc.UserID = userID
-					targetDoc.PayloadJSON = string(newPayload)
+					targetBlocks = append(targetBlocks, marshalBlockToRaw(moved))
+					targetDoc.UserID = p.UserID
+					targetDoc.PayloadJSON = encodePayloadWithBlocks(targetDoc.PayloadJSON, targetBlocks, true)
 					targetDoc.UpdatedAt = now
 					_, _ = h.store.UpsertDocument(ctx, targetDoc)
-					h.publishDocEvent(userID, targetDocID)
+					h.publishDocEvent(p.UserID, targetDocID)
 					return fmt.Sprintf(`{"ok":true,"taskId":"%s","movedTo":"%s","state":"%s"}`, moved.ID, newKey, taskStateName(moved.Task.State)), false
 				}
 			}
 
-			payloadBytes, _ := json.Marshal(blocks)
-			d.UserID = userID
-			d.PayloadJSON = string(payloadBytes)
+			if bi < len(rawBlocks) {
+				rawBlocks[bi], _ = mergeBlockPatch(rawBlocks[bi], blocks[bi])
+			} else {
+				rawBlocks = marshalBlocksToRaw(blocks)
+			}
+			d.UserID = p.UserID
+			d.PayloadJSON = encodePayloadWithBlocks(d.PayloadJSON, rawBlocks, isTaskDay)
 			d.UpdatedAt = now
 			if _, err := h.store.UpsertDocument(ctx, d); err != nil {
 				return "failed to save task: " + err.Error(), true
 			}
-			h.publishDocEvent(userID, d.ID)
-			return fmt.Sprintf(`{"ok":true,"taskId":"%s","title":%q,"state":"%s"}`, blocks[bi].ID, blocks[bi].Content, taskStateName(blocks[bi].Task.State)), false
+			h.publishDocEvent(p.UserID, d.ID)
+
+			nextTaskID := ""
+			nextDayKey := ""
+			if prevState != 1 && blocks[bi].Task.State == 1 && blocks[bi].Task.RepeatRule != nil {
+				nextTaskID, nextDayKey = h.spawnNextRecurringTask(ctx, p.UserID, d, blocks[bi], now)
+			}
+
+			resp := map[string]any{
+				"ok":     true,
+				"taskId": blocks[bi].ID,
+				"title":  blocks[bi].Content,
+				"state":  taskStateName(blocks[bi].Task.State),
+			}
+			if nextTaskID != "" {
+				resp["nextOccurrenceTaskId"] = nextTaskID
+				resp["nextOccurrenceDate"] = nextDayKey
+			}
+			b, _ := json.Marshal(resp)
+			return string(b), false
 		}
 	}
 	return "task not found", true
 }
 
-func (h *MCPHandler) toolDeleteTask(ctx context.Context, userID string, rawArgs json.RawMessage) (string, bool) {
+func (h *MCPHandler) spawnNextRecurringTask(
+	ctx context.Context,
+	userID string,
+	sourceDoc *model.SyncDocument,
+	sourceBlock roweBlock,
+	now time.Time,
+) (string, string) {
+	if sourceBlock.Task == nil || sourceBlock.Task.RepeatRule == nil {
+		return "", ""
+	}
+	nextKey, nextDay := nextRepeatOccurrenceUTC(sourceBlock.Task.RepeatRule, sourceBlock.Task.ScheduleDate, now)
+
+	isHiddenSource := strings.HasPrefix(sourceDoc.ID, taskDayDocPrefix) || sourceBlock.Task.IsInbox
+	targetDocID := sourceDoc.ID
+	if isHiddenSource {
+		targetDocID = taskDayDocPrefix + nextKey
+	}
+
+	var targetDoc *model.SyncDocument
+	var targetBlocks []roweBlock
+	var targetRaw []json.RawMessage
+	if existing, err := h.store.GetDocument(ctx, userID, targetDocID); err == nil && existing != nil {
+		targetDoc = existing
+		targetBlocks = decodeRoweBlocks(existing.PayloadJSON)
+		targetRaw, _ = decodeRawBlockSlice(existing.PayloadJSON)
+	} else {
+		targetDoc = &model.SyncDocument{
+			ID:      targetDocID,
+			UserID:  userID,
+			SpaceID: "default-space",
+			Title:   "Tasks · " + nextDay.Format("Jan 2, 2006"),
+		}
+	}
+
+	// Deduplicate pending occurrence
+	for _, b := range targetBlocks {
+		if b.DeletedAt != nil || b.Task == nil || b.Task.State != 0 || b.Task.RepeatRule == nil {
+			continue
+		}
+		if strings.TrimSpace(b.Content) == strings.TrimSpace(sourceBlock.Content) &&
+			b.Task.RepeatRule.Frequency == sourceBlock.Task.RepeatRule.Frequency {
+			return "", ""
+		}
+	}
+
+	maxOrder := float64(now.UnixNano()) / 1e9
+	for _, b := range targetBlocks {
+		if b.SortOrder != nil && *b.SortOrder >= maxOrder {
+			maxOrder = *b.SortOrder + 1.0
+		}
+	}
+	ruleCopy := *sourceBlock.Task.RepeatRule
+	if ruleCopy.StartDate == nil {
+		ruleCopy.StartDate = &nextDay
+	}
+	nextBlk := roweBlock{
+		ID:          crypto.NewID(),
+		DocumentID:  targetDocID,
+		Kind:        "text",
+		Content:     sourceBlock.Content,
+		TextStyle:   "body",
+		ListStyle:   "todo",
+		IndentLevel: sourceBlock.IndentLevel,
+		Alignment:   "leading",
+		Decoration:  "none",
+		Color:       "Default",
+		Task: &roweTaskMeta{
+			State:        0,
+			ScheduleDate: &nextDay,
+			RepeatRule:   &ruleCopy,
+			Notes:        sourceBlock.Task.Notes,
+			IsInbox:      isHiddenSource,
+		},
+		UpdatedAt: now,
+		SortOrder: &maxOrder,
+	}
+	targetRaw = append(targetRaw, marshalBlockToRaw(nextBlk))
+	targetDoc.UserID = userID
+	targetDoc.IsTrashed = false
+	targetDoc.PayloadJSON = encodePayloadWithBlocks(targetDoc.PayloadJSON, targetRaw, strings.HasPrefix(targetDocID, taskDayDocPrefix))
+	targetDoc.UpdatedAt = now
+	if _, err := h.store.UpsertDocument(ctx, targetDoc); err == nil {
+		h.publishDocEvent(userID, targetDocID)
+		return nextBlk.ID, nextKey
+	}
+	return "", ""
+}
+
+func (h *MCPHandler) toolDeleteTaskPolicy(ctx context.Context, p accessPolicy, rawArgs json.RawMessage) (string, bool) {
+	if !p.canWrite() {
+		return "this connection is Read Only and cannot delete tasks", true
+	}
 	var args struct {
 		TaskID string `json:"task_id"`
 	}
 	if err := json.Unmarshal(rawArgs, &args); err != nil || args.TaskID == "" {
 		return "task_id is required", true
 	}
-	docs, err := h.store.ListDocumentsSince(ctx, userID, time.Time{})
+	docs, err := h.store.ListDocumentsSince(ctx, p.UserID, time.Time{})
 	if err != nil {
 		return "failed to load tasks: " + err.Error(), true
 	}
 	now := time.Now().UTC()
 	for i := range docs {
 		d := &docs[i]
-		if d.DeletedAt != nil || d.IsTrashed || d.IsLocked {
+		if d.DeletedAt != nil || d.IsTrashed || d.IsLocked || !p.canAccessTaskContainer(d) {
 			continue
 		}
 		blocks := decodeRoweBlocks(d.PayloadJSON)
+		rawBlocks, _ := decodeRawBlockSlice(d.PayloadJSON)
 		for bi := range blocks {
 			if blocks[bi].ID == args.TaskID && blocks[bi].DeletedAt == nil {
 				blocks[bi].DeletedAt = &now
 				blocks[bi].UpdatedAt = now
-				payloadBytes, _ := json.Marshal(blocks)
-				d.UserID = userID
-				d.PayloadJSON = string(payloadBytes)
+				if bi < len(rawBlocks) {
+					rawBlocks[bi], _ = mergeBlockPatch(rawBlocks[bi], blocks[bi])
+				} else {
+					rawBlocks = marshalBlocksToRaw(blocks)
+				}
+				d.UserID = p.UserID
+				d.PayloadJSON = encodePayloadWithBlocks(d.PayloadJSON, rawBlocks, strings.HasPrefix(d.ID, taskDayDocPrefix))
 				d.UpdatedAt = now
 				if _, err := h.store.UpsertDocument(ctx, d); err != nil {
 					return "failed to delete task: " + err.Error(), true
 				}
-				h.publishDocEvent(userID, d.ID)
+				h.publishDocEvent(p.UserID, d.ID)
 				return fmt.Sprintf(`{"ok":true,"taskId":"%s","deleted":true}`, args.TaskID), false
 			}
 		}
@@ -961,15 +1244,98 @@ func (h *MCPHandler) publishDocEvent(userID, docID string) {
 	})
 }
 
-// MARK: - Minimal Markdown <-> Rowe Block Helpers
+// MARK: - Lossless Payload Envelope & Block Helpers
+
+func decodeRawBlockSlice(payloadJSON string) ([]json.RawMessage, map[string]json.RawMessage) {
+	trimmed := strings.TrimSpace(payloadJSON)
+	if trimmed == "" {
+		return nil, nil
+	}
+	if strings.HasPrefix(trimmed, "[") {
+		var rawBlocks []json.RawMessage
+		_ = json.Unmarshal([]byte(trimmed), &rawBlocks)
+		return rawBlocks, nil
+	}
+	var env map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(trimmed), &env); err != nil {
+		return nil, nil
+	}
+	var rawBlocks []json.RawMessage
+	if bRaw, ok := env["blocks"]; ok {
+		_ = json.Unmarshal(bRaw, &rawBlocks)
+	}
+	return rawBlocks, env
+}
 
 func decodeRoweBlocks(payloadJSON string) []roweBlock {
-	if strings.TrimSpace(payloadJSON) == "" {
+	rawSlice, _ := decodeRawBlockSlice(payloadJSON)
+	if len(rawSlice) == 0 {
 		return nil
 	}
-	var blocks []roweBlock
-	_ = json.Unmarshal([]byte(payloadJSON), &blocks)
+	blocks := make([]roweBlock, 0, len(rawSlice))
+	for _, raw := range rawSlice {
+		var blk roweBlock
+		if err := json.Unmarshal(raw, &blk); err == nil {
+			blocks = append(blocks, blk)
+		}
+	}
 	return blocks
+}
+
+func marshalBlockToRaw(blk roweBlock) json.RawMessage {
+	b, _ := json.Marshal(blk)
+	return json.RawMessage(b)
+}
+
+func marshalBlocksToRaw(blocks []roweBlock) []json.RawMessage {
+	out := make([]json.RawMessage, 0, len(blocks))
+	for _, blk := range blocks {
+		out = append(out, marshalBlockToRaw(blk))
+	}
+	return out
+}
+
+func mergeBlockPatch(origRaw json.RawMessage, updated roweBlock) (json.RawMessage, error) {
+	var m map[string]any
+	if err := json.Unmarshal(origRaw, &m); err != nil {
+		return marshalBlockToRaw(updated), nil
+	}
+	m["id"] = updated.ID
+	m["documentId"] = updated.DocumentID
+	m["content"] = updated.Content
+	m["updatedAt"] = updated.UpdatedAt
+	if updated.DeletedAt != nil {
+		m["deletedAt"] = updated.DeletedAt
+	} else {
+		delete(m, "deletedAt")
+	}
+	if updated.Task != nil {
+		m["task"] = updated.Task
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		return nil, err
+	}
+	return json.RawMessage(b), nil
+}
+
+// encodePayloadWithBlocks preserves the document's existing style/envelope object if present
+// and writes the WorkspaceStore-compatible {"blocks": [...], "style": ...} format for regular documents.
+func encodePayloadWithBlocks(existingPayloadJSON string, blocksRaw []json.RawMessage, isTaskDay bool) string {
+	if blocksRaw == nil {
+		blocksRaw = []json.RawMessage{}
+	}
+	blocksBytes, _ := json.Marshal(blocksRaw)
+	if isTaskDay {
+		return string(blocksBytes)
+	}
+	_, env := decodeRawBlockSlice(existingPayloadJSON)
+	if env == nil {
+		env = map[string]json.RawMessage{}
+	}
+	env["blocks"] = json.RawMessage(blocksBytes)
+	out, _ := json.Marshal(env)
+	return string(out)
 }
 
 func renderBlocksToMarkdown(title string, blocks []roweBlock) string {

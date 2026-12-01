@@ -203,5 +203,220 @@ func TestRemoteMCPOAuthAndToolsEndToEnd(t *testing.T) {
 		t.Fatalf("delete_task failed: %s", delText)
 	}
 
-	_ = httptest.NewRecorder()
+	// 10. Repeating Daily task completed via MCP spawns tomorrow's occurrence cleanly
+	repeatCreate := callMCP(map[string]any{
+		"jsonrpc": "2.0", "id": 8, "method": "tools/call",
+		"params": map[string]any{
+			"name": "create_task",
+			"arguments": map[string]any{
+				"title":            "Daily Meditate",
+				"date":             "today",
+				"repeat_frequency": "Daily",
+			},
+		},
+	})
+	var repData map[string]any
+	_ = json.Unmarshal([]byte(repeatCreate["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)), &repData)
+	repID, _ := repData["taskId"].(string)
+	repDone := callMCP(map[string]any{
+		"jsonrpc": "2.0", "id": 9, "method": "tools/call",
+		"params": map[string]any{
+			"name":      "update_task",
+			"arguments": map[string]any{"task_id": repID, "state": "completed"},
+		},
+	})
+	repDoneText := repDone["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(repDoneText, "nextOccurrenceTaskId") {
+		t.Fatalf("expected completing daily repeating task to spawn next occurrence, got: %s", repDoneText)
+	}
+
+	// 11. Resources/list + resources/read dynamic MCP documentation
+	resList := callMCP(map[string]any{"jsonrpc": "2.0", "id": 10, "method": "resources/list"})
+	resItems := resList["result"].(map[string]any)["resources"].([]any)
+	if len(resItems) < 2 {
+		t.Fatalf("expected 2 MCP resources, got %d", len(resItems))
+	}
+	resRead := callMCP(map[string]any{
+		"jsonrpc": "2.0", "id": 11, "method": "resources/read",
+		"params": map[string]any{"uri": "rowe://docs/agent-guide"},
+	})
+	guideText := resRead["result"].(map[string]any)["contents"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(guideText, "Available Tools") || !strings.Contains(guideText, "Daily") {
+		t.Fatalf("dynamic agent-guide missing expected sections: %s", guideText)
+	}
+}
+
+func TestServerBackedConnectionsScopesTokensAndREST(t *testing.T) {
+	handler, cleanup := newTestServer(t)
+	defer cleanup()
+
+	reqJSON := func(method, targetURL, bearer string, body any) *httptest.ResponseRecorder {
+		var raw []byte
+		if body != nil {
+			raw, _ = json.Marshal(body)
+		}
+		req := httptest.NewRequest(method, targetURL, bytes.NewReader(raw))
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// Register User A and User B
+	regA := reqJSON(http.MethodPost, "https://rowe.example.test/api/v1/auth/register", "", map[string]any{
+		"email": "usera@example.com", "password": "password123", "displayName": "User A",
+	})
+	var authA map[string]any
+	_ = json.Unmarshal(regA.Body.Bytes(), &authA)
+	jwtA, _ := authA["accessToken"].(string)
+
+	regB := reqJSON(http.MethodPost, "https://rowe.example.test/api/v1/auth/register", "", map[string]any{
+		"email": "userb@example.com", "password": "password123", "displayName": "User B",
+	})
+	var authB map[string]any
+	_ = json.Unmarshal(regB.Body.Bytes(), &authB)
+	jwtB, _ := authB["accessToken"].(string)
+
+	// Push folders for User A and a stylized document {"blocks":[...],"style":{...}}
+	putFolders := reqJSON(http.MethodPut, "https://rowe.example.test/api/v1/folders", jwtA, map[string]any{
+		"folders": []map[string]any{
+			{"id": "folder-work", "name": "Work", "iconName": "briefcase", "sortOrder": 1000},
+			{"id": "folder-personal", "name": "Personal", "iconName": "house", "sortOrder": 2000},
+		},
+	})
+	if putFolders.Code != http.StatusOK {
+		t.Fatalf("putFolders expected 200, got %d: %s", putFolders.Code, putFolders.Body.String())
+	}
+
+	pushDocs := reqJSON(http.MethodPost, "https://rowe.example.test/api/v1/sync/push", jwtA, map[string]any{
+		"documents": []map[string]any{
+			{
+				"id":       "doc-work-1",
+				"spaceId":  "space-1",
+				"folderId": "folder-work",
+				"title":    "Work Spec",
+				"payloadJson": `{"blocks":[{"id":"b1","documentId":"doc-work-1","kind":"text","content":"Original line","textStyle":"body","listStyle":"none","alignment":"leading","decoration":"none","color":"Default"}],"style":{"documentColorHex":"#1A1C22","fontFamily":"Serif"}}`,
+			},
+			{
+				"id":          "doc-personal-1",
+				"spaceId":     "space-1",
+				"folderId":    "folder-personal",
+				"title":       "Private Diary",
+				"payloadJson": `{"blocks":[{"id":"b2","documentId":"doc-personal-1","kind":"text","content":"Secret personal thought","textStyle":"body","listStyle":"none","alignment":"leading","decoration":"none","color":"Default"}]}`,
+			},
+		},
+	})
+	if pushDocs.Code != http.StatusOK {
+		t.Fatalf("pushDocs expected 200, got %d", pushDocs.Code)
+	}
+
+	// Push User B's doc to verify isolation
+	_ = reqJSON(http.MethodPost, "https://rowe.example.test/api/v1/sync/push", jwtB, map[string]any{
+		"documents": []map[string]any{
+			{"id": "doc-b-1", "spaceId": "space-b", "title": "User B Only", "payloadJson": `[{"id":"bb1","documentId":"doc-b-1","kind":"text","content":"User B data","textStyle":"body","listStyle":"none","alignment":"leading","decoration":"none","color":"Default"}]`},
+		},
+	})
+
+	// 1. Token-Required MCP connection scoped to Selected Folders (folder-work) + Read and Write
+	createMCP := reqJSON(http.MethodPost, "https://rowe.example.test/api/v1/connections", jwtA, map[string]any{
+		"kind":              "MCP",
+		"name":              "Work Agent",
+		"documentScope":     "Selected Folders",
+		"selectedFolderIds": []string{"folder-work"},
+		"permission":        "Read and Write",
+		"accessMode":        "Token Required",
+	})
+	if createMCP.Code != http.StatusCreated {
+		t.Fatalf("CreateConnection expected 201, got %d: %s", createMCP.Code, createMCP.Body.String())
+	}
+	var mcpResp map[string]any
+	_ = json.Unmarshal(createMCP.Body.Bytes(), &mcpResp)
+	mcpConn := mcpResp["connection"].(map[string]any)
+	mcpURL, _ := mcpConn["endpointURL"].(string)
+	mcpSecret, _ := mcpResp["secretToken"].(string)
+	if !strings.Contains(mcpURL, "/mcp/c/") || !strings.HasPrefix(mcpSecret, "rowe_mcp_") {
+		t.Fatalf("unexpected MCP endpointURL=%q or token=%q", mcpURL, mcpSecret)
+	}
+
+	// Calling without Bearer token or with wrong token MUST 401
+	if unauth := reqJSON(http.MethodPost, mcpURL, "", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize"}); unauth.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on missing token, got %d", unauth.Code)
+	}
+	if bad := reqJSON(http.MethodPost, mcpURL, "rowe_mcp_wrong", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize"}); bad.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on wrong token, got %d", bad.Code)
+	}
+
+	// List documents using User A's MCP token -> sees Work Spec ONLY (never Private Diary, never User B)
+	listRes := reqJSON(http.MethodPost, mcpURL, mcpSecret, map[string]any{
+		"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+		"params": map[string]any{"name": "list_documents", "arguments": map[string]any{}},
+	})
+	listText := listRes.Body.String()
+	if !strings.Contains(listText, "Work Spec") || strings.Contains(listText, "Private Diary") || strings.Contains(listText, "User B Only") {
+		t.Fatalf("Selected Folders scoping failed: %s", listText)
+	}
+
+	// Update Work Spec via MCP -> MUST preserve document style {"documentColorHex":"#1A1C22","fontFamily":"Serif"}
+	updDoc := reqJSON(http.MethodPost, mcpURL, mcpSecret, map[string]any{
+		"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+		"params": map[string]any{
+			"name": "update_document",
+			"arguments": map[string]any{
+				"document_id": "doc-work-1",
+				"markdown":    "Appended via MCP",
+				"mode":        "append",
+			},
+		},
+	})
+	if updDoc.Code != http.StatusOK {
+		t.Fatalf("update_document failed: %s", updDoc.Body.String())
+	}
+	fetchedDoc := reqJSON(http.MethodGet, "https://rowe.example.test/api/v1/documents/doc-work-1", jwtA, nil)
+	if !strings.Contains(fetchedDoc.Body.String(), `#1A1C22`) || !strings.Contains(fetchedDoc.Body.String(), "Appended via MCP") {
+		t.Fatalf("expected document style preserved after MCP update, got: %s", fetchedDoc.Body.String())
+	}
+
+	// 2. Public Read-Only Tasks-Only API connection -> secret slug URL works without header, blocks writes & docs
+	createAPI := reqJSON(http.MethodPost, "https://rowe.example.test/api/v1/connections", jwtA, map[string]any{
+		"kind":          "API",
+		"name":          "ReadOnly Public Tasks API",
+		"documentScope": "Tasks Only",
+		"permission":    "Read Only",
+		"accessMode":    "Public",
+	})
+	if createAPI.Code != http.StatusCreated {
+		t.Fatalf("Create API Connection expected 201, got %d: %s", createAPI.Code, createAPI.Body.String())
+	}
+	var apiResp map[string]any
+	_ = json.Unmarshal(createAPI.Body.Bytes(), &apiResp)
+	apiURL, _ := apiResp["connection"].(map[string]any)["endpointURL"].(string)
+	if !strings.Contains(apiURL, "/api/v1/ext/c/") {
+		t.Fatalf("unexpected API URL: %q", apiURL)
+	}
+
+	// Manifest returns 200 without Bearer for Public slug
+	manifestRec := reqJSON(http.MethodGet, apiURL, "", nil)
+	if manifestRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 manifest, got %d: %s", manifestRec.Code, manifestRec.Body.String())
+	}
+	// Docs blocked on Tasks Only (403)
+	docsBlocked := reqJSON(http.MethodGet, apiURL+"/documents", "", nil)
+	if docsBlocked.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for Tasks Only /documents, got %d", docsBlocked.Code)
+	}
+	// Task creation blocked on Read Only (403)
+	taskWriteBlocked := reqJSON(http.MethodPost, apiURL+"/tasks", "", map[string]any{"title": "Nope"})
+	if taskWriteBlocked.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for Read Only POST /tasks, got %d", taskWriteBlocked.Code)
+	}
+	// Task listing works (200)
+	tasksOK := reqJSON(http.MethodGet, apiURL+"/tasks", "", nil)
+	if tasksOK.Code != http.StatusOK {
+		t.Fatalf("expected 200 for GET /tasks, got %d: %s", tasksOK.Code, tasksOK.Body.String())
+	}
 }

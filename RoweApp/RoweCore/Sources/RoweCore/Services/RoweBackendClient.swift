@@ -400,6 +400,176 @@ public actor RoweBackendClient {
         return env.updatedAt
     }
 
+    // MARK: - Folders & Server-Backed Connections Sync
+
+    public struct SyncFolderDTO: Codable, Sendable {
+        public let id: String
+        public let name: String
+        public let iconName: String
+        public let sortOrder: Double
+        public let updatedAt: Date?
+
+        public init(id: String, name: String, iconName: String, sortOrder: Double, updatedAt: Date? = nil) {
+            self.id = id
+            self.name = name
+            self.iconName = iconName
+            self.sortOrder = sortOrder
+            self.updatedAt = updatedAt
+        }
+    }
+
+    public struct ConnectionDTO: Codable, Sendable {
+        public let id: String
+        public let kind: String
+        public let name: String
+        public let endpointURL: String
+        public let documentScope: String
+        public let selectedFolderIds: [String]?
+        public let permission: String
+        public let accessMode: String
+        public let tokenPrefix: String?
+        public let hasSecret: Bool?
+        public let createdAt: Date?
+
+        public func toItem() -> ConnectionItem {
+            ConnectionItem(
+                id: id,
+                kind: ConnectionKind(rawValue: kind) ?? .mcp,
+                name: name,
+                endpointURL: endpointURL,
+                documentScope: ConnectionDocumentScope(rawValue: documentScope) ?? .allDocuments,
+                selectedFolderIds: selectedFolderIds ?? [],
+                permission: ConnectionPermission(rawValue: permission) ?? .readAndWrite,
+                accessMode: ConnectionAccessMode(rawValue: accessMode) ?? .tokenRequired,
+                tokenPrefix: (tokenPrefix?.isEmpty == false) ? tokenPrefix : nil,
+                hasSecret: hasSecret ?? false,
+                isSyncedWithServer: true,
+                createdAt: createdAt ?? Date()
+            )
+        }
+    }
+
+    public struct ConnectionMutationResponse: Decodable, Sendable {
+        public let connection: ConnectionDTO
+        public let secretToken: String?
+    }
+
+    public func listFolders(serverURL: String, accessToken: String) async throws -> [SyncFolderDTO] {
+        struct Resp: Decodable { let folders: [SyncFolderDTO] }
+        let resp: Resp = try await request(
+            serverURL: serverURL,
+            path: "/api/v1/folders",
+            method: "GET",
+            bearer: accessToken,
+            body: Optional<String>.none
+        )
+        return resp.folders
+    }
+
+    @discardableResult
+    public func putFolders(serverURL: String, accessToken: String, folders: [Folder]) async throws -> [SyncFolderDTO] {
+        struct Body: Encodable { let folders: [SyncFolderDTO] }
+        struct Resp: Decodable { let folders: [SyncFolderDTO] }
+        let dtos = folders.map {
+            SyncFolderDTO(id: $0.id, name: $0.name, iconName: $0.iconName, sortOrder: Double($0.sortOrder), updatedAt: Date())
+        }
+        let resp: Resp = try await request(
+            serverURL: serverURL,
+            path: "/api/v1/folders",
+            method: "PUT",
+            bearer: accessToken,
+            body: Body(folders: dtos)
+        )
+        return resp.folders
+    }
+
+    public func listConnections(serverURL: String, accessToken: String) async throws -> [ConnectionItem] {
+        struct Resp: Decodable { let connections: [ConnectionDTO] }
+        let resp: Resp = try await request(
+            serverURL: serverURL,
+            path: "/api/v1/connections",
+            method: "GET",
+            bearer: accessToken,
+            body: Optional<String>.none
+        )
+        return resp.connections.map { $0.toItem() }
+    }
+
+    public func createConnection(serverURL: String, accessToken: String, item: ConnectionItem) async throws -> (connection: ConnectionItem, secretToken: String?) {
+        struct Body: Encodable {
+            let id: String
+            let kind: String
+            let name: String
+            let documentScope: String
+            let selectedFolderIds: [String]
+            let permission: String
+            let accessMode: String
+        }
+        let resp: ConnectionMutationResponse = try await request(
+            serverURL: serverURL,
+            path: "/api/v1/connections",
+            method: "POST",
+            bearer: accessToken,
+            body: Body(
+                id: item.id,
+                kind: item.kind.rawValue,
+                name: item.name,
+                documentScope: item.documentScope.rawValue,
+                selectedFolderIds: item.selectedFolderIds,
+                permission: item.permission.rawValue,
+                accessMode: item.accessMode.rawValue
+            )
+        )
+        let secret = (resp.secretToken?.isEmpty == false) ? resp.secretToken : nil
+        return (resp.connection.toItem(), secret)
+    }
+
+    public func updateConnection(serverURL: String, accessToken: String, item: ConnectionItem, rotateSecret: Bool = false) async throws -> (connection: ConnectionItem, secretToken: String?) {
+        struct Body: Encodable {
+            let kind: String
+            let name: String
+            let documentScope: String
+            let selectedFolderIds: [String]
+            let permission: String
+            let accessMode: String
+            let rotateSecret: Bool
+        }
+        guard let encodedId = item.id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else {
+            throw BackendError.invalidURL
+        }
+        let resp: ConnectionMutationResponse = try await request(
+            serverURL: serverURL,
+            path: "/api/v1/connections/\(encodedId)",
+            method: "PUT",
+            bearer: accessToken,
+            body: Body(
+                kind: item.kind.rawValue,
+                name: item.name,
+                documentScope: item.documentScope.rawValue,
+                selectedFolderIds: item.selectedFolderIds,
+                permission: item.permission.rawValue,
+                accessMode: item.accessMode.rawValue,
+                rotateSecret: rotateSecret
+            )
+        )
+        let secret = (resp.secretToken?.isEmpty == false) ? resp.secretToken : nil
+        return (resp.connection.toItem(), secret)
+    }
+
+    public func deleteConnection(serverURL: String, accessToken: String, id: String) async throws {
+        struct Ack: Decodable { let ok: Bool }
+        guard let encodedId = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else {
+            throw BackendError.invalidURL
+        }
+        let _: Ack = try await request(
+            serverURL: serverURL,
+            path: "/api/v1/connections/\(encodedId)",
+            method: "DELETE",
+            bearer: accessToken,
+            body: Optional<String>.none
+        )
+    }
+
     /// Opens a long-lived Server-Sent Events (SSE) stream to receive instant cross-device sync hooks.
     public func streamSyncEvents(
         serverURL: String,

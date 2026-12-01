@@ -11,6 +11,7 @@ struct IOSConnectionsView: View {
 
     @State private var activeEditor: ConnectionEditorMode?
     @State private var copiedId: String?
+    @State private var copyResetTask: Task<Void, Never>?
 
     private enum ConnectionEditorMode: Identifiable {
         case create(ConnectionItem)
@@ -109,6 +110,22 @@ struct IOSConnectionsView: View {
                 )
                 .padding(.horizontal, 18)
 
+                if !store.isSignedIn {
+                    iosBanner(
+                        icon: "person.crop.circle.badge.exclamationmark",
+                        text: "Sign in to mint real account-bound MCP & API URLs and sync connections across devices.",
+                        tint: .orange
+                    )
+                    .padding(.horizontal, 18)
+                } else if let err = store.connectionOperationError, !err.isEmpty {
+                    iosBanner(
+                        icon: "exclamationmark.triangle.fill",
+                        text: err,
+                        tint: .red
+                    )
+                    .padding(.horizontal, 18)
+                }
+
                 connectionSection(title: "MCP Connections", items: mcpConnections, kind: .mcp)
                 connectionSection(title: "API Connections", items: apiConnections, kind: .api)
             }
@@ -117,6 +134,9 @@ struct IOSConnectionsView: View {
         }
         .navigationTitle("Connections")
         .navigationBarTitleDisplayMode(.large)
+        .task {
+            await store.syncConnectionsAndFoldersFromBackend()
+        }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
@@ -137,34 +157,22 @@ struct IOSConnectionsView: View {
             switch mode {
             case .create(let draft):
                 IOSConnectionEditorSheet(
+                    store: store,
                     connection: draft,
-                    isNew: true,
+                    isNewInitial: true,
                     accent: accent,
-                    onSave: { created in
-                        IOSHaptics.shared.taskComplete()
-                        withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
-                            store.saveConnection(created)
-                        }
-                        activeEditor = nil
-                    },
                     onDelete: nil,
-                    onCancel: { activeEditor = nil }
+                    onClose: { activeEditor = nil }
                 )
-                .presentationDetents([.medium, .large])
+                .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(28)
             case .edit(let existing):
                 IOSConnectionEditorSheet(
+                    store: store,
                     connection: existing,
-                    isNew: false,
+                    isNewInitial: false,
                     accent: accent,
-                    onSave: { updated in
-                        IOSHaptics.shared.tap()
-                        withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
-                            store.updateConnection(updated)
-                        }
-                        activeEditor = nil
-                    },
                     onDelete: {
                         IOSHaptics.shared.destructive()
                         withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
@@ -172,13 +180,34 @@ struct IOSConnectionsView: View {
                         }
                         activeEditor = nil
                     },
-                    onCancel: { activeEditor = nil }
+                    onClose: { activeEditor = nil }
                 )
-                .presentationDetents([.medium, .large])
+                .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(28)
             }
         }
+    }
+
+    private func iosBanner(icon: String, text: String, tint: Color) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(tint)
+            Text(text)
+                .font(.system(size: 12.5))
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(tint.opacity(0.10))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(tint.opacity(0.24), lineWidth: 0.75)
+                )
+        )
     }
 
     private func connectionSection(title: String, items: [ConnectionItem], kind: ConnectionKind) -> some View {
@@ -244,74 +273,101 @@ struct IOSConnectionsView: View {
         }
     }
 
-    private func connectionCard(_ item: ConnectionItem) -> some View {
-        Button {
-            IOSHaptics.shared.tap()
-            activeEditor = .edit(item)
-        } label: {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 12) {
-                    ConnectionKindVectorBadge(kind: item.kind, accentColor: accent, size: 42)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(item.name)
-                            .font(.system(size: 15.5, weight: .semibold))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                        Text(item.documentScope.rawValue)
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.tertiary)
-                }
+    private func scopeSummary(for item: ConnectionItem) -> String {
+        if item.documentScope == .selectedFolders {
+            let count = item.selectedFolderIds.count
+            return count == 1 ? "Selected Folders (1 folder)" : "Selected Folders (\(count) folders)"
+        }
+        return item.documentScope.rawValue
+    }
 
-                HStack(spacing: 8) {
-                    Image(systemName: "link")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                    Text(item.endpointURL)
-                        .font(.system(size: 11.5, design: .monospaced))
+    private func connectionCard(_ item: ConnectionItem) -> some View {
+        let _ = store.lastConnectionSecretRevision
+        let hasFreshSecret = store.lastIssuedConnectionSecrets[item.id] != nil
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                ConnectionKindVectorBadge(kind: item.kind, accentColor: accent, size: 42)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.name)
+                        .font(.system(size: 15.5, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text(scopeSummary(for: item))
+                        .font(.system(size: 12.5))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
-                        .truncationMode(.middle)
-                    Spacer()
-                    Button {
-                        IOSHaptics.shared.tap()
-                        UIPasteboard.general.string = item.endpointURL
-                        copiedId = item.id
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
-                            if copiedId == item.id { copiedId = nil }
-                        }
-                    } label: {
-                        Image(systemName: copiedId == item.id ? "checkmark" : "doc.on.doc")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(copiedId == item.id ? Color.green : .secondary)
-                    }
-                    .buttonStyle(.plain)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.055)))
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture {
+                IOSHaptics.shared.tap()
+                activeEditor = .edit(item)
+            }
 
-                HStack(spacing: 8) {
-                    badge(item.permission.rawValue, icon: "lock")
-                    badge(item.accessMode.rawValue, icon: "shield")
+            // Endpoint URL pill with dedicated 44pt sibling copy button (never nested inside card button)
+            HStack(spacing: 8) {
+                Image(systemName: "link")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                Text(item.endpointURL)
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer()
+                Button {
+                    IOSHaptics.shared.tap()
+                    UIPasteboard.general.string = item.endpointURL
+                    copiedId = item.id
+                    copyResetTask?.cancel()
+                    copyResetTask = Task {
+                        try? await Task.sleep(for: .seconds(1.5))
+                        guard !Task.isCancelled else { return }
+                        if copiedId == item.id { copiedId = nil }
+                    }
+                } label: {
+                    Image(systemName: copiedId == item.id ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(copiedId == item.id ? Color.green : .secondary)
+                        .frame(minWidth: 44, minHeight: 36)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.leading, 10)
+            .padding(.trailing, 4)
+            .padding(.vertical, 4)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.055)))
+
+            HStack(spacing: 8) {
+                badge(item.permission.rawValue, icon: "lock")
+                badge(item.accessMode.rawValue, icon: "shield")
+                if hasFreshSecret {
+                    badge("Token Ready", icon: "key.fill")
+                } else if !item.isSyncedWithServer {
+                    badge("Offline", icon: "icloud.slash")
                 }
             }
-            .padding(14)
-            .background(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
-                    )
-            )
+            .contentShape(Rectangle())
+            .onTapGesture {
+                IOSHaptics.shared.tap()
+                activeEditor = .edit(item)
+            }
         }
-        .buttonStyle(RowePressScaleStyle())
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
+                )
+        )
     }
 
     private func badge(_ text: String, icon: String) -> some View {
@@ -327,80 +383,304 @@ struct IOSConnectionsView: View {
 }
 
 private struct IOSConnectionEditorSheet: View {
+    @Bindable var store: WorkspaceStore
     @State var connection: ConnectionItem
-    let isNew: Bool
+    @State private var isNew: Bool
     let accent: Color
-    var onSave: (ConnectionItem) -> Void
     var onDelete: (() -> Void)?
-    var onCancel: () -> Void
+    var onClose: () -> Void
 
-    @State private var copied = false
+    @State private var copiedURL = false
+    @State private var copiedSecret = false
+    @State private var copiedSnippet = false
+    @State private var copyTask: Task<Void, Never>?
+    @State private var isWorking = false
+    @State private var showDeleteConfirm = false
+
+    init(
+        store: WorkspaceStore,
+        connection: ConnectionItem,
+        isNewInitial: Bool,
+        accent: Color,
+        onDelete: (() -> Void)?,
+        onClose: @escaping () -> Void
+    ) {
+        self.store = store
+        _connection = State(initialValue: connection)
+        _isNew = State(initialValue: isNewInitial)
+        self.accent = accent
+        self.onDelete = onDelete
+        self.onClose = onClose
+    }
+
+    private var currentSecretToken: String? {
+        let _ = store.lastConnectionSecretRevision
+        return store.lastIssuedConnectionSecrets[connection.id]
+    }
 
     var body: some View {
         NavigationStack {
             Form {
-                Section("Connection Details") {
-                    TextField("Connection Name", text: $connection.name)
-                    Button {
-                        IOSHaptics.shared.tap()
-                        UIPasteboard.general.string = connection.endpointURL
-                        copied = true
-                    } label: {
-                        HStack {
-                            Text("Endpoint URL")
-                                .foregroundStyle(.primary)
-                            Spacer()
-                            Text(copied ? "Copied!" : connection.endpointURL)
-                                .font(.system(size: 12, design: .monospaced))
-                                .foregroundStyle(copied ? .green : .secondary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                        }
-                    }
+                detailsSection
+                scopePermissionsSection
+                if !isNew && connection.accessMode == .tokenRequired {
+                    tokenSection
                 }
-
-                Section("Scope & Permissions") {
-                    Picker("Documents", selection: $connection.documentScope) {
-                        ForEach(ConnectionDocumentScope.allCases, id: \.self) { scope in
-                            Text(scope.rawValue).tag(scope)
-                        }
-                    }
-                    Picker("Permission", selection: $connection.permission) {
-                        ForEach(ConnectionPermission.allCases, id: \.self) { perm in
-                            Text(perm.rawValue).tag(perm)
-                        }
-                    }
-                    Picker("Access Mode", selection: $connection.accessMode) {
-                        ForEach(ConnectionAccessMode.allCases, id: \.self) { mode in
-                            Text(mode.rawValue).tag(mode)
-                        }
-                    }
+                if !isNew {
+                    clientConfigSection
                 }
-
-                if let onDelete, !isNew {
-                    Section {
-                        Button(role: .destructive) {
-                            onDelete()
-                        } label: {
-                            Label("Delete Connection", systemImage: "trash")
-                        }
-                    }
+                if onDelete != nil && !isNew {
+                    deleteSection
                 }
             }
             .navigationTitle(isNew ? "New \(connection.kind.rawValue)" : "Edit \(connection.kind.rawValue)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { onCancel() }
+                    Button(isNew ? "Cancel" : "Done") { onClose() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(isNew ? "Create" : "Save") {
-                        onSave(connection)
+                    if isWorking {
+                        ProgressView()
+                    } else {
+                        Button(isNew ? "Create" : "Save") {
+                            Task { await saveAction() }
+                        }
+                        .fontWeight(.semibold)
+                        .disabled(connection.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
-                    .fontWeight(.semibold)
-                    .disabled(connection.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
+            .confirmationDialog(
+                "Delete Connection?",
+                isPresented: $showDeleteConfirm,
+                titleVisibility: .visible
+            ) {
+                Button("Delete \(connection.name)", role: .destructive) {
+                    onDelete?()
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Any AI assistant or automation using this endpoint will immediately lose access.")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var detailsSection: some View {
+        Section("Connection Details") {
+            TextField("Connection Name", text: $connection.name)
+            Button {
+                IOSHaptics.shared.tap()
+                UIPasteboard.general.string = connection.endpointURL
+                copiedURL = true
+                scheduleCopyReset { copiedURL = false }
+            } label: {
+                HStack {
+                    Text("Endpoint URL")
+                        .foregroundStyle(.primary)
+                    Spacer()
+                    Text(copiedURL ? "Copied!" : connection.endpointURL)
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(copiedURL ? .green : .secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var scopePermissionsSection: some View {
+        Section {
+            Picker("Documents", selection: $connection.documentScope) {
+                ForEach(ConnectionDocumentScope.allCases, id: \.self) { scope in
+                    Text(scope.rawValue).tag(scope)
+                }
+            }
+            if connection.documentScope == .selectedFolders {
+                selectedFoldersRows
+            }
+            Picker("Permission", selection: $connection.permission) {
+                ForEach(ConnectionPermission.allCases, id: \.self) { perm in
+                    Text(perm.rawValue).tag(perm)
+                }
+            }
+            Picker("Access Mode", selection: $connection.accessMode) {
+                ForEach(ConnectionAccessMode.allCases, id: \.self) { mode in
+                    Text(mode.rawValue).tag(mode)
+                }
+            }
+        } header: {
+            Text("Scope & Permissions")
+        } footer: {
+            Text(connection.accessMode.subtitleDescription)
+        }
+    }
+
+    @ViewBuilder
+    private var selectedFoldersRows: some View {
+        if store.folders.isEmpty {
+            Text("No folders created yet.")
+                .foregroundStyle(.secondary)
+                .font(.caption)
+        } else {
+            ForEach(store.folders) { folder in
+                let isSelected = connection.selectedFolderIds.contains(folder.id)
+                Button {
+                    IOSHaptics.shared.tap()
+                    if isSelected {
+                        connection.selectedFolderIds.removeAll { $0 == folder.id }
+                    } else {
+                        connection.selectedFolderIds.append(folder.id)
+                    }
+                } label: {
+                    HStack {
+                        Image(systemName: "folder")
+                            .foregroundStyle(.secondary)
+                        Text(folder.name)
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(isSelected ? accent : .secondary)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var tokenSection: some View {
+        Section {
+            if let secret = currentSecretToken {
+                Button {
+                    IOSHaptics.shared.tap()
+                    UIPasteboard.general.string = secret
+                    copiedSecret = true
+                    scheduleCopyReset { copiedSecret = false }
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(copiedSecret ? "Copied Token!" : "Tap to Copy Bearer Token")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(copiedSecret ? .green : accent)
+                            Text(secret)
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        Spacer()
+                        Image(systemName: copiedSecret ? "checkmark" : "doc.on.doc")
+                            .foregroundStyle(copiedSecret ? .green : .secondary)
+                    }
+                }
+            } else if connection.hasSecret {
+                Text("Active token: \(connection.tokenPrefix ?? "rowe_…")••••••••")
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+            } else if !store.isSignedIn {
+                Text("Sign in to your account to generate a Bearer secret.")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
+
+            Button {
+                IOSHaptics.shared.tap()
+                Task {
+                    isWorking = true
+                    await store.rotateConnectionSecret(id: connection.id)
+                    if let refreshed = store.connections.first(where: { $0.id == connection.id }) {
+                        connection = refreshed
+                    }
+                    isWorking = false
+                }
+            } label: {
+                Label(connection.hasSecret ? "Rotate Secret Token" : "Generate Secret Token", systemImage: "arrow.triangle.2.circlepath")
+            }
+            .disabled(isWorking || !store.isSignedIn)
+        } header: {
+            Text("Authentication Secret")
+        } footer: {
+            Text("Tokens are shown once in plaintext for security. Rotate anytime to issue a new token.")
+        }
+    }
+
+    @ViewBuilder
+    private var clientConfigSection: some View {
+        let snippet = connection.clientSetupSnippet(secretToken: currentSecretToken)
+        Section {
+            Text(snippet)
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+
+            Button {
+                IOSHaptics.shared.tap()
+                UIPasteboard.general.string = snippet
+                copiedSnippet = true
+                scheduleCopyReset { copiedSnippet = false }
+            } label: {
+                Label(copiedSnippet ? "Copied Setup!" : "Copy Setup Snippet", systemImage: copiedSnippet ? "checkmark" : "doc.on.doc")
+                    .foregroundStyle(copiedSnippet ? .green : accent)
+            }
+        } header: {
+            Text(connection.kind == .mcp ? "Agent / Client Config" : "REST Example")
+        } footer: {
+            if connection.kind == .mcp {
+                Text("AI agents automatically receive Rowe's live tool catalog, dynamic instructions, and `rowe://docs/agent-guide` upon connecting.")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var deleteSection: some View {
+        Section {
+            Button(role: .destructive) {
+                showDeleteConfirm = true
+            } label: {
+                Label("Delete Connection", systemImage: "trash")
+            }
+        }
+    }
+
+    private func scheduleCopyReset(_ reset: @escaping @MainActor () -> Void) {
+        copyTask?.cancel()
+        copyTask = Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            reset()
+        }
+    }
+
+    private func saveAction() async {
+        isWorking = true
+        if isNew {
+            if store.isSignedIn {
+                if let synced = await store.pushConnectionToBackend(connection, isCreate: true, rotateSecret: false) {
+                    connection = synced
+                } else {
+                    store.saveConnection(connection)
+                }
+            } else {
+                store.saveConnection(connection)
+            }
+            isWorking = false
+            IOSHaptics.shared.taskComplete()
+            withAnimation {
+                isNew = false
+            }
+        } else {
+            if store.isSignedIn {
+                if let synced = await store.pushConnectionToBackend(connection, isCreate: !connection.isSyncedWithServer, rotateSecret: false) {
+                    connection = synced
+                }
+            } else {
+                store.updateConnection(connection)
+            }
+            isWorking = false
+            IOSHaptics.shared.tap()
+            onClose()
         }
     }
 }

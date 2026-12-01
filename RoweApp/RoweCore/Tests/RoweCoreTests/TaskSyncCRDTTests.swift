@@ -419,4 +419,113 @@ struct TaskSyncCRDTTests {
         let diff = abs((loadedBlock?.updatedAt.timeIntervalSince1970 ?? 0) - preciseDate.timeIntervalSince1970)
         #expect(diff < 0.002)
     }
+
+    @Test("Completing a daily repeating task spawns tomorrow's pending occurrence and deduplicates on toggle")
+    @MainActor
+    func testDailyRepeatingTaskSpawnsNextOccurrenceAndDeduplicates() {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("rowe-repeat-daily-\(UUID().uuidString)")
+        let store = WorkspaceStore(directoryURL: tempDir)
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: Date())
+        let tomorrow = cal.date(byAdding: .day, value: 1, to: today)!
+
+        let created = store.addInboxTask(
+            title: "Read 20 pages",
+            scheduleDate: today,
+            repeatRule: RepeatRule(frequency: .daily, startDate: today)
+        )
+
+        store.setTaskState(docId: created.documentId, blockId: created.block.id, state: .completed)
+
+        let todayTasks = store.allTasks().filter {
+            $0.block.content == "Read 20 pages" &&
+            cal.isDate($0.block.task?.scheduleDate ?? today, inSameDayAs: today)
+        }
+        let tomorrowTasks = store.allTasks().filter {
+            $0.block.content == "Read 20 pages" &&
+            cal.isDate($0.block.task?.scheduleDate ?? Date.distantPast, inSameDayAs: tomorrow)
+        }
+
+        #expect(todayTasks.count == 1)
+        #expect(todayTasks.first?.block.task?.state == .completed)
+        #expect(tomorrowTasks.count == 1)
+        #expect(tomorrowTasks.first?.block.task?.state == .pending)
+        #expect(tomorrowTasks.first?.block.task?.repeatRule?.frequency == .daily)
+
+        // Uncheck & recheck today's task -> must NOT create a duplicate pending task for tomorrow
+        store.setTaskState(docId: created.documentId, blockId: created.block.id, state: .pending)
+        store.setTaskState(docId: created.documentId, blockId: created.block.id, state: .completed)
+
+        let tomorrowAfterRetoggle = store.allTasks().filter {
+            $0.block.content == "Read 20 pages" &&
+            cal.isDate($0.block.task?.scheduleDate ?? Date.distantPast, inSameDayAs: tomorrow) &&
+            ($0.block.task?.state ?? .pending) == .pending
+        }
+        #expect(tomorrowAfterRetoggle.count == 1)
+    }
+
+    @Test("Weekdays repeat rule skips Saturday and Sunday")
+    func testWeekdaysRepeatRuleSkipsWeekend() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        // 2026-12-04 is a Friday
+        let friday = cal.date(from: DateComponents(year: 2026, month: 12, day: 4))!
+        let monday = cal.date(from: DateComponents(year: 2026, month: 12, day: 7))!
+        let rule = RepeatRule(frequency: .weekdays, startDate: friday)
+        let next = rule.nextOccurrenceDate(after: friday, calendar: cal)
+        #expect(cal.isDate(next, inSameDayAs: monday))
+    }
+
+    @Test("ConnectionItem decodes legacy values and generates client setup snippets")
+    func testConnectionDecodingAndSnippets() throws {
+        let legacyJSON = """
+        {
+          "id": "conn-legacy-1",
+          "kind": "MCP",
+          "name": "Cursor Agent",
+          "endpointURL": "https://rowe.example/mcp/c/conn-legacy-1",
+          "documentScope": "All Daily Notes and Tasks",
+          "permission": "Read Only",
+          "accessMode": "Local Only"
+        }
+        """.data(using: .utf8)!
+
+        let decoded = try JSONDecoder().decode(ConnectionItem.self, from: legacyJSON)
+        #expect(decoded.id == "conn-legacy-1")
+        #expect(decoded.accessMode == .oauthSignIn)
+        #expect(decoded.documentScope == .dailyNotesAndTasks)
+        #expect(decoded.selectedFolderIds.isEmpty)
+        #expect(!decoded.isSyncedWithServer)
+
+        let tokenConn = ConnectionItem(
+            id: "c-tok",
+            kind: .mcp,
+            name: "Claude Desktop",
+            endpointURL: "https://rowe.example/mcp/c/c-tok",
+            documentScope: .selectedFolders,
+            selectedFolderIds: ["folder-1"],
+            permission: .readAndWrite,
+            accessMode: .tokenRequired,
+            tokenPrefix: "rowe_mcp_ab12",
+            hasSecret: true,
+            isSyncedWithServer: true
+        )
+        let snippetWithSecret = tokenConn.clientSetupSnippet(secretToken: "rowe_mcp_ab12_fullsecret")
+        #expect(snippetWithSecret.contains("\"type\": \"http\""))
+        #expect(snippetWithSecret.contains("\"url\": \"https://rowe.example/mcp/c/c-tok\""))
+        #expect(snippetWithSecret.contains("Bearer rowe_mcp_ab12_fullsecret"))
+
+        let apiConn = ConnectionItem(
+            id: "c-api",
+            kind: .api,
+            name: "REST Script",
+            endpointURL: "https://rowe.example/api/v1/ext/c/c-api",
+            documentScope: .allDocuments,
+            permission: .readOnly,
+            accessMode: .tokenRequired
+        )
+        let apiSnippet = apiConn.clientSetupSnippet(secretToken: "rowe_api_xyz")
+        #expect(apiSnippet.contains("curl -H \"Authorization: Bearer rowe_api_xyz\""))
+        #expect(apiSnippet.contains("https://rowe.example/api/v1/ext/c/c-api/tasks?date=today"))
+    }
 }

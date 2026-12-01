@@ -32,6 +32,37 @@ public struct RepeatRule: Codable, Hashable, Sendable {
             return frequency.rawValue
         }
     }
+
+    /// Computes the next calendar day strictly after `referenceDate` according to this repeat rule.
+    public func nextOccurrenceDate(after referenceDate: Date, calendar: Calendar = .current) -> Date {
+        let baseDay = calendar.startOfDay(for: referenceDate)
+        switch frequency {
+        case .daily:
+            return calendar.date(byAdding: .day, value: 1, to: baseDay) ?? baseDay.addingTimeInterval(86_400)
+        case .weekdays:
+            var candidate = calendar.date(byAdding: .day, value: 1, to: baseDay) ?? baseDay.addingTimeInterval(86_400)
+            while calendar.isDateInWeekend(candidate) {
+                candidate = calendar.date(byAdding: .day, value: 1, to: candidate) ?? candidate.addingTimeInterval(86_400)
+            }
+            return candidate
+        case .weekly:
+            if let targetWeekday = weekdayIndex, (1...7).contains(targetWeekday) {
+                for offset in 1...7 {
+                    if let d = calendar.date(byAdding: .day, value: offset, to: baseDay),
+                       calendar.component(.weekday, from: d) == targetWeekday {
+                        return d
+                    }
+                }
+            }
+            return calendar.date(byAdding: .day, value: 7, to: baseDay) ?? baseDay.addingTimeInterval(7 * 86_400)
+        case .biweekly:
+            return calendar.date(byAdding: .day, value: 14, to: baseDay) ?? baseDay.addingTimeInterval(14 * 86_400)
+        case .monthly:
+            return calendar.date(byAdding: .month, value: 1, to: baseDay) ?? baseDay.addingTimeInterval(30 * 86_400)
+        case .yearly:
+            return calendar.date(byAdding: .year, value: 1, to: baseDay) ?? baseDay.addingTimeInterval(365 * 86_400)
+        }
+    }
 }
 
 public struct TaskMetadata: Codable, Hashable, Sendable {

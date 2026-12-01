@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -83,6 +84,34 @@ func (s *SQLiteStore) migrate() error {
 			state_json TEXT NOT NULL DEFAULT '',
 			updated_at INTEGER NOT NULL
 		);`,
+		`CREATE TABLE IF NOT EXISTS folders (
+			id TEXT NOT NULL,
+			user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			name TEXT NOT NULL DEFAULT '',
+			icon_name TEXT NOT NULL DEFAULT 'folder',
+			sort_order REAL NOT NULL DEFAULT 0,
+			updated_at INTEGER NOT NULL,
+			deleted_at INTEGER,
+			PRIMARY KEY (user_id, id)
+		);`,
+		`CREATE TABLE IF NOT EXISTS connections (
+			id TEXT PRIMARY KEY,
+			user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			kind TEXT NOT NULL DEFAULT 'MCP',
+			name TEXT NOT NULL DEFAULT '',
+			document_scope TEXT NOT NULL DEFAULT 'All Documents',
+			selected_folder_ids_json TEXT NOT NULL DEFAULT '[]',
+			permission TEXT NOT NULL DEFAULT 'Read and Write',
+			access_mode TEXT NOT NULL DEFAULT 'Token Required',
+			endpoint_slug TEXT NOT NULL UNIQUE,
+			token_prefix TEXT NOT NULL DEFAULT '',
+			secret_hash TEXT NOT NULL DEFAULT '',
+			created_at INTEGER NOT NULL,
+			updated_at INTEGER NOT NULL,
+			revoked_at INTEGER
+		);`,
+		`CREATE INDEX IF NOT EXISTS idx_connections_user ON connections(user_id);`,
+		`CREATE INDEX IF NOT EXISTS idx_connections_slug ON connections(endpoint_slug);`,
 	}
 	for _, stmt := range stmts {
 		if err := s.db.exec(stmt); err != nil {
@@ -514,6 +543,280 @@ func (s *SQLiteStore) UpsertFocusState(_ context.Context, userID, stateJSON stri
 		return 0, err
 	}
 	return now, nil
+}
+
+// MARK: - Folders
+
+func (s *SQLiteStore) ListFolders(_ context.Context, userID string) ([]model.SyncFolder, error) {
+	folders := make([]model.SyncFolder, 0)
+	err := s.db.queryRows(
+		`SELECT id, user_id, name, icon_name, sort_order, updated_at, deleted_at
+		 FROM folders WHERE user_id = ? AND deleted_at IS NULL
+		 ORDER BY sort_order ASC, id ASC`,
+		[]any{userID},
+		func(cols []any) error {
+			f := model.SyncFolder{
+				ID:        asString(cols[0]),
+				UserID:    asString(cols[1]),
+				Name:      asString(cols[2]),
+				IconName:  asString(cols[3]),
+				SortOrder: asFloat64(cols[4]),
+				UpdatedAt: time.UnixMilli(asInt64(cols[5])).UTC(),
+			}
+			if cols[6] != nil {
+				t := time.UnixMilli(asInt64(cols[6])).UTC()
+				f.DeletedAt = &t
+			}
+			folders = append(folders, f)
+			return nil
+		},
+	)
+	return folders, err
+}
+
+func (s *SQLiteStore) ReplaceFolders(ctx context.Context, userID string, incoming []model.SyncFolder) ([]model.SyncFolder, error) {
+	now := time.Now().UTC().UnixMilli()
+	keepIDs := make(map[string]struct{}, len(incoming))
+	for _, f := range incoming {
+		if f.ID == "" {
+			continue
+		}
+		keepIDs[f.ID] = struct{}{}
+		icon := f.IconName
+		if icon == "" {
+			icon = "folder"
+		}
+		upd := f.UpdatedAt.UTC().UnixMilli()
+		if upd <= 0 {
+			upd = now
+		}
+		if f.DeletedAt != nil {
+			delMs := f.DeletedAt.UTC().UnixMilli()
+			err := s.db.exec(
+				`INSERT INTO folders (id, user_id, name, icon_name, sort_order, updated_at, deleted_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?)
+				 ON CONFLICT(user_id, id) DO UPDATE SET
+				   name = excluded.name,
+				   icon_name = excluded.icon_name,
+				   sort_order = excluded.sort_order,
+				   updated_at = excluded.updated_at,
+				   deleted_at = excluded.deleted_at`,
+				f.ID, userID, f.Name, icon, f.SortOrder, upd, delMs,
+			)
+			if err != nil {
+				return nil, err
+			}
+		} else {
+			err := s.db.exec(
+				`INSERT INTO folders (id, user_id, name, icon_name, sort_order, updated_at, deleted_at)
+				 VALUES (?, ?, ?, ?, ?, ?, NULL)
+				 ON CONFLICT(user_id, id) DO UPDATE SET
+				   name = excluded.name,
+				   icon_name = excluded.icon_name,
+				   sort_order = excluded.sort_order,
+				   updated_at = excluded.updated_at,
+				   deleted_at = NULL`,
+				f.ID, userID, f.Name, icon, f.SortOrder, upd,
+			)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	existing, err := s.ListFolders(ctx, userID)
+	if err == nil {
+		for _, ex := range existing {
+			if _, ok := keepIDs[ex.ID]; !ok {
+				_ = s.db.exec(
+					`UPDATE folders SET deleted_at = ?, updated_at = ? WHERE user_id = ? AND id = ?`,
+					now, now, userID, ex.ID,
+				)
+			}
+		}
+	}
+	return s.ListFolders(ctx, userID)
+}
+
+// MARK: - Scoped MCP & REST API Connections
+
+func (s *SQLiteStore) ListConnections(_ context.Context, userID string) ([]model.Connection, error) {
+	items := make([]model.Connection, 0)
+	err := s.db.queryRows(
+		`SELECT id, user_id, kind, name, document_scope, selected_folder_ids_json,
+		        permission, access_mode, endpoint_slug, token_prefix, secret_hash,
+		        created_at, updated_at, revoked_at
+		 FROM connections WHERE user_id = ? AND revoked_at IS NULL
+		 ORDER BY created_at DESC`,
+		[]any{userID},
+		func(cols []any) error {
+			items = append(items, scanConnection(cols))
+			return nil
+		},
+	)
+	return items, err
+}
+
+func (s *SQLiteStore) GetConnection(_ context.Context, userID, connID string) (*model.Connection, error) {
+	var out *model.Connection
+	err := s.db.queryRows(
+		`SELECT id, user_id, kind, name, document_scope, selected_folder_ids_json,
+		        permission, access_mode, endpoint_slug, token_prefix, secret_hash,
+		        created_at, updated_at, revoked_at
+		 FROM connections WHERE user_id = ? AND id = ? LIMIT 1`,
+		[]any{userID, connID},
+		func(cols []any) error {
+			c := scanConnection(cols)
+			out = &c
+			return nil
+		},
+	)
+	if err != nil {
+		return nil, err
+	}
+	if out == nil {
+		return nil, ErrNotFound
+	}
+	return out, nil
+}
+
+func (s *SQLiteStore) GetConnectionBySlug(_ context.Context, slug string) (*model.Connection, error) {
+	var out *model.Connection
+	err := s.db.queryRows(
+		`SELECT id, user_id, kind, name, document_scope, selected_folder_ids_json,
+		        permission, access_mode, endpoint_slug, token_prefix, secret_hash,
+		        created_at, updated_at, revoked_at
+		 FROM connections WHERE endpoint_slug = ? AND revoked_at IS NULL LIMIT 1`,
+		[]any{slug},
+		func(cols []any) error {
+			c := scanConnection(cols)
+			out = &c
+			return nil
+		},
+	)
+	if err != nil {
+		return nil, err
+	}
+	if out == nil {
+		return nil, ErrNotFound
+	}
+	return out, nil
+}
+
+func (s *SQLiteStore) GetConnectionByID(_ context.Context, connID string) (*model.Connection, error) {
+	var out *model.Connection
+	err := s.db.queryRows(
+		`SELECT id, user_id, kind, name, document_scope, selected_folder_ids_json,
+		        permission, access_mode, endpoint_slug, token_prefix, secret_hash,
+		        created_at, updated_at, revoked_at
+		 FROM connections WHERE id = ? AND revoked_at IS NULL LIMIT 1`,
+		[]any{connID},
+		func(cols []any) error {
+			c := scanConnection(cols)
+			out = &c
+			return nil
+		},
+	)
+	if err != nil {
+		return nil, err
+	}
+	if out == nil {
+		return nil, ErrNotFound
+	}
+	return out, nil
+}
+
+func (s *SQLiteStore) UpsertConnection(ctx context.Context, conn *model.Connection) (*model.Connection, error) {
+	now := time.Now().UTC()
+	if conn.CreatedAt.IsZero() {
+		conn.CreatedAt = now
+	}
+	conn.UpdatedAt = now
+	folderJSON, _ := json.Marshal(conn.SelectedFolderIDs)
+	if len(folderJSON) == 0 {
+		folderJSON = []byte("[]")
+	}
+	var revoked any = nil
+	if conn.RevokedAt != nil {
+		revoked = conn.RevokedAt.UTC().UnixMilli()
+	}
+	err := s.db.exec(
+		`INSERT INTO connections (
+		   id, user_id, kind, name, document_scope, selected_folder_ids_json,
+		   permission, access_mode, endpoint_slug, token_prefix, secret_hash,
+		   created_at, updated_at, revoked_at
+		 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 ON CONFLICT(id) DO UPDATE SET
+		   kind = excluded.kind,
+		   name = excluded.name,
+		   document_scope = excluded.document_scope,
+		   selected_folder_ids_json = excluded.selected_folder_ids_json,
+		   permission = excluded.permission,
+		   access_mode = excluded.access_mode,
+		   endpoint_slug = excluded.endpoint_slug,
+		   token_prefix = excluded.token_prefix,
+		   secret_hash = excluded.secret_hash,
+		   updated_at = excluded.updated_at,
+		   revoked_at = excluded.revoked_at`,
+		conn.ID, conn.UserID, conn.Kind, conn.Name, conn.DocumentScope, string(folderJSON),
+		conn.Permission, conn.AccessMode, conn.EndpointSlug, conn.TokenPrefix, conn.SecretHash,
+		conn.CreatedAt.UTC().UnixMilli(), conn.UpdatedAt.UTC().UnixMilli(), revoked,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return s.GetConnection(ctx, conn.UserID, conn.ID)
+}
+
+func (s *SQLiteStore) DeleteConnection(_ context.Context, userID, connID string) error {
+	now := time.Now().UTC().UnixMilli()
+	return s.db.exec(
+		`UPDATE connections SET revoked_at = ?, updated_at = ?, secret_hash = '' WHERE user_id = ? AND id = ?`,
+		now, now, userID, connID,
+	)
+}
+
+func scanConnection(cols []any) model.Connection {
+	var folderIDs []string
+	rawFolders := asString(cols[5])
+	if rawFolders != "" {
+		_ = json.Unmarshal([]byte(rawFolders), &folderIDs)
+	}
+	secretHash := asString(cols[10])
+	c := model.Connection{
+		ID:                asString(cols[0]),
+		UserID:            asString(cols[1]),
+		Kind:              asString(cols[2]),
+		Name:              asString(cols[3]),
+		DocumentScope:     asString(cols[4]),
+		SelectedFolderIDs: folderIDs,
+		Permission:        asString(cols[6]),
+		AccessMode:        asString(cols[7]),
+		EndpointSlug:      asString(cols[8]),
+		TokenPrefix:       asString(cols[9]),
+		SecretHash:        secretHash,
+		HasSecret:         secretHash != "",
+		CreatedAt:         time.UnixMilli(asInt64(cols[11])).UTC(),
+		UpdatedAt:         time.UnixMilli(asInt64(cols[12])).UTC(),
+	}
+	if cols[13] != nil {
+		t := time.UnixMilli(asInt64(cols[13])).UTC()
+		c.RevokedAt = &t
+	}
+	return c
+}
+
+func asFloat64(v any) float64 {
+	switch x := v.(type) {
+	case float64:
+		return x
+	case int64:
+		return float64(x)
+	case int:
+		return float64(x)
+	default:
+		return 0
+	}
 }
 
 func max64(a, b int64) int64 {

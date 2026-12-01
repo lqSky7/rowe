@@ -21,6 +21,7 @@ func NewRouter(st store.Store, cfg config.Config) http.Handler {
 	syncH := NewSyncHandler(st, hub)
 	mcpOAuthH := NewMCPOAuthHandler(st, cfg)
 	mcpH := NewMCPHandler(st, hub, cfg)
+	connH := NewConnectionsHandler(st, hub, cfg)
 
 	requireAuth := middleware.RequireAuth(cfg.JWTSecret)
 	globalLimiter := middleware.NewRateLimiter(cfg.RateLimitPerMin)
@@ -37,15 +38,18 @@ func NewRouter(st store.Store, cfg config.Config) http.Handler {
 
 	// OAuth 2.0 Discovery, Dynamic Client Registration & PKCE for Remote MCP (ChatGPT Web, Claude Web, etc.)
 	mux.HandleFunc("GET /.well-known/oauth-protected-resource", mcpOAuthH.ProtectedResourceMetadata)
-	mux.HandleFunc("GET /.well-known/oauth-protected-resource/mcp", mcpOAuthH.ProtectedResourceMetadata)
+	mux.HandleFunc("GET /.well-known/oauth-protected-resource/{rest...}", mcpOAuthH.ProtectedResourceMetadata)
 	mux.HandleFunc("GET /.well-known/oauth-authorization-server", mcpOAuthH.AuthorizationServerMetadata)
 	mux.Handle("POST /oauth/register", authLimiter.Middleware(http.HandlerFunc(mcpOAuthH.RegisterClient)))
 	mux.HandleFunc("GET /oauth/authorize", mcpOAuthH.AuthorizeGet)
 	mux.Handle("POST /oauth/authorize", authLimiter.Middleware(http.HandlerFunc(mcpOAuthH.AuthorizePost)))
 	mux.Handle("POST /oauth/token", authLimiter.Middleware(http.HandlerFunc(mcpOAuthH.Token)))
 
-	// Backend-to-Backend Remote MCP Streamable HTTP endpoint
+	// Backend-to-Backend Remote MCP Streamable HTTP endpoints:
+	// - /mcp           (OAuth Bearer JWT for full account access)
+	// - /mcp/c/{key}   (Account-bound Public capability slug OR Token Required OR OAuth scoped connection)
 	mux.HandleFunc("/mcp", mcpH.Handle)
+	mux.HandleFunc("/mcp/c/{connKey}", mcpH.HandleConnection)
 
 	// Auth routes (stricter IP rate limit)
 	mux.Handle("POST /api/v1/auth/register", authLimiter.Middleware(http.HandlerFunc(authH.Register)))
@@ -68,6 +72,27 @@ func NewRouter(st store.Store, cfg config.Config) http.Handler {
 	mux.Handle("PUT /api/v1/focus/state", requireAuth(http.HandlerFunc(syncH.PutFocusState)))
 	mux.Handle("GET /api/v1/documents/{id}", requireAuth(http.HandlerFunc(syncH.GetDocument)))
 	mux.Handle("DELETE /api/v1/documents/{id}", requireAuth(http.HandlerFunc(syncH.DeleteDocument)))
+
+	// Folders Sync & Server-Backed Connections Management (macOS & iOS)
+	mux.Handle("GET /api/v1/folders", requireAuth(http.HandlerFunc(connH.ListFolders)))
+	mux.Handle("PUT /api/v1/folders", requireAuth(http.HandlerFunc(connH.PutFolders)))
+	mux.Handle("GET /api/v1/connections", requireAuth(http.HandlerFunc(connH.ListConnections)))
+	mux.Handle("POST /api/v1/connections", requireAuth(http.HandlerFunc(connH.CreateConnection)))
+	mux.Handle("PUT /api/v1/connections/{id}", requireAuth(http.HandlerFunc(connH.UpdateConnection)))
+	mux.Handle("DELETE /api/v1/connections/{id}", requireAuth(http.HandlerFunc(connH.DeleteConnection)))
+
+	// Scoped External REST API endpoints for API Connections (/api/v1/ext/c/{connKey}/...)
+	mux.HandleFunc("GET /api/v1/ext/c/{connKey}", connH.ExtManifest)
+	mux.HandleFunc("GET /api/v1/ext/c/{connKey}/folders", connH.ExtListFolders)
+	mux.HandleFunc("GET /api/v1/ext/c/{connKey}/documents", connH.ExtListDocuments)
+	mux.HandleFunc("POST /api/v1/ext/c/{connKey}/documents", connH.ExtCreateDocument)
+	mux.HandleFunc("GET /api/v1/ext/c/{connKey}/documents/{docId}", connH.ExtGetDocument)
+	mux.HandleFunc("PATCH /api/v1/ext/c/{connKey}/documents/{docId}", connH.ExtUpdateDocument)
+	mux.HandleFunc("DELETE /api/v1/ext/c/{connKey}/documents/{docId}", connH.ExtDeleteDocument)
+	mux.HandleFunc("GET /api/v1/ext/c/{connKey}/tasks", connH.ExtListTasks)
+	mux.HandleFunc("POST /api/v1/ext/c/{connKey}/tasks", connH.ExtCreateTask)
+	mux.HandleFunc("PATCH /api/v1/ext/c/{connKey}/tasks/{taskId}", connH.ExtUpdateTask)
+	mux.HandleFunc("DELETE /api/v1/ext/c/{connKey}/tasks/{taskId}", connH.ExtDeleteTask)
 
 	var handler http.Handler = mux
 	handler = globalLimiter.Middleware(handler)
