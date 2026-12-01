@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.25",
+          "buildVersion": "26",
+          "date": "2026-12-01",
+          "localizedDescription": "Server-backed account-scoped MCP & API connections, dynamic agent docs, and repeating task next-day spawning",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.25/Rowe-1.0.25.ipa",
+          "size": 8056465,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.24",
           "buildVersion": "25",
           "date": "2026-12-01",
