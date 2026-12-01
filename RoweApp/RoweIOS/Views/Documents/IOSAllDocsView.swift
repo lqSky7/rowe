@@ -126,12 +126,161 @@ struct IOSAllDocsView: View {
         return groups
     }
 
+    private var deleteSelectedDialogTitle: String {
+        let noun = selectedIds.count == 1 ? "document" : "documents"
+        return "Permanently delete \(selectedIds.count) selected \(noun)? This cannot be undone."
+    }
+
+    private var deleteSingleDocDialogTitle: String {
+        "Permanently delete \"\(docPendingPermanentDelete?.displayTitle ?? "")\"? This cannot be undone."
+    }
+
     var body: some View {
         let docs = filteredDocs
         let allIds = Set(docs.map(\.id))
         let allSelected = !docs.isEmpty && selectedIds == allIds
         let isSearching = !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 
+        let base = docsScrollContent(docs: docs, isSearching: isSearching)
+            .scrollDismissesKeyboard(.interactively)
+            .iosPullDownToSearch(isPresented: $store.isQuickOpenPresented, reduceMotion: store.settings.reduceAnimations)
+            .navigationTitle(resolvedTitle)
+            .navigationBarTitleDisplayMode(.large)
+            .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search")
+            .toolbar {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if isSelecting && !docs.isEmpty {
+                        Button(allSelected ? "Deselect All" : "Select All") {
+                            IOSHaptics.shared.tap()
+                            withAnimation(IOSTheme.microSpring(reduceMotion: store.settings.reduceAnimations)) {
+                                if allSelected {
+                                    selectedIds.removeAll()
+                                } else {
+                                    selectedIds = allIds
+                                }
+                            }
+                        }
+                        .fontWeight(.semibold)
+                    }
+
+                    if !docs.isEmpty {
+                        Button(isSelecting ? "Done" : "Select") {
+                            IOSHaptics.shared.tap()
+                            withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                                isSelecting.toggle()
+                                if !isSelecting { selectedIds.removeAll() }
+                            }
+                        }
+                        .fontWeight(.semibold)
+                    }
+
+                    optionsMenu(docs: docs, allIds: allIds)
+                }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if isSelecting {
+                    batchSelectionBar(docs: docs)
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 12)
+                        .transition(.roweConvergeUnblur)
+                }
+            }
+            .animation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations), value: isSelecting)
+
+        applyAllDocsDialogs(to: base, docsCount: docs.count)
+    }
+
+    @ViewBuilder
+    private func applyAllDocsDialogs<Content: View>(to content: Content, docsCount: Int) -> some View {
+        content
+            .alert("Rename Document", isPresented: Binding(
+                get: { renamingDocId != nil },
+                set: { if !$0 { renamingDocId = nil } }
+            )) {
+                TextField("Document title", text: $renameDraft)
+                Button("Save") {
+                    if let id = renamingDocId {
+                        store.updateDocumentTitle(docId: id, title: renameDraft.trimmingCharacters(in: .whitespacesAndNewlines))
+                    }
+                    renamingDocId = nil
+                }
+                Button("Cancel", role: .cancel) { renamingDocId = nil }
+            }
+            .alert("Rename Folder", isPresented: $isRenamingFolder) {
+                TextField("Folder name", text: $renameFolderDraft)
+                Button("Save") {
+                    if let folderId {
+                        store.renameFolder(id: folderId, name: renameFolderDraft)
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            }
+            .confirmationDialog(
+                "Permanently delete all \(docsCount) documents in Recently Deleted?",
+                isPresented: $showEmptyTrashDialog,
+                titleVisibility: .visible
+            ) {
+                Button("Empty Trash", role: .destructive) {
+                    IOSHaptics.shared.destructive()
+                    withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                        store.emptyTrash()
+                        selectedIds.removeAll()
+                        isSelecting = false
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            }
+            .confirmationDialog(
+                deleteSelectedDialogTitle,
+                isPresented: $showDeleteSelectedForeverDialog,
+                titleVisibility: .visible
+            ) {
+                Button("Delete Forever", role: .destructive) {
+                    IOSHaptics.shared.destructive()
+                    withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                        store.permanentlyDeleteDocuments(docIds: selectedIds)
+                        selectedIds.removeAll()
+                        isSelecting = false
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            }
+            .confirmationDialog(
+                deleteSingleDocDialogTitle,
+                isPresented: Binding(
+                    get: { docPendingPermanentDelete != nil },
+                    set: { if !$0 { docPendingPermanentDelete = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                Button("Delete Forever", role: .destructive) {
+                    if let doc = docPendingPermanentDelete {
+                        IOSHaptics.shared.destructive()
+                        withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                            store.permanentlyDeleteDocument(docId: doc.id)
+                        }
+                    }
+                    docPendingPermanentDelete = nil
+                }
+                Button("Cancel", role: .cancel) { docPendingPermanentDelete = nil }
+            }
+            .confirmationDialog(
+                "Delete folder \"\(resolvedTitle)\"? Documents inside will stay in All Docs.",
+                isPresented: $showDeleteFolderDialog,
+                titleVisibility: .visible
+            ) {
+                Button("Delete Folder", role: .destructive) {
+                    if let folderId {
+                        IOSHaptics.shared.destructive()
+                        store.deleteFolder(id: folderId)
+                        dismiss()
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            }
+    }
+
+    private func docsScrollContent(docs: [RoweDocument], isSearching: Bool) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 if isTrashMode && !docs.isEmpty && !isSelecting {
@@ -212,135 +361,6 @@ struct IOSAllDocsView: View {
             .animation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations), value: isSelecting)
             .padding(.top, 6)
             .padding(.bottom, 100)
-        }
-        .scrollDismissesKeyboard(.interactively)
-        .iosPullDownToSearch(isPresented: $store.isQuickOpenPresented, reduceMotion: store.settings.reduceAnimations)
-        .navigationTitle(resolvedTitle)
-        .navigationBarTitleDisplayMode(.large)
-        .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search")
-        .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                if isSelecting && !docs.isEmpty {
-                    Button(allSelected ? "Deselect All" : "Select All") {
-                        IOSHaptics.shared.tap()
-                        withAnimation(IOSTheme.microSpring(reduceMotion: store.settings.reduceAnimations)) {
-                            if allSelected {
-                                selectedIds.removeAll()
-                            } else {
-                                selectedIds = allIds
-                            }
-                        }
-                    }
-                    .fontWeight(.semibold)
-                }
-
-                if !docs.isEmpty {
-                    Button(isSelecting ? "Done" : "Select") {
-                        IOSHaptics.shared.tap()
-                        withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
-                            isSelecting.toggle()
-                            if !isSelecting { selectedIds.removeAll() }
-                        }
-                    }
-                    .fontWeight(.semibold)
-                }
-
-                optionsMenu(docs: docs, allIds: allIds)
-            }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if isSelecting {
-                batchSelectionBar(docs: docs)
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 12)
-                    .transition(.roweConvergeUnblur)
-            }
-        }
-        .animation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations), value: isSelecting)
-        .alert("Rename Document", isPresented: Binding(
-            get: { renamingDocId != nil },
-            set: { if !$0 { renamingDocId = nil } }
-        )) {
-            TextField("Document title", text: $renameDraft)
-            Button("Save") {
-                if let id = renamingDocId {
-                    store.updateDocumentTitle(docId: id, title: renameDraft.trimmingCharacters(in: .whitespacesAndNewlines))
-                }
-                renamingDocId = nil
-            }
-            Button("Cancel", role: .cancel) { renamingDocId = nil }
-        }
-        .alert("Rename Folder", isPresented: $isRenamingFolder) {
-            TextField("Folder name", text: $renameFolderDraft)
-            Button("Save") {
-                if let folderId {
-                    store.renameFolder(id: folderId, name: renameFolderDraft)
-                }
-            }
-            Button("Cancel", role: .cancel) {}
-        }
-        .confirmationDialog(
-            "Permanently delete all \(docs.count) documents in Recently Deleted?",
-            isPresented: $showEmptyTrashDialog,
-            titleVisibility: .visible
-        ) {
-            Button("Empty Trash", role: .destructive) {
-                IOSHaptics.shared.destructive()
-                withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
-                    store.emptyTrash()
-                    selectedIds.removeAll()
-                    isSelecting = false
-                }
-            }
-            Button("Cancel", role: .cancel) {}
-        }
-        .confirmationDialog(
-            "Permanently delete \(selectedIds.count) selected \(selectedIds.count == 1 ? "document" : "documents")? This cannot be undone.",
-            isPresented: $showDeleteSelectedForeverDialog,
-            titleVisibility: .visible
-        ) {
-            Button("Delete Forever", role: .destructive) {
-                IOSHaptics.shared.destructive()
-                withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
-                    store.permanentlyDeleteDocuments(docIds: selectedIds)
-                    selectedIds.removeAll()
-                    isSelecting = false
-                }
-            }
-            Button("Cancel", role: .cancel) {}
-        }
-        .confirmationDialog(
-            "Permanently delete \"\(docPendingPermanentDelete?.displayTitle ?? "")\"? This cannot be undone.",
-            isPresented: Binding(
-                get: { docPendingPermanentDelete != nil },
-                set: { if !$0 { docPendingPermanentDelete = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            Button("Delete Forever", role: .destructive) {
-                if let doc = docPendingPermanentDelete {
-                    IOSHaptics.shared.destructive()
-                    withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
-                        store.permanentlyDeleteDocument(docId: doc.id)
-                    }
-                }
-                docPendingPermanentDelete = nil
-            }
-            Button("Cancel", role: .cancel) { docPendingPermanentDelete = nil }
-        }
-        .confirmationDialog(
-            "Delete folder \"\(resolvedTitle)\"? Documents inside will stay in All Docs.",
-            isPresented: $showDeleteFolderDialog,
-            titleVisibility: .visible
-        ) {
-            Button("Delete Folder", role: .destructive) {
-                if let folderId {
-                    IOSHaptics.shared.destructive()
-                    store.deleteFolder(id: folderId)
-                    dismiss()
-                }
-            }
-            Button("Cancel", role: .cancel) {}
         }
     }
 
