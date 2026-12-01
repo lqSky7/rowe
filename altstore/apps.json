@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.24",
+          "buildVersion": "25",
+          "date": "2026-12-01",
+          "localizedDescription": "Smoother accelerating upsync & staggered downsync wave animations (120Hz unified Metal lights on macOS), cross-device document theme sync, fixed iOS bottom bar placement & scroll lock, macOS top gap & 120fps large-doc scrolling, task edit visibility & animations, and View Completed gating.",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.24/Rowe-1.0.24.ipa",
+          "size": 7939831,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.21",
           "buildVersion": "22",
           "date": "2026-11-29",
