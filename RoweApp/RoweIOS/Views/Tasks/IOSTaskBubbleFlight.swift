@@ -56,7 +56,7 @@ final class IOSTaskFlightCoordinator {
     @ObservationIgnored private var checkboxRevealTask: Task<Void, Never>?
     @ObservationIgnored private var completionTask: Task<Void, Never>?
 
-    nonisolated static let forwardTotalDuration: TimeInterval = 0.66
+    nonisolated static let forwardTotalDuration: TimeInterval = 0.54
     nonisolated static let checkboxSize: CGFloat = 19
     nonisolated static let checkboxCorner: CGFloat = 5.5
 
@@ -179,9 +179,9 @@ final class IOSTaskFlightCoordinator {
             self.activeFlight = current
         }
 
-        // Unfurl the real row smoothly rightward right as the glass droplet eases onto the checkbox (~67% of 0.66s = 440ms)
+        // Unfurl the real row smoothly rightward right as the glass droplet eases onto the checkbox (~68% of 0.54s = 365ms)
         unfurlTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 440_000_000)
+            try? await Task.sleep(nanoseconds: 365_000_000)
             guard !Task.isCancelled, let self, let current = self.activeFlight, current.id == payload.id else { return }
             let screenSize = self.snapshotSourceView?.bounds.size ?? UIScreen.main.bounds.size
             let target = self.resolveTarget(for: current, in: screenSize)
@@ -191,7 +191,7 @@ final class IOSTaskFlightCoordinator {
                 self.hiddenCheckboxBlockId = nil
             } else {
                 IOSHaptics.shared.snap()
-                withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
+                withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
                     self.unfurlingBlockId = nil
                 }
             }
@@ -199,9 +199,9 @@ final class IOSTaskFlightCoordinator {
 
         // Reveal the real row's checkbox underneath while the matching glass checkbox rim softly dissolves
         checkboxRevealTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 555_000_000)
+            try? await Task.sleep(nanoseconds: 455_000_000)
             guard !Task.isCancelled, let self, self.activeFlight?.id == payload.id else { return }
-            withAnimation(.easeOut(duration: 0.10)) {
+            withAnimation(.easeOut(duration: 0.09)) {
                 self.hiddenCheckboxBlockId = nil
             }
         }
@@ -271,32 +271,33 @@ private struct TaskBubbleFrameMetrics {
         )
         let currentCenter = quadBezier(p0: startCenter, p1: controlPoint, p2: endCenter, t: CGFloat(p))
 
-        // 2. Smooth 2-stage size morph: Card -> Pure 46x46 Droplet -> Target Checkbox (or 15x15 Calendar Pearl)
-        let dropletDiameter: CGFloat = 46
-        let condense = quinticOut(clamp(u / 0.27))
-        let settle = smoothstep(clamp((u - 0.46) / 0.35))
+        // 2. Generous refracting glass bubble across mid-flight, only tucking into the checkbox on final approach
+        let bubbleW: CGFloat = 88
+        let bubbleH: CGFloat = 72
+        let condense = smoothstep(clamp(u / 0.28))
+        let settle = smoothstep(clamp((u - 0.62) / 0.24))
 
         let finalSize: CGFloat = target.isCalendarFallback ? 15 : IOSTaskFlightCoordinator.checkboxSize
         let finalCorner: CGFloat = target.isCalendarFallback ? 7.5 : IOSTaskFlightCoordinator.checkboxCorner
 
-        let midW = lerp(cardRect.width, dropletDiameter, condense)
-        let midH = lerp(cardRect.height, dropletDiameter, condense)
+        let midW = lerp(cardRect.width, bubbleW, condense)
+        let midH = lerp(cardRect.height, bubbleH, condense)
         let currentW = lerp(midW, finalSize, settle)
         let currentH = lerp(midH, finalSize, settle)
 
-        let midCorner = lerp(24.0, dropletDiameter * 0.5, condense)
+        let midCorner = lerp(24.0, bubbleH * 0.5, condense)
         let cornerRadius = lerp(midCorner, finalCorner, settle)
 
-        // 3. Calm liquid optics + refracted bottom accent shade envelope
-        let dissolveAtEnd = smoothstep(clamp((u - 0.72) / 0.24))
-        let opticalEnv = (0.30 + 0.70 * condense) * (1.0 - dissolveAtEnd)
-        let power = 0.86 * opticalEnv
-        let dispersion = 0.62 * opticalEnv
-        let wobbleAmp = 0.40 * sin(clamp(u / 0.82) * .pi) * condense
-        let wobblePhase = t * 5.2
+        // 3. Full optical refraction while cruising + refracted bottom accent shade envelope
+        let dissolveAtEnd = smoothstep(clamp((u - 0.78) / 0.20))
+        let opticalEnv = (0.45 + 0.55 * condense) * (1.0 - dissolveAtEnd)
+        let power = 0.94 * opticalEnv
+        let dispersion = 0.74 * opticalEnv
+        let wobbleAmp = 0.42 * sin(clamp(u / 0.86) * .pi) * condense
+        let wobblePhase = t * 5.6
 
-        let accentIn = smoothstep(clamp((u - 0.03) / 0.18))
-        let accentOut = 1.0 - smoothstep(clamp((u - 0.66) / 0.22))
+        let accentIn = smoothstep(clamp((u - 0.02) / 0.16))
+        let accentOut = 1.0 - smoothstep(clamp((u - 0.72) / 0.20))
         let accentEnvelope = accentIn * accentOut
 
         let lensOpacity = 1.0 - dissolveAtEnd
