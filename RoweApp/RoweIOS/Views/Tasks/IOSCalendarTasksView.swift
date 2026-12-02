@@ -943,15 +943,6 @@ struct IOSQuickAddTaskCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Spacer()
-                Capsule()
-                    .fill(Color.primary.opacity(0.20))
-                    .frame(width: 34, height: 4)
-                Spacer()
-            }
-            .padding(.top, -6)
-
             // 1. Top bar: When to schedule (Today, Tomorrow, Open Calendar) + Close
             HStack {
                 Menu {
@@ -1055,7 +1046,9 @@ struct IOSQuickAddTaskCard: View {
 
             composerToolbar
         }
-        .padding(18)
+        .padding(.horizontal, 18)
+        .padding(.top, 14)
+        .padding(.bottom, 16)
         .modifier(OptionalComposerGlassModifier(enabled: embedGlassBackground))
         .scaleEffect(embedGlassBackground ? max(0.94, 1.0 - max(0, dragOffsetY) / 1800.0) : 1.0)
         .offset(y: embedGlassBackground ? dragOffsetY : 0)

@@ -110,6 +110,9 @@ struct IOSRootShellView: View {
     @State private var composerDragOffsetY: CGFloat = 0
     @State private var composerDismissOpacity: Double = 1.0
     @State private var isDismissingComposerBySwipe: Bool = false
+    @State private var searchDragOffsetY: CGFloat = 0
+    @State private var searchDismissOpacity: Double = 1.0
+    @State private var isDismissingSearchBySwipe: Bool = false
     @State private var flightCoordinator = IOSTaskFlightCoordinator()
     @State private var downsyncWaveCoordinator = IOSDownsyncWaveCoordinator()
     @State private var showOnboarding: Bool = !UserDefaults.standard.bool(forKey: "rowe.hasCompletedOnboarding")
@@ -292,6 +295,13 @@ struct IOSRootShellView: View {
             .onChange(of: store.downsyncWaveId) { _, _ in
                 handleDownsyncWaveTrigger()
             }
+            .onChange(of: store.isQuickOpenPresented) { _, presented in
+                if presented {
+                    searchDragOffsetY = 0
+                    searchDismissOpacity = 1.0
+                    isDismissingSearchBySwipe = false
+                }
+            }
             .onAppear {
                 handleShellAppear()
             }
@@ -378,7 +388,7 @@ struct IOSRootShellView: View {
             .accessibilityHidden(showQuickAddSheet || store.isQuickOpenPresented)
 
             // Smooth scrim behind expanded Task Composer (tapping outside does NOT dismiss; close via swipe-down or X)
-            Color.black.opacity(showQuickAddSheet ? 0.32 * composerDismissOpacity * max(0.25, 1.0 - max(0, composerDragOffsetY) / 280.0) : 0)
+            Color.black.opacity(showQuickAddSheet ? 0.24 * composerDismissOpacity * max(0.25, 1.0 - max(0, composerDragOffsetY) / 280.0) : 0)
                 .ignoresSafeArea()
                 .allowsHitTesting(showQuickAddSheet)
                 .animation(.easeInOut(duration: 0.18), value: showQuickAddSheet)
@@ -501,7 +511,6 @@ struct IOSRootShellView: View {
                                 .id(editingTaskItem?.id ?? "create-new-task")
                                 .frame(width: max(260, geo.size.width - 28))
                                 .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-                                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
                                 .roweIOSGlassRoundedRect(radius: 24, interactive: false)
                                 .modifier(ConditionalGlassMorphID(enabled: editingTaskItem == nil, id: "taskComposerMorph", namespace: composerMorphNS))
                                 .onGeometryChange(for: CGRect.self) { proxy in
@@ -582,7 +591,7 @@ struct IOSRootShellView: View {
 
             // Global Contextual Search (Spotlight-style top card inside safe area, matching macOS QuickOpenPanel)
             if store.isQuickOpenPresented {
-                Color.black.opacity(0.42)
+                Color.black.opacity(0.28 * searchDismissOpacity * max(0.25, 1.0 - max(0, searchDragOffsetY) / 280.0))
                     .ignoresSafeArea()
                     .onTapGesture {
                         IOSKeyboard.dismiss()
@@ -590,12 +599,25 @@ struct IOSRootShellView: View {
                             store.isQuickOpenPresented = false
                         }
                     }
+                    .gesture(
+                        DragGesture(minimumDistance: 8, coordinateSpace: .global)
+                            .onChanged { value in
+                                handleSearchDragChanged(value)
+                            }
+                            .onEnded { value in
+                                handleSearchDragEnded(value)
+                            }
+                    )
 
                 GeometryReader { quickGeo in
                     IOSQuickOpenView(
                         store: store,
                         resolvedAccent: resolvedAccent,
                         maxResultsHeight: max(112, min(380, quickGeo.size.height - 148)),
+                        dragOffsetY: searchDragOffsetY,
+                        onDragChanged: handleSearchDragChanged,
+                        onDragEnded: handleSearchDragEnded,
+                        onPullDownDismiss: triggerSearchSwipeDismiss,
                         onNavigateRoute: { route, targetTab in
                             if let targetTab { selectedTab = targetTab }
                             switch selectedTab {
@@ -605,11 +627,57 @@ struct IOSRootShellView: View {
                             }
                         }
                     )
+                    .scaleEffect(max(0.94, 1.0 - max(0, searchDragOffsetY) / 1800.0))
+                    .offset(y: searchDragOffsetY)
+                    .opacity(searchDismissOpacity)
                     .padding(.horizontal, 14)
                     .padding(.top, 12)
                     .frame(width: quickGeo.size.width, height: quickGeo.size.height, alignment: .top)
                 }
                 .transition(.roweConvergeUnblur)
+            }
+        }
+    }
+
+    private func handleSearchDragChanged(_ value: DragGesture.Value) {
+        guard !isDismissingSearchBySwipe else { return }
+        let dy = value.translation.height
+        let dx = value.translation.width
+        guard abs(dy) > abs(dx) * 0.9 || searchDragOffsetY > 0 else { return }
+        searchDragOffsetY = dy > 0 ? dy : dy * 0.14
+    }
+
+    private func handleSearchDragEnded(_ value: DragGesture.Value) {
+        guard !isDismissingSearchBySwipe else { return }
+        let dy = value.translation.height
+        let predicted = value.predictedEndTranslation.height
+        if dy > 44 || predicted > 95 {
+            triggerSearchSwipeDismiss()
+        } else {
+            withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
+                searchDragOffsetY = 0
+            }
+        }
+    }
+
+    private func triggerSearchSwipeDismiss() {
+        guard !isDismissingSearchBySwipe else { return }
+        isDismissingSearchBySwipe = true
+        IOSHaptics.shared.tap()
+        IOSKeyboard.dismiss()
+        withAnimation(.easeIn(duration: 0.18)) {
+            searchDragOffsetY = 280
+            searchDismissOpacity = 0.0
+        }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 185_000_000)
+            var noAnim = Transaction()
+            noAnim.disablesAnimations = true
+            withTransaction(noAnim) {
+                store.isQuickOpenPresented = false
+                searchDragOffsetY = 0
+                searchDismissOpacity = 1.0
+                isDismissingSearchBySwipe = false
             }
         }
     }
@@ -1011,9 +1079,14 @@ private struct IOSQuickOpenView: View {
     @Bindable var store: WorkspaceStore
     let resolvedAccent: Color
     var maxResultsHeight: CGFloat = 380
+    var dragOffsetY: CGFloat = 0
+    var onDragChanged: (DragGesture.Value) -> Void
+    var onDragEnded: (DragGesture.Value) -> Void
+    var onPullDownDismiss: () -> Void
     var onNavigateRoute: (IOSRoute, IOSTab?) -> Void
 
     @State private var query: String = ""
+    @State private var isResultsScrolledDown: Bool = false
     @FocusState private var isFocused: Bool
 
     private var contextDisplayName: String {
@@ -1037,15 +1110,6 @@ private struct IOSQuickOpenView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Capsule()
-                .fill(Color.primary.opacity(0.24))
-                .frame(width: 38, height: 4.5)
-                .padding(.top, 10)
-                .padding(.bottom, 6)
-                .frame(maxWidth: .infinity)
-                .contentShape(Rectangle())
-                .iosDragToDismiss { dismissSearch() }
-
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 16, weight: .medium))
@@ -1107,7 +1171,8 @@ private struct IOSQuickOpenView: View {
                 .buttonStyle(RowePressScaleStyle())
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 10)
+            .padding(.top, 12)
+            .padding(.bottom, 10)
 
             Divider().opacity(0.25)
 
@@ -1121,6 +1186,14 @@ private struct IOSQuickOpenView: View {
             }
             .frame(maxHeight: maxResultsHeight)
             .scrollDismissesKeyboard(.interactively)
+            .onScrollGeometryChange(for: CGFloat.self) { geo in
+                geo.contentOffset.y + geo.contentInsets.top
+            } action: { _, offsetY in
+                isResultsScrolledDown = offsetY > 4
+                if offsetY < -32 {
+                    onPullDownDismiss()
+                }
+            }
 
             Divider().opacity(0.2)
 
@@ -1153,8 +1226,19 @@ private struct IOSQuickOpenView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
         }
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
         .roweIOSGlassRoundedRect(radius: 26, interactive: false)
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 8, coordinateSpace: .global)
+                .onChanged { value in
+                    guard !isResultsScrolledDown || dragOffsetY > 0 else { return }
+                    onDragChanged(value)
+                }
+                .onEnded { value in
+                    guard !isResultsScrolledDown || dragOffsetY > 0 else { return }
+                    onDragEnded(value)
+                }
+        )
         .onAppear {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { isFocused = true }
         }
