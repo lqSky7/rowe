@@ -4,6 +4,7 @@ import RoweCore
 struct AllTasksView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Bindable var store: WorkspaceStore
+    var flightCoordinator: MacTaskFlightCoordinator? = nil
     @State private var scope: TaskScopeFilter = .active
     @State private var quickTaskText: String = ""
     @State private var editingTask: ResolvedTaskItem?
@@ -82,12 +83,21 @@ struct AllTasksView: View {
                     LazyVStack(alignment: .leading, spacing: 4) {
                         ForEach(filteredTasks) { item in
                             let state = item.block.task?.state ?? .pending
+                            let hideCheckboxForFlight = flightCoordinator?.shouldHideCheckbox(item.block.id) == true
+                            let holdContentForUnfurl = flightCoordinator?.shouldHoldRowForUnfurl(item.block.id) == true
+
                             HStack(spacing: 10) {
                                 TaskCheckboxControl(
                                     state: state,
                                     prefersDarkCheckmark: store.settings.accentColor.prefersDarkForeground(isDark: colorScheme == .dark)
                                 ) { newState in
                                     handleTaskStateChange(item: item, newState: newState)
+                                }
+                                .opacity(hideCheckboxForFlight ? 0 : 1)
+                                .onGeometryChange(for: CGRect.self) { proxy in
+                                    proxy.frame(in: .named("macWindowSpace"))
+                                } action: { frame in
+                                    flightCoordinator?.reportCheckboxFrame(frame, for: item.block.id)
                                 }
 
                                 VStack(alignment: .leading, spacing: 2) {
@@ -114,6 +124,9 @@ struct AllTasksView: View {
                                         }
                                     }
                                 }
+                                .opacity(holdContentForUnfurl ? 0 : 1)
+                                .blur(radius: holdContentForUnfurl ? 6 : 0)
+                                .offset(x: holdContentForUnfurl ? -10 : 0)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .contentShape(Rectangle())
                                 .onTapGesture {
@@ -123,6 +136,11 @@ struct AllTasksView: View {
                             }
                             .padding(.horizontal, 24)
                             .padding(.vertical, 8)
+                            .onGeometryChange(for: CGRect.self) { proxy in
+                                proxy.frame(in: .named("macWindowSpace"))
+                            } action: { frame in
+                                flightCoordinator?.reportRowFrame(frame, for: item.block.id)
+                            }
                             .overlay(alignment: .bottom) {
                                 Divider().opacity(0.25).padding(.horizontal, 24)
                             }

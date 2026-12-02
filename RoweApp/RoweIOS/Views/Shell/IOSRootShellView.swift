@@ -209,6 +209,10 @@ struct IOSRootShellView: View {
     }
 
     var body: some View {
+        shellWithSyncObservers
+    }
+
+    private var shellWithModals: some View {
         shellZStack
             .background(Color(uiColor: .systemBackground).ignoresSafeArea())
             .preferredColorScheme(preferredScheme)
@@ -252,6 +256,10 @@ struct IOSRootShellView: View {
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(28)
             }
+    }
+
+    private var shellWithNavigationObservers: some View {
+        shellWithModals
             .onChange(of: store.hasLoadedFromDisk) { _, loaded in
                 IOSHaptics.shared.isEnabled = store.settings.enableHaptics
                 if loaded {
@@ -279,6 +287,10 @@ struct IOSRootShellView: View {
             .onChange(of: store.settings.hasCompletedOnboarding) { _, completed in
                 showOnboarding = !completed
             }
+    }
+
+    private var shellWithSyncObservers: some View {
+        shellWithNavigationObservers
             .onChange(of: isCalendarPageOpen) { _, open in
                 if !open {
                     downsyncWaveCoordinator.reset()
@@ -382,6 +394,12 @@ struct IOSRootShellView: View {
                 },
                 onTabBarFrameChange: { rect in
                     tabBarPillRect = rect
+                    if rect.width > 60 {
+                        flightCoordinator.calendarTabCenter = CGPoint(
+                            x: rect.minX + rect.width * (5.0 / 6.0),
+                            y: rect.midY
+                        )
+                    }
                 }
             )
             .ignoresSafeArea()
@@ -456,6 +474,13 @@ struct IOSRootShellView: View {
                                     immediateFocus: true,
                                     onCreatedTaskForFlight: { created, textFieldFrame, cardFrame in
                                         IOSKeyboard.dismiss()
+                                        flightCoordinator.activeEditingBlockId = nil
+                                        var noAnim = Transaction()
+                                        noAnim.disablesAnimations = true
+                                        withTransaction(noAnim) {
+                                            showQuickAddSheet = false
+                                            editingTaskItem = nil
+                                        }
                                         flightCoordinator.launchSettleToRow(
                                             blockId: created.block.id,
                                             title: created.block.content,
@@ -468,13 +493,6 @@ struct IOSRootShellView: View {
                                             textFieldFrame: textFieldFrame,
                                             composerCardFrame: cardFrame
                                         )
-                                        flightCoordinator.activeEditingBlockId = nil
-                                        var noAnim = Transaction()
-                                        noAnim.disablesAnimations = true
-                                        withTransaction(noAnim) {
-                                            showQuickAddSheet = false
-                                            editingTaskItem = nil
-                                        }
                                     },
                                     onOpenDayDocument: { docId in
                                         IOSKeyboard.dismiss()

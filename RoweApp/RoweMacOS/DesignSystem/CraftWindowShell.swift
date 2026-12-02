@@ -153,6 +153,11 @@ struct CraftWindowShell: View {
                         store: store,
                         request: taskRequest,
                         onCommitTaskForFlight: { committedItem, textFieldFrame, cardFrame in
+                            var noAnim = Transaction()
+                            noAnim.disablesAnimations = true
+                            withTransaction(noAnim) {
+                                store.activeTaskEditor = nil
+                            }
                             taskFlightCoordinator.launchSettleToRow(
                                 item: committedItem,
                                 accentColor: resolvedAccentColor,
@@ -160,11 +165,6 @@ struct CraftWindowShell: View {
                                 textFieldFrame: textFieldFrame,
                                 composerCardFrame: cardFrame
                             )
-                            var noAnim = Transaction()
-                            noAnim.disablesAnimations = true
-                            withTransaction(noAnim) {
-                                store.activeTaskEditor = nil
-                            }
                         }
                     ) {
                         taskFlightCoordinator.clearEditingState()
@@ -323,7 +323,7 @@ struct CraftWindowShell: View {
             ZStack(alignment: .bottom) {
                 Group {
                     if sidebarPage == 0 {
-                        WorkspaceSidebarView(store: store)
+                        WorkspaceSidebarView(store: store, flightCoordinator: taskFlightCoordinator)
                             .transition(.move(edge: .leading).combined(with: .opacity))
                     } else {
                         DocumentSidebarView(
@@ -388,7 +388,7 @@ struct CraftWindowShell: View {
             )
             .clipped()
         } else {
-            WorkspaceSidebarView(store: store)
+            WorkspaceSidebarView(store: store, flightCoordinator: taskFlightCoordinator)
         }
     }
 
@@ -405,7 +405,7 @@ struct CraftWindowShell: View {
         case .trash:
             AllDocsView(store: store, filterTitle: "Trash", isTrashMode: true)
         case .tasks:
-            AllTasksView(store: store)
+            AllTasksView(store: store, flightCoordinator: taskFlightCoordinator)
         case .calendar:
             CalendarTasksView(
                 store: store,

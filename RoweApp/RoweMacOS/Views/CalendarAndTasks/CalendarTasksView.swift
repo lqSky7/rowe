@@ -358,11 +358,20 @@ struct CalendarTasksView: View {
             }
 
             HStack(spacing: 8) {
+                let hideCheckboxForFlight = flightCoordinator?.shouldHideCheckbox(item.block.id) == true
+                let holdContentForUnfurl = flightCoordinator?.shouldHoldRowForUnfurl(item.block.id) == true
+
                 TaskCheckboxControl(
                     state: state,
                     prefersDarkCheckmark: store.settings.accentColor.prefersDarkForeground(isDark: colorScheme == .dark)
                 ) { newState in
                     handleTaskStateChange(item: item, newState: newState, day: day)
+                }
+                .opacity(hideCheckboxForFlight ? 0 : 1)
+                .onGeometryChange(for: CGRect.self) { proxy in
+                    proxy.frame(in: .named("macWindowSpace"))
+                } action: { frame in
+                    flightCoordinator?.reportCheckboxFrame(frame, for: item.block.id)
                 }
 
                 // Keep .draggable strictly on the title/badges area so micro-movements while clicking
@@ -418,6 +427,9 @@ struct CalendarTasksView: View {
 
                     Spacer(minLength: 0)
                 }
+                .opacity(holdContentForUnfurl ? 0 : 1)
+                .blur(radius: holdContentForUnfurl ? 6 : 0)
+                .offset(x: holdContentForUnfurl ? -10 : 0)
                 .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: taskVisualSignature(item))
                 .contentShape(Rectangle())
                 .draggable("task:\(item.block.id)") {

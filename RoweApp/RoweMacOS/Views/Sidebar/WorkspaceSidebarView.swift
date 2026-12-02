@@ -4,6 +4,7 @@ import RoweCore
 
 struct WorkspaceSidebarView: View {
     @Bindable var store: WorkspaceStore
+    var flightCoordinator: MacTaskFlightCoordinator? = nil
     @State private var isCreatingFolder = false
     @State private var newFolderName = ""
     @State private var renamingFolderId: String? = nil
@@ -84,6 +85,11 @@ struct WorkspaceSidebarView: View {
                     }
                     sidebarActionRow(title: "Calendar", icon: "calendar", isSelected: store.currentDestination == .calendar) {
                         store.navigate(to: .calendar)
+                    }
+                    .onGeometryChange(for: CGRect.self) { proxy in
+                        proxy.frame(in: .named("macWindowSpace"))
+                    } action: { frame in
+                        flightCoordinator?.reportCalendarNavFrame(frame)
                     }
 
                     Divider()

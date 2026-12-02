@@ -3,45 +3,73 @@ import SwiftUI
 import UIKit
 import RoweCore
 
+enum IOSTaskFlightTarget: Equatable {
+    case rowCheckbox(CGPoint)
+    case calendarTab(CGPoint)
+
+    var point: CGPoint {
+        switch self {
+        case .rowCheckbox(let pt), .calendarTab(let pt):
+            return pt
+        }
+    }
+
+    var isCalendarFallback: Bool {
+        if case .calendarTab = self { return true }
+        return false
+    }
+}
+
 struct TaskBubbleFlightPayload: Identifiable {
     let id: UUID = UUID()
     let blockId: String
     let title: String
     let scheduleDate: Date
-    let hasRepeat: Bool
-    let imageCount: Int
-    let isInbox: Bool
     let accentColor: Color
     let isDarkMode: Bool
-    let textOriginFrame: CGRect
     let composerCardFrame: CGRect
-    let measuredTextSize: CGSize
     let startTime: Date
-    let backdropSnapshot: UIImage?
+    var backdropSnapshot: UIImage?
+    var lockedTarget: IOSTaskFlightTarget?
 }
 
-/// Coordinates the forward Liquid Glass Bubble flight on iOS:
-/// - Composer collapses right-to-left into a tight glass droplet while simultaneously sweeping
-///   left-and-up along a non-linear squircular arc straight into the 19×19 checkbox (never hovering).
-/// - Task text glides independently along its own non-linear spring curve into the row slot.
-/// - Both bubble and task text lock into place with a crisp magnetic snap + tactile haptic.
+/// Coordinates the reworked iOS Liquid Glass Bubble task-creation animation:
+/// - Composer smoothly condenses into a single pure Liquid Glass droplet (zero detached floating text).
+/// - A soft app-accent shade rides underneath the lower (+y) edge of the bubble (in z-order under the lens)
+///   so the spherical barrel shader refracts and disperses it into a rich bottom crescent, paired with a ~15% under-glow.
+/// - Follows one silky quintic-eased quadratic Bezier arc with zero overshoot into a locked target:
+///   either the visible task row's checkbox (unfurling the real row rightward on landing) or the Calendar tab icon if off-screen.
 @MainActor
 @Observable
 final class IOSTaskFlightCoordinator {
     var rowFrames: [String: CGRect] = [:]
     var daySectionFrames: [Date: CGRect] = [:]
-    var hiddenLandingBlockId: String? = nil
+    var calendarTabCenter: CGPoint = .zero
+    var hiddenCheckboxBlockId: String? = nil
+    var unfurlingBlockId: String? = nil
     var activeEditingBlockId: String? = nil
     var activeFlight: TaskBubbleFlightPayload? = nil
 
     @ObservationIgnored weak var snapshotSourceView: UIView?
-    @ObservationIgnored private var snapHapticTask: Task<Void, Never>?
+    @ObservationIgnored private var snapshotLockTask: Task<Void, Never>?
+    @ObservationIgnored private var unfurlTask: Task<Void, Never>?
+    @ObservationIgnored private var checkboxRevealTask: Task<Void, Never>?
     @ObservationIgnored private var completionTask: Task<Void, Never>?
 
-    nonisolated static let forwardTotalDuration: TimeInterval = 0.48
+    nonisolated static let forwardTotalDuration: TimeInterval = 0.66
+    nonisolated static let checkboxSize: CGFloat = 19
+    nonisolated static let checkboxCorner: CGFloat = 5.5
 
     func shouldHideRow(_ blockId: String) -> Bool {
-        hiddenLandingBlockId == blockId
+        false
+    }
+
+    func shouldHideCheckbox(_ blockId: String) -> Bool {
+        hiddenCheckboxBlockId == blockId
+    }
+
+    func shouldHoldRowForUnfurl(_ blockId: String) -> Bool {
+        unfurlingBlockId == blockId
     }
 
     func isEditingRow(_ blockId: String) -> Bool {
@@ -53,6 +81,17 @@ final class IOSTaskFlightCoordinator {
         if rowFrames[blockId] != frame {
             rowFrames[blockId] = frame
         }
+        // If flight is still in the initial condense window (< 95ms) and hasn't locked onto a row yet, lock smoothly now.
+        if var flight = activeFlight,
+           flight.blockId == blockId,
+           Date().timeIntervalSince(flight.startTime) < 0.095 {
+            let screenBounds = UIScreen.main.bounds
+            if Self.isRowVisible(frame, in: screenBounds.size) {
+                let pt = CGPoint(x: frame.minX + 18 + Self.checkboxSize * 0.5, y: frame.midY)
+                flight.lockedTarget = .rowCheckbox(pt)
+                activeFlight = flight
+            }
+        }
     }
 
     func reportDaySectionFrame(_ frame: CGRect, for day: Date) {
@@ -63,19 +102,11 @@ final class IOSTaskFlightCoordinator {
         }
     }
 
-    static func measureTaskText(_ text: String, maxWidth: CGFloat) -> CGSize {
-        let safeText = text.isEmpty ? "Task" : text
-        let font = UIFont.systemFont(ofSize: 16, weight: .medium)
-        let rect = (safeText as NSString).boundingRect(
-            with: CGSize(width: max(60, maxWidth), height: 64),
-            options: [.usesLineFragmentOrigin, .usesFontLeading],
-            attributes: [.font: font],
-            context: nil
-        )
-        return CGSize(
-            width: min(max(ceil(rect.width), 16), maxWidth),
-            height: min(max(ceil(rect.height), 20), 48)
-        )
+    private static func isRowVisible(_ frame: CGRect, in screenSize: CGSize) -> Bool {
+        frame.width > 20 &&
+        frame.height > 10 &&
+        frame.minY >= 54 &&
+        frame.maxY <= max(200, screenSize.height - 62)
     }
 
     private func captureBackdropSnapshot() -> UIImage? {
@@ -91,6 +122,19 @@ final class IOSTaskFlightCoordinator {
         }
     }
 
+    func resolveTarget(for payload: TaskBubbleFlightPayload, in screenSize: CGSize) -> IOSTaskFlightTarget {
+        if let locked = payload.lockedTarget {
+            return locked
+        }
+        if let exact = rowFrames[payload.blockId], Self.isRowVisible(exact, in: screenSize) {
+            return .rowCheckbox(CGPoint(x: exact.minX + 18 + Self.checkboxSize * 0.5, y: exact.midY))
+        }
+        let fallbackTab = calendarTabCenter != .zero
+            ? calendarTabCenter
+            : CGPoint(x: screenSize.width * 0.72, y: screenSize.height - 46)
+        return .calendarTab(fallbackTab)
+    }
+
     func launchSettleToRow(
         blockId: String,
         title: String,
@@ -103,68 +147,84 @@ final class IOSTaskFlightCoordinator {
         textFieldFrame: CGRect,
         composerCardFrame: CGRect
     ) {
-        snapHapticTask?.cancel()
-        completionTask?.cancel()
-        hiddenLandingBlockId = blockId
-        let snapshot = captureBackdropSnapshot()
-        let maxTextW = textFieldFrame.width > 40 ? textFieldFrame.width : max(200, composerCardFrame.width - 36)
-        let measured = Self.measureTaskText(title, maxWidth: maxTextW)
+        cancelTasks()
+        hiddenCheckboxBlockId = blockId
+        unfurlingBlockId = blockId
 
+        let initialSnap = captureBackdropSnapshot()
         let payload = TaskBubbleFlightPayload(
             blockId: blockId,
             title: title,
             scheduleDate: Calendar.current.startOfDay(for: scheduleDate),
-            hasRepeat: hasRepeat,
-            imageCount: imageCount,
-            isInbox: isInbox,
             accentColor: accentColor,
             isDarkMode: isDarkMode,
-            textOriginFrame: textFieldFrame,
             composerCardFrame: composerCardFrame,
-            measuredTextSize: measured,
             startTime: Date(),
-            backdropSnapshot: snapshot
+            backdropSnapshot: initialSnap,
+            lockedTarget: nil
         )
         activeFlight = payload
         IOSHaptics.shared.tap()
 
-        // Crisp magnetic snap haptic right as bubble & text lock into the row
-        snapHapticTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 390_000_000)
-            guard !Task.isCancelled, self?.activeFlight?.id == payload.id else { return }
-            IOSHaptics.shared.snap()
+        // Wait ~28ms (2 display ticks after composer closes & SwiftUI lays out the new row)
+        // to capture a clean composer-free backdrop and lock the destination coordinate so it never jumps mid-flight.
+        snapshotLockTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 28_000_000)
+            guard !Task.isCancelled, let self, var current = self.activeFlight, current.id == payload.id else { return }
+            if let cleanSnap = self.captureBackdropSnapshot() {
+                current.backdropSnapshot = cleanSnap
+            }
+            let screenSize = self.snapshotSourceView?.bounds.size ?? UIScreen.main.bounds.size
+            current.lockedTarget = self.resolveTarget(for: current, in: screenSize)
+            self.activeFlight = current
+        }
+
+        // Unfurl the real row smoothly rightward right as the glass droplet eases onto the checkbox (~67% of 0.66s = 440ms)
+        unfurlTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 440_000_000)
+            guard !Task.isCancelled, let self, let current = self.activeFlight, current.id == payload.id else { return }
+            let screenSize = self.snapshotSourceView?.bounds.size ?? UIScreen.main.bounds.size
+            let target = self.resolveTarget(for: current, in: screenSize)
+            if target.isCalendarFallback {
+                IOSHaptics.shared.tap()
+                self.unfurlingBlockId = nil
+                self.hiddenCheckboxBlockId = nil
+            } else {
+                IOSHaptics.shared.snap()
+                withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
+                    self.unfurlingBlockId = nil
+                }
+            }
+        }
+
+        // Reveal the real row's checkbox underneath while the matching glass checkbox rim softly dissolves
+        checkboxRevealTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 555_000_000)
+            guard !Task.isCancelled, let self, self.activeFlight?.id == payload.id else { return }
+            withAnimation(.easeOut(duration: 0.10)) {
+                self.hiddenCheckboxBlockId = nil
+            }
         }
 
         completionTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(Self.forwardTotalDuration * 1_000_000_000))
             guard !Task.isCancelled, let self, self.activeFlight?.id == payload.id else { return }
             self.activeFlight = nil
-            self.hiddenLandingBlockId = nil
+            self.hiddenCheckboxBlockId = nil
+            self.unfurlingBlockId = nil
         }
     }
 
-    func destinationFrame(for payload: TaskBubbleFlightPayload, in screenSize: CGSize) -> CGRect {
-        if let exact = rowFrames[payload.blockId], exact.width > 20, exact.height > 10 {
-            return exact
-        }
-        if let dayRect = daySectionFrames[payload.scheduleDate], dayRect.width > 20 {
-            return CGRect(
-                x: 0,
-                y: min(dayRect.maxY + 20, screenSize.height - 140),
-                width: screenSize.width,
-                height: 40
-            )
-        }
-        return CGRect(x: 0, y: 178, width: screenSize.width, height: 40)
+    private func cancelTasks() {
+        snapshotLockTask?.cancel()
+        unfurlTask?.cancel()
+        checkboxRevealTask?.cancel()
+        completionTask?.cancel()
     }
 }
 
-/// 120fps non-linear squircular arc + magnetic snap kinematics:
-/// - Composer collapses right-to-left toward the left-aligned text while sweeping left-and-up simultaneously.
-/// - Non-linear spring velocity (energetic launch, fast mid-arc, magnetic overshoot snap into checkbox & row).
 private struct TaskBubbleFrameMetrics {
     let center: CGPoint
-    let textCenter: CGPoint
     let halfSize: CGSize
     let cornerRadius: CGFloat
     let power: Double
@@ -173,20 +233,17 @@ private struct TaskBubbleFrameMetrics {
     let wobbleAmp: Double
     let lensOpacity: Double
     let glassRimOpacity: Double
+    let accentEnvelope: Double
     let checkboxBorderOpacity: Double
-    let flyingTextOpacity: Double
-    let settlingRowOpacity: Double
-    let textSnapScale: CGFloat
-    let rowFrame: CGRect
-
-    static let checkboxSize: CGFloat = 19
-    static let checkboxCorner: CGFloat = 5.5
-    static let textLeadingOffsetInRow: CGFloat = 18 + 19 + 12
+    let checkboxAccentKiss: Double
+    let calendarPulseProgress: Double
+    let calendarPulseOpacity: Double
+    let target: IOSTaskFlightTarget
 
     static func evaluate(
         elapsed t: TimeInterval,
         payload: TaskBubbleFlightPayload,
-        rowFrame: CGRect,
+        target: IOSTaskFlightTarget,
         screenSize: CGSize
     ) -> TaskBubbleFrameMetrics {
         let total = IOSTaskFlightCoordinator.forwardTotalDuration
@@ -194,92 +251,70 @@ private struct TaskBubbleFrameMetrics {
 
         let cardRect = payload.composerCardFrame.width > 40
             ? payload.composerCardFrame
-            : CGRect(x: 14, y: screenSize.height * 0.42, width: screenSize.width - 28, height: 152)
+            : CGRect(x: 14, y: screenSize.height * 0.44, width: screenSize.width - 28, height: 146)
 
-        let textW = payload.measuredTextSize.width
-        let textH = payload.measuredTextSize.height
-        let dropletW = min(max(textW * 0.48 + 28, 50), 96)
-        let dropletH = min(max(textH + 20, 44), 64)
+        let startCenter = CGPoint(x: cardRect.midX, y: cardRect.midY)
+        let endCenter = target.point
 
-        let checkboxCenter = CGPoint(x: rowFrame.minX + 18 + checkboxSize * 0.5, y: rowFrame.midY)
-        let clampedRowTextW = min(textW, max(40, rowFrame.width - textLeadingOffsetInRow - 48))
-        let rowTextCenter = CGPoint(
-            x: rowFrame.minX + textLeadingOffsetInRow + clampedRowTextW * 0.5,
-            y: rowFrame.midY
+        // 1. Silky quintic-eased quadratic Bezier glide (zero overshoot, zero abrupt corners)
+        let travelU = clamp((u - 0.04) / 0.77)
+        let p = quinticEaseInOut(travelU)
+
+        let dx = endCenter.x - startCenter.x
+        let dy = endCenter.y - startCenter.y
+        let dist = hypot(dx, dy)
+        let bow = min(max(dist * 0.17, 22), 68)
+        // Gentle outward bow toward upper-left so both upward row flights and downward tab flights arc gracefully
+        let controlPoint = CGPoint(
+            x: (startCenter.x + endCenter.x) * 0.5 - bow * 0.85,
+            y: (startCenter.y + endCenter.y) * 0.5 - bow * 0.35
         )
+        let currentCenter = quadBezier(p0: startCenter, p1: controlPoint, p2: endCenter, t: CGFloat(p))
 
-        let tfOriginX = payload.textOriginFrame.width > 20 ? payload.textOriginFrame.minX : (cardRect.minX + 18)
-        let tfMidY = payload.textOriginFrame.height > 10 ? payload.textOriginFrame.midY : (cardRect.minY + 66)
-        let textStartCenter = CGPoint(
-            x: min(max(tfOriginX + textW * 0.5, 24), screenSize.width - 24),
-            y: tfMidY
-        )
+        // 2. Smooth 2-stage size morph: Card -> Pure 46x46 Droplet -> Target Checkbox (or 15x15 Calendar Pearl)
+        let dropletDiameter: CGFloat = 46
+        let condense = quinticOut(clamp(u / 0.27))
+        let settle = smoothstep(clamp((u - 0.46) / 0.35))
 
-        // Non-linear spring progress with crisp magnetic snap overshoot at arrival
-        let s = snapSpring(u)
-        let sClamped = clamp(s)
-        let overshoot = max(0, s - 1.0)
+        let finalSize: CGFloat = target.isCalendarFallback ? 15 : IOSTaskFlightCoordinator.checkboxSize
+        let finalCorner: CGFloat = target.isCalendarFallback ? 7.5 : IOSTaskFlightCoordinator.checkboxCorner
 
-        // True parametric Apple squircle inner curve (x^3.64 + (1 - y)^3.64 = 1):
-        // Sweeps hard right-to-left along the bottom, rounds the bottom-left squircle corner,
-        // and arcs decisively straight up along the checkbox column into checkboxCenter.
-        let theta = sClamped * (.pi * 0.5)
-        let squircleExp = 0.55
-        let xArc = pow(sin(theta), squircleExp) + overshoot * 0.35
-        let yArc = (1.0 - pow(cos(theta), squircleExp)) + overshoot * 0.65
+        let midW = lerp(cardRect.width, dropletDiameter, condense)
+        let midH = lerp(cardRect.height, dropletDiameter, condense)
+        let currentW = lerp(midW, finalSize, settle)
+        let currentH = lerp(midH, finalSize, settle)
 
-        let startX = cardRect.midX
-        let startY = cardRect.midY
-        let currentCenter = CGPoint(
-            x: lerp(startX, checkboxCenter.x, xArc),
-            y: lerp(startY, checkboxCenter.y, yArc)
-        )
+        let midCorner = lerp(24.0, dropletDiameter * 0.5, condense)
+        let cornerRadius = lerp(midCorner, finalCorner, settle)
 
-        // Size: rapid right-to-left collapse -> droplet -> crisp magnetic snap into 19×19 checkbox
-        let condense = easeOutExpo(clamp(u / 0.24))
-        let shrinkToCheckbox = smoothstep(clamp((u - 0.14) / 0.72))
-        let snapPulse = sin(clamp((u - 0.78) / 0.20) * .pi) * 0.15
-        let arcStretch = sin(u * .pi) * 0.09 * (1.0 - shrinkToCheckbox)
-        let midW = lerp(cardRect.width, dropletW * (1.0 - CGFloat(arcStretch * 0.3)), condense)
-        let midH = lerp(cardRect.height, dropletH * (1.0 + CGFloat(arcStretch)), condense)
-        let baseW = lerp(midW, checkboxSize, shrinkToCheckbox)
-        let baseH = lerp(midH, checkboxSize, shrinkToCheckbox)
-        let currentW = baseW * CGFloat(1.0 + snapPulse)
-        let currentH = baseH * CGFloat(1.0 + snapPulse)
+        // 3. Calm liquid optics + refracted bottom accent shade envelope
+        let dissolveAtEnd = smoothstep(clamp((u - 0.72) / 0.24))
+        let opticalEnv = (0.30 + 0.70 * condense) * (1.0 - dissolveAtEnd)
+        let power = 0.86 * opticalEnv
+        let dispersion = 0.62 * opticalEnv
+        let wobbleAmp = 0.40 * sin(clamp(u / 0.82) * .pi) * condense
+        let wobblePhase = t * 5.2
 
-        let dropletCorner = min(dropletW, dropletH) * 0.5
-        let midCorner = lerp(24.0, dropletCorner, condense)
-        let cornerRadius = lerp(midCorner, checkboxCorner, shrinkToCheckbox)
+        let accentIn = smoothstep(clamp((u - 0.03) / 0.18))
+        let accentOut = 1.0 - smoothstep(clamp((u - 0.66) / 0.22))
+        let accentEnvelope = accentIn * accentOut
 
-        // Task text glides along its own independent non-linear spring straight into rowTextCenter + snaps in
-        let textU = clamp(u / 0.84)
-        let textSpring = snapSpring(textU)
-        let textCenter = CGPoint(
-            x: lerp(textStartCenter.x, rowTextCenter.x, textSpring),
-            y: lerp(textStartCenter.y, rowTextCenter.y, textSpring) - 6.0 * CGFloat(sin(clamp(textU) * .pi))
-        )
-        let textSnapPulse = sin(clamp((u - 0.76) / 0.18) * .pi) * 0.045
-        let textSnapScale = CGFloat(1.0 + textSnapPulse)
+        let lensOpacity = 1.0 - dissolveAtEnd
+        let glassRimOpacity = (1.0 - dissolveAtEnd) * (0.42 + 0.50 * power)
 
-        // Seamless glass-bubble-to-checkbox morph: glass refraction drains cleanly as the exact
-        // 19×19 checkbox outline solidifies in place and stays at 1.0 until the real row swaps in.
-        let morphToBox = smoothstep(clamp((u - 0.64) / 0.30))
-        let opticalEnv = (0.35 + 0.65 * condense) * (1.0 - morphToBox * 0.92)
-        let power = 0.88 * opticalEnv
-        let dispersion = 0.68 * opticalEnv
-        let wobbleAmp = 0.88 * condense * (1.0 - shrinkToCheckbox)
-        let wobblePhase = t * 8.6
+        // Checkbox landing outline & gentle accent kiss (only when landing on a visible row checkbox)
+        let boxIn = smoothstep(clamp((u - 0.70) / 0.12))
+        let boxOut = 1.0 - smoothstep(clamp((u - 0.86) / 0.14))
+        let checkboxBorderOpacity = target.isCalendarFallback ? 0 : (boxIn * boxOut)
+        let checkboxAccentKiss = target.isCalendarFallback ? 0 : sin(clamp((u - 0.70) / 0.24) * .pi)
 
-        let lensOpacity = 1.0 - morphToBox
-        let glassRimOpacity = (1.0 - morphToBox) * (0.48 + 0.52 * power)
-        let checkboxBorderOpacity = morphToBox
-        let textHandoff = smoothstep(clamp((u - 0.76) / 0.14))
-        let flyingTextOpacity = 1.0 - textHandoff
-        let settlingRowOpacity = textHandoff
+        // Calendar icon absorption pulse (only when landing on the off-screen Calendar tab icon)
+        let pulseU = clamp((u - 0.72) / 0.28)
+        let calendarPulseProgress = smoothstep(pulseU)
+        let calendarPulseOpacity = target.isCalendarFallback ? sin(pulseU * .pi) * 0.65 : 0
 
         return TaskBubbleFrameMetrics(
             center: currentCenter,
-            textCenter: textCenter,
             halfSize: CGSize(width: currentW * 0.5, height: currentH * 0.5),
             cornerRadius: cornerRadius,
             power: power,
@@ -288,31 +323,35 @@ private struct TaskBubbleFrameMetrics {
             wobbleAmp: wobbleAmp,
             lensOpacity: lensOpacity,
             glassRimOpacity: glassRimOpacity,
+            accentEnvelope: accentEnvelope,
             checkboxBorderOpacity: checkboxBorderOpacity,
-            flyingTextOpacity: flyingTextOpacity,
-            settlingRowOpacity: settlingRowOpacity,
-            textSnapScale: textSnapScale,
-            rowFrame: rowFrame
+            checkboxAccentKiss: checkboxAccentKiss,
+            calendarPulseProgress: calendarPulseProgress,
+            calendarPulseOpacity: calendarPulseOpacity,
+            target: target
         )
     }
 
     private static func clamp(_ v: Double) -> Double { min(max(v, 0), 1) }
     private static func smoothstep(_ t: Double) -> Double { t * t * (3 - 2 * t) }
-    private static func easeOutExpo(_ t: Double) -> Double { t >= 1 ? 1 : 1 - pow(2, -10 * t) }
-    private static func lerp(_ a: CGFloat, _ b: CGFloat, _ t: Double) -> CGFloat { a + (b - a) * CGFloat(t) }
-
-    /// Underdamped non-linear spring: energetic launch, fast sweep, crisp ~3.5% magnetic snap overshoot at arrival.
-    private static func snapSpring(_ u: Double) -> Double {
-        guard u > 0 else { return 0 }
-        guard u < 1 else { return 1 }
-        let raw = 1.0 - exp(-5.6 * u) * cos(4.9 * u)
-        let end = 1.0 - exp(-5.6) * cos(4.9)
-        return raw / end
+    private static func quinticOut(_ t: Double) -> Double { 1.0 - pow(1.0 - t, 4.2) }
+    private static func quinticEaseInOut(_ t: Double) -> Double {
+        t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
+    }
+    private static func lerp(_ a: CGFloat, _ b: CGFloat, _ t: Double) -> CGFloat {
+        a + (b - a) * CGFloat(t)
+    }
+    private static func quadBezier(p0: CGPoint, p1: CGPoint, p2: CGPoint, t: CGFloat) -> CGPoint {
+        let mt = 1.0 - t
+        return CGPoint(
+            x: mt * mt * p0.x + 2.0 * mt * t * p1.x + t * t * p2.x,
+            y: mt * mt * p0.y + 2.0 * mt * t * p1.y + t * t * p2.y
+        )
     }
 }
 
-/// Pure SwiftUI overlay rendering the continuous Liquid Glass Bubble flight straight to the checkbox,
-/// refracting BOTH the underlying calendar backdrop AND the flying task text beneath the glass lens.
+/// Pure SwiftUI overlay rendering the continuous Liquid Glass droplet flight with a refracted
+/// bottom app-accent caustic shade underneath the lens + soft ambient under-glow.
 struct IOSTaskBubbleFlightOverlay: View {
     @Bindable var coordinator: IOSTaskFlightCoordinator
     var targetComposerBottomInset: CGFloat = 324
@@ -323,37 +362,32 @@ struct IOSTaskBubbleFlightOverlay: View {
             TimelineView(.animation) { timeline in
                 GeometryReader { geo in
                     let elapsed = max(0, timeline.date.timeIntervalSince(payload.startTime))
-                    let rowFrame = coordinator.destinationFrame(for: payload, in: geo.size)
+                    let target = coordinator.resolveTarget(for: payload, in: geo.size)
                     let m = TaskBubbleFrameMetrics.evaluate(
                         elapsed: elapsed,
                         payload: payload,
-                        rowFrame: rowFrame,
+                        target: target,
                         screenSize: geo.size
                     )
 
                     ZStack {
-                        if m.settlingRowOpacity > 0.01 {
-                            rowTextWithoutCheckbox(payload: payload)
-                                .frame(width: rowFrame.width, height: rowFrame.height)
-                                .scaleEffect(m.textSnapScale, anchor: .leading)
-                                .position(x: rowFrame.midX, y: rowFrame.midY)
-                                .opacity(m.settlingRowOpacity)
+                        // 1. Subtle ~15% soft ambient accent shadow/glow underneath the floating glass bubble
+                        if m.accentEnvelope > 0.01 {
+                            Ellipse()
+                                .fill(payload.accentColor.opacity(0.16 * m.accentEnvelope))
+                                .frame(
+                                    width: max(22, m.halfSize.width * 1.9),
+                                    height: max(16, m.halfSize.height * 1.35)
+                                )
+                                .blur(radius: 12)
+                                .position(
+                                    x: m.center.x,
+                                    y: m.center.y + m.halfSize.height * 0.62
+                                )
                                 .allowsHitTesting(false)
                         }
 
-                        if m.flyingTextOpacity > 0.01 {
-                            Text(payload.title)
-                                .font(.system(size: 16, weight: .medium))
-                                .foregroundStyle(.primary)
-                                .lineLimit(2)
-                                .multilineTextAlignment(.leading)
-                                .frame(width: payload.measuredTextSize.width + 6, alignment: .leading)
-                                .scaleEffect(m.textSnapScale)
-                                .position(m.textCenter)
-                                .opacity(m.flyingTextOpacity)
-                                .allowsHitTesting(false)
-                        }
-
+                        // 2. Optical Liquid Glass lens refracting the backdrop + the bottom (+y) app-accent shade beneath it
                         if m.lensOpacity > 0.01 {
                             ZStack {
                                 if let snap = payload.backdropSnapshot {
@@ -365,16 +399,31 @@ struct IOSTaskBubbleFlightOverlay: View {
                                         .frame(width: geo.size.width, height: geo.size.height)
                                 }
 
-                                if m.flyingTextOpacity > 0.01 {
-                                    Text(payload.title)
-                                        .font(.system(size: 16, weight: .medium))
-                                        .foregroundStyle(.primary)
-                                        .lineLimit(2)
-                                        .multilineTextAlignment(.leading)
-                                        .frame(width: payload.measuredTextSize.width + 6, alignment: .leading)
-                                        .scaleEffect(m.textSnapScale)
-                                        .position(m.textCenter)
-                                        .opacity(m.flyingTextOpacity)
+                                // App-accent shade placed UNDER the lens near the lower (+y) rim so barrel refraction
+                                // stretches and disperses it into a rich liquid bottom crescent inside the bubble
+                                if m.accentEnvelope > 0.01 {
+                                    Ellipse()
+                                        .fill(
+                                            RadialGradient(
+                                                colors: [
+                                                    payload.accentColor.opacity(0.92 * m.accentEnvelope),
+                                                    payload.accentColor.opacity(0.42 * m.accentEnvelope),
+                                                    payload.accentColor.opacity(0.0)
+                                                ],
+                                                center: .center,
+                                                startRadius: 1,
+                                                endRadius: max(10, m.halfSize.width * 0.85)
+                                            )
+                                        )
+                                        .frame(
+                                            width: max(16, m.halfSize.width * 1.65),
+                                            height: max(12, m.halfSize.height * 1.10)
+                                        )
+                                        .blur(radius: max(3.5, m.halfSize.height * 0.22))
+                                        .position(
+                                            x: m.center.x,
+                                            y: m.center.y + m.halfSize.height * 0.54
+                                        )
                                 }
                             }
                             .frame(width: geo.size.width, height: geo.size.height)
@@ -396,19 +445,20 @@ struct IOSTaskBubbleFlightOverlay: View {
                             .allowsHitTesting(false)
                         }
 
+                        // 3. Crisp specular glass rim with subtle bottom accent reflection
                         if m.glassRimOpacity > 0.01 {
                             RoundedRectangle(cornerRadius: m.cornerRadius, style: .continuous)
                                 .stroke(
                                     LinearGradient(
                                         colors: [
-                                            .white.opacity(0.76),
-                                            .white.opacity(0.10),
-                                            .white.opacity(0.36)
+                                            .white.opacity(0.74),
+                                            .white.opacity(0.12),
+                                            payload.accentColor.opacity(0.48 * m.accentEnvelope + 0.14)
                                         ],
                                         startPoint: .topLeading,
-                                        endPoint: .bottomTrailing
+                                        endPoint: .bottom
                                     ),
-                                    lineWidth: m.halfSize.width < 14 ? 1.4 : 0.9
+                                    lineWidth: m.halfSize.width < 14 ? 1.35 : 0.95
                                 )
                                 .frame(width: m.halfSize.width * 2, height: m.halfSize.height * 2)
                                 .position(m.center)
@@ -416,13 +466,33 @@ struct IOSTaskBubbleFlightOverlay: View {
                                 .allowsHitTesting(false)
                         }
 
-                        // Pixel-matched checkbox outline that solidifies continuously from the glass rim
+                        // 4. Seamless checkbox handoff rim (crossfades smoothly onto the real row's checkbox)
                         if m.checkboxBorderOpacity > 0.01 {
                             RoundedRectangle(cornerRadius: m.cornerRadius, style: .continuous)
-                                .strokeBorder(Color.primary.opacity(0.35), lineWidth: 1.4)
+                                .strokeBorder(
+                                    payload.accentColor.opacity(0.55 * m.checkboxAccentKiss)
+                                        .blendMode(.normal),
+                                    lineWidth: 1.5
+                                )
+                                .background(
+                                    RoundedRectangle(cornerRadius: m.cornerRadius, style: .continuous)
+                                        .strokeBorder(Color.primary.opacity(0.35), lineWidth: 1.4)
+                                )
                                 .frame(width: m.halfSize.width * 2, height: m.halfSize.height * 2)
                                 .position(m.center)
                                 .opacity(m.checkboxBorderOpacity)
+                                .allowsHitTesting(false)
+                        }
+
+                        // 5. Off-screen fallback: soft accent halo pulse on the Calendar tab icon
+                        if m.calendarPulseOpacity > 0.01 {
+                            Circle()
+                                .stroke(payload.accentColor.opacity(m.calendarPulseOpacity), lineWidth: 2.0)
+                                .frame(
+                                    width: 18 + 26 * m.calendarPulseProgress,
+                                    height: 18 + 26 * m.calendarPulseProgress
+                                )
+                                .position(m.target.point)
                                 .allowsHitTesting(false)
                         }
                     }
@@ -432,53 +502,5 @@ struct IOSTaskBubbleFlightOverlay: View {
                 .allowsHitTesting(false)
             }
         }
-    }
-
-    private func rowTextWithoutCheckbox(payload: TaskBubbleFlightPayload) -> some View {
-        HStack(spacing: 12) {
-            Color.clear
-                .frame(width: TaskBubbleFrameMetrics.checkboxSize, height: TaskBubbleFrameMetrics.checkboxSize)
-
-            HStack(spacing: 8) {
-                Text(payload.title)
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(.primary)
-                    .lineLimit(2)
-
-                Spacer(minLength: 6)
-
-                if payload.imageCount > 0 {
-                    HStack(spacing: 3) {
-                        Image(systemName: "photo")
-                            .font(.system(size: 10.5))
-                        Text("\(payload.imageCount)")
-                            .font(.system(size: 11, weight: .medium))
-                    }
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 3)
-                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.08)))
-                }
-
-                if payload.hasRepeat {
-                    Image(systemName: "repeat")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
-                        .padding(5)
-                        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.08)))
-                }
-
-                if payload.isInbox {
-                    Text("Inbox")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.08)))
-                }
-            }
-        }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 9)
     }
 }

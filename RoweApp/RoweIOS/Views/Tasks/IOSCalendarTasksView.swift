@@ -260,10 +260,16 @@ struct IOSCalendarTasksView: View {
                                     .transition(.opacity)
                             }
 
-                            IOSTaskRow(store: store, item: item, onSelectTask: {
-                                IOSHaptics.shared.tap()
-                                onEditTask(item)
-                            }) { newState in
+                            IOSTaskRow(
+                                store: store,
+                                item: item,
+                                hideCheckboxForFlight: flightCoordinator?.shouldHideCheckbox(item.block.id) == true,
+                                holdContentForUnfurl: flightCoordinator?.shouldHoldRowForUnfurl(item.block.id) == true,
+                                onSelectTask: {
+                                    IOSHaptics.shared.tap()
+                                    onEditTask(item)
+                                }
+                            ) { newState in
                                 handleTaskStateChange(item: item, newState: newState)
                             }
                             .background(
@@ -344,10 +350,16 @@ struct IOSCalendarTasksView: View {
                 if showDayCompleted {
                     VStack(spacing: 2) {
                         ForEach(finishedTasks) { item in
-                            IOSTaskRow(store: store, item: item, onSelectTask: {
-                                IOSHaptics.shared.tap()
-                                onEditTask(item)
-                            }) { newState in
+                            IOSTaskRow(
+                                store: store,
+                                item: item,
+                                hideCheckboxForFlight: flightCoordinator?.shouldHideCheckbox(item.block.id) == true,
+                                holdContentForUnfurl: flightCoordinator?.shouldHoldRowForUnfurl(item.block.id) == true,
+                                onSelectTask: {
+                                    IOSHaptics.shared.tap()
+                                    onEditTask(item)
+                                }
+                            ) { newState in
                                 handleTaskStateChange(item: item, newState: newState)
                             }
                             .transition(.roweUnblur)
@@ -419,10 +431,16 @@ struct IOSCalendarTasksView: View {
                     let isDownsynced = downsyncWaveCoordinator?.highlightedTaskIds.contains(item.block.id) == true
                     let isHiddenForReveal = downsyncWaveCoordinator?.shouldHidePendingReveal(item.block.id) == true
                     let isHidden = (flightCoordinator?.shouldHideRow(item.block.id) == true) || isHiddenForReveal
-                    IOSTaskRow(store: store, item: item, onSelectTask: {
-                        IOSHaptics.shared.tap()
-                        onEditTask(item)
-                    }) { newState in
+                    IOSTaskRow(
+                        store: store,
+                        item: item,
+                        hideCheckboxForFlight: flightCoordinator?.shouldHideCheckbox(item.block.id) == true,
+                        holdContentForUnfurl: flightCoordinator?.shouldHoldRowForUnfurl(item.block.id) == true,
+                        onSelectTask: {
+                            IOSHaptics.shared.tap()
+                            onEditTask(item)
+                        }
+                    ) { newState in
                         handleTaskStateChange(item: item, newState: newState)
                     }
                     .opacity(isHidden ? 0 : 1)
@@ -553,6 +571,8 @@ struct IOSTaskRow: View {
     @Environment(\.colorScheme) private var colorScheme
     @Bindable var store: WorkspaceStore
     let item: ResolvedTaskItem
+    var hideCheckboxForFlight: Bool = false
+    var holdContentForUnfurl: Bool = false
     var onSelectTask: (() -> Void)? = nil
     var onStateChange: ((TaskCompletionState) -> Void)? = nil
     @State private var redFlash = false
@@ -616,6 +636,7 @@ struct IOSTaskRow: View {
             .animation(.easeOut(duration: 0.16), value: redFlash)
             .animation(.easeOut(duration: 0.16), value: accentFlash)
             .scaleEffect(popScale)
+            .opacity(hideCheckboxForFlight ? 0 : 1)
             .frame(width: 19, height: 19)
             // Generous tap padding above/below/left, but tight 3pt trailing margin so tapping near text never triggers completion
             .padding(.top, 9)
@@ -684,6 +705,9 @@ struct IOSTaskRow: View {
                         .transition(.scale(scale: 0.78).combined(with: .opacity))
                 }
             }
+            .opacity(holdContentForUnfurl ? 0 : 1)
+            .blur(radius: holdContentForUnfurl ? 7 : 0)
+            .offset(x: holdContentForUnfurl ? -10 : 0)
             .animation(
                 IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations),
                 value: "\(item.block.content)|\(item.block.task?.attachedImagesBase64.count ?? 0)|\(item.block.task?.repeatRule?.frequency.rawValue ?? "")|\(item.block.task?.notes.isEmpty ?? true)"
