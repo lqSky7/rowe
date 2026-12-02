@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.27",
+          "buildVersion": "28",
+          "date": "2026-12-02",
+          "localizedDescription": "Reworked silky Liquid Glass task creation bubble flight with refracted bottom accent glow, real-row unfurl, restored composer/search glass translucency, and pull-down-anywhere search dismissal",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.27/Rowe-1.0.27.ipa",
+          "size": 8071836,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.26",
           "buildVersion": "27",
           "date": "2026-12-02",
