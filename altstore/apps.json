@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.26",
+          "buildVersion": "27",
+          "date": "2026-12-02",
+          "localizedDescription": "Fix Connections card, badge, and URL cutoff and spacing on iOS & macOS",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.26/Rowe-1.0.26.ipa",
+          "size": 8066483,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.25",
           "buildVersion": "26",
           "date": "2026-12-01",
