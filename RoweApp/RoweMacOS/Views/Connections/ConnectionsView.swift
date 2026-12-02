@@ -79,8 +79,8 @@ struct ConnectionsView: View {
                         )
                     }
                     .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: store.connections.map(\.id))
-                    .frame(maxWidth: 820, alignment: .leading)
-                    .padding(.horizontal, 40)
+                    .frame(maxWidth: 1160, alignment: .leading)
+                    .padding(.horizontal, 28)
                     .padding(.top, 10)
                     .padding(.bottom, 48)
                     .frame(maxWidth: .infinity)
@@ -270,7 +270,7 @@ struct ConnectionsView: View {
                 .buttonStyle(RowePressScaleButtonStyle())
                 .transition(.roweUnblur)
             } else {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 245, maximum: 280), spacing: 16)], spacing: 16) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 380), spacing: 16)], spacing: 16) {
                     ForEach(items) { item in
                         connectionCard(item: item)
                             .transition(.roweUnblur)
@@ -315,18 +315,19 @@ struct ConnectionsView: View {
         let hasFreshSecret = store.lastIssuedConnectionSecrets[item.id] != nil
 
         return VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
                 ConnectionKindVectorBadge(kind: item.kind, accentColor: accent, size: 42)
 
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 3) {
                     Text(item.name)
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.system(size: 14.5, weight: .semibold))
                         .foregroundStyle(.primary)
-                        .lineLimit(1)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                     Text(scopeSummary(for: item))
-                        .font(.system(size: 11.5))
+                        .font(.system(size: 12))
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .lineLimit(2)
                 }
                 Spacer(minLength: 0)
             }
@@ -339,12 +340,12 @@ struct ConnectionsView: View {
             }
 
             // Endpoint URL pill with sibling quick-copy button (no nested Button inside Button)
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 Image(systemName: "link")
                     .font(.system(size: 10.5))
                     .foregroundStyle(.secondary)
                 Text(item.endpointURL)
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(.system(size: 11.5, design: .monospaced))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -359,9 +360,9 @@ struct ConnectionsView: View {
                     }
                 } label: {
                     Image(systemName: copiedId == item.id ? "checkmark" : "doc.on.doc")
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(copiedId == item.id ? Color.green : .secondary)
-                        .frame(width: 24, height: 22)
+                        .frame(width: 26, height: 24)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -374,7 +375,9 @@ struct ConnectionsView: View {
                     .fill(Color.primary.opacity(0.055))
             )
 
-            HStack(spacing: 6) {
+            Spacer(minLength: 0)
+
+            ConnectionsBadgeFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
                 badgePill(item.permission.rawValue, icon: "lock")
                 badgePill(item.accessMode.rawValue, icon: "shield")
                 if hasFreshSecret {
@@ -382,7 +385,6 @@ struct ConnectionsView: View {
                 } else if !item.isSyncedWithServer {
                     badgePill("Offline Draft", icon: "icloud.slash")
                 }
-                Spacer()
             }
             .contentShape(Rectangle())
             .onTapGesture {
@@ -393,6 +395,7 @@ struct ConnectionsView: View {
             }
         }
         .padding(16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(Color.primary.opacity(0.045))
@@ -408,13 +411,57 @@ struct ConnectionsView: View {
             Image(systemName: icon)
                 .font(.system(size: 9.5))
             Text(text)
-                .font(.system(size: 10.5, weight: .medium))
-                .lineLimit(1)
+                .font(.system(size: 11, weight: .medium))
+                .fixedSize()
         }
         .foregroundStyle(.secondary)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 3.5)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4)
         .background(Capsule().fill(Color.primary.opacity(0.06)))
+    }
+}
+
+private struct ConnectionsBadgeFlowLayout: Layout {
+    var horizontalSpacing: CGFloat = 6
+    var verticalSpacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var lineHeight: CGFloat = 0
+        var totalWidth: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > 0 && x + size.width > maxWidth {
+                x = 0
+                y += lineHeight + verticalSpacing
+                lineHeight = 0
+            }
+            x += size.width + horizontalSpacing
+            lineHeight = max(lineHeight, size.height)
+            totalWidth = max(totalWidth, x - horizontalSpacing)
+        }
+        return CGSize(width: maxWidth.isFinite ? maxWidth : totalWidth, height: y + lineHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var lineHeight: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + size.width > bounds.maxX {
+                x = bounds.minX
+                y += lineHeight + verticalSpacing
+                lineHeight = 0
+            }
+            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            x += size.width + horizontalSpacing
+            lineHeight = max(lineHeight, size.height)
+        }
     }
 }
 
@@ -474,101 +521,13 @@ private struct ConnectionDetailsPopover: View {
 
             Divider().opacity(0.3)
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 11) {
-                    detailRow(icon: "character.cursor.ibeam", label: "Name") {
-                        TextField("Name", text: $connection.name)
-                            .textFieldStyle(.plain)
-                            .multilineTextAlignment(.trailing)
-                            .onChange(of: connection.name) { _, _ in
-                                guard !isNew else { return }
-                                nameDebounceTask?.cancel()
-                                nameDebounceTask = Task {
-                                    try? await Task.sleep(for: .milliseconds(450))
-                                    guard !Task.isCancelled else { return }
-                                    await persistExistingUpdate()
-                                }
-                            }
-                    }
-
-                    detailRow(icon: "link", label: "Endpoint URL") {
-                        Button {
-                            HapticsManager.shared.tap()
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(connection.endpointURL, forType: .string)
-                            copiedURL = true
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
-                                copiedURL = false
-                            }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Text(copiedURL ? "Copied URL!" : connection.endpointURL)
-                                    .font(.system(size: 11.5, design: .monospaced))
-                                    .foregroundStyle(copiedURL ? .green : .secondary)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                Image(systemName: copiedURL ? "checkmark" : "doc.on.doc")
-                                    .font(.system(size: 10.5))
-                                    .foregroundStyle(copiedURL ? .green : .secondary)
-                            }
-                        }
-                        .buttonStyle(.plain)
-                    }
-
-                    detailRow(icon: "doc.text", label: "Documents") {
-                        RoweGlassMenuPicker(
-                            items: ConnectionDocumentScope.allCases,
-                            selection: $connection.documentScope,
-                            titleForItem: \.rawValue
-                        ) { _ in
-                            if !isNew {
-                                Task { await persistExistingUpdate() }
-                            }
-                        }
-                    }
-
-                    if connection.documentScope == .selectedFolders {
-                        selectedFoldersPicker
-                    }
-
-                    detailRow(icon: "lock", label: "Permission") {
-                        RoweGlassMenuPicker(
-                            items: ConnectionPermission.allCases,
-                            selection: $connection.permission,
-                            titleForItem: \.rawValue
-                        ) { _ in
-                            if !isNew {
-                                Task { await persistExistingUpdate() }
-                            }
-                        }
-                    }
-
-                    detailRow(icon: "shield", label: "Access Mode") {
-                        RoweGlassMenuPicker(
-                            items: ConnectionAccessMode.allCases,
-                            selection: $connection.accessMode,
-                            titleForItem: \.rawValue
-                        ) { _ in
-                            if !isNew {
-                                Task { await persistExistingUpdate() }
-                            }
-                        }
-                    }
-
-                    Text(connection.accessMode.subtitleDescription)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-
-                    if !isNew && connection.accessMode == .tokenRequired {
-                        tokenSection
-                    }
-
-                    if !isNew {
-                        clientSnippetSection
-                    }
+            ViewThatFits(in: .vertical) {
+                popoverFieldsContent
+                ScrollView {
+                    popoverFieldsContent
                 }
+                .frame(maxHeight: 490)
             }
-            .frame(maxHeight: 460)
 
             Divider().opacity(0.3)
 
@@ -632,7 +591,7 @@ private struct ConnectionDetailsPopover: View {
             }
         }
         .padding(18)
-        .frame(width: 460)
+        .frame(width: 500)
         .background(RoweNativeGlassBackdrop(cornerRadius: 18))
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(
@@ -640,6 +599,103 @@ private struct ConnectionDetailsPopover: View {
                 .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.85)
         )
         .shadow(color: .black.opacity(0.24), radius: 22, y: 10)
+    }
+
+    @ViewBuilder
+    private var popoverFieldsContent: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            detailRow(icon: "character.cursor.ibeam", label: "Name") {
+                TextField("Name", text: $connection.name)
+                    .textFieldStyle(.plain)
+                    .multilineTextAlignment(.trailing)
+                    .onChange(of: connection.name) { _, _ in
+                        guard !isNew else { return }
+                        nameDebounceTask?.cancel()
+                        nameDebounceTask = Task {
+                            try? await Task.sleep(for: .milliseconds(450))
+                            guard !Task.isCancelled else { return }
+                            await persistExistingUpdate()
+                        }
+                    }
+            }
+
+            detailRow(icon: "link", label: "Endpoint URL") {
+                Button {
+                    HapticsManager.shared.tap()
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(connection.endpointURL, forType: .string)
+                    copiedURL = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+                        copiedURL = false
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Text(copiedURL ? "Copied URL!" : connection.endpointURL)
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundStyle(copiedURL ? .green : .secondary)
+                            .multilineTextAlignment(.trailing)
+                            .lineLimit(2)
+                        Image(systemName: copiedURL ? "checkmark" : "doc.on.doc")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(copiedURL ? .green : .secondary)
+                    }
+                }
+                .buttonStyle(.plain)
+            }
+
+            detailRow(icon: "doc.text", label: "Documents") {
+                RoweGlassMenuPicker(
+                    items: ConnectionDocumentScope.allCases,
+                    selection: $connection.documentScope,
+                    titleForItem: \.rawValue
+                ) { _ in
+                    if !isNew {
+                        Task { await persistExistingUpdate() }
+                    }
+                }
+            }
+
+            if connection.documentScope == .selectedFolders {
+                selectedFoldersPicker
+            }
+
+            detailRow(icon: "lock", label: "Permission") {
+                RoweGlassMenuPicker(
+                    items: ConnectionPermission.allCases,
+                    selection: $connection.permission,
+                    titleForItem: \.rawValue
+                ) { _ in
+                    if !isNew {
+                        Task { await persistExistingUpdate() }
+                    }
+                }
+            }
+
+            detailRow(icon: "shield", label: "Access Mode") {
+                RoweGlassMenuPicker(
+                    items: ConnectionAccessMode.allCases,
+                    selection: $connection.accessMode,
+                    titleForItem: \.rawValue
+                ) { _ in
+                    if !isNew {
+                        Task { await persistExistingUpdate() }
+                    }
+                }
+            }
+
+            Text(connection.accessMode.subtitleDescription)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if !isNew && connection.accessMode == .tokenRequired {
+                tokenSection
+            }
+
+            if !isNew {
+                clientSnippetSection
+            }
+        }
     }
 
     private var selectedFoldersPicker: some View {

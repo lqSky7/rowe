@@ -286,22 +286,24 @@ struct IOSConnectionsView: View {
         let hasFreshSecret = store.lastIssuedConnectionSecrets[item.id] != nil
 
         return VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
                 ConnectionKindVectorBadge(kind: item.kind, accentColor: accent, size: 42)
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 3) {
                     Text(item.name)
                         .font(.system(size: 15.5, weight: .semibold))
                         .foregroundStyle(.primary)
-                        .lineLimit(1)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                     Text(scopeSummary(for: item))
                         .font(.system(size: 12.5))
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .lineLimit(2)
                 }
                 Spacer()
                 Image(systemName: "chevron.right")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.tertiary)
+                    .padding(.top, 4)
             }
             .contentShape(Rectangle())
             .onTapGesture {
@@ -344,7 +346,7 @@ struct IOSConnectionsView: View {
             .padding(.vertical, 4)
             .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.055)))
 
-            HStack(spacing: 8) {
+            IOSConnectionsBadgeFlowLayout(horizontalSpacing: 8, verticalSpacing: 6) {
                 badge(item.permission.rawValue, icon: "lock")
                 badge(item.accessMode.rawValue, icon: "shield")
                 if hasFreshSecret {
@@ -373,12 +375,56 @@ struct IOSConnectionsView: View {
     private func badge(_ text: String, icon: String) -> some View {
         HStack(spacing: 4) {
             Image(systemName: icon).font(.system(size: 10))
-            Text(text).font(.system(size: 11.5, weight: .medium))
+            Text(text).font(.system(size: 11.5, weight: .medium)).fixedSize()
         }
         .foregroundStyle(.secondary)
         .padding(.horizontal, 9)
         .padding(.vertical, 4)
         .background(Capsule().fill(Color.primary.opacity(0.06)))
+    }
+}
+
+private struct IOSConnectionsBadgeFlowLayout: Layout {
+    var horizontalSpacing: CGFloat = 8
+    var verticalSpacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var lineHeight: CGFloat = 0
+        var totalWidth: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > 0 && x + size.width > maxWidth {
+                x = 0
+                y += lineHeight + verticalSpacing
+                lineHeight = 0
+            }
+            x += size.width + horizontalSpacing
+            lineHeight = max(lineHeight, size.height)
+            totalWidth = max(totalWidth, x - horizontalSpacing)
+        }
+        return CGSize(width: maxWidth.isFinite ? maxWidth : totalWidth, height: y + lineHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var lineHeight: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + size.width > bounds.maxX {
+                x = bounds.minX
+                y += lineHeight + verticalSpacing
+                lineHeight = 0
+            }
+            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            x += size.width + horizontalSpacing
+            lineHeight = max(lineHeight, size.height)
+        }
     }
 }
 
