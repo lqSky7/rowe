@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.28",
+          "buildVersion": "29",
+          "date": "2026-12-02",
+          "localizedDescription": "Keep task creation glass bubble fuller across mid-flight for richer refraction and faster 0.54s pacing",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.28/Rowe-1.0.28.ipa",
+          "size": 8072684,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.27",
           "buildVersion": "28",
           "date": "2026-12-02",
