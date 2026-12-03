@@ -66,7 +66,7 @@ func allMCPToolSpecs() []mcpToolSpec {
 		{
 			Name:         "list_documents",
 			Title:        "List Documents",
-			Description:  "List accessible notes/documents in Rowe (excludes hidden daily task containers).",
+			Description:  "List accessible notes, documents, and Class notebooks in Rowe (excludes hidden daily task containers).",
 			Category:     "documents",
 			ReadOnly:     true,
 			Idempotent:   true,
@@ -75,8 +75,9 @@ func allMCPToolSpecs() []mcpToolSpec {
 				"type": "object",
 				"properties": map[string]any{
 					"include_trashed": map[string]any{"type": "boolean", "description": "Include trashed documents (default false)."},
+					"classes_only":    map[string]any{"type": "boolean", "description": "Return only Class notebooks (default false)."},
 					"folder_id":       map[string]any{"type": "string", "description": "Optional folder ID filter."},
-					"query":           map[string]any{"type": "string", "description": "Optional case-insensitive title filter."},
+					"query":           map[string]any{"type": "string", "description": "Optional case-insensitive title, course code, or subtitle filter."},
 				},
 			},
 		},
@@ -114,7 +115,7 @@ func allMCPToolSpecs() []mcpToolSpec {
 		{
 			Name:          "create_document",
 			Title:         "Create Document",
-			Description:   "Create a new Rowe document from a title and Markdown body (optionally in a folder). Syncs immediately to macOS and iOS.",
+			Description:   "Create a new Rowe document or Class notebook from a title and Markdown body (optionally in a folder). Syncs immediately to macOS and iOS.",
 			Category:      "documents",
 			RequiresDocs:  true,
 			RequiresWrite: true,
@@ -122,9 +123,12 @@ func allMCPToolSpecs() []mcpToolSpec {
 				"type":     "object",
 				"required": []string{"title"},
 				"properties": map[string]any{
-					"title":     map[string]any{"type": "string", "description": "Document title."},
-					"markdown":  map[string]any{"type": "string", "description": "Markdown body supporting headings (#/##/###), checklists (- [ ]), bullets (- ), code blocks (```lang), quotes (> ), and dividers (---)."},
-					"folder_id": map[string]any{"type": "string", "description": "Optional target folder ID (must be within Selected Folders if scoped)."},
+					"title":       map[string]any{"type": "string", "description": "Document or Class title."},
+					"markdown":    map[string]any{"type": "string", "description": "Markdown body supporting headings (#/##/###), checklists (- [ ]), bullets (- ), code blocks (```lang), quotes (> ), and dividers (---)."},
+					"folder_id":   map[string]any{"type": "string", "description": "Optional target folder ID (must be within Selected Folders if scoped)."},
+					"is_class":    map[string]any{"type": "boolean", "description": "Create as a Class notebook with daily auto page-breaks (default false)."},
+					"course_code": map[string]any{"type": "string", "description": "Optional course code when is_class is true (e.g. CS 301)."},
+					"subtitle":    map[string]any{"type": "string", "description": "Optional class schedule or room subtitle when is_class is true."},
 				},
 			},
 		},
@@ -349,7 +353,8 @@ func (h *MCPHandler) buildDynamicAgentGuide(ctx context.Context, p accessPolicy)
 	b.WriteString("\n")
 
 	b.WriteString("## 3. Rowe Content & Task Conventions\n")
-	b.WriteString("- **Markdown Blocks**: `# Title`, `## Subtitle`, `### Heading`, `- [ ] Pending Task`, `- [x] Done Task`, `- Bullet`, `> Focus Callout`, `---` Divider, and fenced ```` ```lang ```` code blocks.\n")
+	b.WriteString("- **Markdown & Media Blocks**: `# Title`, `## Subtitle`, `### Heading`, `- [ ] Pending Task`, `- [x] Done Task`, `- Bullet`, `> Focus Callout`, `---` Divider, fenced ```` ```lang ```` code blocks, Photos (`![caption](rowe://image/<id>)`), and Voice Notes (`[Voice Note: title (MM:SS)](rowe://audio/<id>)`).\n")
+	b.WriteString("- **Classes**: Class notebooks are regular documents with `isClass: true`, `courseCode`, `subtitle`, and automatic daily page breaks. Filter with `list_documents(classes_only: true)` or create with `create_document(is_class: true, course_code: ...)` .\n")
 	b.WriteString("- **Style/Theme Preservation**: `update_document` updates blocks while keeping the document's existing theme, paper color, font family, and backdrop intact.\n")
 	b.WriteString("- **Repeating Tasks**: Supported `repeat_frequency` values are `" + strings.Join(supportedRepeatFrequencies, "`, `") + "`. Setting `state: \"completed\"` keeps the completed row on its day and automatically creates the next pending occurrence.\n")
 	b.WriteString("- **Workflow**: Prefer `search_documents` or `list_documents` / `list_tasks(date: \"today\")` first rather than modifying docs blindly.\n")

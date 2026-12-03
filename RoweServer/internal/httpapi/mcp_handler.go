@@ -67,22 +67,39 @@ type roweTaskMeta struct {
 	IsInbox      bool            `json:"isInbox"`
 }
 
+type roweClassCardStyle struct {
+	CourseCode     string `json:"courseCode,omitempty"`
+	Subtitle       string `json:"subtitle,omitempty"`
+	Pattern        string `json:"pattern,omitempty"`
+	Surface        string `json:"surface,omitempty"`
+	ShowSolidBevel bool   `json:"showSolidBevel,omitempty"`
+}
+
+type roweClassMeta struct {
+	IsClassDocument      bool                `json:"isClassDocument,omitempty"`
+	LastClassPageDateKey string              `json:"lastClassPageDateKey,omitempty"`
+	ClassCardStyle       *roweClassCardStyle `json:"classCardStyle,omitempty"`
+}
+
 type roweBlock struct {
-	ID           string        `json:"id"`
-	DocumentID   string        `json:"documentId"`
-	Kind         string        `json:"kind"`
-	Content      string        `json:"content"`
-	TextStyle    string        `json:"textStyle"`
-	ListStyle    string        `json:"listStyle"`
-	IndentLevel  int           `json:"indentLevel"`
-	Alignment    string        `json:"alignment"`
-	Decoration   string        `json:"decoration"`
-	Color        string        `json:"color"`
-	CodeLanguage string        `json:"codeLanguage,omitempty"`
-	Task         *roweTaskMeta `json:"task,omitempty"`
-	UpdatedAt    time.Time     `json:"updatedAt"`
-	DeletedAt    *time.Time    `json:"deletedAt,omitempty"`
-	SortOrder    *float64      `json:"sortOrder,omitempty"`
+	ID                   string        `json:"id"`
+	DocumentID           string        `json:"documentId"`
+	Kind                 string        `json:"kind"`
+	Content              string        `json:"content"`
+	TextStyle            string        `json:"textStyle"`
+	ListStyle            string        `json:"listStyle"`
+	IndentLevel          int           `json:"indentLevel"`
+	Alignment            string        `json:"alignment"`
+	Decoration           string        `json:"decoration"`
+	Color                string        `json:"color"`
+	CodeLanguage         string        `json:"codeLanguage,omitempty"`
+	ImageBase64          string        `json:"imageBase64,omitempty"`
+	AudioBase64          string        `json:"audioBase64,omitempty"`
+	AudioDurationSeconds *float64      `json:"audioDurationSeconds,omitempty"`
+	Task                 *roweTaskMeta `json:"task,omitempty"`
+	UpdatedAt            time.Time     `json:"updatedAt"`
+	DeletedAt            *time.Time    `json:"deletedAt,omitempty"`
+	SortOrder            *float64      `json:"sortOrder,omitempty"`
 }
 
 func (h *MCPHandler) authenticateOAuth(w http.ResponseWriter, r *http.Request) (string, bool) {
@@ -377,6 +394,7 @@ func (h *MCPHandler) toolListDocumentsPolicy(ctx context.Context, p accessPolicy
 	}
 	var args struct {
 		IncludeTrashed bool   `json:"include_trashed"`
+		ClassesOnly    bool   `json:"classes_only"`
 		FolderID       string `json:"folder_id"`
 		Query          string `json:"query"`
 	}
@@ -391,13 +409,16 @@ func (h *MCPHandler) toolListDocumentsPolicy(ctx context.Context, p accessPolicy
 	}
 	q := strings.ToLower(strings.TrimSpace(args.Query))
 	type docSummary struct {
-		ID        string `json:"id"`
-		FolderID  string `json:"folderId,omitempty"`
-		Title     string `json:"title"`
-		IsLocked  bool   `json:"isLocked"`
-		IsStarred bool   `json:"isStarred"`
-		IsTrashed bool   `json:"isTrashed"`
-		UpdatedAt string `json:"updatedAt"`
+		ID         string `json:"id"`
+		FolderID   string `json:"folderId,omitempty"`
+		Title      string `json:"title"`
+		IsClass    bool   `json:"isClass,omitempty"`
+		CourseCode string `json:"courseCode,omitempty"`
+		Subtitle   string `json:"subtitle,omitempty"`
+		IsLocked   bool   `json:"isLocked"`
+		IsStarred  bool   `json:"isStarred"`
+		IsTrashed  bool   `json:"isTrashed"`
+		UpdatedAt  string `json:"updatedAt"`
 	}
 	var out []docSummary
 	for i := range docs {
@@ -414,21 +435,34 @@ func (h *MCPHandler) toolListDocumentsPolicy(ctx context.Context, p accessPolicy
 		if args.FolderID != "" && d.FolderID != args.FolderID {
 			continue
 		}
+		classMeta := decodeClassMetadata(d.PayloadJSON)
+		if args.ClassesOnly && !classMeta.IsClassDocument {
+			continue
+		}
 		title := d.Title
 		if strings.TrimSpace(title) == "" {
 			title = "Untitled"
 		}
-		if q != "" && !strings.Contains(strings.ToLower(title), q) {
+		courseCode := ""
+		subtitle := ""
+		if classMeta.ClassCardStyle != nil {
+			courseCode = classMeta.ClassCardStyle.CourseCode
+			subtitle = classMeta.ClassCardStyle.Subtitle
+		}
+		if q != "" && !strings.Contains(strings.ToLower(title+" "+courseCode+" "+subtitle), q) {
 			continue
 		}
 		out = append(out, docSummary{
-			ID:        d.ID,
-			FolderID:  d.FolderID,
-			Title:     title,
-			IsLocked:  d.IsLocked,
-			IsStarred: d.IsStarred,
-			IsTrashed: d.IsTrashed,
-			UpdatedAt: d.UpdatedAt.UTC().Format(time.RFC3339),
+			ID:         d.ID,
+			FolderID:   d.FolderID,
+			Title:      title,
+			IsClass:    classMeta.IsClassDocument,
+			CourseCode: courseCode,
+			Subtitle:   subtitle,
+			IsLocked:   d.IsLocked,
+			IsStarred:  d.IsStarred,
+			IsTrashed:  d.IsTrashed,
+			UpdatedAt:  d.UpdatedAt.UTC().Format(time.RFC3339),
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].UpdatedAt > out[j].UpdatedAt })
@@ -483,14 +517,21 @@ func (h *MCPHandler) toolReadDocumentPolicy(ctx context.Context, p accessPolicy,
 		return fmt.Sprintf("Document '%s' (%s) is PIN-locked with zero-knowledge encryption and cannot be read by MCP.", doc.Title, doc.ID), true
 	}
 	blocks := decodeRoweBlocks(doc.PayloadJSON)
+	classMeta := decodeClassMetadata(doc.PayloadJSON)
 	md := renderBlocksToMarkdown(doc.Title, blocks)
-	b, _ := json.MarshalIndent(map[string]any{
+	resp := map[string]any{
 		"id":        doc.ID,
 		"folderId":  doc.FolderID,
 		"title":     doc.Title,
+		"isClass":   classMeta.IsClassDocument,
 		"updatedAt": doc.UpdatedAt.UTC().Format(time.RFC3339),
 		"markdown":  md,
-	}, "", "  ")
+	}
+	if classMeta.ClassCardStyle != nil {
+		resp["courseCode"] = classMeta.ClassCardStyle.CourseCode
+		resp["subtitle"] = classMeta.ClassCardStyle.Subtitle
+	}
+	b, _ := json.MarshalIndent(resp, "", "  ")
 	return string(b), false
 }
 
@@ -528,24 +569,48 @@ func (h *MCPHandler) toolSearchDocumentsPolicy(ctx context.Context, p accessPoli
 			continue
 		}
 		blocks := decodeRoweBlocks(d.PayloadJSON)
-		if !isTaskDay && strings.Contains(strings.ToLower(d.Title), q) {
-			hits = append(hits, hit{Type: "document", DocumentID: d.ID, Title: d.Title, Snippet: d.Title})
+		classMeta := decodeClassMetadata(d.PayloadJSON)
+		metaSearch := d.Title
+		if classMeta.ClassCardStyle != nil {
+			metaSearch += " " + classMeta.ClassCardStyle.CourseCode + " " + classMeta.ClassCardStyle.Subtitle
+		}
+		if !isTaskDay && strings.Contains(strings.ToLower(metaSearch), q) {
+			docType := "document"
+			if classMeta.IsClassDocument {
+				docType = "class"
+			}
+			hits = append(hits, hit{Type: docType, DocumentID: d.ID, Title: d.Title, Snippet: metaSearch})
 			continue
 		}
 		for _, blk := range blocks {
 			if blk.DeletedAt != nil {
 				continue
 			}
-			if strings.Contains(strings.ToLower(blk.Content), q) {
+			searchable := blk.Content
+			if blk.Kind == "image" {
+				searchable += " photo image"
+			} else if blk.Kind == "audio" {
+				searchable += " voice note audio recording"
+			}
+			if strings.Contains(strings.ToLower(searchable), q) {
 				kind := "document"
+				if classMeta.IsClassDocument {
+					kind = "class"
+				}
 				if isTaskDay || blk.ListStyle == "todo" || blk.Task != nil {
 					kind = "task"
+				}
+				snippet := blk.Content
+				if snippet == "" && blk.Kind == "audio" {
+					snippet = "[Voice Note]"
+				} else if snippet == "" && blk.Kind == "image" {
+					snippet = "[Photo]"
 				}
 				hits = append(hits, hit{
 					Type:       kind,
 					DocumentID: d.ID,
 					Title:      d.Title,
-					Snippet:    blk.Content,
+					Snippet:    snippet,
 				})
 				if !isTaskDay {
 					break
@@ -562,9 +627,12 @@ func (h *MCPHandler) toolCreateDocumentPolicy(ctx context.Context, p accessPolic
 		return "this connection is Read Only and cannot create documents", true
 	}
 	var args struct {
-		Title    string `json:"title"`
-		Markdown string `json:"markdown"`
-		FolderID string `json:"folder_id"`
+		Title      string `json:"title"`
+		Markdown   string `json:"markdown"`
+		FolderID   string `json:"folder_id"`
+		IsClass    bool   `json:"is_class"`
+		CourseCode string `json:"course_code"`
+		Subtitle   string `json:"subtitle"`
 	}
 	if err := json.Unmarshal(rawArgs, &args); err != nil || strings.TrimSpace(args.Title) == "" {
 		return "title is required", true
@@ -576,7 +644,23 @@ func (h *MCPHandler) toolCreateDocumentPolicy(ctx context.Context, p accessPolic
 
 	docID := crypto.NewID()
 	blocks := parseMarkdownToRoweBlocks(docID, args.Markdown)
-	payloadStr := encodePayloadWithBlocks("", marshalBlocksToRaw(blocks), false)
+	var baseEnvelope string
+	if args.IsClass {
+		todayKey := time.Now().UTC().Format("2006-01-02")
+		metaBytes, _ := json.Marshal(roweClassMeta{
+			IsClassDocument:      true,
+			LastClassPageDateKey: todayKey,
+			ClassCardStyle: &roweClassCardStyle{
+				CourseCode:     strings.TrimSpace(args.CourseCode),
+				Subtitle:       strings.TrimSpace(args.Subtitle),
+				Pattern:        "Stacked Pages",
+				Surface:        "Adaptive",
+				ShowSolidBevel: true,
+			},
+		})
+		baseEnvelope = string(metaBytes)
+	}
+	payloadStr := encodePayloadWithBlocks(baseEnvelope, marshalBlocksToRaw(blocks), false)
 	now := time.Now().UTC()
 	doc := &model.SyncDocument{
 		ID:          docID,
@@ -1267,6 +1351,15 @@ func decodeRawBlockSlice(payloadJSON string) ([]json.RawMessage, map[string]json
 	return rawBlocks, env
 }
 
+func decodeClassMetadata(payloadJSON string) roweClassMeta {
+	var meta roweClassMeta
+	trimmed := strings.TrimSpace(payloadJSON)
+	if strings.HasPrefix(trimmed, "{") {
+		_ = json.Unmarshal([]byte(trimmed), &meta)
+	}
+	return meta
+}
+
 func decodeRoweBlocks(payloadJSON string) []roweBlock {
 	rawSlice, _ := decodeRawBlockSlice(payloadJSON)
 	if len(rawSlice) == 0 {
@@ -1353,6 +1446,22 @@ func renderBlocksToMarkdown(title string, blocks []roweBlock) string {
 		switch blk.Kind {
 		case "line":
 			b.WriteString("---\n\n")
+		case "image":
+			cap := strings.TrimSpace(blk.Content)
+			if cap == "" {
+				cap = "Photo"
+			}
+			b.WriteString(fmt.Sprintf("%s![%s](rowe://image/%s)\n", indent, cap, blk.ID))
+		case "audio":
+			title := strings.TrimSpace(blk.Content)
+			if title == "" {
+				title = "Voice Note"
+			}
+			secs := 0
+			if blk.AudioDurationSeconds != nil {
+				secs = int(*blk.AudioDurationSeconds + 0.5)
+			}
+			b.WriteString(fmt.Sprintf("%s[Voice Note: %s (%02d:%02d)](rowe://audio/%s)\n", indent, title, secs/60, secs%60, blk.ID))
 		case "code":
 			b.WriteString("```")
 			b.WriteString(blk.CodeLanguage)

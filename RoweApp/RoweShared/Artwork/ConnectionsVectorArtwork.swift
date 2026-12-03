@@ -19,7 +19,7 @@ public struct ConnectionsHeroArtwork: View {
                         .strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.75)
                 )
 
-            RoweIsometricArtwork(kind: .connections, size: 78)
+            RoweIsometricArtwork(kind: .connections, size: 88)
         }
     }
 }
@@ -48,7 +48,7 @@ public struct ConnectionKindVectorBadge: View {
 
             RoweIsometricArtwork(
                 kind: kind == .mcp ? .mcpNode : .apiNode,
-                size: size * 0.82
+                size: size * 0.92
             )
         }
         .frame(width: size, height: size)

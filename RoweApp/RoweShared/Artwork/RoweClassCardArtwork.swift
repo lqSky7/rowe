@@ -292,6 +292,7 @@ public struct RoweClassEditorSheet: View {
     @State private var pattern: ClassCardPattern
     @State private var surface: ClassCardSurface
     @State private var showSolidBevel: Bool
+    @State private var showMoreSettings: Bool = false
 
     public init(
         existingDoc: RoweDocument? = nil,
@@ -371,55 +372,73 @@ public struct RoweClassEditorSheet: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: 8) {
-                Text("ISOMETRIC MOTIF")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .tracking(0.8)
-                    .foregroundStyle(.secondary)
+            DisclosureGroup(isExpanded: $showMoreSettings) {
+                VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("CARD PATTERN")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .tracking(0.8)
+                            .foregroundStyle(.secondary)
 
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                    ForEach(ClassCardPattern.allCases, id: \.self) { pat in
-                        let selected = pattern == pat
-                        Button {
-                            pattern = pat
-                        } label: {
-                            Text(pat.rawValue)
-                                .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
-                                .foregroundStyle(selected ? (colorScheme == .dark ? .black : .white) : .primary)
-                                .lineLimit(1)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 8)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        .fill(selected ? Color.primary : Color.primary.opacity(0.06))
-                                )
+                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                            ForEach(ClassCardPattern.allCases, id: \.self) { pat in
+                                let selected = pattern == pat
+                                Button {
+                                    pattern = pat
+                                } label: {
+                                    Text(pat.rawValue)
+                                        .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
+                                        .foregroundStyle(selected ? (colorScheme == .dark ? .black : .white) : .primary)
+                                        .lineLimit(1)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 8)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                                .fill(selected ? Color.primary : Color.primary.opacity(0.06))
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                            }
                         }
-                        .buttonStyle(.plain)
+                    }
+
+                    HStack(spacing: 10) {
+                        ForEach(ClassCardSurface.allCases, id: \.self) { surf in
+                            let selected = surface == surf
+                            Button {
+                                surface = surf
+                            } label: {
+                                Text(surf.rawValue)
+                                    .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                                    .foregroundStyle(selected ? (colorScheme == .dark ? .black : .white) : .primary)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 7)
+                                    .background(
+                                        Capsule().fill(selected ? Color.primary : Color.primary.opacity(0.06))
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Toggle("3D Bottom Shadow Edge", isOn: $showSolidBevel)
+                            .font(.system(size: 13, weight: .medium))
+                        Text("Adds a solid ink drop-edge along the bottom of the card.")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
                     }
                 }
-            }
-
-            HStack(spacing: 10) {
-                ForEach(ClassCardSurface.allCases, id: \.self) { surf in
-                    let selected = surface == surf
-                    Button {
-                        surface = surf
-                    } label: {
-                        Text(surf.rawValue)
-                            .font(.system(size: 12, weight: selected ? .semibold : .medium))
-                            .foregroundStyle(selected ? (colorScheme == .dark ? .black : .white) : .primary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 7)
-                            .background(
-                                Capsule().fill(selected ? Color.primary : Color.primary.opacity(0.06))
-                            )
-                    }
-                    .buttonStyle(.plain)
+                .padding(.top, 10)
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 12, weight: .medium))
+                    Text("More Card Settings")
+                        .font(.system(size: 13, weight: .semibold))
                 }
+                .foregroundStyle(.secondary)
             }
-
-            Toggle("Solid Isometric Base Edge", isOn: $showSolidBevel)
-                .font(.system(size: 13, weight: .medium))
 
             Button {
                 let style = ClassCardStyle(

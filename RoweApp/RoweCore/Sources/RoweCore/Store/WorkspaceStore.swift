@@ -3070,15 +3070,18 @@ public final class WorkspaceStore {
     private struct SyncDocumentPayloadEnvelope: Codable {
         let blocks: [Block]
         let style: DocumentStyle?
+        let isClassDocument: Bool?
+        let lastClassPageDateKey: String?
+        let classCardStyle: ClassCardStyle?
     }
 
-    private func decodeSyncPayload(from rawJson: String?, decoder: JSONDecoder) -> (blocks: [Block], style: DocumentStyle?)? {
+    private func decodeSyncPayload(from rawJson: String?, decoder: JSONDecoder) -> SyncDocumentPayloadEnvelope? {
         guard let raw = rawJson?.data(using: .utf8) else { return nil }
         if let envelope = try? decoder.decode(SyncDocumentPayloadEnvelope.self, from: raw) {
-            return (envelope.blocks, envelope.style)
+            return envelope
         }
         if let legacyBlocks = try? decoder.decode([Block].self, from: raw) {
-            return (legacyBlocks, nil)
+            return SyncDocumentPayloadEnvelope(blocks: legacyBlocks, style: nil, isClassDocument: nil, lastClassPageDateKey: nil, classCardStyle: nil)
         }
         return nil
     }
@@ -3097,7 +3100,13 @@ public final class WorkspaceStore {
                 if doc.isHiddenTaskDocument {
                     payload = (try? String(data: encoder.encode(doc.blocks), encoding: .utf8)) ?? "[]"
                 } else {
-                    let env = SyncDocumentPayloadEnvelope(blocks: doc.blocks, style: doc.style)
+                    let env = SyncDocumentPayloadEnvelope(
+                        blocks: doc.blocks,
+                        style: doc.style,
+                        isClassDocument: doc.isClassDocument ? true : nil,
+                        lastClassPageDateKey: doc.lastClassPageDateKey,
+                        classCardStyle: doc.classCardStyle
+                    )
                     payload = (try? String(data: encoder.encode(env), encoding: .utf8)) ?? "[]"
                 }
                 return SyncDocumentDTO(
@@ -3323,12 +3332,12 @@ public final class WorkspaceStore {
                     continue
                 }
 
-                var decodedRemoteBlocks: [Block]? = nil
-                var decodedRemoteStyle: DocumentStyle? = nil
-                if !r.isLocked, let decoded = decodeSyncPayload(from: r.payloadJson, decoder: decoder) {
-                    decodedRemoteBlocks = decoded.blocks
-                    decodedRemoteStyle = decoded.style
+                var decodedEnv: SyncDocumentPayloadEnvelope? = nil
+                if !r.isLocked {
+                    decodedEnv = decodeSyncPayload(from: r.payloadJson, decoder: decoder)
                 }
+                let decodedRemoteBlocks = decodedEnv?.blocks
+                let decodedRemoteStyle = decodedEnv?.style
 
                 let isTaskContainer = localDoc.isHiddenTaskDocument || r.id.hasPrefix(RoweDocument.taskDayDocumentIdPrefix)
                     || r.title == "Tasks Inbox"
@@ -3369,6 +3378,9 @@ public final class WorkspaceStore {
                         title: "\(r.title.isEmpty ? localDoc.displayTitle : r.title) (Sync Conflict)",
                         blocks: decodedRemoteBlocks ?? [],
                         style: decodedRemoteStyle ?? localDoc.style,
+                        isClassDocument: decodedEnv?.isClassDocument ?? localDoc.isClassDocument,
+                        lastClassPageDateKey: decodedEnv?.lastClassPageDateKey ?? localDoc.lastClassPageDateKey,
+                        classCardStyle: decodedEnv?.classCardStyle ?? localDoc.classCardStyle,
                         isLocked: r.isLocked,
                         encryptedPayload: r.isLocked ? r.encryptedPayload : nil,
                         authorName: space.authorName,
@@ -3386,6 +3398,15 @@ public final class WorkspaceStore {
                     if let remoteStyle = decodedRemoteStyle {
                         documents[idx].style = remoteStyle
                     }
+                    if let remoteIsClass = decodedEnv?.isClassDocument {
+                        documents[idx].isClassDocument = remoteIsClass
+                    }
+                    if let remoteClassDateKey = decodedEnv?.lastClassPageDateKey {
+                        documents[idx].lastClassPageDateKey = remoteClassDateKey
+                    }
+                    if let remoteCardStyle = decodedEnv?.classCardStyle {
+                        documents[idx].classCardStyle = remoteCardStyle
+                    }
                     if r.isLocked {
                         documents[idx].encryptedPayload = r.encryptedPayload
                         if !unlockedDocumentIds.contains(r.id) {
@@ -3398,20 +3419,21 @@ public final class WorkspaceStore {
                     mergedAny = true
                 }
             } else {
-                var blocks: [Block] = []
-                var remoteStyle: DocumentStyle? = nil
-                if !r.isLocked, let decoded = decodeSyncPayload(from: r.payloadJson, decoder: decoder) {
-                    blocks = decoded.blocks
-                    remoteStyle = decoded.style
+                var decodedEnv: SyncDocumentPayloadEnvelope? = nil
+                if !r.isLocked {
+                    decodedEnv = decodeSyncPayload(from: r.payloadJson, decoder: decoder)
                 }
                 let newDoc = RoweDocument(
                     id: r.id,
                     spaceId: r.spaceId.isEmpty ? space.id : r.spaceId,
                     folderId: (r.folderId?.isEmpty == false) ? r.folderId : nil,
                     title: r.title,
-                    blocks: blocks,
-                    style: remoteStyle ?? DocumentStyle(),
+                    blocks: decodedEnv?.blocks ?? [],
+                    style: decodedEnv?.style ?? DocumentStyle(),
                     isStarred: r.isStarred,
+                    isClassDocument: decodedEnv?.isClassDocument ?? false,
+                    lastClassPageDateKey: decodedEnv?.lastClassPageDateKey,
+                    classCardStyle: decodedEnv?.classCardStyle,
                     isTrashed: r.isTrashed,
                     isLocked: r.isLocked,
                     encryptedPayload: r.isLocked ? r.encryptedPayload : nil,

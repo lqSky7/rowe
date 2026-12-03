@@ -296,7 +296,7 @@ public final class RoweAudioPlaybackManager {
     }
 }
 
-// MARK: - Editorial Light-Flare Capsule Audio Card (Matches Reference Design in Light & Dark Mode)
+// MARK: - Editorial Light-Flare Capsule Audio Card (Full-Width Adaptive Light & Dark Mode)
 
 public struct RoweVoiceBlockCard: View {
     public let blockId: String
@@ -336,6 +336,11 @@ public struct RoweVoiceBlockCard: View {
         return max(0, min(1, playback.currentTime / playback.duration))
     }
 
+    private var effectiveSamples: [Double] {
+        if !waveformSamples.isEmpty { return waveformSamples }
+        return (0..<36).map { idx in 0.22 + 0.56 * abs(sin(Double(idx) * 0.48 + 0.3)) }
+    }
+
     private var displayTitle: String {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         return (trimmed.isEmpty ? "VOICE NOTE" : trimmed).uppercased()
@@ -369,91 +374,132 @@ public struct RoweVoiceBlockCard: View {
     }
 
     public var body: some View {
-        Button {
-            guard let b64 = audioBase64, !b64.isEmpty else { return }
-            playback.togglePlayback(blockId: blockId, audioBase64: b64, fallbackDuration: durationSeconds)
-        } label: {
-            ZStack(alignment: .leading) {
-                capsuleBaseColor
+        ZStack(alignment: .leading) {
+            capsuleBaseColor
 
-                // Right-edge optical light-flare / warm sunbeam refraction
-                audioCardFlareBackdrop
-                    .allowsHitTesting(false)
+            // Right-edge optical light-flare / warm sunbeam refraction
+            audioCardFlareBackdrop
+                .allowsHitTesting(false)
 
-                // Subtle bottom progress hairline when actively playing
-                if isThisActive {
-                    GeometryReader { geo in
-                        VStack {
-                            Spacer()
-                            ZStack(alignment: .leading) {
-                                Rectangle()
-                                    .fill(primaryTextColor.opacity(0.08))
-                                    .frame(height: 2.5)
-                                Rectangle()
-                                    .fill(equalizerTint)
-                                    .frame(width: max(0, geo.size.width * progress), height: 2.5)
-                            }
+            // Subtle bottom progress hairline when actively playing
+            if isThisActive {
+                GeometryReader { geo in
+                    VStack {
+                        Spacer()
+                        ZStack(alignment: .leading) {
+                            Rectangle()
+                                .fill(primaryTextColor.opacity(0.08))
+                                .frame(height: 2.5)
+                            Rectangle()
+                                .fill(equalizerTint)
+                                .frame(width: max(0, geo.size.width * progress), height: 2.5)
                         }
                     }
-                    .allowsHitTesting(false)
                 }
+                .allowsHitTesting(false)
+            }
 
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(displayTitle)
-                            .font(.system(size: 14.5, weight: .bold, design: .rounded))
-                            .tracking(0.3)
-                            .foregroundStyle(primaryTextColor)
-                            .lineLimit(1)
+            HStack(spacing: 16) {
+                VStack(alignment: .leading, spacing: 3.5) {
+                    Text(displayTitle)
+                        .font(.system(size: 14.5, weight: .bold, design: .rounded))
+                        .tracking(0.35)
+                        .foregroundStyle(primaryTextColor)
+                        .lineLimit(1)
 
-                        HStack(spacing: 6) {
-                            Text(subtitleText)
-                                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                                .tracking(0.4)
-                                .foregroundStyle(secondaryTextColor)
+                    HStack(spacing: 6) {
+                        Text(subtitleText)
+                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                            .tracking(0.4)
+                            .foregroundStyle(secondaryTextColor)
 
-                            RoweMiniEqualizerBars(isAnimating: isThisPlaying, tint: equalizerTint)
+                        RoweMiniEqualizerBars(isAnimating: isThisPlaying, tint: equalizerTint)
+                    }
+                }
+                .layoutPriority(1)
+
+                #if os(macOS)
+                // Scrubbable hairline waveform fills the wider macOS document column cleanly
+                GeometryReader { geo in
+                    let bars = effectiveSamples
+                    HStack(alignment: .center, spacing: 2.5) {
+                        ForEach(Array(bars.enumerated()), id: \.offset) { idx, level in
+                            let frac = Double(idx) / Double(max(1, bars.count - 1))
+                            let isPlayed = frac <= progress && isThisActive
+                            Capsule()
+                                .fill(isPlayed ? equalizerTint : primaryTextColor.opacity(isDark ? 0.24 : 0.16))
+                                .frame(maxWidth: .infinity)
+                                .frame(height: max(4, CGFloat(level) * geo.size.height))
                         }
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { val in
+                                guard geo.size.width > 0 else { return }
+                                if !isThisActive, let b64 = audioBase64, !b64.isEmpty {
+                                    playback.togglePlayback(blockId: blockId, audioBase64: b64, fallbackDuration: durationSeconds)
+                                }
+                                let frac = Double(val.location.x / geo.size.width)
+                                playback.seek(blockId: blockId, fraction: frac)
+                            }
+                    )
+                }
+                .frame(height: 26)
+                .padding(.horizontal, 6)
+                #else
+                Spacer(minLength: 12)
+                #endif
 
-                    Spacer(minLength: 16)
-
-                    // Play/Pause indicator cleanly integrated on the right
+                Button {
+                    guard let b64 = audioBase64, !b64.isEmpty else { return }
+                    playback.togglePlayback(blockId: blockId, audioBase64: b64, fallbackDuration: durationSeconds)
+                } label: {
                     ZStack {
                         Circle()
-                            .fill(isDark ? Color.black.opacity(0.42) : Color.white.opacity(0.72))
+                            .fill(isDark ? Color.black.opacity(0.45) : Color.white.opacity(0.82))
                             .overlay(
                                 Circle()
-                                    .strokeBorder(primaryTextColor.opacity(isDark ? 0.22 : 0.10), lineWidth: 0.8)
+                                    .strokeBorder(primaryTextColor.opacity(isDark ? 0.24 : 0.12), lineWidth: 0.85)
                             )
-                            .frame(width: 34, height: 34)
+                            .frame(width: 38, height: 38)
                         Image(systemName: isThisPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 12, weight: .bold))
+                            .font(.system(size: 13, weight: .bold))
                             .foregroundStyle(primaryTextColor)
                             .offset(x: isThisPlaying ? 0 : 1)
                     }
+                    .contentShape(Circle())
                 }
-                .padding(.leading, 22)
-                .padding(.trailing, 16)
-                .padding(.vertical, 13)
+                .buttonStyle(.plain)
             }
-            .frame(maxWidth: 380, minHeight: 64, maxHeight: 68)
-            .clipShape(Capsule())
-            .overlay(
-                Capsule()
-                    .strokeBorder(
-                        isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.06),
-                        lineWidth: 0.8
-                    )
-            )
-            .shadow(
-                color: Color.black.opacity(isDark ? 0.34 : 0.08),
-                radius: isDark ? 14 : 12,
-                y: isDark ? 6 : 5
-            )
-            .contentShape(Capsule())
+            .padding(.leading, 24)
+            .padding(.trailing, 16)
+            .padding(.vertical, 14)
         }
-        .buttonStyle(.plain)
+        #if os(macOS)
+        .frame(maxWidth: 560, minHeight: 72, maxHeight: 76)
+        #else
+        .frame(maxWidth: .infinity, minHeight: 66, maxHeight: 70)
+        #endif
+        .clipShape(Capsule())
+        .overlay(
+            Capsule()
+                .strokeBorder(
+                    isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.06),
+                    lineWidth: 0.8
+                )
+        )
+        .shadow(
+            color: Color.black.opacity(isDark ? 0.34 : 0.08),
+            radius: isDark ? 14 : 12,
+            y: isDark ? 6 : 5
+        )
+        .contentShape(Capsule())
+        .onTapGesture {
+            guard let b64 = audioBase64, !b64.isEmpty else { return }
+            playback.togglePlayback(blockId: blockId, audioBase64: b64, fallbackDuration: durationSeconds)
+        }
         .contextMenu {
             Button(isThisPlaying ? "Pause" : "Play", systemImage: isThisPlaying ? "pause.fill" : "play.fill") {
                 guard let b64 = audioBase64, !b64.isEmpty else { return }
@@ -473,7 +519,6 @@ public struct RoweVoiceBlockCard: View {
             let h = geo.size.height
             ZStack {
                 if isDark {
-                    // Upper bright specular streak
                     Ellipse()
                         .fill(
                             LinearGradient(
@@ -487,12 +532,11 @@ public struct RoweVoiceBlockCard: View {
                                 endPoint: .trailing
                             )
                         )
-                        .frame(width: w * 0.56, height: h * 0.42)
+                        .frame(width: w * 0.52, height: h * 0.42)
                         .rotationEffect(.degrees(-8))
-                        .offset(x: w * 0.34, y: -h * 0.28)
+                        .offset(x: w * 0.36, y: -h * 0.28)
                         .blur(radius: 10)
 
-                    // Lower chromatic blue-white prism refraction
                     Ellipse()
                         .fill(
                             LinearGradient(
@@ -505,12 +549,11 @@ public struct RoweVoiceBlockCard: View {
                                 endPoint: .trailing
                             )
                         )
-                        .frame(width: w * 0.42, height: h * 0.48)
+                        .frame(width: w * 0.40, height: h * 0.48)
                         .rotationEffect(.degrees(14))
-                        .offset(x: w * 0.38, y: h * 0.34)
+                        .offset(x: w * 0.40, y: h * 0.34)
                         .blur(radius: 11)
                 } else {
-                    // Soft warm sand/amber sunlit wash on right side
                     Ellipse()
                         .fill(
                             LinearGradient(
@@ -523,17 +566,16 @@ public struct RoweVoiceBlockCard: View {
                                 endPoint: .trailing
                             )
                         )
-                        .frame(width: w * 0.64, height: h * 1.15)
+                        .frame(width: w * 0.60, height: h * 1.15)
                         .rotationEffect(.degrees(-6))
-                        .offset(x: w * 0.30, y: -h * 0.08)
+                        .offset(x: w * 0.32, y: -h * 0.08)
                         .blur(radius: 14)
 
-                    // Bright white soft highlight ribbon across the wash
                     Ellipse()
                         .fill(Color.white.opacity(0.75))
-                        .frame(width: w * 0.42, height: h * 0.36)
+                        .frame(width: w * 0.40, height: h * 0.36)
                         .rotationEffect(.degrees(-10))
-                        .offset(x: w * 0.24, y: h * 0.08)
+                        .offset(x: w * 0.26, y: h * 0.08)
                         .blur(radius: 9)
                 }
             }
@@ -563,7 +605,38 @@ private struct RoweMiniEqualizerBars: View {
     }
 }
 
-// MARK: - Live Horizontal Capsule Voice Recorder Pill (Matches Reference Image 2)
+// MARK: - Live Horizontal Liquid Glass Capsule Voice Recorder Pill
+
+private struct RoweVoiceGlassCapsuleModifier: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, macOS 26.0, *) {
+            content
+                .glassEffect(.regular.interactive(), in: Capsule())
+                .shadow(color: .black.opacity(colorScheme == .dark ? 0.32 : 0.10), radius: 16, y: 6)
+        } else {
+            fallbackGlass(content)
+        }
+        #else
+        fallbackGlass(content)
+        #endif
+    }
+
+    private func fallbackGlass(_ content: Content) -> some View {
+        content
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay(
+                Capsule()
+                    .strokeBorder(
+                        colorScheme == .dark ? Color.white.opacity(0.18) : Color.black.opacity(0.09),
+                        lineWidth: 0.85
+                    )
+            )
+            .shadow(color: .black.opacity(colorScheme == .dark ? 0.32 : 0.10), radius: 14, y: 5)
+    }
+}
 
 public struct RoweCompactVoiceRecorderView: View {
     public var onSave: (RecordedVoiceClip) -> Void
@@ -579,12 +652,8 @@ public struct RoweCompactVoiceRecorderView: View {
 
     private var isDark: Bool { colorScheme == .dark }
 
-    private var pillBackground: Color {
-        isDark ? Color(red: 0.11, green: 0.115, blue: 0.13) : Color(red: 0.99, green: 0.975, blue: 0.955)
-    }
-
     private var inkPrimary: Color {
-        isDark ? Color.white : Color(red: 0.11, green: 0.115, blue: 0.13)
+        isDark ? Color.white : Color(red: 0.10, green: 0.105, blue: 0.12)
     }
 
     public var body: some View {
@@ -605,7 +674,7 @@ public struct RoweCompactVoiceRecorderView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
-                .background(pillBackground, in: Capsule())
+                .modifier(RoweVoiceGlassCapsuleModifier())
             } else {
                 HStack(spacing: 10) {
                     // Red concentric Live indicator + monospaced timer
@@ -623,7 +692,7 @@ public struct RoweCompactVoiceRecorderView: View {
                             .foregroundStyle(inkPrimary)
                         Text(RoweAudioPlaybackManager.formatDuration(recorder.elapsedSeconds))
                             .font(.system(size: 13, weight: .medium, design: .monospaced))
-                            .foregroundStyle(inkPrimary.opacity(0.55))
+                            .foregroundStyle(inkPrimary.opacity(0.58))
                     }
                     .fixedSize()
 
@@ -647,14 +716,14 @@ public struct RoweCompactVoiceRecorderView: View {
                         recorder.togglePause()
                     } label: {
                         Image(systemName: recorder.isPaused ? "play.fill" : "pause.fill")
-                            .font(.system(size: 11, weight: .bold))
+                            .font(.system(size: 11.5, weight: .bold))
                             .foregroundStyle(inkPrimary)
-                            .frame(width: 30, height: 30)
+                            .frame(width: 32, height: 32)
                             .background(
                                 Circle()
-                                    .fill(isDark ? Color.white.opacity(0.12) : Color.white)
-                                    .shadow(color: .black.opacity(isDark ? 0.25 : 0.07), radius: 3, y: 1)
+                                    .fill(isDark ? Color.white.opacity(0.14) : Color.white.opacity(0.75))
                             )
+                            .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
 
@@ -674,12 +743,13 @@ public struct RoweCompactVoiceRecorderView: View {
                                 .font(.system(size: 12.5, weight: .semibold))
                                 .foregroundStyle(isDark ? Color.black : Color.white)
                         }
-                        .padding(.horizontal, 12)
-                        .frame(height: 30)
+                        .padding(.horizontal, 13)
+                        .frame(height: 32)
                         .background(
                             Capsule()
                                 .fill(isDark ? Color.white : Color(red: 0.13, green: 0.135, blue: 0.15))
                         )
+                        .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
                     .disabled(!recorder.isRecording)
@@ -687,15 +757,7 @@ public struct RoweCompactVoiceRecorderView: View {
                 .padding(.leading, 14)
                 .padding(.trailing, 8)
                 .padding(.vertical, 8)
-                .background(
-                    Capsule()
-                        .fill(pillBackground)
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(inkPrimary.opacity(isDark ? 0.14 : 0.08), lineWidth: 0.8)
-                        )
-                        .shadow(color: .black.opacity(isDark ? 0.35 : 0.10), radius: 14, y: 5)
-                )
+                .modifier(RoweVoiceGlassCapsuleModifier())
             }
 
             HStack(spacing: 12) {
@@ -711,8 +773,12 @@ public struct RoweCompactVoiceRecorderView: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(12)
-        .frame(minWidth: 316, maxWidth: 360)
+        .padding(10)
+        #if os(macOS)
+        .frame(minWidth: 380, maxWidth: 460)
+        #else
+        .frame(minWidth: 316, maxWidth: 368)
+        #endif
         .onAppear {
             recorder.startRecording()
         }

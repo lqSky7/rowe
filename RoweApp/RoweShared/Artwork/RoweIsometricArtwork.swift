@@ -289,7 +289,11 @@ public struct RoweIsometricArtwork: View {
     }
 
     private var surfaceFill: Color {
-        colorScheme == .dark ? Color(red: 0.09, green: 0.092, blue: 0.10) : Color.white
+        #if os(macOS)
+        return .clear
+        #else
+        return colorScheme == .dark ? Color(red: 0.09, green: 0.092, blue: 0.10) : Color.white
+        #endif
     }
 
     private var shouldPause: Bool {
@@ -605,56 +609,60 @@ public struct RoweIsometricArtwork: View {
         iso.drawIsoPill(in: &ctx, u: 14, v: 24, z: -10, length: 8, alongV: false, thickness: 2.5, ink: ink, surface: surface, lineWidth: thinW)
     }
 
-    // MARK: - 7. Connections Hub (Central isometric hub + orbiting satellite discs + data pulse)
+    // MARK: - 7. Connections Hub (Clean spacious isometric hub + 3 satellite nodes + signal pulse)
 
     private func drawConnectionsScene(
         in ctx: inout GraphicsContext, iso: IsoProjector, t: Double,
         ink: Color, surface: Color, lw: CGFloat, thinW: CGFloat
     ) {
-        let pulse = CGFloat((t.truncatingRemainder(dividingBy: 2.4)) / 2.4)
-        let bob = CGFloat(smoothCycle(t, period: 3.2))
+        let pulse = CGFloat((t.truncatingRemainder(dividingBy: 2.6)) / 2.6)
+        let bob = CGFloat(smoothCycle(t, period: 3.4))
 
-        // Isometric wire traces on base plane
-        var traces = Path()
-        traces.move(to: iso.pt(-22, -4, -6)); traces.addLine(to: iso.pt(0, -4, -6))
-        traces.move(to: iso.pt(22, 4, -6)); traces.addLine(to: iso.pt(0, 4, -6))
-        traces.move(to: iso.pt(0, -22, -6)); traces.addLine(to: iso.pt(0, 22, -6))
-        ctx.stroke(traces, with: .color(ink.opacity(0.45)), style: StrokeStyle(lineWidth: thinW, lineCap: .round, dash: [3.0 * iso.scale, 2.6 * iso.scale]))
+        let hubCenter = iso.pt(0, 0, 2)
+        let satA = iso.pt(-28, -2, -2)
+        let satB = iso.pt(28, 2, -2)
+        let satC = iso.pt(0, -28, -2)
 
-        // Satellite isometric discs
-        iso.drawCylinder(in: &ctx, cu: -22, cv: -4, radius: 6.5, zBottom: -9, zTop: -5 + bob * 2.5, ink: ink, surface: surface, lineWidth: lw, solidBase: true)
-        iso.drawCylinder(in: &ctx, cu: 22, cv: 4, radius: 6.5, zBottom: -9, zTop: -5 + (1 - bob) * 2.5, ink: ink, surface: surface, lineWidth: lw, solidBase: true)
-        iso.drawCylinder(in: &ctx, cu: 0, cv: -22, radius: 5.5, zBottom: -9, zTop: -5.5 + bob * 2.0, ink: ink, surface: surface, lineWidth: thinW, solidBase: false)
+        var bridges = Path()
+        bridges.move(to: satA); bridges.addLine(to: hubCenter)
+        bridges.move(to: satB); bridges.addLine(to: hubCenter)
+        bridges.move(to: satC); bridges.addLine(to: hubCenter)
+        ctx.stroke(bridges, with: .color(ink.opacity(0.38)), style: StrokeStyle(lineWidth: thinW, lineCap: .round, dash: [3.2 * iso.scale, 3.0 * iso.scale]))
 
-        // Central isometric hub block
-        iso.drawSlab(in: &ctx, u0: -12, v0: -12, u1: 12, v1: 12, zBottom: -10, zTop: 2 + bob * 3.0, r: 3.5, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: true)
-        // Inner core diamond on hub top
-        iso.drawHollowDiamond(in: &ctx, at: iso.pt(0, 0, 2 + bob * 3.0), radius: 4.2 * iso.scale, ink: ink, surface: surface, lineWidth: lw * 0.9)
+        iso.drawHollowDiamond(in: &ctx, at: satA, radius: 5.5 * iso.scale, ink: ink, surface: surface, lineWidth: lw * 0.95)
+        iso.drawHollowDiamond(in: &ctx, at: satB, radius: 5.5 * iso.scale, ink: ink, surface: surface, lineWidth: lw * 0.95)
+        iso.drawHollowDiamond(in: &ctx, at: satC, radius: 5.0 * iso.scale, ink: ink, surface: surface, lineWidth: lw * 0.95)
 
-        // Traveling signal dot from left satellite into hub
-        let sigU = -22 + pulse * 22
-        let sigPt = iso.pt(sigU, -4, -5.5)
-        let r = 2.0 * iso.scale
-        ctx.fill(Path(ellipseIn: CGRect(x: sigPt.x - r, y: sigPt.y - r, width: r * 2, height: r * 2)), with: .color(ink))
+        let basePlate = iso.roundedPlate(u0: -14, v0: -14, u1: 14, v1: 14, z: -6, r: 3.5)
+        ctx.stroke(basePlate, with: .color(ink.opacity(0.32)), style: StrokeStyle(lineWidth: thinW, lineJoin: .round))
+
+        let topZ = 2 + bob * 3.0
+        iso.drawSlab(in: &ctx, u0: -14, v0: -14, u1: 14, v1: 14, zBottom: topZ - 4.5, zTop: topZ, r: 3.5, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: false)
+        iso.drawHollowDiamond(in: &ctx, at: iso.pt(0, 0, topZ), radius: 4.5 * iso.scale, ink: ink, surface: surface, lineWidth: lw * 0.95)
+
+        let sx = satA.x + (hubCenter.x - satA.x) * pulse
+        let sy = satA.y + (hubCenter.y - satA.y) * pulse
+        let r = 2.3 * iso.scale
+        ctx.fill(Path(ellipseIn: CGRect(x: sx - r, y: sy - r, width: r * 2, height: r * 2)), with: .color(ink))
     }
 
-    // MARK: - 8. MCP & API Compact Isometric Badges
+    // MARK: - 8. MCP & API Compact Isometric Badges (Centered & Generously Scaled)
 
     private func drawMCPNodeScene(
         in ctx: inout GraphicsContext, iso: IsoProjector, t: Double,
         ink: Color, surface: Color, lw: CGFloat, thinW: CGFloat
     ) {
+        let centeredIso = IsoProjector(origin: CGPoint(x: iso.origin.x, y: iso.origin.y - 2 * iso.scale), scale: iso.scale * 1.28)
         let bob = CGFloat(smoothCycle(t, period: 3.0))
-        // Pins sticking out on 4 edges
         var pins = Path()
-        for off: CGFloat in [-7, 7] {
-            pins.move(to: iso.pt(off, -22, -4)); pins.addLine(to: iso.pt(off, 22, -4))
-            pins.move(to: iso.pt(-22, off, -4)); pins.addLine(to: iso.pt(22, off, -4))
+        for off: CGFloat in [-8, 8] {
+            pins.move(to: centeredIso.pt(off, -25, -2)); pins.addLine(to: centeredIso.pt(off, 25, -2))
+            pins.move(to: centeredIso.pt(-25, off, -2)); pins.addLine(to: centeredIso.pt(25, off, -2))
         }
-        ctx.stroke(pins, with: .color(ink.opacity(0.7)), style: StrokeStyle(lineWidth: thinW * 1.1, lineCap: .round))
+        ctx.stroke(pins, with: .color(ink.opacity(0.65)), style: StrokeStyle(lineWidth: thinW * 1.15, lineCap: .round))
 
-        iso.drawSlab(in: &ctx, u0: -16, v0: -16, u1: 16, v1: 16, zBottom: -9, zTop: 2 + bob * 2.5, r: 3.5, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: true)
-        let inner = iso.roundedPlate(u0: -7, v0: -7, u1: 7, v1: 7, z: 2 + bob * 2.5, r: 1.5)
+        centeredIso.drawSlab(in: &ctx, u0: -18, v0: -18, u1: 18, v1: 18, zBottom: -6, zTop: 2 + bob * 2.2, r: 4, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: false)
+        let inner = centeredIso.roundedPlate(u0: -7.5, v0: -7.5, u1: 7.5, v1: 7.5, z: 2 + bob * 2.2, r: 1.8)
         ctx.fill(inner, with: .color(ink))
     }
 
@@ -662,17 +670,15 @@ public struct RoweIsometricArtwork: View {
         in ctx: inout GraphicsContext, iso: IsoProjector, t: Double,
         ink: Color, surface: Color, lw: CGFloat, thinW: CGFloat
     ) {
+        let centeredIso = IsoProjector(origin: CGPoint(x: iso.origin.x, y: iso.origin.y - 2 * iso.scale), scale: iso.scale * 1.28)
         let bob = CGFloat(smoothCycle(t, period: 3.0))
-        iso.drawSlab(in: &ctx, u0: -19, v0: -16, u1: 19, v1: 16, zBottom: -9, zTop: 1 + bob * 2.5, r: 4, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: true)
-        let z = 1 + bob * 2.5
+        centeredIso.drawSlab(in: &ctx, u0: -21, v0: -18, u1: 21, v1: 18, zBottom: -6, zTop: 2 + bob * 2.2, r: 4.2, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: false)
+        let z = 2 + bob * 2.2
         var glyphs = Path()
-        // Left chevron <
-        glyphs.move(to: iso.pt(-5, -6, z)); glyphs.addLine(to: iso.pt(-11, 0, z)); glyphs.addLine(to: iso.pt(-5, 6, z))
-        // Right chevron >
-        glyphs.move(to: iso.pt(5, -6, z)); glyphs.addLine(to: iso.pt(11, 0, z)); glyphs.addLine(to: iso.pt(5, 6, z))
-        // Slash /
-        glyphs.move(to: iso.pt(-1.5, 6, z)); glyphs.addLine(to: iso.pt(1.5, -6, z))
-        ctx.stroke(glyphs, with: .color(ink), style: StrokeStyle(lineWidth: lw * 1.05, lineCap: .round, lineJoin: .round))
+        glyphs.move(to: centeredIso.pt(-5.5, -7, z)); glyphs.addLine(to: centeredIso.pt(-12.5, 0, z)); glyphs.addLine(to: centeredIso.pt(-5.5, 7, z))
+        glyphs.move(to: centeredIso.pt(5.5, -7, z)); glyphs.addLine(to: centeredIso.pt(12.5, 0, z)); glyphs.addLine(to: centeredIso.pt(5.5, 7, z))
+        glyphs.move(to: centeredIso.pt(-1.8, 7, z)); glyphs.addLine(to: centeredIso.pt(1.8, -7, z))
+        ctx.stroke(glyphs, with: .color(ink), style: StrokeStyle(lineWidth: lw * 1.15, lineCap: .round, lineJoin: .round))
     }
 
     // MARK: - 9. Vault Lock (Isometric padlock + shackle click-shut & burst ticks)
@@ -944,7 +950,11 @@ public struct RoweIsometricLoader: View {
                     scale: scale
                 )
                 let ink = tint ?? (colorScheme == .dark ? Color.white : Color.black)
+                #if os(macOS)
+                let surface = Color.clear
+                #else
                 let surface = colorScheme == .dark ? Color(white: 0.10) : Color.white
+                #endif
                 let period = 1.45
 
                 for idx in 0..<3 {

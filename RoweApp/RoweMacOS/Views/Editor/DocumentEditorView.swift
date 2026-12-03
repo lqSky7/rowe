@@ -390,7 +390,7 @@ struct DocumentEditorView: View {
                                 .padding(.bottom, 16)
                                 .transition(.roweUnblur)
                             } else {
-                                HStack(spacing: 12) {
+                                HStack(spacing: 4) {
                                     Button {
                                         HapticsManager.shared.tap()
                                         slashTargetBlockId = store.activeBlockId ?? visibleBlocks.last?.id
@@ -400,19 +400,23 @@ struct DocumentEditorView: View {
                                         }
                                     } label: {
                                         Image(systemName: "arrow.right.circle.fill")
-                                            .font(.system(size: 14))
+                                            .font(.system(size: 15.5, weight: .medium))
+                                            .frame(width: 36, height: 32)
+                                            .contentShape(Capsule())
                                     }
                                     .buttonStyle(RowePressScaleButtonStyle())
                                     .help("Open Command Menu (/)")
 
-                                    Divider().frame(height: 14).opacity(0.3)
+                                    Divider().frame(height: 16).opacity(0.28).padding(.horizontal, 2)
 
                                     Button {
                                         HapticsManager.shared.tap()
                                         pickAndInsertImage(after: store.activeBlockId ?? visibleBlocks.last?.id)
                                     } label: {
                                         Image(systemName: "photo")
-                                            .font(.system(size: 13, weight: .medium))
+                                            .font(.system(size: 15, weight: .medium))
+                                            .frame(width: 36, height: 32)
+                                            .contentShape(Capsule())
                                     }
                                     .buttonStyle(RowePressScaleButtonStyle())
                                     .help("Insert Image")
@@ -425,12 +429,14 @@ struct DocumentEditorView: View {
                                         }
                                     } label: {
                                         Image(systemName: "waveform")
-                                            .font(.system(size: 13, weight: .medium))
+                                            .font(.system(size: 15, weight: .medium))
+                                            .frame(width: 36, height: 32)
+                                            .contentShape(Capsule())
                                     }
                                     .buttonStyle(RowePressScaleButtonStyle())
                                     .help("Record Voice Note")
 
-                                    Divider().frame(height: 14).opacity(0.3)
+                                    Divider().frame(height: 16).opacity(0.28).padding(.horizontal, 2)
 
                                     Button {
                                         HapticsManager.shared.tap()
@@ -439,13 +445,15 @@ struct DocumentEditorView: View {
                                         }
                                     } label: {
                                         Image(systemName: "ellipsis")
-                                            .font(.system(size: 13, weight: .semibold))
+                                            .font(.system(size: 15, weight: .semibold))
+                                            .frame(width: 36, height: 32)
+                                            .contentShape(Capsule())
                                     }
                                     .buttonStyle(RowePressScaleButtonStyle())
                                     .help("Toggle Inspector")
                                 }
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 7)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
                                 .roweGlassCapsule(interactive: true)
                                 .padding(.bottom, 16)
                             }
@@ -714,12 +722,12 @@ struct DocumentEditorView: View {
 
     private var floatingEditorHeader: some View {
         HStack(spacing: 10) {
-            GlassCircleButton(systemImage: "chevron.left", helpText: "Go Back (⌘←)") {
+            GlassCircleButton(systemImage: "chevron.left", helpText: "Go Back (⌘←)", size: 36, iconSize: 14.5) {
                 store.goBack()
             }
             .opacity(store.canGoBack ? 1.0 : 0.45)
 
-            GlassCircleButton(systemImage: "plus", helpText: "Insert Block (/)") {
+            GlassCircleButton(systemImage: "plus", helpText: "Insert Block (/)", size: 36, iconSize: 15) {
                 slashTargetBlockId = store.activeBlockId ?? visibleBlocks.last?.id
                 slashCaretWindowRect = nil
                 withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
@@ -737,12 +745,13 @@ struct DocumentEditorView: View {
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "lock")
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.system(size: 12.5, weight: .medium))
                     Text("Share")
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.system(size: 13.5, weight: .medium))
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
+                .padding(.horizontal, 14)
+                .frame(height: 36)
+                .contentShape(Capsule())
             }
             .buttonStyle(RowePressScaleButtonStyle())
             .roweGlassCapsule(interactive: true)
@@ -755,9 +764,9 @@ struct DocumentEditorView: View {
                 inspectorToggleButton(icon: "paintbrush", tab: .style)
                 inspectorToggleButton(icon: "info.circle", tab: .info)
             }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 4)
-            .roweGlassCapsule()
+            .padding(.horizontal, 5)
+            .padding(.vertical, 3)
+            .roweGlassCapsule(interactive: true)
         }
     }
 
@@ -775,10 +784,11 @@ struct DocumentEditorView: View {
             }
         } label: {
             Image(systemName: icon)
-                .font(.system(size: 12.5, weight: isActive ? .semibold : .regular))
+                .font(.system(size: 14, weight: isActive ? .semibold : .medium))
                 .foregroundStyle(isActive ? .primary : .secondary)
-                .frame(width: 26, height: 24)
-                .background(Capsule().fill(isActive ? Color.primary.opacity(0.11) : Color.clear))
+                .frame(width: 34, height: 30)
+                .background(Capsule().fill(isActive ? Color.primary.opacity(0.14) : Color.clear))
+                .contentShape(Capsule())
         }
         .buttonStyle(RowePressScaleButtonStyle())
     }
@@ -799,14 +809,14 @@ struct DocumentEditorView: View {
             }
         } label: {
             Image(systemName: iconName)
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: 14.5, weight: .semibold))
                 .foregroundStyle(tint)
                 .contentTransition(.symbolEffect(.replace))
-                .frame(width: 32, height: 32)
+                .frame(width: 36, height: 36)
                 .contentShape(Circle())
         }
         .buttonStyle(RowePressScaleButtonStyle())
-        .frame(width: 32, height: 32)
+        .frame(width: 36, height: 36)
         .roweGlass(in: Circle(), interactive: true)
         .help(helpLabel)
     }

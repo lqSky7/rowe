@@ -26,6 +26,13 @@ public actor ExportServiceActor {
                 switch b.kind {
                 case .line:
                     lines.append("---")
+                case .image:
+                    let cap = b.content.trimmingCharacters(in: .whitespacesAndNewlines)
+                    lines.append(indent + (cap.isEmpty ? "[Photo]" : "[Photo: \(cap)]"))
+                case .audio:
+                    let title = b.content.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let secs = Int((b.audioDurationSeconds ?? 0).rounded())
+                    lines.append(indent + "[Voice Note: \(title.isEmpty ? "Voice Note" : title) (\(secs / 60):\(String(format: "%02d", secs % 60)))]")
                 case .table:
                     if let table = b.tableData {
                         for row in table.cells {
@@ -99,6 +106,14 @@ public actor ExportServiceActor {
             switch block.kind {
             case .line:
                 lines.append("---")
+            case .image:
+                let cap = block.content.trimmingCharacters(in: .whitespacesAndNewlines)
+                lines.append(indent + "![\(cap.isEmpty ? "Photo" : cap)](rowe://image/\(block.id))")
+            case .audio:
+                let title = block.content.trimmingCharacters(in: .whitespacesAndNewlines)
+                let secs = Int((block.audioDurationSeconds ?? 0).rounded())
+                let dur = String(format: "%02d:%02d", secs / 60, secs % 60)
+                lines.append(indent + "[Voice Note: \(title.isEmpty ? "Voice Note" : title) (\(dur))](rowe://audio/\(block.id))")
             case .code:
                 lines.append("```\(block.codeLanguage)")
                 lines.append(block.content)
@@ -148,6 +163,18 @@ public actor ExportServiceActor {
         let content = escapeHTML(block.content)
         switch block.kind {
         case .line: return "<hr />"
+        case .image:
+            if let b64 = block.imageBase64, !b64.isEmpty {
+                let figcap = content.isEmpty ? "" : "<figcaption>\(content)</figcaption>"
+                return "<figure><img src=\"data:image/jpeg;base64,\(b64)\" style=\"max-width:100%;border-radius:10px;\" />\(figcap)</figure>"
+            }
+            return "<p>[Photo]</p>"
+        case .audio:
+            if let b64 = block.audioBase64, !b64.isEmpty {
+                let label = content.isEmpty ? "Voice Note" : content
+                return "<figure><figcaption>\(label)</figcaption><audio controls src=\"data:audio/mp4;base64,\(b64)\"></audio></figure>"
+            }
+            return "<p>[Voice Note]</p>"
         case .code: return "<pre><code>\(content)</code></pre>"
         case .table:
             guard let table = block.tableData else { return "" }

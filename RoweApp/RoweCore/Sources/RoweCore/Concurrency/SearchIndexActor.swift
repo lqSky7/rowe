@@ -105,6 +105,7 @@ public actor SearchIndexActor {
         let ownerDocumentId: String?
         let folderId: String?
         let tags: Set<String>
+        let isClassDocument: Bool
         let isDeepBlockBody: Bool
     }
 
@@ -389,7 +390,9 @@ public actor SearchIndexActor {
             case .settings:
                 if case .settingsSection = rec.kind { return true }
                 return false
-            case .allDocs, .classes, .trash:
+            case .classes:
+                return rec.isClassDocument
+            case .allDocs, .trash:
                 if case .document = rec.kind { return true }
                 if case .folder = rec.kind { return true }
                 return false
@@ -434,23 +437,31 @@ public actor SearchIndexActor {
         let docTags = Set(doc.tags)
 
         if !doc.isHiddenTaskDocument {
-            let docText = fold("\(docTitle) \(doc.tags.joined(separator: " ")) \(doc.previewSnippet)")
+            let courseCode = doc.classCardStyle?.courseCode ?? ""
+            let classSub = doc.classCardStyle?.subtitle ?? ""
+            let classKeywords = doc.isClassDocument ? "class course \(courseCode) \(classSub)" : ""
+            let docText = fold("\(docTitle) \(classKeywords) \(doc.tags.joined(separator: " ")) \(doc.previewSnippet)")
+            let displaySub = doc.isClassDocument && !courseCode.isEmpty
+                ? "Class · \(courseCode) · \(doc.previewSnippet)"
+                : (doc.isClassDocument ? "Class · \(doc.previewSnippet)" : doc.previewSnippet)
             result.append(IndexedRecord(
                 id: "doc:\(doc.id)",
                 kind: .document(documentId: doc.id),
                 title: docTitle,
-                subtitle: doc.previewSnippet,
+                subtitle: displaySub,
                 foldedSearchText: docText,
                 tokens: Set(tokenize(docText)),
                 ownerDocumentId: doc.id,
                 folderId: doc.folderId,
                 tags: docTags,
+                isClassDocument: doc.isClassDocument,
                 isDeepBlockBody: false
             ))
         }
 
         func walk(_ blocks: [Block]) {
             for b in blocks {
+                if b.deletedAt != nil { continue }
                 if b.isTask {
                     let notes = b.task?.notes ?? ""
                     let dateStr = b.task?.scheduleDate.map { $0.formatted(date: .abbreviated, time: .omitted) } ?? "Unscheduled"
@@ -466,10 +477,16 @@ public actor SearchIndexActor {
                         ownerDocumentId: doc.id,
                         folderId: doc.folderId,
                         tags: docTags,
+                        isClassDocument: doc.isClassDocument,
                         isDeepBlockBody: false
                     ))
                 } else {
                     var bodyParts = [b.content]
+                    if b.kind == .image {
+                        bodyParts.append("photo image")
+                    } else if b.kind == .audio {
+                        bodyParts.append("voice note audio recording")
+                    }
                     if let table = b.tableData {
                         bodyParts.append(contentsOf: table.cells.flatMap { $0.map(\.rawContent) })
                     }
@@ -480,16 +497,25 @@ public actor SearchIndexActor {
                     let joined = bodyParts.filter { !$0.isEmpty }.joined(separator: " ")
                     if !joined.isEmpty {
                         let folded = fold(joined)
+                        let displayTitle: String = {
+                            if b.kind == .audio {
+                                return b.content.isEmpty ? "Voice Note" : "Voice Note: \(b.content)"
+                            } else if b.kind == .image {
+                                return b.content.isEmpty ? "Photo" : "Photo: \(b.content)"
+                            }
+                            return String(joined.prefix(90))
+                        }()
                         result.append(IndexedRecord(
                             id: "blk:\(b.id)",
                             kind: .block(documentId: doc.id, blockId: b.id),
-                            title: String(joined.prefix(90)),
+                            title: displayTitle,
                             subtitle: docTitle,
                             foldedSearchText: folded,
                             tokens: Set(tokenize(folded)),
                             ownerDocumentId: doc.id,
                             folderId: doc.folderId,
                             tags: docTags,
+                            isClassDocument: doc.isClassDocument,
                             isDeepBlockBody: true
                         ))
                     }
@@ -513,6 +539,7 @@ public actor SearchIndexActor {
             ownerDocumentId: nil,
             folderId: folder.id,
             tags: [],
+            isClassDocument: false,
             isDeepBlockBody: false
         )
     }
@@ -529,6 +556,7 @@ public actor SearchIndexActor {
             ownerDocumentId: nil,
             folderId: nil,
             tags: [tag.name],
+            isClassDocument: false,
             isDeepBlockBody: false
         )
     }
@@ -545,6 +573,7 @@ public actor SearchIndexActor {
             ownerDocumentId: nil,
             folderId: nil,
             tags: [],
+            isClassDocument: false,
             isDeepBlockBody: false
         )
     }
@@ -561,6 +590,7 @@ public actor SearchIndexActor {
             ownerDocumentId: nil,
             folderId: nil,
             tags: [],
+            isClassDocument: false,
             isDeepBlockBody: false
         )
     }
@@ -588,6 +618,7 @@ public actor SearchIndexActor {
                 ownerDocumentId: nil,
                 folderId: nil,
                 tags: [],
+                isClassDocument: false,
                 isDeepBlockBody: false
             )
         }
