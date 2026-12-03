@@ -111,8 +111,8 @@ private struct RoweLiveActivityIsoCanvas: View {
     let isCompact: Bool
     let progress: Double
 
-    private static let cos30: CGFloat = 0.8660254037844386
-    private static let sin30: CGFloat = 0.5
+    private nonisolated static let cos30: CGFloat = 0.8660254037844386
+    private nonisolated static let sin30: CGFloat = 0.5
 
     var body: some View {
         Canvas { ctx, sz in

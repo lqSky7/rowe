@@ -23,7 +23,7 @@ struct IOSCalendarTasksView: View {
     let zoomNamespace: Namespace.ID
     var flightCoordinator: IOSTaskFlightCoordinator? = nil
     var downsyncWaveCoordinator: IOSDownsyncWaveCoordinator? = nil
-    var onOpenSettings: () -> Void
+    var onOpenSettings: @MainActor () -> Void
     var onOpenQuickAdd: (Date?) -> Void
     var onEditTask: (ResolvedTaskItem) -> Void
 

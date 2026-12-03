@@ -6,7 +6,7 @@ struct IOSClassesView: View {
     @Bindable var store: WorkspaceStore
     let zoomNamespace: Namespace.ID
     var onOpenDoc: (String) -> Void
-    var onOpenSettings: () -> Void
+    var onOpenSettings: @MainActor () -> Void
     var onCreateClass: () -> Void
 
     @State private var searchText: String = ""

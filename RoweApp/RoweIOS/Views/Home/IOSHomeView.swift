@@ -8,7 +8,7 @@ struct IOSHomeView: View {
     let zoomNamespace: Namespace.ID
     var onOpenDoc: (String) -> Void
     var onOpenAllDocs: (String?, String, Bool) -> Void
-    var onOpenSettings: () -> Void
+    var onOpenSettings: @MainActor () -> Void
     var onOpenConnections: () -> Void
     var onOpenShared: () -> Void
 
