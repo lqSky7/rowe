@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.34",
+          "buildVersion": "35",
+          "date": "2026-12-03",
+          "localizedDescription": "Standard Pinboard composer with edge-to-edge photo picker, experimental toggle for Liquid Glass bubble shader, delete confirmation framing fix, and native macOS image picker.",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.34/Rowe-1.0.34.ipa",
+          "size": 9095635,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.33",
           "buildVersion": "34",
           "date": "2026-12-03",
