@@ -224,13 +224,14 @@ struct IOSSpaceAvatar: View {
 /// - Removes the iOS 26 Liquid Glass bubble via `.sharedBackgroundVisibility(.hidden)`
 /// - Attaches `.matchedTransitionSource` directly to the `ToolbarItem` on iOS 26 so the
 ///   iOS 18+ `.navigationTransition(.zoom(...))` in/out animation originates from the PFP.
+@MainActor
 @ToolbarContentBuilder
 func iosSettingsAvatarToolbarItem(
     space: Space,
     syncPulseId: UUID?,
     syncPulseDirection: SyncPulseDirection?,
     zoomNamespace: Namespace.ID,
-    action: @escaping () -> Void
+    action: @escaping @MainActor () -> Void
 ) -> some ToolbarContent {
     #if compiler(>=6.2)
     if #available(iOS 26.0, *) {

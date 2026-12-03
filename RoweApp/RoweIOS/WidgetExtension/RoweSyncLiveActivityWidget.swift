@@ -9,138 +9,405 @@ struct RoweWidgetBundle: WidgetBundle {
     }
 }
 
-/// Custom bespoke vector artwork for Rowe's Sync Live Activity (Lock Screen & Dynamic Island):
-/// twin orbital sync arcs, precision constellation nodes, and a minimalist Rowe ribbon core.
-struct RoweLiveActivityOrbitArt: View {
-    let phase: RoweSyncActivityAttributes.SyncPhase
-    var size: CGFloat = 38
+// MARK: - Live Activity Pure-Color Theme Palette
 
-    private var accentColor: Color {
+private struct RoweLiveActivityPalette {
+    let background: Color      // Pure, saturated opaque card/tile background
+    let badgeSurface: Color    // Slightly deeper pure-colored bevel surface for the isometric tile
+    let keyline: Color         // Bright keyline / compact tint on dark Dynamic Island chrome
+    let ink: Color             // Crisp pure-white vector ink
+    let solidBevel: Color      // Thick opaque dark-tinted bevel for 3D isometric weight
+
+    static func forPhase(_ phase: RoweSyncActivityAttributes.SyncPhase) -> RoweLiveActivityPalette {
         switch phase {
-        case .syncing: Color(red: 0.54, green: 0.72, blue: 0.98)
-        case .synced: Color(red: 0.36, green: 0.84, blue: 0.56)
-        case .offline: Color(red: 0.95, green: 0.68, blue: 0.36)
+        case .syncing:
+            return RoweLiveActivityPalette(
+                background: Color(red: 0.11, green: 0.35, blue: 0.94),    // Pure Cobalt Blue
+                badgeSurface: Color(red: 0.07, green: 0.25, blue: 0.78),
+                keyline: Color(red: 0.42, green: 0.67, blue: 1.0),
+                ink: .white,
+                solidBevel: Color(red: 0.04, green: 0.14, blue: 0.50)
+            )
+        case .synced:
+            return RoweLiveActivityPalette(
+                background: Color(red: 0.05, green: 0.58, blue: 0.36),    // Pure Emerald Green
+                badgeSurface: Color(red: 0.03, green: 0.45, blue: 0.27),
+                keyline: Color(red: 0.32, green: 0.90, blue: 0.62),
+                ink: .white,
+                solidBevel: Color(red: 0.02, green: 0.27, blue: 0.16)
+            )
+        case .offline:
+            return RoweLiveActivityPalette(
+                background: Color(red: 0.86, green: 0.45, blue: 0.06),    // Pure Warm Amber
+                badgeSurface: Color(red: 0.72, green: 0.35, blue: 0.03),
+                keyline: Color(red: 1.0, green: 0.70, blue: 0.28),
+                ink: .white,
+                solidBevel: Color(red: 0.45, green: 0.20, blue: 0.02)
+            )
+        }
+    }
+}
+
+// MARK: - Custom 30° Animated Isometric Artwork for Rowe Sync Live Activity
+
+/// Custom 30° isometric vector artwork built specifically for Rowe's Sync Live Activity:
+/// - Sits on a thick, pure-colored opaque rounded tile with a crisp highlight border
+/// - `.syncing`: Paired isometric Mac & iPhone slabs with an arched dashed sync bridge & traveling diamond packet
+/// - `.synced`: Layered isometric workspace slab with a raised 3D check seal & radial burst ticks
+/// - `.offline`: Isometric local device vault slab with a hovering dashed cloud plate & queued mark
+/// - Animates smoothly on every Live Activity content-state transition (elevation, packet travel, burst ticks)
+struct RoweLiveActivityIsometricArt: View {
+    let phase: RoweSyncActivityAttributes.SyncPhase
+    var size: CGFloat = 48
+    var isCompact: Bool = false
+    var animationSeed: Double = 0
+
+    private var palette: RoweLiveActivityPalette {
+        .forPhase(phase)
+    }
+
+    /// Animatable phase progress driven by state updates in WidgetKit's Live Activity compositor.
+    private var motionProgress: Double {
+        switch phase {
+        case .syncing:
+            let step = animationSeed.truncatingRemainder(dividingBy: 3.0)
+            return 0.22 + (step / 3.0) * 0.56
+        case .synced:
+            return 1.0
+        case .offline:
+            return 0.5
         }
     }
 
     var body: some View {
-        let accent = accentColor
-        Canvas { ctx, sz in
-            let s = min(sz.width, sz.height) / 100.0
-            let ox = (sz.width - 100 * s) * 0.5
-            let oy = (sz.height - 100 * s) * 0.5
-            func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: ox + x * s, y: oy + y * s) }
-            func rect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGRect {
-                CGRect(x: ox + x * s, y: oy + y * s, width: w * s, height: h * s)
-            }
+        let cornerRadius = isCompact ? size * 0.30 : size * 0.26
+        ZStack {
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .fill(isCompact ? palette.background : palette.badgeSurface)
+                .overlay(
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .strokeBorder(Color.white.opacity(isCompact ? 0.26 : 0.22), lineWidth: isCompact ? 1.0 : 1.5)
+                )
 
-            // Soft circular ceramic badge fill
-            let bg = Path(ellipseIn: rect(4, 4, 92, 92))
-            ctx.fill(bg, with: .color(accent.opacity(0.16)))
-            ctx.stroke(bg, with: .color(accent.opacity(0.32)), lineWidth: 1.5 * s)
-
-            // Twin precision orbital arcs
-            var topArc = Path()
-            topArc.addArc(center: pt(50, 50), radius: 34 * s, startAngle: .degrees(200), endAngle: .degrees(345), clockwise: false)
-            ctx.stroke(topArc, with: .color(accent), style: StrokeStyle(lineWidth: 3.4 * s, lineCap: .round))
-
-            var botArc = Path()
-            botArc.addArc(center: pt(50, 50), radius: 34 * s, startAngle: .degrees(20), endAngle: .degrees(165), clockwise: false)
-            ctx.stroke(botArc, with: .color(accent.opacity(0.65)), style: StrokeStyle(lineWidth: 3.4 * s, lineCap: .round))
-
-            // Satellite beacon dots
-            ctx.fill(Path(ellipseIn: rect(78, 34, 9, 9)), with: .color(accent))
-            ctx.fill(Path(ellipseIn: rect(13, 57, 9, 9)), with: .color(accent.opacity(0.75)))
-
-            // Center emblem: checkmark when synced, minimalist Rowe ribbon wave while syncing
-            switch phase {
-            case .synced:
-                var check = Path()
-                check.move(to: pt(35, 51))
-                check.addLine(to: pt(46, 62))
-                check.addLine(to: pt(66, 39))
-                ctx.stroke(check, with: .color(accent), style: StrokeStyle(lineWidth: 5.5 * s, lineCap: .round, lineJoin: .round))
-            case .syncing:
-                var ribbon = Path()
-                ribbon.move(to: pt(28, 53))
-                ribbon.addCurve(to: pt(50, 42), control1: pt(35, 38), control2: pt(44, 38))
-                ribbon.addCurve(to: pt(72, 53), control1: pt(56, 46), control2: pt(64, 62))
-                ctx.stroke(ribbon, with: .color(.white), style: StrokeStyle(lineWidth: 4.8 * s, lineCap: .round))
-            case .offline:
-                var slash = Path()
-                slash.move(to: pt(37, 37)); slash.addLine(to: pt(63, 63))
-                slash.move(to: pt(63, 37)); slash.addLine(to: pt(37, 63))
-                ctx.stroke(slash, with: .color(accent), style: StrokeStyle(lineWidth: 4.8 * s, lineCap: .round))
-            }
+            RoweLiveActivityIsoCanvas(
+                phase: phase,
+                palette: palette,
+                isCompact: isCompact,
+                progress: motionProgress
+            )
+            .padding(isCompact ? 2.5 : 4)
         }
         .frame(width: size, height: size)
+        .contentTransition(.interpolate)
+        .animation(.spring(response: 0.48, dampingFraction: 0.80), value: phase)
+        .animation(.easeInOut(duration: 0.55), value: motionProgress)
+        .accessibilityHidden(true)
     }
 }
+
+private struct RoweLiveActivityIsoCanvas: View {
+    let phase: RoweSyncActivityAttributes.SyncPhase
+    let palette: RoweLiveActivityPalette
+    let isCompact: Bool
+    let progress: Double
+
+    private static let cos30: CGFloat = 0.8660254037844386
+    private static let sin30: CGFloat = 0.5
+
+    var body: some View {
+        Canvas { ctx, sz in
+            let dim = min(sz.width, sz.height)
+            let scale = dim / 100.0
+            let origin = CGPoint(x: sz.width * 0.5, y: sz.height * 0.55)
+            let lw = isCompact ? max(1.35, dim * 0.085) : max(1.5, dim * 0.044)
+            let thinW = max(1.0, lw * 0.72)
+
+            func pt(_ u: CGFloat, _ v: CGFloat, _ z: CGFloat = 0) -> CGPoint {
+                CGPoint(
+                    x: origin.x + (u - v) * Self.cos30 * scale,
+                    y: origin.y + (u + v) * Self.sin30 * scale - z * scale
+                )
+            }
+
+            func roundedPlate(u0: CGFloat, v0: CGFloat, u1: CGFloat, v1: CGFloat, z: CGFloat, r: CGFloat = 4.0) -> Path {
+                let cr = min(r, abs(u1 - u0) * 0.4, abs(v1 - v0) * 0.4)
+                var p = Path()
+                p.move(to: pt(u0 + cr, v0, z))
+                p.addLine(to: pt(u1 - cr, v0, z))
+                p.addQuadCurve(to: pt(u1, v0 + cr, z), control: pt(u1, v0, z))
+                p.addLine(to: pt(u1, v1 - cr, z))
+                p.addQuadCurve(to: pt(u1 - cr, v1, z), control: pt(u1, v1, z))
+                p.addLine(to: pt(u0 + cr, v1, z))
+                p.addQuadCurve(to: pt(u0, v1 - cr, z), control: pt(u0, v1, z))
+                p.addLine(to: pt(u0, v0 + cr, z))
+                p.addQuadCurve(to: pt(u0 + cr, v0, z), control: pt(u0, v0, z))
+                p.closeSubpath()
+                return p
+            }
+
+            func drawSlab(
+                u0: CGFloat, v0: CGFloat, u1: CGFloat, v1: CGFloat,
+                zBottom: CGFloat, zTop: CGFloat,
+                r: CGFloat = 4.0,
+                solidBevel: Bool = true
+            ) {
+                let cr = min(r, abs(u1 - u0) * 0.4, abs(v1 - v0) * 0.4)
+
+                var skirt = Path()
+                skirt.move(to: pt(u0, v1 - cr, zTop))
+                skirt.addQuadCurve(to: pt(u0 + cr, v1, zTop), control: pt(u0, v1, zTop))
+                skirt.addLine(to: pt(u1 - cr, v1, zTop))
+                skirt.addQuadCurve(to: pt(u1, v1 - cr, zTop), control: pt(u1, v1, zTop))
+                skirt.addLine(to: pt(u1, v0 + cr, zTop))
+                skirt.addLine(to: pt(u1, v0 + cr, zBottom))
+                skirt.addLine(to: pt(u1, v1 - cr, zBottom))
+                skirt.addQuadCurve(to: pt(u1 - cr, v1, zBottom), control: pt(u1, v1, zBottom))
+                skirt.addLine(to: pt(u0 + cr, v1, zBottom))
+                skirt.addQuadCurve(to: pt(u0, v1 - cr, zBottom), control: pt(u0, v1, zBottom))
+                skirt.closeSubpath()
+
+                ctx.fill(skirt, with: .color(palette.badgeSurface))
+                ctx.stroke(skirt, with: .color(palette.ink), style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round))
+
+                if solidBevel {
+                    var leftFace = Path()
+                    leftFace.move(to: pt(u0, v0 + cr, zTop))
+                    leftFace.addLine(to: pt(u0, v1 - cr, zTop))
+                    leftFace.addQuadCurve(to: pt(u0 + cr, v1, zTop), control: pt(u0, v1, zTop))
+                    leftFace.addLine(to: pt(u0 + cr, v1, zBottom))
+                    leftFace.addQuadCurve(to: pt(u0, v1 - cr, zBottom), control: pt(u0, v1, zBottom))
+                    leftFace.addLine(to: pt(u0, v0 + cr, zBottom))
+                    leftFace.closeSubpath()
+                    ctx.fill(leftFace, with: .color(palette.solidBevel))
+                    ctx.stroke(leftFace, with: .color(palette.ink), style: StrokeStyle(lineWidth: lw * 0.9, lineCap: .round, lineJoin: .round))
+                }
+
+                let top = roundedPlate(u0: u0, v0: v0, u1: u1, v1: v1, z: zTop, r: r)
+                ctx.fill(top, with: .color(palette.background))
+                ctx.stroke(top, with: .color(palette.ink), style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round))
+            }
+
+            func drawDiamond(at p: CGPoint, radius: CGFloat, filled: Bool = false) {
+                var d = Path()
+                d.move(to: CGPoint(x: p.x, y: p.y - radius))
+                d.addLine(to: CGPoint(x: p.x + radius, y: p.y))
+                d.addLine(to: CGPoint(x: p.x, y: p.y + radius))
+                d.addLine(to: CGPoint(x: p.x - radius, y: p.y))
+                d.closeSubpath()
+                ctx.fill(d, with: .color(filled ? palette.ink : palette.background))
+                ctx.stroke(d, with: .color(palette.ink), style: StrokeStyle(lineWidth: thinW, lineCap: .round, lineJoin: .round))
+            }
+
+            let t = CGFloat(max(0, min(1, progress)))
+
+            switch phase {
+            case .syncing:
+                // Paired 30° isometric Mac (back-left) & iPhone (front-right) slabs + arched sync bridge
+                let macLift = 2.0 + t * 3.5
+                let phoneLift = 2.0 + (1.0 - t) * 3.5
+                drawSlab(u0: -32, v0: -22, u1: -4, v1: 2, zBottom: -14, zTop: -6 + macLift, r: 4.5, solidBevel: true)
+                drawSlab(u0: 6, v0: 4, u1: 30, v1: 26, zBottom: -14, zTop: -6 + phoneLift, r: 4.5, solidBevel: true)
+
+                if !isCompact {
+                    // Subtle ruled screen lines on Mac slab
+                    var lines = Path()
+                    lines.move(to: pt(-24, -14, -6 + macLift))
+                    lines.addLine(to: pt(-11, -14, -6 + macLift))
+                    lines.move(to: pt(-24, -7, -6 + macLift))
+                    lines.addLine(to: pt(-14, -7, -6 + macLift))
+                    ctx.stroke(lines, with: .color(palette.ink.opacity(0.55)), style: StrokeStyle(lineWidth: thinW, lineCap: .round))
+                }
+
+                // Overhead isometric sync bridge arc
+                let pA = pt(-16, -10, -2 + macLift)
+                let pB = pt(18, 15, -2 + phoneLift)
+                let ctrl = CGPoint(x: (pA.x + pB.x) * 0.5 + 5 * scale, y: min(pA.y, pB.y) - 24 * scale)
+
+                var arc = Path()
+                arc.move(to: pA)
+                arc.addQuadCurve(to: pB, control: ctrl)
+                ctx.stroke(
+                    arc,
+                    with: .color(palette.ink.opacity(0.88)),
+                    style: StrokeStyle(lineWidth: lw * 0.95, lineCap: .round, dash: [4.2 * scale, 3.4 * scale])
+                )
+
+                // Traveling sync diamond packet along quadratic bezier
+                let inv = 1.0 - t
+                let px = inv * inv * pA.x + 2 * inv * t * ctrl.x + t * t * pB.x
+                let py = inv * inv * pA.y + 2 * inv * t * ctrl.y + t * t * pB.y
+                drawDiamond(at: CGPoint(x: px, y: py), radius: (isCompact ? 6.2 : 5.2) * scale, filled: true)
+
+                if !isCompact {
+                    drawDiamond(at: pt(-28, -18, 16), radius: 3.4 * scale, filled: false)
+                }
+
+            case .synced:
+                // Stacked 30° isometric synced workspace slabs + raised bold checkmark & radial burst ticks
+                drawSlab(u0: -28, v0: -24, u1: 28, v1: 24, zBottom: -18, zTop: -9, r: 5.5, solidBevel: true)
+                drawSlab(u0: -22, v0: -18, u1: 22, v1: 18, zBottom: -5, zTop: 4 + t * 2.5, r: 5.0, solidBevel: true)
+
+                let topZ: CGFloat = 4 + t * 2.5
+                var check = Path()
+                check.move(to: pt(-10, 1, topZ))
+                check.addLine(to: pt(-2, 9, topZ))
+                check.addLine(to: pt(12, -8, topZ))
+                ctx.stroke(check, with: .color(palette.ink), style: StrokeStyle(lineWidth: lw * 1.45, lineCap: .round, lineJoin: .round))
+
+                if !isCompact {
+                    // Radial celebratory burst ticks at upper crest
+                    let crest = pt(0, -14, topZ + 12)
+                    var ticks = Path()
+                    for deg in [-135.0, -90.0, -45.0] {
+                        let rad = deg * .pi / 180.0
+                        let dx = CGFloat(cos(rad))
+                        let dy = CGFloat(sin(rad))
+                        ticks.move(to: CGPoint(x: crest.x + dx * 6 * scale, y: crest.y + dy * 6 * scale))
+                        ticks.addLine(to: CGPoint(x: crest.x + dx * 13 * scale, y: crest.y + dy * 13 * scale))
+                    }
+                    ctx.stroke(ticks, with: .color(palette.ink.opacity(0.85)), style: StrokeStyle(lineWidth: thinW, lineCap: .round))
+                    drawDiamond(at: pt(26, -16, 12), radius: 3.4 * scale, filled: false)
+                }
+
+            case .offline:
+                // Local vault slab on bottom + hovering detached dashed cloud plate above
+                drawSlab(u0: -28, v0: -22, u1: 28, v1: 22, zBottom: -18, zTop: -8, r: 5.5, solidBevel: true)
+
+                // Detached dashed cloud plate hovering above
+                let cloudZ: CGFloat = 10 + t * 4.0
+                let cloudPlate = roundedPlate(u0: -22, v0: -16, u1: 22, v1: 16, z: cloudZ, r: 5.0)
+                ctx.fill(cloudPlate, with: .color(palette.background.opacity(0.65)))
+                ctx.stroke(
+                    cloudPlate,
+                    with: .color(palette.ink),
+                    style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round, dash: [4.5 * scale, 3.8 * scale])
+                )
+
+                // Crisp queued slash / offline mark on top plate
+                var slash = Path()
+                slash.move(to: pt(-8, -6, cloudZ))
+                slash.addLine(to: pt(8, 6, cloudZ))
+                slash.move(to: pt(8, -6, cloudZ))
+                slash.addLine(to: pt(-8, 6, cloudZ))
+                ctx.stroke(slash, with: .color(palette.ink), style: StrokeStyle(lineWidth: lw * 1.15, lineCap: .round))
+
+                if !isCompact {
+                    drawDiamond(at: pt(-28, -14, 14), radius: 3.2 * scale, filled: false)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Rowe Sync Live Activity Widget
 
 struct RoweSyncLiveActivityWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: RoweSyncActivityAttributes.self) { context in
-            // Lock Screen / Notification Banner Live Activity
+            let palette = RoweLiveActivityPalette.forPhase(context.state.phase)
+            let seed = context.state.updatedAt.timeIntervalSinceReferenceDate
+
+            // Lock Screen / Notification Banner / StandBy — Pure Thick Colored Background
             HStack(spacing: 14) {
-                RoweLiveActivityOrbitArt(phase: context.state.phase, size: 42)
+                RoweLiveActivityIsometricArt(
+                    phase: context.state.phase,
+                    size: 52,
+                    isCompact: false,
+                    animationSeed: seed
+                )
 
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text(statusHeadline(context.state.phase))
-                            .font(.system(size: 13, weight: .semibold, design: .rounded))
-                            .foregroundStyle(.primary)
+                            .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                            .foregroundStyle(.white)
                         Text("· \(context.attributes.spaceName)")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Color.white.opacity(0.76))
+                            .lineLimit(1)
                     }
 
                     Text(context.state.taskTitle)
-                        .font(.system(size: 14.5, weight: .medium))
-                        .foregroundStyle(.primary)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.white)
                         .lineLimit(1)
                 }
 
                 Spacer(minLength: 8)
 
-                statusBadge(context.state.phase)
+                statusBadge(context.state.phase, onPureColor: true)
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 14)
-            .activityBackgroundTint(Color.black.opacity(0.78))
+            .padding(.vertical, 15)
+            .background(palette.background)
+            .activityBackgroundTint(palette.background)
             .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
-            DynamicIsland {
+            let palette = RoweLiveActivityPalette.forPhase(context.state.phase)
+            let seed = context.state.updatedAt.timeIntervalSinceReferenceDate
+
+            return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    RoweLiveActivityOrbitArt(phase: context.state.phase, size: 34)
-                        .padding(.leading, 4)
+                    RoweLiveActivityIsometricArt(
+                        phase: context.state.phase,
+                        size: 42,
+                        isCompact: false,
+                        animationSeed: seed
+                    )
+                    .padding(.leading, 4)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    statusBadge(context.state.phase)
+                    statusBadge(context.state.phase, onPureColor: false)
                         .padding(.trailing, 4)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(statusHeadline(context.state.phase))
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 5) {
+                            Text(statusHeadline(context.state.phase))
+                                .font(.system(size: 12, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white)
+                            Text("· \(context.attributes.spaceName)")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(Color.white.opacity(0.75))
+                                .lineLimit(1)
+                        }
                         Text(context.state.taskTitle)
-                            .font(.system(size: 14, weight: .medium))
+                            .font(.system(size: 14.5, weight: .semibold))
                             .foregroundStyle(.white)
                             .lineLimit(1)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 8)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(palette.background)
+                    )
+                    .padding(.horizontal, 6)
                     .padding(.bottom, 4)
                 }
             } compactLeading: {
-                RoweLiveActivityOrbitArt(phase: context.state.phase, size: 22)
+                RoweLiveActivityIsometricArt(
+                    phase: context.state.phase,
+                    size: 24,
+                    isCompact: true,
+                    animationSeed: seed
+                )
             } compactTrailing: {
                 Image(systemName: compactSymbol(context.state.phase))
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(compactTint(context.state.phase))
+                    .font(.system(size: 11.5, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 24, height: 24)
+                    .background(Circle().fill(palette.background))
             } minimal: {
-                RoweLiveActivityOrbitArt(phase: context.state.phase, size: 22)
+                RoweLiveActivityIsometricArt(
+                    phase: context.state.phase,
+                    size: 24,
+                    isCompact: true,
+                    animationSeed: seed
+                )
             }
+            .keylineTint(palette.keyline)
         }
     }
 
@@ -155,29 +422,29 @@ struct RoweSyncLiveActivityWidget: Widget {
     private func compactSymbol(_ phase: RoweSyncActivityAttributes.SyncPhase) -> String {
         switch phase {
         case .syncing: "arrow.triangle.2.circlepath"
-        case .synced: "checkmark.circle.fill"
+        case .synced: "checkmark"
         case .offline: "icloud.slash"
         }
     }
 
-    private func compactTint(_ phase: RoweSyncActivityAttributes.SyncPhase) -> Color {
-        switch phase {
-        case .syncing: Color(red: 0.54, green: 0.72, blue: 0.98)
-        case .synced: Color(red: 0.36, green: 0.84, blue: 0.56)
-        case .offline: Color(red: 0.95, green: 0.68, blue: 0.36)
-        }
-    }
-
-    private func statusBadge(_ phase: RoweSyncActivityAttributes.SyncPhase) -> some View {
-        HStack(spacing: 4) {
+    private func statusBadge(_ phase: RoweSyncActivityAttributes.SyncPhase, onPureColor: Bool) -> some View {
+        let palette = RoweLiveActivityPalette.forPhase(phase)
+        return HStack(spacing: 4) {
             Image(systemName: compactSymbol(phase))
-                .font(.system(size: 11, weight: .semibold))
+                .font(.system(size: 11, weight: .bold))
             Text(phase == .syncing ? "Sync" : (phase == .synced ? "Done" : "Queued"))
-                .font(.system(size: 11, weight: .semibold))
+                .font(.system(size: 11.5, weight: .bold, design: .rounded))
         }
-        .foregroundStyle(compactTint(phase))
-        .padding(.horizontal, 9)
-        .padding(.vertical, 5)
-        .background(Capsule().fill(compactTint(phase).opacity(0.18)))
+        .foregroundStyle(.white)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(
+            Capsule()
+                .fill(onPureColor ? palette.badgeSurface : palette.background)
+                .overlay(
+                    Capsule()
+                        .strokeBorder(Color.white.opacity(0.24), lineWidth: 1)
+                )
+        )
     }
 }
