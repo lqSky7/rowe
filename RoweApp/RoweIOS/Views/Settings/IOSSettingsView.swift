@@ -50,7 +50,28 @@ struct IOSSettingsView: View {
                     .buttonStyle(.plain)
                     Divider().opacity(0.2).padding(.leading, 42)
                     NavigationLink { IOSFocusPatternsView(store: store) } label: {
-                        settingsRow("Focus Patterns", icon: "waveform.and.magnifyingglass")
+                        HStack(spacing: 12) {
+                            Image(systemName: "waveform.and.magnifyingglass")
+                                .font(.system(size: 15))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 24)
+                            Text("Focus Patterns")
+                                .font(.system(size: 16))
+                                .foregroundStyle(.primary)
+                            Text("Beta")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(Color.primary.opacity(0.08)))
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 14)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     Divider().opacity(0.2).padding(.leading, 42)
@@ -149,13 +170,29 @@ private struct IOSSpaceStatsView: View {
 
     var body: some View {
         let bytesStr = ByteCountFormatter.string(fromByteCount: store.stats.storageBytes, countStyle: .file)
+        let cloudBytesStr = ByteCountFormatter.string(fromByteCount: store.stats.cloudStorageBytes, countStyle: .file)
         let hrs = store.stats.estimatedReadingMinutes / 60
         let mins = store.stats.estimatedReadingMinutes % 60
 
         ScrollView {
-            VStack(spacing: 14) {
+            VStack(spacing: 18) {
+                VStack(spacing: 10) {
+                    RoweIsometricArtwork(kind: .spaceStats, size: 118, isPaused: store.settings.reduceAnimations)
+                    Text("Space Stats")
+                        .font(.system(size: 20, weight: .bold, design: .rounded))
+                    Text("Local storage, cloud memory & writing volume.")
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.top, 4)
+                .padding(.bottom, 6)
+
                 statCard {
-                    statItem("Storage Used", value: "\(bytesStr) / Local")
+                    statItem("Local Storage", value: bytesStr)
+                    Divider().opacity(0.25)
+                    statItem("Cloud Memory", value: store.isSignedIn ? cloudBytesStr : "Not Signed In")
                 }
                 statCard {
                     statItem("Documents", value: "\(store.stats.documentCount)")
@@ -262,19 +299,18 @@ private struct IOSAppearanceSettingsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                HStack(spacing: 14) {
-                    RoweGlassGlowArtworkView(kind: .documents, size: 52, speed: 0.72, glow: 1.05)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Appearance & Craft")
-                            .font(.system(size: 16, weight: .semibold, design: .rounded))
-                        Text("Theme, accent color, sound & haptics.")
-                            .font(.system(size: 13))
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
+                VStack(spacing: 10) {
+                    RoweIsometricArtwork(kind: .documents, size: 118, isPaused: store.settings.reduceAnimations)
+                    Text("Appearance & Craft")
+                        .font(.system(size: 20, weight: .bold, design: .rounded))
+                    Text("Theme, accent color, sound & haptics.")
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
                 }
-                .padding(16)
-                .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.primary.opacity(0.07)))
+                .frame(maxWidth: .infinity)
+                .padding(.top, 4)
+                .padding(.bottom, 4)
 
                 // 3-iPhone Appearance Picker
                 HStack(spacing: 16) {
@@ -477,19 +513,18 @@ private struct IOSAccountSettingsView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 18) {
-                HStack(spacing: 14) {
-                    RoweGlassGlowArtworkView(kind: .syncOrbit, size: 52, speed: 0.72, glow: 1.05)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Your Space, Everywhere")
-                            .font(.system(size: 16, weight: .semibold, design: .rounded))
-                        Text(store.isSignedIn ? "Cloud sync active across devices." : "Sign in to sync across Mac and iPhone.")
-                            .font(.system(size: 13))
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
+                VStack(spacing: 10) {
+                    RoweIsometricArtwork(kind: .syncOrbit, size: 118, isPaused: store.settings.reduceAnimations)
+                    Text("Your Space, Everywhere")
+                        .font(.system(size: 20, weight: .bold, design: .rounded))
+                    Text(store.isSignedIn ? "Cloud sync active across devices." : "Sign in to sync across Mac and iPhone.")
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
                 }
-                .padding(16)
-                .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.primary.opacity(0.07)))
+                .frame(maxWidth: .infinity)
+                .padding(.top, 4)
+                .padding(.bottom, 4)
 
                 IOSSpaceAvatar(space: store.space, size: 88, cornerRadius: 44)
                     .padding(.top, 2)
@@ -583,6 +618,19 @@ private struct IOSSearchSettingsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
+                VStack(spacing: 10) {
+                    RoweIsometricArtwork(kind: .globalSearch, size: 118, isPaused: store.settings.reduceAnimations)
+                    Text("Global Search & Index")
+                        .font(.system(size: 20, weight: .bold, design: .rounded))
+                    Text("Depth, auto-deepening & query cache.")
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.top, 4)
+                .padding(.bottom, 4)
+
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Maximum Search Depth")
                         .font(.system(size: 15, weight: .semibold))

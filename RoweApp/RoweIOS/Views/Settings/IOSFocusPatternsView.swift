@@ -105,6 +105,7 @@ struct IOSFocusPatternsView: View {
             Text(topic.message)
         }
         .task {
+            guard store.focusBehavior.isEnabled else { return }
             focusManager.refreshScreenTimeStatus()
             await focusManager.refreshNotificationStatus()
         }
@@ -112,24 +113,37 @@ struct IOSFocusPatternsView: View {
 
     private var focusOverviewSection: some View {
         Section {
-            HStack(spacing: 16) {
-                RoweGlassGlowArtworkView(kind: .focusPermissions, size: 54, speed: 0.72, glow: 1.05)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Adaptive Focus")
-                        .font(.headline)
-                    Text("Powered by Apple Screen Time.")
-                        .font(.subheadline)
+            VStack(spacing: 10) {
+                RoweIsometricArtwork(kind: .focusPatterns, size: 118, isPaused: store.settings.reduceAnimations)
+                HStack(spacing: 8) {
+                    Text("Focus Patterns")
+                        .font(.system(size: 20, weight: .bold, design: .rounded))
+                    Text("Beta")
+                        .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(.secondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(Color.primary.opacity(0.08)))
                 }
-                Spacer()
+                Text("Powered by Apple Screen Time.")
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
             }
+            .frame(maxWidth: .infinity)
             .padding(.vertical, 4)
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
         }
     }
 
     private var screenTimeAccessSection: some View {
         Section {
-            if focusManager.isScreenTimeAuthorized {
+            if !store.focusBehavior.isEnabled {
+                Text("Turn on Adaptive Task Nudges (Beta) below to connect Screen Time. Zero background resources are used while off.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            } else if focusManager.isScreenTimeAuthorized {
                 HStack {
                     Label("Screen Time", systemImage: "hourglass")
                     Spacer()
@@ -179,7 +193,8 @@ struct IOSFocusPatternsView: View {
                     IOSHaptics.shared.toggle()
                     store.toggleFocusEnabled(val)
                     if val {
-                        focusManager.startScreenTimeMonitoring()
+                        focusManager.configure(with: store)
+                        Task { await focusManager.refreshNotificationStatus() }
                     } else {
                         focusManager.stopScreenTimeMonitoring()
                     }
@@ -205,6 +220,7 @@ struct IOSFocusPatternsView: View {
                     }
                 }
             }
+            .disabled(!store.focusBehavior.isEnabled)
         } header: {
             sectionHeader("Focus Nudges", info: .nudges)
         }
@@ -212,9 +228,13 @@ struct IOSFocusPatternsView: View {
 
     private var circadianHistorySection: some View {
         Section {
-            if focusManager.isScreenTimeAuthorized {
+            if store.focusBehavior.isEnabled && focusManager.isScreenTimeAuthorized {
                 DeviceActivityReport(.roweCircadianHistory, filter: sevenDayFilter)
                     .frame(minHeight: 150)
+            } else if !store.focusBehavior.isEnabled {
+                Text("Focus Patterns is off. Turn on Adaptive Task Nudges to view your 7-day circadian rhythm.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             } else {
                 Text("Allow Screen Time above to load your past 7 days immediately.")
                     .foregroundStyle(.secondary)

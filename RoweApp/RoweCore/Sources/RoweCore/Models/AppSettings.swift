@@ -262,6 +262,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
 
 public struct WorkspaceStats: Hashable, Sendable {
     public var storageBytes: Int64
+    public var cloudStorageBytes: Int64
     public var documentCount: Int
     public var blockCount: Int
     public var pageCount: Int
@@ -271,6 +272,7 @@ public struct WorkspaceStats: Hashable, Sendable {
 
     public init(
         storageBytes: Int64 = 0,
+        cloudStorageBytes: Int64 = 0,
         documentCount: Int = 0,
         blockCount: Int = 0,
         pageCount: Int = 0,
@@ -279,6 +281,7 @@ public struct WorkspaceStats: Hashable, Sendable {
         estimatedReadingMinutes: Int = 0
     ) {
         self.storageBytes = storageBytes
+        self.cloudStorageBytes = cloudStorageBytes
         self.documentCount = documentCount
         self.blockCount = blockCount
         self.pageCount = pageCount

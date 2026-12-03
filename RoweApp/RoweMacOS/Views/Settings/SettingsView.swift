@@ -155,6 +155,14 @@ struct SettingsView: View {
                     .frame(width: 18)
                 Text(cat.rawValue)
                     .font(.system(size: 13, weight: selected ? .medium : .regular))
+                if cat == .focusPatterns {
+                    Text("Beta")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(Capsule().fill(Color.primary.opacity(0.08)))
+                }
                 Spacer()
             }
             .padding(.horizontal, 10)
@@ -256,8 +264,22 @@ struct SettingsView: View {
     @ViewBuilder
     private var statsBody: some View {
         let bytesFormatted = ByteCountFormatter.string(fromByteCount: store.stats.storageBytes, countStyle: .file)
+        let cloudFormatted = ByteCountFormatter.string(fromByteCount: store.stats.cloudStorageBytes, countStyle: .file)
+        VStack(spacing: 8) {
+            RoweIsometricArtwork(kind: .spaceStats, size: 104, isPaused: store.settings.reduceAnimations)
+            Text("Space Stats")
+                .font(.system(size: 18, weight: .semibold, design: .rounded))
+            Text("Local disk usage, cloud memory & writing volume.")
+                .font(.system(size: 12.5))
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 4)
+
         settingsCard {
-            statRow("Storage Used", value: "\(bytesFormatted) / Local Disk")
+            statRow("Local Storage", value: bytesFormatted)
+            Divider().opacity(0.25)
+            statRow("Cloud Memory", value: store.isSignedIn ? cloudFormatted : "Not Signed In")
         }
         settingsCard {
             statRow("Documents", value: "\(store.stats.documentCount)")
@@ -278,19 +300,16 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var appearanceBody: some View {
-        HStack(spacing: 16) {
-            RoweGlassGlowArtworkView(kind: .documents, size: 54, speed: 0.72, glow: 1.05)
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Appearance & Craft")
-                    .font(.system(size: 16, weight: .semibold, design: .rounded))
-                Text("Customize theme, accent color, sound, and tactile document feel.")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
+        VStack(spacing: 8) {
+            RoweIsometricArtwork(kind: .documents, size: 104, isPaused: store.settings.reduceAnimations)
+            Text("Appearance & Craft")
+                .font(.system(size: 18, weight: .semibold, design: .rounded))
+            Text("Customize theme, accent color, sound, and tactile document feel.")
+                .font(.system(size: 12.5))
+                .foregroundStyle(.secondary)
         }
-        .padding(16)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.05)))
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 4)
 
         HStack(spacing: 18) {
             ForEach(AppearanceMode.allCases, id: \.self) { mode in
@@ -453,6 +472,17 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var advancedBody: some View {
+        VStack(spacing: 8) {
+            RoweIsometricArtwork(kind: .globalSearch, size: 104, isPaused: store.settings.reduceAnimations)
+            Text("Global Search & Index")
+                .font(.system(size: 18, weight: .semibold, design: .rounded))
+            Text("Tune ⌘K search depth, auto-deepening, and local query cache.")
+                .font(.system(size: 12.5))
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 4)
+
         VStack(alignment: .leading, spacing: 8) {
             Text("Global Search & Index (⌘K)").font(.system(size: 13, weight: .semibold))
             settingsCard {

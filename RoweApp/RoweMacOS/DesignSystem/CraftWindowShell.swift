@@ -295,9 +295,20 @@ struct CraftWindowShell: View {
                 showOnboarding = true
             }
             installGlobalShortcutMonitor()
-            MacFocusTracker.shared.start(with: store)
+            if store.focusBehavior.isEnabled {
+                MacFocusTracker.shared.start(with: store)
+            } else {
+                MacFocusTracker.shared.stop()
+            }
             MacBubbleMetalCache.shared.prewarm()
             MacDownsyncMetalCache.shared.prewarm()
+        }
+        .onChange(of: store.focusBehavior.isEnabled) { _, enabled in
+            if enabled {
+                MacFocusTracker.shared.start(with: store)
+            } else {
+                MacFocusTracker.shared.stop()
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             store.handleAppBecameActive()

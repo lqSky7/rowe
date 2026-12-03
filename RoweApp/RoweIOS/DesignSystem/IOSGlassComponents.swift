@@ -220,6 +220,78 @@ struct IOSSpaceAvatar: View {
     }
 }
 
+/// Shared top-leading circular space avatar toolbar item:
+/// - Removes the iOS 26 Liquid Glass bubble via `.sharedBackgroundVisibility(.hidden)`
+/// - Attaches `.matchedTransitionSource` directly to the `ToolbarItem` on iOS 26 so the
+///   iOS 18+ `.navigationTransition(.zoom(...))` in/out animation originates from the PFP.
+@ToolbarContentBuilder
+func iosSettingsAvatarToolbarItem(
+    space: Space,
+    syncPulseId: UUID?,
+    syncPulseDirection: SyncPulseDirection?,
+    zoomNamespace: Namespace.ID,
+    action: @escaping () -> Void
+) -> some ToolbarContent {
+    #if compiler(>=6.2)
+    if #available(iOS 26.0, *) {
+        ToolbarItem(placement: .topBarLeading) {
+            Button {
+                IOSHaptics.shared.tap()
+                IOSKeyboard.dismiss()
+                action()
+            } label: {
+                IOSSpaceAvatar(
+                    space: space,
+                    size: 32,
+                    cornerRadius: 16,
+                    syncPulseId: syncPulseId,
+                    syncPulseDirection: syncPulseDirection
+                )
+            }
+            .buttonStyle(.plain)
+        }
+        .sharedBackgroundVisibility(.hidden)
+        .matchedTransitionSource(id: "settings-avatar", in: zoomNamespace)
+    } else {
+        ToolbarItem(placement: .topBarLeading) {
+            Button {
+                IOSHaptics.shared.tap()
+                IOSKeyboard.dismiss()
+                action()
+            } label: {
+                IOSSpaceAvatar(
+                    space: space,
+                    size: 32,
+                    cornerRadius: 16,
+                    syncPulseId: syncPulseId,
+                    syncPulseDirection: syncPulseDirection
+                )
+            }
+            .buttonStyle(.plain)
+            .matchedTransitionSource(id: "settings-avatar", in: zoomNamespace)
+        }
+    }
+    #else
+    ToolbarItem(placement: .topBarLeading) {
+        Button {
+            IOSHaptics.shared.tap()
+            IOSKeyboard.dismiss()
+            action()
+        } label: {
+            IOSSpaceAvatar(
+                space: space,
+                size: 32,
+                cornerRadius: 16,
+                syncPulseId: syncPulseId,
+                syncPulseDirection: syncPulseDirection
+            )
+        }
+        .buttonStyle(.plain)
+        .matchedTransitionSource(id: "settings-avatar", in: zoomNamespace)
+    }
+    #endif
+}
+
 /// In-memory cache for bundled JPEG wallpapers so iOS carousels and grids scroll at 120fps ProMotion.
 @MainActor
 private enum IOSWallpaperCache {

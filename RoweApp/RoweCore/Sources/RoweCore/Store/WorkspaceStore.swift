@@ -308,6 +308,11 @@ public final class WorkspaceStore {
             self.dirtyDocumentIds = Set(loaded.dirtyDocumentIds)
             self.pendingRemoteDeleteIds = Set(loaded.pendingRemoteDeleteIds)
             self.focusBehavior = loaded.focusBehavior
+            let focusBetaKey = "rowe.focusBetaDefaultOffV1"
+            if !UserDefaults.standard.bool(forKey: focusBetaKey) {
+                self.focusBehavior.isEnabled = false
+                UserDefaults.standard.set(true, forKey: focusBetaKey)
+            }
             if let savedURL = loaded.serverURL,
                !savedURL.isEmpty,
                savedURL != "http://localhost:8080" || loaded.authSession?.serverURL == "http://localhost:8080" {
@@ -356,7 +361,7 @@ public final class WorkspaceStore {
             sharedDocuments: self.sharedDocuments
         )
         self.searchIndexStats = await searchIndex.currentStats()
-        self.stats = await database.computeStats(for: docs)
+        self.stats = await database.computeStats(for: docs, isSignedIn: self.isSignedIn, avatarBase64: self.space.avatarImageBase64)
         recomputeAllTables()
         self.hasLoadedFromDisk = true
 
@@ -2175,7 +2180,7 @@ public final class WorkspaceStore {
         scheduleDebouncedCloudSync(delayOverride: 0.05)
         onTaskMutatedForLiveSync?(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "New task" : title)
         let item = ResolvedTaskItem(block: block, documentId: dayDoc.id, documentTitle: dayDoc.displayTitle, isInbox: true)
-        if !dayDoc.isLocked, let candidate = NudgeCandidateTask(from: item, in: dayDoc) {
+        if focusBehavior.isEnabled, !dayDoc.isLocked, let candidate = NudgeCandidateTask(from: item, in: dayDoc) {
             Task { await self.estimateAndCacheDuration(for: candidate) }
         }
         return item
@@ -2827,7 +2832,7 @@ public final class WorkspaceStore {
         for doc in docsToReindex {
             await searchIndex.indexDocument(doc)
         }
-        let updatedStats = await database.computeStats(for: docs)
+        let updatedStats = await database.computeStats(for: docs, isSignedIn: self.isSignedIn, avatarBase64: self.space.avatarImageBase64)
         if self.stats != updatedStats {
             self.stats = updatedStats
         }
@@ -2953,8 +2958,10 @@ public final class WorkspaceStore {
                             guard let self else { return }
                             self.lastSSEActivityAt = Date()
                             if evt.type == "focus.updated" {
-                                // GET-only pull: NEVER PUT back on an SSE wakeup (eliminates infinite 429 storms)
-                                Task { await self.pullFocusStateFromBackend() }
+                                // GET-only pull (only when Focus Patterns Beta is enabled)
+                                if self.focusBehavior.isEnabled {
+                                    Task { await self.pullFocusStateFromBackend() }
+                                }
                             } else {
                                 Task { await self.syncWithBackend() }
                             }
@@ -3298,7 +3305,7 @@ public final class WorkspaceStore {
                        }) {
                         self.vaultEnvelope = remoteVault
                     }
-                    if forceFullPull {
+                    if forceFullPull && self.focusBehavior.isEnabled {
                         await self.pullFocusStateFromBackend()
                     }
                     if shouldSyncConnections {

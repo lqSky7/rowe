@@ -67,6 +67,7 @@ struct FocusPatternsSettingsView: View {
             permissionsAndPrivacyFooter
         }
         .onAppear {
+            guard store.focusBehavior.isEnabled else { return }
             tracker.refreshScreenTimeStatus(importIfAvailable: true)
         }
         .sheet(isPresented: $showAllowlistSelector) {
@@ -78,45 +79,30 @@ struct FocusPatternsSettingsView: View {
 
     private var headerSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            surfaceCard {
-                HStack(spacing: 16) {
-                    RoweGlassGlowArtworkView(kind: .focusPermissions, size: 62, speed: 0.72, glow: 1.05)
+            VStack(spacing: 8) {
+                RoweIsometricArtwork(kind: .focusPatterns, size: 104, isPaused: store.settings.reduceAnimations)
 
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Focus Patterns")
-                            .font(.system(size: 18, weight: .semibold, design: .rounded))
-                            .foregroundStyle(.primary)
-
-                        Text("Observes your scroll rhythm across Mac and iPhone, suggesting a quick task before long sessions — never blocking apps.")
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-
-                    Spacer(minLength: 12)
-
-                    Button {
-                        let preview = store.makePreviewFocusSuggestion()
-                        FocusNudgeHUDController.shared.show(suggestion: preview, store: store, isPreview: true)
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "sparkles")
-                                .font(.system(size: 11, weight: .medium))
-                            Text("Preview Nudge")
-                                .font(.system(size: 12, weight: .medium))
-                        }
+                HStack(spacing: 8) {
+                    Text("Focus Patterns")
+                        .font(.system(size: 19, weight: .semibold, design: .rounded))
                         .foregroundStyle(.primary)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                        .background(
-                            Capsule()
-                                .fill(Color.primary.opacity(0.07))
-                                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75))
-                        )
-                    }
-                    .buttonStyle(.plain)
+                    Text("Beta")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Color.primary.opacity(0.08)))
                 }
+
+                Text("Observes your scroll rhythm across Mac and iPhone, suggesting a quick task before long sessions — never blocking apps.")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 440)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 4)
 
             surfaceCard {
                 HStack(spacing: 14) {
@@ -124,14 +110,28 @@ struct FocusPatternsSettingsView: View {
                         Text("Adaptive Task Nudges")
                             .font(.system(size: 13.5, weight: .medium))
                             .foregroundStyle(.primary)
-                        Text("Silent when you have no quick (≤ 25 min) tasks or during auto-muted hours.")
+                        Text(store.focusBehavior.isEnabled ? "Silent when you have no quick (≤ 25 min) tasks or during auto-muted hours." : "Off by default (Beta). Zero observers or Screen Time queries run while off.")
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
+                    GlassPillButton("Preview Nudge", systemImage: "sparkles") {
+                        let preview = store.makePreviewFocusSuggestion()
+                        FocusNudgeHUDController.shared.show(suggestion: preview, store: store, isPreview: true)
+                    }
+                    .disabled(!store.focusBehavior.isEnabled)
+                    .opacity(store.focusBehavior.isEnabled ? 1.0 : 0.45)
+
                     Toggle("", isOn: Binding(
                         get: { store.focusBehavior.isEnabled },
-                        set: { store.toggleFocusEnabled($0) }
+                        set: { enabled in
+                            store.toggleFocusEnabled(enabled)
+                            if enabled {
+                                tracker.start(with: store)
+                            } else {
+                                tracker.stop()
+                            }
+                        }
                     ))
                     .labelsHidden()
                     .toggleStyle(.switch)
@@ -409,14 +409,11 @@ struct FocusPatternsSettingsView: View {
 
                 if tracker.hasScreenTimeAccess {
                     HStack(spacing: 8) {
-                        Button("Refresh History") {
+                        GlassPillButton("Refresh History", systemImage: "arrow.clockwise") {
                             tracker.importScreenTimeHistory(daysBack: 30)
                         }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(Capsule().fill(Color.primary.opacity(0.08)))
+                        .disabled(!store.focusBehavior.isEnabled)
+                        .opacity(store.focusBehavior.isEnabled ? 1.0 : 0.45)
 
                         Label("Screen Time Active", systemImage: "checkmark.circle.fill")
                             .font(.system(size: 11.5, weight: .semibold))

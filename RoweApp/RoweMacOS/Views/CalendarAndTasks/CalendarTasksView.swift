@@ -403,13 +403,15 @@ struct CalendarTasksView: View {
                             .transition(.scale(scale: 0.78).combined(with: .opacity))
                     }
 
-                    Text(item.isInbox ? "Inbox" : item.documentTitle)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.primary.opacity(0.05)))
-                        .transition(.scale(scale: 0.78).combined(with: .opacity))
+                    if !item.isInbox {
+                        Text(item.documentTitle)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.primary.opacity(0.05)))
+                            .transition(.scale(scale: 0.78).combined(with: .opacity))
+                    }
 
                     if item.block.task?.reminderDate != nil {
                         Image(systemName: "alarm")

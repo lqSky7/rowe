@@ -1,6 +1,18 @@
+import Photos
 import PhotosUI
 import SwiftUI
 import UIKit
+
+enum IOSPhotoLibraryPermission {
+    /// Requests photo library authorization upfront when status is `.notDetermined`
+    /// so inline PhotosPicker uses `.shared()` cleanly without repeated system prompts.
+    static func ensureAuthorized() async {
+        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        if status == .notDetermined {
+            _ = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+        }
+    }
+}
 
 /// Compact Liquid Glass inline PhotosPicker popover with seamless expand-to-full-screen cover,
 /// modeled directly after the user's CompactImagePicker design.
@@ -32,7 +44,7 @@ struct IOSCompactImagePicker<Label: View, S: InsettableShape>: View {
                     .navigationTransition(.zoom(sourceID: "P_SOURCE", in: namespace))
                     .fullScreenCover(isPresented: $expandPicker) {
                         NavigationStack {
-                            PhotosPicker("", selection: $selection, matching: .images)
+                            PhotosPicker("", selection: $selection, matching: .images, photoLibrary: .shared())
                                 .photosPickerStyle(.inline)
                                 .navigationTitle("Photos")
                                 .navigationBarTitleDisplayMode(.inline)
@@ -45,6 +57,11 @@ struct IOSCompactImagePicker<Label: View, S: InsettableShape>: View {
                         .navigationTransition(.zoom(sourceID: "P_C_SOURCE", in: namespace))
                     }
             }
+            .onChange(of: isPresented) { _, presented in
+                if presented {
+                    Task { await IOSPhotoLibraryPermission.ensureAuthorized() }
+                }
+            }
             .onChange(of: selection) { _, newValue in
                 guard let newValue else { return }
                 onSelection(newValue)
@@ -55,7 +72,7 @@ struct IOSCompactImagePicker<Label: View, S: InsettableShape>: View {
     }
 
     private var inlinePickerContent: some View {
-        PhotosPicker("", selection: $selection, matching: .images)
+        PhotosPicker("", selection: $selection, matching: .images, photoLibrary: .shared())
             .photosPickerStyle(.inline)
             .photosPickerDisabledCapabilities(.collectionNavigation)
             .photosPickerAccessoryVisibility(.hidden)

@@ -175,7 +175,11 @@ public actor RoweDatabaseActor {
         }
     }
 
-    public func computeStats(for documents: [RoweDocument]) -> WorkspaceStats {
+    public func computeStats(
+        for documents: [RoweDocument],
+        isSignedIn: Bool = false,
+        avatarBase64: String? = nil
+    ) -> WorkspaceStats {
         let activeDocs = documents.filter { !$0.isTrashed }
         var blockCount = 0
         var pageCount = 0
@@ -220,9 +224,18 @@ public actor RoweDatabaseActor {
 
         let fileSize = (try? FileManager.default.attributesOfItem(atPath: fileURL.path)[.size] as? Int64) ?? 0
         let readingMinutes = max(1, Int(ceil(Double(wordCount) / 220.0)))
+        let cloudBytes: Int64
+        if isSignedIn {
+            let docsBytes = (try? encoder.encode(activeDocs).count) ?? (charCount * 2)
+            let avatarBytes = avatarBase64?.utf8.count ?? 0
+            cloudBytes = Int64(docsBytes + avatarBytes)
+        } else {
+            cloudBytes = 0
+        }
 
         return WorkspaceStats(
             storageBytes: max(fileSize, Int64(charCount * 2)),
+            cloudStorageBytes: cloudBytes,
             documentCount: activeDocs.count,
             blockCount: blockCount,
             pageCount: pageCount,

@@ -77,6 +77,10 @@ public final class IOSFocusManager: NSObject, UNUserNotificationCenterDelegate {
 
     public func configure(with store: WorkspaceStore) {
         self.store = store
+        guard store.focusBehavior.isEnabled else {
+            stopScreenTimeMonitoring()
+            return
+        }
         let center = UNUserNotificationCenter.current()
         center.delegate = self
         registerNotificationCategories()
@@ -89,8 +93,12 @@ public final class IOSFocusManager: NSObject, UNUserNotificationCenterDelegate {
     }
 
     public func refreshScreenTimeStatus() {
+        guard store?.focusBehavior.isEnabled == true else {
+            stopScreenTimeMonitoring()
+            return
+        }
         screenTimeStatus = AuthorizationCenter.shared.authorizationStatus
-        if screenTimeStatus == .approved, store?.focusBehavior.isEnabled == true {
+        if screenTimeStatus == .approved {
             startScreenTimeMonitoring()
         }
     }

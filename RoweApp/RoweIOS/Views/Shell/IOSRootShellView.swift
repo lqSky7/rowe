@@ -533,11 +533,13 @@ struct IOSRootShellView: View {
                                         }
                                     },
                                     onSwipeDismiss: {
+                                        IOSHaptics.shared.playComposerMorphHaptic(expanding: false)
                                         IOSKeyboard.dismiss()
                                         flightCoordinator.activeEditingBlockId = nil
-                                        var noAnim = Transaction()
-                                        noAnim.disablesAnimations = true
-                                        withTransaction(noAnim) {
+                                        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                                            composerDragOffsetY = 0
+                                            composerDismissOpacity = 1.0
+                                            isDismissingComposerBySwipe = false
                                             showQuickAddSheet = false
                                             editingTaskItem = nil
                                         }
@@ -547,6 +549,9 @@ struct IOSRootShellView: View {
                                     IOSKeyboard.dismiss()
                                     flightCoordinator.activeEditingBlockId = nil
                                     withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
+                                        composerDragOffsetY = 0
+                                        composerDismissOpacity = 1.0
+                                        isDismissingComposerBySwipe = false
                                         showQuickAddSheet = false
                                         editingTaskItem = nil
                                     }
@@ -581,25 +586,16 @@ struct IOSRootShellView: View {
                                             let predicted = value.predictedEndTranslation.height
                                             if dy > 44 || predicted > 95 {
                                                 isDismissingComposerBySwipe = true
-                                                IOSHaptics.shared.tap()
+                                                IOSHaptics.shared.playComposerMorphHaptic(expanding: false)
                                                 IOSKeyboard.dismiss()
-                                                withAnimation(.easeIn(duration: 0.18)) {
-                                                    composerDragOffsetY = 280
-                                                    composerDismissOpacity = 0.0
+                                                flightCoordinator.activeEditingBlockId = nil
+                                                withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                                                    composerDragOffsetY = 0
+                                                    composerDismissOpacity = 1.0
+                                                    showQuickAddSheet = false
+                                                    editingTaskItem = nil
                                                 }
-                                                Task { @MainActor in
-                                                    try? await Task.sleep(nanoseconds: 185_000_000)
-                                                    flightCoordinator.activeEditingBlockId = nil
-                                                    var noAnim = Transaction()
-                                                    noAnim.disablesAnimations = true
-                                                    withTransaction(noAnim) {
-                                                        showQuickAddSheet = false
-                                                        editingTaskItem = nil
-                                                        composerDragOffsetY = 0
-                                                        composerDismissOpacity = 1.0
-                                                        isDismissingComposerBySwipe = false
-                                                    }
-                                                }
+                                                isDismissingComposerBySwipe = false
                                             } else {
                                                 withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
                                                     composerDragOffsetY = 0
@@ -754,17 +750,31 @@ struct IOSRootShellView: View {
 final class CompactTabBarController: UITabBarController {
     var hidesCompactTabBar: Bool = false {
         didSet {
-            if #available(iOS 18.0, *) {
-                if isTabBarHidden != hidesCompactTabBar {
-                    setTabBarHidden(hidesCompactTabBar, animated: false)
-                }
-            } else if tabBar.isHidden != hidesCompactTabBar {
-                tabBar.isHidden = hidesCompactTabBar
-            }
+            setCompactTabBarHidden(hidesCompactTabBar, animated: oldValue != hidesCompactTabBar)
         }
     }
     var onTabBarFrameChange: ((CGRect) -> Void)?
     private var lastReportedPillRect: CGRect = .zero
+
+    func setCompactTabBarHidden(_ hidden: Bool, animated: Bool) {
+        if #available(iOS 18.0, *) {
+            if isTabBarHidden != hidden {
+                setTabBarHidden(hidden, animated: animated)
+            }
+        } else {
+            if animated {
+                if !hidden { tabBar.isHidden = false }
+                UIView.animate(withDuration: 0.24, delay: 0, options: [.beginFromCurrentState, .curveEaseInOut]) {
+                    self.tabBar.alpha = hidden ? 0 : 1
+                } completion: { _ in
+                    if hidden { self.tabBar.isHidden = true }
+                }
+            } else {
+                tabBar.alpha = hidden ? 0 : 1
+                tabBar.isHidden = hidden
+            }
+        }
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()

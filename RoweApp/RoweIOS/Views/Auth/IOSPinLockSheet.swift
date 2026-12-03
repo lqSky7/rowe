@@ -28,6 +28,19 @@ struct IOSPinLockSheet: View {
         }
     }
 
+    private var subtitleText: String {
+        switch request {
+        case .setupPin:
+            return firstSetupPin == nil ? "Encrypts locked notes on-device before syncing." : "Re-enter your PIN to confirm."
+        case .unlockDocument(let docId):
+            let locked = store.documents.first(where: { $0.id == docId })?.isLocked ?? true
+            return locked ? "Enter your vault PIN to view this note." : "Enter your vault PIN to lock this note."
+        case .changePin:
+            if verifiedCurrentPin == nil { return "Verify your existing vault PIN first." }
+            return firstSetupPin == nil ? "Choose your new vault PIN." : "Re-enter your new PIN to confirm."
+        }
+    }
+
     private var canToggleLength: Bool {
         if case .setupPin = request { return firstSetupPin == nil }
         if case .changePin = request { return verifiedCurrentPin != nil && firstSetupPin == nil }
@@ -35,26 +48,70 @@ struct IOSPinLockSheet: View {
     }
 
     var body: some View {
-        VStack(spacing: 18) {
+        VStack(spacing: 0) {
+            // Top bar
             HStack {
                 Spacer()
-                Button("Cancel") { onDismiss() }
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(.secondary)
+                Button {
+                    IOSHaptics.shared.tap()
+                    onDismiss()
+                } label: {
+                    Text("Cancel")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(RowePressScaleStyle())
+                .roweIOSGlassCapsule(interactive: true)
             }
             .padding(.horizontal, 20)
-            .padding(.top, 16)
+            .padding(.top, 14)
 
-            Image(systemName: isUnlockedSuccess ? "lock.open.fill" : "lock.fill")
-                .font(.system(size: 30, weight: .semibold))
-                .foregroundStyle(showErrorFlash ? .red : (isUnlockedSuccess ? .green : .primary))
-                .contentTransition(.symbolEffect(.replace))
-                .frame(width: 62, height: 62)
-                .background(Circle().fill(showErrorFlash ? Color.red.opacity(0.15) : Color.primary.opacity(0.08)))
+            Spacer(minLength: 8)
 
-            Text(titleText)
-                .font(.system(size: 20, weight: .bold))
-                .contentTransition(.numericText())
+            // Open 30° isometric animated vault lock hero (no enclosing card/bubble)
+            ZStack(alignment: .bottomTrailing) {
+                RoweIsometricArtwork(
+                    kind: .vaultLock,
+                    size: 118,
+                    isPaused: store.settings.reduceAnimations
+                )
+                .scaleEffect(isUnlockedSuccess ? 1.06 : (showErrorFlash ? 0.96 : 1.0))
+                .animation(.spring(response: 0.28, dampingFraction: 0.72), value: isUnlockedSuccess)
+                .animation(.spring(response: 0.22, dampingFraction: 0.65), value: showErrorFlash)
+
+                if isUnlockedSuccess {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 24, weight: .semibold))
+                        .foregroundStyle(.green)
+                        .background(Circle().fill(.background).padding(2))
+                        .transition(.scale(scale: 0.4).combined(with: .opacity))
+                        .offset(x: -6, y: -6)
+                } else if showErrorFlash {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 24, weight: .semibold))
+                        .foregroundStyle(.red)
+                        .background(Circle().fill(.background).padding(2))
+                        .transition(.scale(scale: 0.4).combined(with: .opacity))
+                        .offset(x: -6, y: -6)
+                }
+            }
+
+            VStack(spacing: 5) {
+                Text(titleText)
+                    .font(.system(size: 24, weight: .bold, design: .rounded))
+                    .contentTransition(.numericText())
+
+                Text(errorMessage ?? subtitleText)
+                    .font(.system(size: 13.5, weight: errorMessage != nil ? .medium : .regular))
+                    .foregroundStyle(errorMessage != nil ? .red : .secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 28)
+                    .animation(.easeInOut(duration: 0.16), value: errorMessage)
+            }
+            .padding(.top, 6)
 
             if canToggleLength {
                 Picker("PIN Length", selection: $pinLength) {
@@ -62,38 +119,39 @@ struct IOSPinLockSheet: View {
                     Text("6-Digit").tag(6)
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 190)
+                .frame(width: 204)
+                .padding(.top, 14)
                 .onChange(of: pinLength) { _, _ in enteredPin = "" }
             }
 
-            HStack(spacing: 16) {
+            // PIN dot indicators
+            HStack(spacing: 18) {
                 ForEach(0..<pinLength, id: \.self) { idx in
                     let filled = idx < enteredPin.count
                     Circle()
                         .fill(showErrorFlash ? Color.red : (isUnlockedSuccess ? Color.green : (filled ? Color.primary : Color.clear)))
                         .frame(width: 15, height: 15)
                         .overlay(
-                            Circle().strokeBorder(showErrorFlash ? Color.red : Color.primary.opacity(0.35), lineWidth: 1.6)
+                            Circle().strokeBorder(
+                                showErrorFlash ? Color.red : (isUnlockedSuccess ? Color.green : Color.primary.opacity(filled ? 1.0 : 0.28)),
+                                lineWidth: 1.75
+                            )
                         )
-                        .scaleEffect(filled ? 1.18 : 1.0)
+                        .scaleEffect(filled ? 1.2 : 1.0)
                         .animation(.spring(response: 0.22, dampingFraction: 0.62), value: filled)
                 }
             }
-            .padding(.vertical, 6)
+            .padding(.top, 20)
+            .padding(.bottom, 22)
             .modifier(IOSPinShake(animatableData: shakePhase))
 
-            if let errorMessage {
-                Text(errorMessage)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(.red)
-            }
-
-            VStack(spacing: 12) {
+            // Large circular tactile Liquid Glass keypad
+            VStack(spacing: 16) {
                 padRow(["1", "2", "3"])
                 padRow(["4", "5", "6"])
                 padRow(["7", "8", "9"])
-                HStack(spacing: 22) {
-                    Color.clear.frame(width: 72, height: 56)
+                HStack(spacing: 24) {
+                    Color.clear.frame(width: 82, height: 82)
                     padKey("0")
                     Button {
                         guard !enteredPin.isEmpty else { return }
@@ -101,16 +159,17 @@ struct IOSPinLockSheet: View {
                         enteredPin.removeLast()
                     } label: {
                         Image(systemName: "delete.left")
-                            .font(.system(size: 20, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 72, height: 56)
+                            .font(.system(size: 24, weight: .medium))
+                            .foregroundStyle(enteredPin.isEmpty ? Color.secondary.opacity(0.35) : .primary)
+                            .frame(width: 82, height: 82)
+                            .contentShape(Circle())
                     }
                     .buttonStyle(RowePressScaleStyle())
+                    .disabled(enteredPin.isEmpty || isProcessing)
                 }
             }
-            .padding(.top, 4)
 
-            Spacer()
+            Spacer(minLength: 20)
         }
         .onAppear {
             if let len = store.vaultEnvelope?.pinLength, len == 4 || len == 6 {
@@ -120,7 +179,7 @@ struct IOSPinLockSheet: View {
     }
 
     private func padRow(_ digits: [String]) -> some View {
-        HStack(spacing: 22) {
+        HStack(spacing: 24) {
             ForEach(digits, id: \.self) { padKey($0) }
         }
     }
@@ -136,12 +195,14 @@ struct IOSPinLockSheet: View {
             }
         } label: {
             Text(digit)
-                .font(.system(size: 24, weight: .medium, design: .rounded))
+                .font(.system(size: 30, weight: .medium, design: .rounded))
                 .foregroundStyle(.primary)
-                .frame(width: 72, height: 56)
-                .background(Circle().fill(Color.primary.opacity(0.08)))
+                .frame(width: 82, height: 82)
+                .contentShape(Circle())
         }
         .buttonStyle(RowePressScaleStyle())
+        .frame(width: 82, height: 82)
+        .roweIOSGlass(in: Circle(), interactive: true)
         .disabled(isProcessing)
     }
 

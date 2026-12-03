@@ -14,7 +14,8 @@ private enum IOSStyleSheetPage: Equatable {
 }
 
 /// Craft-inspired floating Liquid Glass Style Hub:
-/// - Hub grid: Text Color + Font, Cover + Backdrop + Paper, Styles + Separators
+/// - Hub grid: pure monochrome 30° isometric vector illustrations for Text Color, Font, Cover, Backdrop, Paper, Styles, Separators
+/// - Single-sheet smooth resizing with minimal right->left spring + blur-fade on inner content only
 /// - Backdrop subview: 4-mode segmented bar, 11 color swatches + rainbow picker, Immersive / Faded effect, Remove Wallpaper
 /// - Style Gallery subview: Search (auto-expands detent to .large) + 2-column visual style cards
 struct IOSStyleGallerySheet: View {
@@ -26,6 +27,7 @@ struct IOSStyleGallerySheet: View {
     @Binding var selectedDetent: PresentationDetent
 
     @State private var page: IOSStyleSheetPage = .hub
+    @State private var isNavigatingForward: Bool = true
     @State private var styleSearch: String = ""
     @State private var backdropEffectFaded: Bool = false
     @State private var customColor: Color = .accentColor
@@ -74,10 +76,29 @@ struct IOSStyleGallerySheet: View {
         }
     }
 
+    private var contentTransition: AnyTransition {
+        if reduceMotion {
+            return .opacity
+        }
+        let insertOffset: CGFloat = isNavigatingForward ? 26 : -26
+        let removeOffset: CGFloat = isNavigatingForward ? -20 : 20
+        return .asymmetric(
+            insertion: .modifier(
+                active: IOSStyleSlideBlurModifier(offsetX: insertOffset, blur: 5, opacity: 0),
+                identity: IOSStyleSlideBlurModifier(offsetX: 0, blur: 0, opacity: 1)
+            ),
+            removal: .modifier(
+                active: IOSStyleSlideBlurModifier(offsetX: removeOffset, blur: 4, opacity: 0),
+                identity: IOSStyleSlideBlurModifier(offsetX: 0, blur: 0, opacity: 1)
+            )
+        )
+    }
+
     private func navigateTo(_ target: IOSStyleSheetPage) {
-        withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+        isNavigatingForward = (target != .hub)
+        let h = detentHeight(for: target)
+        withAnimation(reduceMotion ? .easeInOut(duration: 0.16) : .spring(response: 0.34, dampingFraction: 0.86)) {
             page = target
-            let h = detentHeight(for: target)
             preferredHeight = h
             selectedDetent = .height(h)
         }
@@ -85,35 +106,43 @@ struct IOSStyleGallerySheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ZStack {
+            ZStack(alignment: .top) {
                 switch page {
                 case .hub:
                     hubGridView
-                        .transition(.roweUnblur)
+                        .id(IOSStyleSheetPage.hub)
+                        .transition(contentTransition)
                 case .backdrop:
                     backdropEditorView
-                        .transition(.roweUnblur)
+                        .id(IOSStyleSheetPage.backdrop)
+                        .transition(contentTransition)
                 case .styles:
                     styleGalleryView
-                        .transition(.roweUnblur)
+                        .id(IOSStyleSheetPage.styles)
+                        .transition(contentTransition)
                 case .font:
                     fontPickerView
-                        .transition(.roweUnblur)
+                        .id(IOSStyleSheetPage.font)
+                        .transition(contentTransition)
                 case .textColor:
                     textColorPickerView
-                        .transition(.roweUnblur)
+                        .id(IOSStyleSheetPage.textColor)
+                        .transition(contentTransition)
                 case .paper:
                     paperPickerView
-                        .transition(.roweUnblur)
+                        .id(IOSStyleSheetPage.paper)
+                        .transition(contentTransition)
                 case .separators:
                     separatorsPickerView
-                        .transition(.roweUnblur)
+                        .id(IOSStyleSheetPage.separators)
+                        .transition(contentTransition)
                 }
             }
-            .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: page)
+            .clipped()
+            .animation(reduceMotion ? .easeInOut(duration: 0.16) : .spring(response: 0.34, dampingFraction: 0.86), value: page)
         }
         .padding(.top, 14)
-        .photosPicker(isPresented: $showBackdropPhotoPicker, selection: $pickedCoverItem, matching: .images)
+        .photosPicker(isPresented: $showBackdropPhotoPicker, selection: $pickedCoverItem, matching: .images, photoLibrary: .shared())
         .onAppear {
             isSyncingInitialCustomColor = true
             backdropEffectFaded = (document.style.backdropKind == .gradient)
@@ -171,7 +200,7 @@ struct IOSStyleGallerySheet: View {
         }
     }
 
-    // MARK: - 1. Main Style Hub
+    // MARK: - 1. Main Style Hub (Pure Monochrome 30° Isometric Vector Tiles)
 
     private var hubGridView: some View {
         VStack(spacing: 12) {
@@ -200,18 +229,12 @@ struct IOSStyleGallerySheet: View {
                     IOSHaptics.shared.tap()
                     navigateTo(.textColor)
                 } label: {
-                    ZStack(alignment: .bottom) {
-                        VStack {
-                            Spacer()
-                            Text("Text Color")
-                                .font(.system(size: 16, weight: .medium))
-                                .foregroundStyle(.primary.opacity(0.85))
-                            Spacer()
-                        }
-                        Image(systemName: "pencil.tip")
-                            .font(.system(size: 32, weight: .semibold))
-                            .foregroundStyle(document.style.safeTextColorHex.map(Color.init(hex:)) ?? .primary)
-                            .offset(y: 6)
+                    VStack(spacing: 6) {
+                        IOSStyleIsoTileArt(kind: .textColor)
+                            .frame(width: 58, height: 54)
+                        Text("Text Color")
+                            .font(.system(size: 13.5, weight: .medium))
+                            .foregroundStyle(.primary)
                     }
                     .frame(maxWidth: .infinity)
                     .frame(height: 112)
@@ -225,15 +248,21 @@ struct IOSStyleGallerySheet: View {
                     IOSHaptics.shared.tap()
                     navigateTo(.font)
                 } label: {
-                    VStack(spacing: 4) {
-                        Text(document.style.fontFamily.rawValue)
-                            .font(IOSTheme.font(for: .title, family: document.style.fontFamily, isBold: true))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                        Text("Font")
-                            .font(.system(size: 13.5, weight: .medium))
-                            .foregroundStyle(.secondary)
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(document.style.fontFamily.rawValue)
+                                .font(IOSTheme.font(for: .title, family: document.style.fontFamily, isBold: true))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            Text("Font")
+                                .font(.system(size: 13.5, weight: .medium))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 4)
+                        IOSStyleIsoTileArt(kind: .font)
+                            .frame(width: 68, height: 64)
                     }
+                    .padding(.horizontal, 16)
                     .frame(maxWidth: .infinity)
                     .frame(height: 112)
                     .background(tileBackground)
@@ -244,19 +273,12 @@ struct IOSStyleGallerySheet: View {
 
             // Row 2: Cover + Backdrop + Paper
             HStack(spacing: 12) {
-                PhotosPicker(selection: $pickedCoverItem, matching: .images) {
-                    VStack(spacing: 10) {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(Color.primary.opacity(0.10))
-                            .frame(height: 44)
-                            .overlay(
-                                Image(systemName: document.style.customBackdropBase64 != nil ? "photo.fill" : "photo")
-                                    .font(.system(size: 18))
-                                    .foregroundStyle(document.style.customBackdropBase64 != nil ? Color.accentColor : .secondary)
-                            )
-                            .padding(.horizontal, 12)
+                PhotosPicker(selection: $pickedCoverItem, matching: .images, photoLibrary: .shared()) {
+                    VStack(spacing: 6) {
+                        IOSStyleIsoTileArt(kind: .cover)
+                            .frame(width: 58, height: 54)
                         Text("Cover")
-                            .font(.system(size: 14, weight: .medium))
+                            .font(.system(size: 13.5, weight: .medium))
                             .foregroundStyle(.primary)
                     }
                     .frame(maxWidth: .infinity)
@@ -270,17 +292,15 @@ struct IOSStyleGallerySheet: View {
                     IOSHaptics.shared.tap()
                     navigateTo(.backdrop)
                 } label: {
-                    VStack(spacing: 8) {
+                    VStack(spacing: 6) {
+                        IOSStyleIsoTileArt(kind: .backdrop)
+                            .frame(width: 58, height: 54)
                         Text("Backdrop")
                             .font(.system(size: 13.5, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .padding(.top, 12)
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(backdropSwatchFill)
-                            .frame(height: 62)
-                            .padding(.horizontal, 12)
+                            .foregroundStyle(.primary)
                     }
-                    .frame(maxWidth: .infinity, maxHeight: 112, alignment: .top)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 112)
                     .background(tileBackground)
                     .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
                 }
@@ -290,29 +310,12 @@ struct IOSStyleGallerySheet: View {
                     IOSHaptics.shared.tap()
                     navigateTo(.paper)
                 } label: {
-                    ZStack(alignment: .topLeading) {
-                        VStack(spacing: 9) {
-                            ForEach(0..<6, id: \.self) { _ in
-                                Rectangle().fill(Color.primary.opacity(0.06)).frame(height: 1)
-                            }
-                        }
-                        .padding(.top, 30)
-
+                    VStack(spacing: 6) {
+                        IOSStyleIsoTileArt(kind: .paper)
+                            .frame(width: 58, height: 54)
                         Text("Paper")
-                            .font(.system(size: 14, weight: .medium))
+                            .font(.system(size: 13.5, weight: .medium))
                             .foregroundStyle(.primary)
-                            .padding(12)
-
-                        VStack {
-                            Spacer()
-                            HStack {
-                                Spacer()
-                                Image(systemName: "doc.fill")
-                                    .font(.system(size: 24))
-                                    .foregroundStyle(Color.primary.opacity(0.18))
-                                    .padding(10)
-                            }
-                        }
                     }
                     .frame(maxWidth: .infinity)
                     .frame(height: 112)
@@ -328,41 +331,21 @@ struct IOSStyleGallerySheet: View {
                     IOSHaptics.shared.tap()
                     navigateTo(.styles)
                 } label: {
-                    HStack(alignment: .top) {
-                        Text("Styles")
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundStyle(.primary)
-                            .padding(.top, 14)
-                            .padding(.leading, 14)
-                        Spacer()
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(Color(hex: "#F6C8B8"))
-                                .frame(width: 68, height: 84)
-                                .rotationEffect(.degrees(7))
-                                .offset(x: 16, y: 12)
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(Color(hex: "#D5ECFA"))
-                                .frame(width: 68, height: 84)
-                                .rotationEffect(.degrees(3))
-                                .offset(x: 8, y: 10)
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(Color(uiColor: .secondarySystemBackground))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .strokeBorder(Color.primary.opacity(0.16), lineWidth: 1)
-                                )
-                                .overlay(alignment: .topLeading) {
-                                    Text(ThemePreset.builtInPresets.first(where: { $0.id == document.style.themeId })?.name ?? "Original")
-                                        .font(.system(size: 10.5, weight: .bold))
-                                        .foregroundStyle(.primary)
-                                        .padding(8)
-                                }
-                                .frame(width: 72, height: 86)
-                                .offset(x: -4, y: 12)
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Styles")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(.primary)
+                            Text(ThemePreset.builtInPresets.first(where: { $0.id == document.style.themeId })?.name ?? "Original")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
                         }
-                        .padding(.trailing, 18)
+                        Spacer(minLength: 4)
+                        IOSStyleIsoTileArt(kind: .styles)
+                            .frame(width: 78, height: 68)
                     }
+                    .padding(.horizontal, 16)
                     .frame(maxWidth: .infinity)
                     .frame(height: 112)
                     .background(tileBackground)
@@ -374,20 +357,12 @@ struct IOSStyleGallerySheet: View {
                     IOSHaptics.shared.tap()
                     navigateTo(.separators)
                 } label: {
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(spacing: 6) {
+                        IOSStyleIsoTileArt(kind: .separators)
+                            .frame(width: 58, height: 54)
                         Text("Separators")
-                            .font(.system(size: 14, weight: .medium))
+                            .font(.system(size: 13.5, weight: .medium))
                             .foregroundStyle(.primary)
-                            .padding(.top, 14)
-                            .padding(.horizontal, 12)
-                        Spacer()
-                        VStack(spacing: 8) {
-                            Rectangle().stroke(style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                                .foregroundStyle(Color.primary.opacity(0.35)).frame(height: 1)
-                            Rectangle().fill(Color.primary.opacity(0.45)).frame(height: 2)
-                            Rectangle().fill(Color.primary.opacity(0.65)).frame(height: 3.5)
-                        }
-                        .padding(.bottom, 14)
                     }
                     .frame(width: 116, height: 112)
                     .background(tileBackground)
@@ -415,7 +390,6 @@ struct IOSStyleGallerySheet: View {
                 backdropEffectFaded = false
             }
 
-            // Native segmented control: None | Solid | Gradient | Image
             Picker("Backdrop Mode", selection: Binding(
                 get: { document.style.backdropKind },
                 set: { newKind in
@@ -450,7 +424,6 @@ struct IOSStyleGallerySheet: View {
             .pickerStyle(.segmented)
             .controlSize(.large)
 
-            // 12 color swatches (2 rows x 6 cols, last is rainbow ColorPicker)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 6), spacing: 12) {
                 ForEach(paletteHexes, id: \.self) { hex in
                     let isSelected = document.style.backdropColorsHex.first?.uppercased() == hex.uppercased()
@@ -476,7 +449,6 @@ struct IOSStyleGallerySheet: View {
                     .buttonStyle(RowePressScaleStyle())
                 }
 
-                // Rainbow wheel custom picker
                 ZStack {
                     Circle()
                         .strokeBorder(
@@ -856,13 +828,6 @@ struct IOSStyleGallerySheet: View {
             )
     }
 
-    private var backdropSwatchFill: Color {
-        if let hex = document.style.backdropColorsHex.first {
-            return Color(hex: hex)
-        }
-        return Color.primary.opacity(0.18)
-    }
-
     private func subviewHeader(_ title: String, showReset: Bool, onReset: @escaping () -> Void) -> some View {
         HStack(spacing: 10) {
             Button {
@@ -958,5 +923,178 @@ struct IOSStyleGallerySheet: View {
             finalImage = image
         }
         return finalImage.jpegData(compressionQuality: quality) ?? data
+    }
+}
+
+private struct IOSStyleSlideBlurModifier: ViewModifier {
+    let offsetX: CGFloat
+    let blur: CGFloat
+    let opacity: Double
+
+    func body(content: Content) -> some View {
+        content
+            .offset(x: offsetX)
+            .blur(radius: blur)
+            .opacity(opacity)
+    }
+}
+
+// MARK: - Static 30° Isometric Monochrome Vector Illustrations for Style Hub Tiles
+
+private enum IOSStyleIsoTileKind {
+    case textColor
+    case font
+    case cover
+    case backdrop
+    case paper
+    case styles
+    case separators
+}
+
+private struct IOSStyleIsoTileArt: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let kind: IOSStyleIsoTileKind
+
+    private let cos30: CGFloat = 0.8660254037844386
+    private let sin30: CGFloat = 0.5
+
+    var body: some View {
+        Canvas { ctx, size in
+            let ink = colorScheme == .dark ? Color(white: 0.94) : Color(white: 0.09)
+            let surface = colorScheme == .dark ? Color(red: 0.13, green: 0.135, blue: 0.145) : Color.white
+            let unit = min(size.width, size.height) / 64.0
+            let cx = size.width * 0.5
+            let cy = size.height * 0.56
+            let lw: CGFloat = 1.35
+            let thin: CGFloat = 1.0
+
+            func pt(_ u: CGFloat, _ v: CGFloat, _ z: CGFloat = 0) -> CGPoint {
+                CGPoint(
+                    x: cx + (u - v) * cos30 * unit,
+                    y: cy + (u + v) * sin30 * unit - z * unit
+                )
+            }
+
+            func plate(_ u0: CGFloat, _ v0: CGFloat, _ u1: CGFloat, _ v1: CGFloat, z: CGFloat) -> Path {
+                var p = Path()
+                p.move(to: pt(u0, v0, z))
+                p.addLine(to: pt(u1, v0, z))
+                p.addLine(to: pt(u1, v1, z))
+                p.addLine(to: pt(u0, v1, z))
+                p.closeSubpath()
+                return p
+            }
+
+            func slab(_ u0: CGFloat, _ v0: CGFloat, _ u1: CGFloat, _ v1: CGFloat, zb: CGFloat, zt: CGFloat, solidLeft: Bool = true) {
+                var rightWall = Path()
+                rightWall.move(to: pt(u1, v0, zt))
+                rightWall.addLine(to: pt(u1, v1, zt))
+                rightWall.addLine(to: pt(u1, v1, zb))
+                rightWall.addLine(to: pt(u1, v0, zb))
+                rightWall.closeSubpath()
+                ctx.fill(rightWall, with: .color(surface))
+                ctx.stroke(rightWall, with: .color(ink), style: StrokeStyle(lineWidth: lw, lineJoin: .round))
+
+                var leftWall = Path()
+                leftWall.move(to: pt(u0, v1, zt))
+                leftWall.addLine(to: pt(u1, v1, zt))
+                leftWall.addLine(to: pt(u1, v1, zb))
+                leftWall.addLine(to: pt(u0, v1, zb))
+                leftWall.closeSubpath()
+                ctx.fill(leftWall, with: .color(solidLeft ? ink : surface))
+                ctx.stroke(leftWall, with: .color(ink), style: StrokeStyle(lineWidth: lw, lineJoin: .round))
+
+                let top = plate(u0, v0, u1, v1, z: zt)
+                ctx.fill(top, with: .color(surface))
+                ctx.stroke(top, with: .color(ink), style: StrokeStyle(lineWidth: lw, lineJoin: .round))
+            }
+
+            switch kind {
+            case .textColor:
+                // Isometric inkwell slab + angled nib / droplet
+                slab(-16, -14, 16, 14, zb: -9, zt: -3, solidLeft: true)
+                var aGlyph = Path()
+                aGlyph.move(to: pt(-6, 6, -3))
+                aGlyph.addLine(to: pt(0, -7, -3))
+                aGlyph.addLine(to: pt(6, 6, -3))
+                aGlyph.move(to: pt(-3.5, 1.5, -3))
+                aGlyph.addLine(to: pt(3.5, 1.5, -3))
+                ctx.stroke(aGlyph, with: .color(ink), style: StrokeStyle(lineWidth: lw * 1.15, lineCap: .round, lineJoin: .round))
+                let drop = plate(-4, -4, 4, 4, z: 11)
+                ctx.fill(drop, with: .color(ink))
+
+            case .font:
+                // Isometric typography letterpress blocks ("Aa")
+                slab(-20, -14, 2, 12, zb: -10, zt: 2, solidLeft: true)
+                slab(4, -10, 22, 14, zb: -10, zt: -2, solidLeft: false)
+                var bigA = Path()
+                bigA.move(to: pt(-14, 5, 2))
+                bigA.addLine(to: pt(-9, -7, 2))
+                bigA.addLine(to: pt(-4, 5, 2))
+                bigA.move(to: pt(-12, 1, 2))
+                bigA.addLine(to: pt(-6, 1, 2))
+                ctx.stroke(bigA, with: .color(ink), style: StrokeStyle(lineWidth: lw * 1.15, lineCap: .round, lineJoin: .round))
+                var lines = Path()
+                lines.move(to: pt(9, -3, -2)); lines.addLine(to: pt(17, -3, -2))
+                lines.move(to: pt(9, 4, -2)); lines.addLine(to: pt(15, 4, -2))
+                ctx.stroke(lines, with: .color(ink.opacity(0.65)), style: StrokeStyle(lineWidth: thin, lineCap: .round))
+
+            case .cover:
+                // Isometric framed landscape photo slab
+                slab(-18, -14, 18, 14, zb: -9, zt: -3, solidLeft: true)
+                var hills = Path()
+                hills.move(to: pt(-12, 8, -3))
+                hills.addLine(to: pt(-4, -4, -3))
+                hills.addLine(to: pt(2, 2, -3))
+                hills.addLine(to: pt(9, -6, -3))
+                hills.addLine(to: pt(13, 8, -3))
+                ctx.stroke(hills, with: .color(ink), style: StrokeStyle(lineWidth: thin * 1.15, lineCap: .round, lineJoin: .round))
+                let sun = pt(-9, -7, -3)
+                ctx.fill(Path(ellipseIn: CGRect(x: sun.x - 2, y: sun.y - 2, width: 4, height: 4)), with: .color(ink))
+
+            case .backdrop:
+                // Isometric layered horizon / backdrop planes
+                slab(-18, -14, 18, 14, zb: -10, zt: -5, solidLeft: true)
+                let mid = plate(-14, -10, 14, 10, z: 3)
+                ctx.fill(mid, with: .color(surface))
+                ctx.stroke(mid, with: .color(ink), style: StrokeStyle(lineWidth: lw, lineJoin: .round))
+                let top = plate(-10, -7, 10, 7, z: 11)
+                ctx.stroke(top, with: .color(ink.opacity(0.7)), style: StrokeStyle(lineWidth: thin, dash: [2.5, 2.5]))
+
+            case .paper:
+                // Isometric ruled stationery sheet with folded corner accent
+                slab(-16, -16, 16, 16, zb: -9, zt: -3, solidLeft: true)
+                var ruled = Path()
+                for v: CGFloat in [-8, -2, 4, 10] {
+                    ruled.move(to: pt(-10, v, -3))
+                    ruled.addLine(to: pt(v == 10 ? 4 : 10, v, -3))
+                }
+                ctx.stroke(ruled, with: .color(ink.opacity(0.65)), style: StrokeStyle(lineWidth: thin, lineCap: .round))
+
+            case .styles:
+                // Fan of 3 stacked isometric theme cards
+                slab(-20, -14, 14, 12, zb: -11, zt: -7, solidLeft: true)
+                slab(-14, -12, 18, 14, zb: -4, zt: 0, solidLeft: false)
+                slab(-8, -10, 22, 14, zb: 3, zt: 7, solidLeft: true)
+                var badge = Path()
+                badge.move(to: pt(-2, -3, 7)); badge.addLine(to: pt(12, -3, 7))
+                badge.move(to: pt(-2, 4, 7)); badge.addLine(to: pt(8, 4, 7))
+                ctx.stroke(badge, with: .color(ink), style: StrokeStyle(lineWidth: thin * 1.15, lineCap: .round))
+
+            case .separators:
+                // Isometric page with 3 tiered divider bars (dashed, medium, bold)
+                slab(-18, -15, 18, 15, zb: -9, zt: -3, solidLeft: true)
+                var d1 = Path()
+                d1.move(to: pt(-11, -7, -3)); d1.addLine(to: pt(11, -7, -3))
+                ctx.stroke(d1, with: .color(ink.opacity(0.6)), style: StrokeStyle(lineWidth: thin, lineCap: .round, dash: [2.2, 2.4]))
+                var d2 = Path()
+                d2.move(to: pt(-11, 0, -3)); d2.addLine(to: pt(11, 0, -3))
+                ctx.stroke(d2, with: .color(ink), style: StrokeStyle(lineWidth: lw, lineCap: .round))
+                var d3 = Path()
+                d3.move(to: pt(-11, 7, -3)); d3.addLine(to: pt(11, 7, -3))
+                ctx.stroke(d3, with: .color(ink), style: StrokeStyle(lineWidth: lw * 1.75, lineCap: .round))
+            }
+        }
+        .accessibilityHidden(true)
     }
 }

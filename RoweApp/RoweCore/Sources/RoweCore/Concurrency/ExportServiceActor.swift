@@ -51,10 +51,26 @@ public actor ExportServiceActor {
 
     public func exportHTML(document: RoweDocument) -> String {
         let escapedTitle = escapeHTML(document.displayTitle)
-        var body: [String] = ["<h1>\(escapedTitle)</h1>"]
-        for block in document.blocks {
-            body.append(renderBlockHTML(block))
-        }
+        let activeBlocks = document.blocks.filter { $0.deletedAt == nil }
+        let cssFont: String = {
+            switch document.style.fontFamily {
+            case .serif, .baskerville, .georgia, .palatino:
+                return "Georgia, 'Times New Roman', serif"
+            case .mono:
+                return "'SF Mono', Menlo, Monaco, Consolas, monospace"
+            case .rounded:
+                return "ui-rounded, -apple-system, BlinkMacSystemFont, sans-serif"
+            case .avenir:
+                return "'Avenir Next', -apple-system, BlinkMacSystemFont, sans-serif"
+            case .system:
+                return "-apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif"
+            }
+        }()
+
+        var bodyParts: [String] = ["<h1 class=\"doc-title\">\(escapedTitle)</h1>"]
+        var numberedCounters: [Int: Int] = [:]
+        renderBlocksHTML(activeBlocks, numberedCounters: &numberedCounters, into: &bodyParts)
+
         return """
         <!doctype html>
         <html>
@@ -62,15 +78,84 @@ public actor ExportServiceActor {
         <meta charset="utf-8" />
         <title>\(escapedTitle)</title>
         <style>
-          body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; max-width: 720px; margin: 48px auto; color: #1F2225; line-height: 1.5; }
-          pre { background: #F5F5F7; padding: 12px 16px; border-radius: 8px; overflow-x: auto; }
-          blockquote { border-left: 3px solid #D0D4DA; margin: 12px 0; padding-left: 14px; color: #4A4F57; }
-          table { border-collapse: collapse; width: 100%; margin: 16px 0; }
-          th, td { border: 1px solid #E2E5EA; padding: 8px 10px; text-align: left; }
+          @page { margin: 44pt 48pt; }
+          body {
+            font-family: \(cssFont);
+            color: #1A1C1F;
+            font-size: 11.5pt;
+            line-height: 1.58;
+            margin: 0;
+            padding: 0;
+          }
+          h1.doc-title {
+            font-size: 22pt;
+            font-weight: 700;
+            letter-spacing: -0.02em;
+            margin: 0 0 14pt 0;
+            padding-bottom: 8pt;
+            border-bottom: 1pt solid #E5E7EB;
+          }
+          h1 { font-size: 18pt; font-weight: 700; margin: 16pt 0 6pt 0; }
+          h2 { font-size: 14.5pt; font-weight: 600; margin: 13pt 0 5pt 0; }
+          h3 { font-size: 12.5pt; font-weight: 600; margin: 11pt 0 4pt 0; }
+          p { margin: 4pt 0 6pt 0; }
+          p.strong { font-weight: 600; }
+          p.caption { font-size: 9.5pt; color: #6B7280; }
+          .list-row { display: block; margin: 3pt 0; }
+          .list-marker { font-weight: 600; color: #4B5563; margin-right: 5pt; }
+          .todo-done { text-decoration: line-through; color: #6B7280; }
+          blockquote {
+            border-left: 3pt solid #1F2225;
+            margin: 8pt 0;
+            padding: 4pt 0 4pt 12pt;
+            color: #374151;
+          }
+          .card-block {
+            background: #F6F7F9;
+            border: 0.75pt solid #E5E7EB;
+            border-radius: 6pt;
+            padding: 8pt 12pt;
+            margin: 7pt 0;
+          }
+          pre {
+            background: #F4F5F7;
+            border: 0.75pt solid #E5E7EB;
+            padding: 9pt 12pt;
+            border-radius: 6pt;
+            font-family: 'SF Mono', Menlo, monospace;
+            font-size: 9.5pt;
+            white-space: pre-wrap;
+            word-wrap: break-word;
+            margin: 8pt 0;
+          }
+          hr {
+            border: none;
+            border-top: 1pt solid #D1D5DB;
+            margin: 12pt 0;
+          }
+          hr.strong { border-top: 2pt solid #4B5563; }
+          hr.dotted { border-top: 1.5pt dotted #9CA3AF; }
+          .page-break { page-break-before: always; break-before: page; height: 0; }
+          table {
+            border-collapse: collapse;
+            width: 100%;
+            margin: 10pt 0;
+            font-size: 10pt;
+          }
+          th, td {
+            border: 0.75pt solid #D1D5DB;
+            padding: 6pt 8pt;
+            text-align: left;
+            vertical-align: top;
+          }
+          th { background: #F3F4F6; font-weight: 600; }
+          figure { margin: 10pt 0; page-break-inside: avoid; }
+          figure img { max-width: 100%; height: auto; border-radius: 6pt; }
+          figcaption { font-size: 9.5pt; color: #6B7280; margin-top: 4pt; }
         </style>
         </head>
         <body>
-        \(body.joined(separator: "\n"))
+        \(bodyParts.joined(separator: "\n"))
         </body>
         </html>
         """
@@ -95,7 +180,7 @@ public actor ExportServiceActor {
 
     private func renderBlocksMarkdown(_ blocks: [Block], into lines: inout [String]) {
         var numberedCounter = 0
-        for block in blocks {
+        for block in blocks where block.deletedAt == nil {
             if block.listStyle == .numbered {
                 numberedCounter += 1
             } else {
@@ -159,23 +244,50 @@ public actor ExportServiceActor {
         }
     }
 
-    private func renderBlockHTML(_ block: Block) -> String {
-        let content = escapeHTML(block.content)
+    private func renderBlocksHTML(_ blocks: [Block], numberedCounters: inout [Int: Int], into out: inout [String]) {
+        for block in blocks where block.deletedAt == nil {
+            if block.listStyle == .numbered {
+                let indent = block.indentLevel
+                numberedCounters = numberedCounters.filter { $0.key <= indent }
+                let next = block.userDefinedListNumber ?? ((numberedCounters[indent] ?? 0) + 1)
+                numberedCounters[indent] = next
+                out.append(renderBlockHTML(block, listNumber: next))
+            } else {
+                numberedCounters = numberedCounters.filter { $0.key < block.indentLevel }
+                out.append(renderBlockHTML(block, listNumber: nil))
+            }
+            if !block.subblocks.isEmpty {
+                renderBlocksHTML(block.subblocks, numberedCounters: &numberedCounters, into: &out)
+            }
+        }
+    }
+
+    private func renderBlockHTML(_ block: Block, listNumber: Int?) -> String {
+        let content = escapeHTML(block.content).replacingOccurrences(of: "\n", with: "<br/>")
+        let indentPt = block.indentLevel * 18
+        let indentStyle = indentPt > 0 ? " style=\"margin-left:\(indentPt)pt;\"" : ""
+
         switch block.kind {
-        case .line: return "<hr />"
+        case .line:
+            switch block.separatorStyle {
+            case .pageBreak: return "<div class=\"page-break\"></div>"
+            case .strong: return "<hr class=\"strong\" />"
+            case .dotted: return "<hr class=\"dotted\" />"
+            default: return "<hr />"
+            }
         case .image:
             if let b64 = block.imageBase64, !b64.isEmpty {
                 let figcap = content.isEmpty ? "" : "<figcaption>\(content)</figcaption>"
-                return "<figure><img src=\"data:image/jpeg;base64,\(b64)\" style=\"max-width:100%;border-radius:10px;\" />\(figcap)</figure>"
+                return "<figure\(indentStyle)><img src=\"data:image/jpeg;base64,\(b64)\" />\(figcap)</figure>"
             }
-            return "<p>[Photo]</p>"
+            return "<p\(indentStyle)>[Photo]</p>"
         case .audio:
-            if let b64 = block.audioBase64, !b64.isEmpty {
-                let label = content.isEmpty ? "Voice Note" : content
-                return "<figure><figcaption>\(label)</figcaption><audio controls src=\"data:audio/mp4;base64,\(b64)\"></audio></figure>"
-            }
-            return "<p>[Voice Note]</p>"
-        case .code: return "<pre><code>\(content)</code></pre>"
+            let label = content.isEmpty ? "Voice Note" : content
+            let secs = Int((block.audioDurationSeconds ?? 0).rounded())
+            let dur = String(format: "%d:%02d", secs / 60, secs % 60)
+            return "<div class=\"card-block\"\(indentStyle)><strong>Voice Note:</strong> \(label) (\(dur))</div>"
+        case .code:
+            return "<pre\(indentStyle)><code>\(content)</code></pre>"
         case .table:
             guard let table = block.tableData else { return "" }
             let rowsHTML = table.cells.enumerated().map { idx, row in
@@ -183,14 +295,53 @@ public actor ExportServiceActor {
                 return "<tr>" + row.map { "<\(tag)>\(escapeHTML($0.rawContent))</\(tag)>" }.joined() + "</tr>"
             }.joined(separator: "\n")
             return "<table>\(rowsHTML)</table>"
+        case .objectList:
+            guard let col = block.collectionData else { return "<p\(indentStyle)>\(content)</p>" }
+            let headerCells = col.columns.map { "<th>\(escapeHTML($0.title))</th>" }.joined()
+            let rowLines = col.rows.map { row in
+                "<tr>" + col.columns.map { "<td>\(escapeHTML(row.values[$0.id] ?? ""))</td>" }.joined() + "</tr>"
+            }.joined(separator: "\n")
+            return "<h3\(indentStyle)>\(escapeHTML(col.title))</h3><table><tr>\(headerCells)</tr>\(rowLines)</table>"
         default:
-            if block.decoration == .focus { return "<blockquote>\(content)</blockquote>" }
-            switch block.textStyle {
-            case .title: return "<h1>\(content)</h1>"
-            case .subtitle: return "<h2>\(content)</h2>"
-            case .heading: return "<h3>\(content)</h3>"
-            default: return "<p>\(content)</p>"
+            var inner = content
+            if block.isBold { inner = "<strong>\(inner)</strong>" }
+            if block.isItalic { inner = "<em>\(inner)</em>" }
+            if block.isStrikethrough { inner = "<s>\(inner)</s>" }
+            if block.isInlineCode { inner = "<code>\(inner)</code>" }
+
+            let element: String = {
+                switch block.listStyle {
+                case .bullet:
+                    return "<p class=\"list-row\"\(indentStyle)><span class=\"list-marker\">&bull;</span>\(inner)</p>"
+                case .numbered:
+                    let num = listNumber ?? 1
+                    return "<p class=\"list-row\"\(indentStyle)><span class=\"list-marker\">\(num).</span>\(inner)</p>"
+                case .toggle:
+                    return "<p class=\"list-row\"\(indentStyle)><span class=\"list-marker\">&#9656;</span>\(inner)</p>"
+                case .todo:
+                    let state = block.task?.state ?? .pending
+                    let box = state == .completed ? "&#9745;" : (state == .canceled ? "&#9746;" : "&#9744;")
+                    let cls = state != .pending ? "list-row todo-done" : "list-row"
+                    return "<p class=\"\(cls)\"\(indentStyle)><span class=\"list-marker\">\(box)</span>\(inner)</p>"
+                case .none:
+                    switch block.textStyle {
+                    case .title: return "<h1\(indentStyle)>\(inner)</h1>"
+                    case .subtitle: return "<h2\(indentStyle)>\(inner)</h2>"
+                    case .heading: return "<h3\(indentStyle)>\(inner)</h3>"
+                    case .strong: return "<p class=\"strong\"\(indentStyle)>\(inner)</p>"
+                    case .caption: return "<p class=\"caption\"\(indentStyle)>\(inner)</p>"
+                    default: return "<p\(indentStyle)>\(inner)</p>"
+                    }
+                }
+            }()
+
+            if block.decoration == .focus {
+                return "<blockquote\(indentStyle)>\(inner)</blockquote>"
             }
+            if block.decoration == .block || block.textStyle == .pageCard {
+                return "<div class=\"card-block\"\(indentStyle)>\(element)</div>"
+            }
+            return element
         }
     }
 

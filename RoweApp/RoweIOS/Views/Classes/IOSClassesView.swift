@@ -113,21 +113,13 @@ struct IOSClassesView: View {
         .navigationBarTitleDisplayMode(.large)
         .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search classes")
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                Button {
-                    IOSHaptics.shared.tap()
-                    onOpenSettings()
-                } label: {
-                    IOSSpaceAvatar(
-                        space: store.space,
-                        size: 32,
-                        cornerRadius: 9,
-                        syncPulseId: store.syncPulseId,
-                        syncPulseDirection: store.syncPulseDirection
-                    )
-                }
-                .matchedTransitionSource(id: "settings-avatar", in: zoomNamespace)
-            }
+            iosSettingsAvatarToolbarItem(
+                space: store.space,
+                syncPulseId: store.syncPulseId,
+                syncPulseDirection: store.syncPulseDirection,
+                zoomNamespace: zoomNamespace,
+                action: onOpenSettings
+            )
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     IOSHaptics.shared.tap()

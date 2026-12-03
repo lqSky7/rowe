@@ -140,22 +140,31 @@ public final class MacFocusTracker {
     @ObservationIgnored private var lastNudgedAt: Date = .distantPast
 
     private init() {
-        activeObserver = NotificationCenter.default.addObserver(
-            forName: NSApplication.didBecomeActiveNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in
-                self?.refreshScreenTimeStatus(importIfAvailable: true)
-            }
-        }
+        // Observers are attached only when Focus Patterns (Beta) is explicitly enabled via start(with:).
     }
 
     public func start(with store: WorkspaceStore) {
         self.store = store
+        guard store.focusBehavior.isEnabled else {
+            stop()
+            return
+        }
         refreshScreenTimeStatus(importIfAvailable: true)
         guard !isRunning else { return }
         isRunning = true
+
+        if activeObserver == nil {
+            activeObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.didBecomeActiveNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self, self.store?.focusBehavior.isEnabled == true else { return }
+                    self.refreshScreenTimeStatus(importIfAvailable: true)
+                }
+            }
+        }
 
         // Purely event-driven app activation observer (0% CPU when idle, no polling timers).
         let wsCenter = NSWorkspace.shared.notificationCenter
@@ -175,6 +184,10 @@ public final class MacFocusTracker {
             wsCenter.removeObserver(obs)
         }
         workspaceObservers.removeAll()
+        if let activeObserver {
+            NotificationCenter.default.removeObserver(activeObserver)
+            self.activeObserver = nil
+        }
         isRunning = false
     }
 

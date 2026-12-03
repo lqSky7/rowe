@@ -654,34 +654,29 @@ struct TaskImageChip: View {
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
                     HStack(spacing: 8) {
-                        Button {
-                            HapticsManager.shared.tap()
+                        GlassPillButton(
+                            didCopy ? "Copied" : "Copy Image",
+                            systemImage: didCopy ? "checkmark" : "doc.on.doc",
+                            tint: didCopy ? .green : nil
+                        ) {
                             NSPasteboard.general.clearContents()
                             NSPasteboard.general.writeObjects([img])
                             withAnimation(.easeInOut(duration: 0.16)) { didCopy = true }
                             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { didCopy = false }
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: didCopy ? "checkmark" : "doc.on.doc")
-                                    .font(.system(size: 11, weight: .semibold))
-                                Text(didCopy ? "Copied" : "Copy Image")
-                                    .font(.system(size: 12, weight: .medium))
-                            }
-                            .foregroundStyle(didCopy ? .green : .primary)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(Capsule().fill(Color.primary.opacity(0.08)))
                         }
-                        .buttonStyle(RowePressScaleButtonStyle())
+
+                        if let onRemove {
+                            GlassPillButton("Remove", systemImage: "trash", tint: .red) {
+                                isPreviewOpen = false
+                                onRemove()
+                            }
+                        }
 
                         Spacer()
 
-                        Button("Close") {
+                        GlassPillButton("Close") {
                             isPreviewOpen = false
                         }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
                     }
                 }
                 .padding(10)

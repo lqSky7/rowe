@@ -109,7 +109,7 @@ struct IOSDocumentEditorView: View {
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(isBlockSelectionMode)
         .toolbarColorScheme(chromeColorScheme, for: .navigationBar)
-        .toolbar(.hidden, for: .tabBar)
+        .background(IOSTabBarDismissRevealBridge())
         .toolbar {
             if isBlockSelectionMode {
                 ToolbarItem(placement: .topBarLeading) {
@@ -162,8 +162,13 @@ struct IOSDocumentEditorView: View {
                             .contentTransition(.symbolEffect(.replace))
                     }
 
-                    Button {
-                        presentShareSheet()
+                    Menu {
+                        Button("Export as PDF", systemImage: "doc.richtext") {
+                            exportAndSharePDF()
+                        }
+                        Button("Export as Markdown", systemImage: "doc.text") {
+                            exportAndShareMarkdown()
+                        }
                     } label: {
                         Image(systemName: "square.and.arrow.up")
                     }
@@ -236,20 +241,21 @@ struct IOSDocumentEditorView: View {
                 selectedDetent: $styleSheetDetent
             )
             .navigationTransition(.zoom(sourceID: "editor-style", in: editorSheetNS))
-            .presentationDetents([.height(styleSheetHeight), .large], selection: $styleSheetDetent)
+            .presentationDetents(IOSStyleGallerySheet.allDetents, selection: $styleSheetDetent)
             .presentationDragIndicator(.visible)
             .presentationCornerRadius(28)
         }
         .sheet(isPresented: $showInsertSheet) {
             insertContentSheet
-                .presentationDetents([.height(340), .medium])
+                .navigationTransition(.zoom(sourceID: "editor-insert", in: editorSheetNS))
+                .presentationDetents([.height(472), .large])
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(28)
         }
         .sheet(isPresented: $showTOCSheet) {
             tocSheet
                 .navigationTransition(.zoom(sourceID: "editor-toc", in: editorSheetNS))
-                .presentationDetents([.medium])
+                .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(28)
         }
@@ -319,18 +325,62 @@ struct IOSDocumentEditorView: View {
         }
     }
 
-    private func presentShareSheet() {
-        IOSHaptics.shared.tap()
-        IOSKeyboard.dismiss()
-        let body = document.blocks.filter { $0.deletedAt == nil }.map(\.content).joined(separator: "\n")
-        let fullText = document.displayTitle + "\n\n" + body
-        let av = UIActivityViewController(activityItems: [fullText], applicationActivities: nil)
+    private func sanitizedExportFilename(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let invalid = CharacterSet(charactersIn: "/:\\?%*|\"<>")
+        let cleaned = trimmed.components(separatedBy: invalid).joined(separator: "-")
+        return cleaned.isEmpty ? "Untitled" : cleaned
+    }
+
+    private func presentActivitySheet(items: [Any]) {
+        let av = UIActivityViewController(activityItems: items, applicationActivities: nil)
         if let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
            let root = scene.windows.first(where: \.isKeyWindow)?.rootViewController {
             var top = root
             while let presented = top.presentedViewController { top = presented }
             av.popoverPresentationController?.sourceView = top.view
+            av.popoverPresentationController?.sourceRect = CGRect(x: top.view.bounds.midX, y: 80, width: 1, height: 1)
             top.present(av, animated: true)
+        }
+    }
+
+    private func exportAndSharePDF() {
+        IOSHaptics.shared.tap()
+        IOSKeyboard.dismiss()
+        let doc = document
+        let filename = "\(sanitizedExportFilename(doc.displayTitle)).pdf"
+        Task { @MainActor in
+            let html = await store.exportDocumentHTML(doc)
+            let formatter = UIMarkupTextPrintFormatter(markupText: html)
+            let renderer = UIPrintPageRenderer()
+            renderer.addPrintFormatter(formatter, startingAtPageAt: 0)
+            let pageRect = CGRect(x: 0, y: 0, width: 612, height: 792)
+            let printableRect = pageRect.insetBy(dx: 44, dy: 44)
+            renderer.setValue(NSValue(cgRect: pageRect), forKey: "paperRect")
+            renderer.setValue(NSValue(cgRect: printableRect), forKey: "printableRect")
+            let pdfData = UIGraphicsPDFRenderer(bounds: pageRect).pdfData { ctx in
+                let count = max(1, renderer.numberOfPages)
+                for i in 0..<count {
+                    ctx.beginPage()
+                    renderer.drawPage(at: i, in: ctx.pdfContextBounds)
+                }
+            }
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
+            try? pdfData.write(to: url, options: .atomic)
+            presentActivitySheet(items: [url])
+        }
+    }
+
+    private func exportAndShareMarkdown() {
+        IOSHaptics.shared.tap()
+        IOSKeyboard.dismiss()
+        let doc = document
+        let filename = "\(sanitizedExportFilename(doc.displayTitle)).md"
+        Task { @MainActor in
+            let md = await store.exportDocumentMarkdown(doc)
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
+            try? md.write(to: url, atomically: true, encoding: .utf8)
+            presentActivitySheet(items: [url])
         }
     }
 
@@ -1147,6 +1197,7 @@ struct IOSDocumentEditorView: View {
                 .background(pageSurfaceColor.opacity(0.76), in: Circle())
                 .background(.ultraThinMaterial, in: Circle())
                 .roweIOSGlass(in: Circle(), interactive: true)
+                .matchedTransitionSource(id: "editor-insert", in: editorSheetNS)
             }
         }
     }
@@ -1168,104 +1219,191 @@ struct IOSDocumentEditorView: View {
     }
 
     private var insertContentSheet: some View {
-        NavigationStack {
-            ScrollView {
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                    insertTile("Photo", icon: "photo") {
-                        showPhotoPopover = true
-                    }
-                    insertTile("Voice Note", icon: "waveform") {
-                        withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
-                            showVoiceRecorder = true
+        let cols = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+        return VStack(spacing: 0) {
+            HStack {
+                Text("Insert Block")
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundStyle(.primary)
+                Spacer()
+                Button {
+                    IOSHaptics.shared.tap()
+                    showInsertSheet = false
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 30, height: 30)
+                        .background(Circle().fill(Color.primary.opacity(0.08)))
+                }
+                .buttonStyle(RowePressScaleStyle())
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 16)
+            .padding(.bottom, 12)
+
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 16) {
+                    // Hero Media Row (2 side-by-side cards)
+                    HStack(spacing: 10) {
+                        insertHeroTile("Photo", subtitle: "From library", icon: "photo") {
+                            showPhotoPopover = true
+                        }
+                        insertHeroTile("Voice Note", subtitle: "Record audio", icon: "waveform") {
+                            withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+                                showVoiceRecorder = true
+                            }
                         }
                     }
-                    insertTile("Heading", icon: "textformat.size.larger") {
-                        let b = store.insertBlock(in: document.id, after: store.activeBlockId, block: Block(documentId: document.id, content: "", textStyle: .heading))
-                        pendingScrollBlockId = b.id
+
+                    // Text & Lists (6 balanced items = 2x3 grid)
+                    VStack(alignment: .leading, spacing: 8) {
+                        insertSectionLabel("TEXT & LISTS")
+                        LazyVGrid(columns: cols, spacing: 10) {
+                            insertTile("Heading", icon: "textformat.size.larger") {
+                                let b = store.insertBlock(in: document.id, after: store.activeBlockId, block: Block(documentId: document.id, content: "", textStyle: .heading))
+                                pendingScrollBlockId = b.id
+                            }
+                            insertTile("Task", icon: "checkmark.square") {
+                                let b = store.insertBlock(in: document.id, after: store.activeBlockId, block: Block(documentId: document.id, content: "", listStyle: .todo, task: TaskMetadata()))
+                                pendingScrollBlockId = b.id
+                            }
+                            insertTile("Reminder", icon: "alarm") {
+                                let b = store.insertBlock(in: document.id, after: store.activeBlockId, block: Block(documentId: document.id, content: "", listStyle: .todo, task: TaskMetadata(scheduleDate: Date())))
+                                pendingScrollBlockId = b.id
+                            }
+                            insertTile("Bullet", icon: "list.bullet") {
+                                let b = store.insertBlock(in: document.id, after: store.activeBlockId, block: Block(documentId: document.id, content: "", listStyle: .bullet))
+                                pendingScrollBlockId = b.id
+                            }
+                            insertTile("Numbered", icon: "list.number") {
+                                let b = store.insertBlock(in: document.id, after: store.activeBlockId, block: Block(documentId: document.id, content: "", listStyle: .numbered))
+                                pendingScrollBlockId = b.id
+                            }
+                            insertTile("Toggle", icon: "chevron.right.square") {
+                                let b = store.insertBlock(in: document.id, after: store.activeBlockId, block: Block(documentId: document.id, content: "", listStyle: .toggle))
+                                pendingScrollBlockId = b.id
+                            }
+                        }
                     }
-                    insertTile("Task", icon: "checkmark.square") {
-                        let b = store.insertBlock(in: document.id, after: store.activeBlockId, block: Block(documentId: document.id, content: "", listStyle: .todo, task: TaskMetadata()))
-                        pendingScrollBlockId = b.id
-                    }
-                    insertTile("Bullet", icon: "list.bullet") {
-                        let b = store.insertBlock(in: document.id, after: store.activeBlockId, block: Block(documentId: document.id, content: "", listStyle: .bullet))
-                        pendingScrollBlockId = b.id
-                    }
-                    insertTile("Numbered", icon: "list.number") {
-                        let b = store.insertBlock(in: document.id, after: store.activeBlockId, block: Block(documentId: document.id, content: "", listStyle: .numbered))
-                        pendingScrollBlockId = b.id
-                    }
-                    insertTile("Toggle", icon: "chevron.right.square") {
-                        let b = store.insertBlock(in: document.id, after: store.activeBlockId, block: Block(documentId: document.id, content: "", listStyle: .toggle))
-                        pendingScrollBlockId = b.id
-                    }
-                    insertTile("Callout", icon: "text.quote") {
-                        let b = store.insertBlock(in: document.id, after: store.activeBlockId, block: Block(documentId: document.id, content: "", decoration: .focus))
-                        pendingScrollBlockId = b.id
-                    }
-                    insertTile("Table", icon: "tablecells") {
-                        let tableBlk = Block(documentId: document.id, kind: .table, content: "", tableData: TableData(rows: 3, columns: 3))
-                        let b = store.insertStructuredBlock(in: document.id, after: store.activeBlockId, block: tableBlk, focusTrailingBody: false)
-                        pendingScrollBlockId = b.id
-                    }
-                    insertTile("Collection", icon: "tablecells.badge.ellipsis") {
-                        insertDefaultCollection(after: store.activeBlockId)
-                        if let id = store.activeBlockId { pendingScrollBlockId = id }
-                    }
-                    insertTile("Code", icon: "chevron.left.forwardslash.chevron.right") {
-                        let b = store.insertStructuredBlock(in: document.id, after: store.activeBlockId, block: Block(documentId: document.id, kind: .code, content: "", codeLanguage: "swift"), focusTrailingBody: false)
-                        pendingScrollBlockId = b.id
-                    }
-                    insertTile("Divider", icon: "minus") {
-                        store.insertOrUpdateSeparator(in: document.id, after: store.activeBlockId, style: document.style.separatorStyle)
-                    }
-                    insertTile("Page Break", icon: "rectangle.split.1x2") {
-                        store.insertOrUpdateSeparator(in: document.id, after: store.activeBlockId, style: .pageBreak)
-                    }
-                    insertTile("Reminder", icon: "alarm") {
-                        let b = store.insertBlock(in: document.id, after: store.activeBlockId, block: Block(documentId: document.id, content: "", listStyle: .todo, task: TaskMetadata(scheduleDate: Date())))
-                        pendingScrollBlockId = b.id
+
+                    // Blocks & Structure (6 balanced items = 2x3 grid)
+                    VStack(alignment: .leading, spacing: 8) {
+                        insertSectionLabel("BLOCKS & STRUCTURE")
+                        LazyVGrid(columns: cols, spacing: 10) {
+                            insertTile("Callout", icon: "text.quote") {
+                                let b = store.insertBlock(in: document.id, after: store.activeBlockId, block: Block(documentId: document.id, content: "", decoration: .focus))
+                                pendingScrollBlockId = b.id
+                            }
+                            insertTile("Table", icon: "tablecells") {
+                                let tableBlk = Block(documentId: document.id, kind: .table, content: "", tableData: TableData(rows: 3, columns: 3))
+                                let b = store.insertStructuredBlock(in: document.id, after: store.activeBlockId, block: tableBlk, focusTrailingBody: false)
+                                pendingScrollBlockId = b.id
+                            }
+                            insertTile("Collection", icon: "tablecells.badge.ellipsis") {
+                                insertDefaultCollection(after: store.activeBlockId)
+                                if let id = store.activeBlockId { pendingScrollBlockId = id }
+                            }
+                            insertTile("Code", icon: "chevron.left.forwardslash.chevron.right") {
+                                let b = store.insertStructuredBlock(in: document.id, after: store.activeBlockId, block: Block(documentId: document.id, kind: .code, content: "", codeLanguage: "swift"), focusTrailingBody: false)
+                                pendingScrollBlockId = b.id
+                            }
+                            insertTile("Divider", icon: "minus") {
+                                store.insertOrUpdateSeparator(in: document.id, after: store.activeBlockId, style: document.style.separatorStyle)
+                            }
+                            insertTile("Page Break", icon: "rectangle.split.1x2") {
+                                store.insertOrUpdateSeparator(in: document.id, after: store.activeBlockId, style: .pageBreak)
+                            }
+                        }
                     }
                 }
-                .padding(16)
-            }
-            .navigationTitle("Insert Block")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        IOSHaptics.shared.tap()
-                        showInsertSheet = false
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(.secondary)
-                    }
-                }
+                .padding(.horizontal, 18)
+                .padding(.bottom, 22)
             }
         }
+        .tint(.primary)
+    }
+
+    private func insertSectionLabel(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 11, weight: .semibold))
+            .tracking(0.6)
+            .foregroundStyle(.secondary)
+            .padding(.leading, 2)
+    }
+
+    private func insertHeroTile(_ title: String, subtitle: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button {
+            IOSHaptics.shared.tap()
+            showInsertSheet = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
+                action()
+            }
+        } label: {
+            HStack(spacing: 11) {
+                Image(systemName: icon)
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .frame(width: 36, height: 36)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(Color.primary.opacity(0.08))
+                    )
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text(subtitle)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 11)
+            .frame(maxWidth: .infinity)
+            .background(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(Color.primary.opacity(0.065))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .buttonStyle(RowePressScaleStyle())
     }
 
     private func insertTile(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
         Button {
             IOSHaptics.shared.tap()
             showInsertSheet = false
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
                 action()
             }
         } label: {
             VStack(spacing: 7) {
                 Image(systemName: icon)
-                    .font(.system(size: 18, weight: .medium))
+                    .font(.system(size: 16.5, weight: .medium))
                     .foregroundStyle(.primary)
                 Text(title)
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.primary.opacity(0.78))
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity)
-            .frame(height: 66)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.07)))
+            .frame(height: 62)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(Color.primary.opacity(0.06))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.75)
+                    )
+            )
             .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(RowePressScaleStyle())
@@ -1498,47 +1636,127 @@ struct IOSDocumentEditorView: View {
 
     private var tocSheet: some View {
         let headings = document.blocks.filter { $0.deletedAt == nil && $0.isHeadingForTOC }
-        return NavigationStack {
-            List {
-                if headings.isEmpty {
-                    RoweIsometricEmptyStateView(
-                        kind: .outlineEmpty,
-                        title: "No headings yet.",
-                        subtitleHeadline: "Add a title or heading.",
-                        message: "Titles, headings, and subpages automatically build your outline.",
-                        isPaused: reduceMotion
-                    )
-                    .listRowBackground(Color.clear)
-                } else {
-                    ForEach(headings) { h in
-                        Button {
-                            IOSHaptics.shared.tap()
-                            showTOCSheet = false
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                                pendingScrollBlockId = h.id
+        return VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Text("Table of Contents")
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundStyle(.primary)
+                if !headings.isEmpty {
+                    Text("\(headings.count)")
+                        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(Capsule().fill(Color.primary.opacity(0.08)))
+                }
+                Spacer()
+                Button {
+                    IOSHaptics.shared.tap()
+                    showTOCSheet = false
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 30, height: 30)
+                        .background(Circle().fill(Color.primary.opacity(0.08)))
+                }
+                .buttonStyle(RowePressScaleStyle())
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 16)
+            .padding(.bottom, 12)
+
+            if headings.isEmpty {
+                Spacer(minLength: 8)
+                RoweIsometricEmptyStateView(
+                    kind: .outlineEmpty,
+                    title: "No headings yet.",
+                    subtitleHeadline: "Add a title or heading.",
+                    message: "Titles, headings, and subpages automatically build your outline.",
+                    isPaused: reduceMotion
+                )
+                Spacer(minLength: 16)
+            } else {
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 0) {
+                        ForEach(Array(headings.enumerated()), id: \.element.id) { idx, h in
+                            let level: Int = {
+                                switch h.textStyle {
+                                case .title, .pageRegular, .pageCard: return 0
+                                case .subtitle: return 1
+                                default: return 2
+                                }
+                            }()
+                            Button {
+                                IOSHaptics.shared.tap()
+                                showTOCSheet = false
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                                    pendingScrollBlockId = h.id
+                                }
+                            } label: {
+                                HStack(spacing: 10) {
+                                    if level > 0 {
+                                        Rectangle()
+                                            .fill(Color.primary.opacity(0.14))
+                                            .frame(width: 1.5, height: 18)
+                                            .padding(.leading, CGFloat(level - 1) * 14 + 4)
+                                    }
+
+                                    Group {
+                                        if level == 0 {
+                                            Circle()
+                                                .fill(Color.primary.opacity(0.75))
+                                                .frame(width: 5.5, height: 5.5)
+                                        } else if level == 1 {
+                                            Circle()
+                                                .strokeBorder(Color.primary.opacity(0.45), lineWidth: 1.2)
+                                                .frame(width: 5.5, height: 5.5)
+                                        } else {
+                                            RoundedRectangle(cornerRadius: 1)
+                                                .fill(Color.primary.opacity(0.32))
+                                                .frame(width: 6, height: 1.5)
+                                        }
+                                    }
+
+                                    Text(h.content.isEmpty ? "Untitled Section" : h.content)
+                                        .font(.system(size: level == 0 ? 15 : (level == 1 ? 14 : 13.5), weight: level == 0 ? .semibold : (level == 1 ? .medium : .regular)))
+                                        .foregroundStyle(level == 0 ? .primary : (level == 1 ? .primary.opacity(0.86) : .secondary))
+                                        .lineLimit(1)
+                                        .truncationMode(.tail)
+
+                                    Spacer(minLength: 6)
+
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(.tertiary)
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 12)
+                                .contentShape(Rectangle())
                             }
-                        } label: {
-                            Text(h.content.isEmpty ? "Untitled Section" : h.content)
-                                .padding(.leading, h.textStyle == .heading ? 14 : (h.textStyle == .subtitle ? 7 : 0))
+                            .buttonStyle(.plain)
+
+                            if idx < headings.count - 1 {
+                                Divider()
+                                    .opacity(0.5)
+                                    .padding(.leading, 14)
+                            }
                         }
                     }
-                }
-            }
-            .navigationTitle("Table of Contents")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        IOSHaptics.shared.tap()
-                        showTOCSheet = false
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(.secondary)
-                    }
+                    .background(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(Color.primary.opacity(0.055))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.75)
+                            )
+                    )
+                    .padding(.horizontal, 18)
+                    .padding(.bottom, 24)
                 }
             }
         }
+        .tint(.primary)
     }
 
     private var colorPickerSheet: some View {
@@ -3034,5 +3252,61 @@ private final class RoweIOSUITextView: UITextView {
             return
         }
         super.deleteBackward()
+    }
+}
+
+/// Reveals the native `CompactTabBarController` tab bar smoothly the moment a document begins
+/// popping (via Back button or interactive zoom-dismiss drag), and re-hides it if an interactive
+/// pop is cancelled — preventing the bottom bar from blinking in only after landing.
+private struct IOSTabBarDismissRevealBridge: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> BridgeViewController {
+        BridgeViewController()
+    }
+
+    func updateUIViewController(_ uiViewController: BridgeViewController, context: Context) {}
+
+    final class BridgeViewController: UIViewController {
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            guard isPoppingFromNavigationStack(),
+                  let tabBarController = findCompactTabBarController() else {
+                return
+            }
+            tabBarController.setCompactTabBarHidden(false, animated: true)
+
+            transitionCoordinator?.notifyWhenInteractionChanges { [weak tabBarController] context in
+                if context.isCancelled {
+                    tabBarController?.setCompactTabBarHidden(true, animated: true)
+                }
+            }
+        }
+
+        private func isPoppingFromNavigationStack() -> Bool {
+            var current: UIViewController? = self
+            while let vc = current {
+                if vc.isMovingFromParent {
+                    return true
+                }
+                current = vc.parent
+            }
+            return false
+        }
+
+        private func findCompactTabBarController() -> CompactTabBarController? {
+            if let direct = tabBarController as? CompactTabBarController {
+                return direct
+            }
+            var current: UIViewController? = self
+            while let vc = current {
+                if let match = vc as? CompactTabBarController {
+                    return match
+                }
+                if let tbc = vc.tabBarController as? CompactTabBarController {
+                    return tbc
+                }
+                current = vc.parent
+            }
+            return nil
+        }
     }
 }

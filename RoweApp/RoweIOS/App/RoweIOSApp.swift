@@ -10,16 +10,29 @@ struct RoweIOSApp: App {
         WindowGroup {
             IOSRootShellView(store: store)
                 .onAppear {
-                    IOSFocusManager.shared.configure(with: store)
+                    if store.focusBehavior.isEnabled {
+                        IOSFocusManager.shared.configure(with: store)
+                    } else {
+                        IOSFocusManager.shared.stopScreenTimeMonitoring()
+                    }
                     store.onTaskMutatedForLiveSync = { title in
                         IOSLiveActivitySyncManager.shared.syncTaskInBackground(store: store, taskTitle: title)
+                    }
+                }
+                .onChange(of: store.focusBehavior.isEnabled) { _, enabled in
+                    if enabled {
+                        IOSFocusManager.shared.configure(with: store)
+                    } else {
+                        IOSFocusManager.shared.stopScreenTimeMonitoring()
                     }
                 }
                 .onChange(of: scenePhase) { _, phase in
                     switch phase {
                     case .active:
                         store.handleAppBecameActive()
-                        IOSFocusManager.shared.importSharedDeviceActivityEvents()
+                        if store.focusBehavior.isEnabled {
+                            IOSFocusManager.shared.importSharedDeviceActivityEvents()
+                        }
                     case .background, .inactive:
                         IOSLiveActivitySyncManager.shared.flushPendingOnBackground(store: store)
                     @unknown default:

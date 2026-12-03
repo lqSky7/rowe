@@ -50,6 +50,8 @@
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Rowe uses the microphone to record voice note blocks inside your documents.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Rowe uses your photo library to attach images to documents, covers, and tasks.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>NSAppTransportSecurity</key>

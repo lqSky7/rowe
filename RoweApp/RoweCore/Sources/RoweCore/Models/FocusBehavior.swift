@@ -495,7 +495,7 @@ public struct FocusBehaviorState: Codable, Hashable, Sendable {
     public var updatedAt: Date
 
     public init(
-        isEnabled: Bool = true,
+        isEnabled: Bool = false,
         intervals: [UsageInterval] = [],
         receptivityBySlot: [String: SlotReceptivity] = [:],
         leases: [NudgeLease] = [],

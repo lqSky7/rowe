@@ -28,6 +28,8 @@ public enum RoweIsometricKind: String, CaseIterable, Hashable, Sendable {
     case documentMissing    // Isometric folded sheet with floating '?' diamond
     case welcome            // Isometric floating stage with Rowe ribbon mark
     case loading            // 3 stacked isometric diamond plates lifting in a continuous wave
+    case globalSearch       // Isometric layered index stack + sweeping search lens & signal beam
+    case spaceStats         // Isometric ascending 3-bar analytics pillars on bevelled slab
 }
 
 // MARK: - Isometric Projection & Drawing Primitives
@@ -352,6 +354,10 @@ public struct RoweIsometricArtwork: View {
                     drawWelcomeStageScene(in: &ctx, iso: iso, size: sz, t: elapsed, ink: ink, surface: surface, lw: lineW, thinW: thinW)
                 case .loading:
                     drawLoadingScene(in: &ctx, iso: iso, t: elapsed, ink: ink, surface: surface, lw: lineW)
+                case .globalSearch:
+                    drawGlobalSearchScene(in: &ctx, iso: iso, t: elapsed, ink: ink, surface: surface, lw: lineW, thinW: thinW)
+                case .spaceStats:
+                    drawSpaceStatsScene(in: &ctx, iso: iso, t: elapsed, ink: ink, surface: surface, lw: lineW, thinW: thinW)
                 }
             }
         }
@@ -921,6 +927,103 @@ public struct RoweIsometricArtwork: View {
                 solidLowerLeftBase: idx == 0
             )
         }
+    }
+
+    // MARK: - 17. Global Search & Index (Layered isometric index plates + orbiting magnifying lens & scan pulse)
+
+    private func drawGlobalSearchScene(
+        in ctx: inout GraphicsContext, iso: IsoProjector, t: Double,
+        ink: Color, surface: Color, lw: CGFloat, thinW: CGFloat
+    ) {
+        let phase = (t.truncatingRemainder(dividingBy: 3.6)) / 3.6
+        let scan = CGFloat(smoothCycle(t, period: 3.6))
+        let burst = phase > 0.35 && phase < 0.70 ? CGFloat((phase - 0.35) / 0.35) : 0
+
+        // Stacked isometric index slabs (3 tiers representing workspace index depth)
+        iso.drawSlab(in: &ctx, u0: -22, v0: -18, u1: 22, v1: 18, zBottom: -16, zTop: -11, r: 4.0, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: true)
+        iso.drawSlab(in: &ctx, u0: -20, v0: -16, u1: 20, v1: 16, zBottom: -9.5, zTop: -5.5, r: 3.8, ink: ink, surface: surface, lineWidth: lw)
+        iso.drawSlab(in: &ctx, u0: -18, v0: -14, u1: 18, v1: 14, zBottom: -4.0, zTop: 0.0, r: 3.5, ink: ink, surface: surface, lineWidth: lw)
+
+        // Indexed text rows on top plate
+        var rows = Path()
+        rows.move(to: iso.pt(-11, -6, 0)); rows.addLine(to: iso.pt(8, -6, 0))
+        rows.move(to: iso.pt(-11, 0, 0)); rows.addLine(to: iso.pt(12, 0, 0))
+        rows.move(to: iso.pt(-11, 6, 0)); rows.addLine(to: iso.pt(4, 6, 0))
+        ctx.stroke(rows, with: .color(ink.opacity(0.38)), style: StrokeStyle(lineWidth: thinW, lineCap: .round))
+
+        // Sweeping isometric magnifying lens hovering above index stack
+        let lensU: CGFloat = -7.0 + scan * 14.0
+        let lensV: CGFloat = -4.0 + CGFloat(sin(t * 2.2)) * 4.0
+        let lensZ: CGFloat = 13.5 + CGFloat(cos(t * 1.8)) * 2.0
+
+        // Vertical dashed scan beam from lens down to index plate
+        var beam = Path()
+        beam.move(to: iso.pt(lensU, lensV, lensZ - 3.5))
+        beam.addLine(to: iso.pt(lensU, lensV, 0.5))
+        ctx.stroke(beam, with: .color(ink.opacity(0.36)), style: StrokeStyle(lineWidth: thinW, lineCap: .round, dash: [2.4 * iso.scale, 2.4 * iso.scale]))
+
+        // Magnifying handle
+        var handle = Path()
+        handle.move(to: iso.pt(lensU + 7.5, lensV + 7.5, lensZ - 1.2))
+        handle.addLine(to: iso.pt(lensU + 19.0, lensV + 19.0, lensZ - 5.2))
+        ctx.stroke(handle, with: .color(ink), style: StrokeStyle(lineWidth: lw * 2.3, lineCap: .round))
+        ctx.stroke(handle, with: .color(surface), style: StrokeStyle(lineWidth: lw * 0.75, lineCap: .round))
+
+        // Lens disc
+        iso.drawCylinder(in: &ctx, cu: lensU, cv: lensV, radius: 11.0, zBottom: lensZ - 3.2, zTop: lensZ, ink: ink, surface: surface, lineWidth: lw, solidBase: true)
+        let lc = iso.pt(lensU, lensV, lensZ)
+        var glint = Path()
+        glint.addArc(center: lc, radius: 6.5 * iso.scale, startAngle: .degrees(205), endAngle: .degrees(265), clockwise: false)
+        ctx.stroke(glint, with: .color(ink.opacity(0.5)), style: StrokeStyle(lineWidth: thinW, lineCap: .round))
+
+        iso.drawBurstTicks(in: &ctx, origin: lc, anglesDeg: [-140, -90, -40], innerR: 12 * iso.scale, outerR: 20 * iso.scale, progress: burst, ink: ink, lineWidth: thinW)
+        iso.drawHollowDiamond(in: &ctx, at: iso.pt(-24, -14, 12 + scan * 4), radius: 2.8 * iso.scale, ink: ink, surface: surface, lineWidth: thinW)
+        iso.drawIsoPill(in: &ctx, u: 16, v: 24, z: -13, length: 8, alongV: false, thickness: 2.6, ink: ink, surface: surface, lineWidth: thinW)
+    }
+
+    // MARK: - 18. Space Stats (Isometric 3-bar ascending metric pillars + orbiting metric diamond)
+
+    private func drawSpaceStatsScene(
+        in ctx: inout GraphicsContext, iso: IsoProjector, t: Double,
+        ink: Color, surface: Color, lw: CGFloat, thinW: CGFloat
+    ) {
+        let phase = (t.truncatingRemainder(dividingBy: 3.4)) / 3.4
+        let wave0 = CGFloat(smoothCycle(t, period: 3.0))
+        let wave1 = CGFloat(smoothCycle(t + 0.55, period: 3.0))
+        let wave2 = CGFloat(smoothCycle(t + 1.10, period: 3.0))
+        let burst = phase > 0.25 && phase < 0.60 ? CGFloat((phase - 0.25) / 0.35) : 0
+
+        // Base platform slab with signature solid-ink lower-left bevel
+        iso.drawSlab(in: &ctx, u0: -24, v0: -18, u1: 24, v1: 18, zBottom: -16, zTop: -10, r: 4.5, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: true)
+
+        // Subtle isometric grid lines on base
+        var grid = Path()
+        grid.move(to: iso.pt(-18, 10, -10)); grid.addLine(to: iso.pt(18, 10, -10))
+        grid.move(to: iso.pt(-18, -10, -10)); grid.addLine(to: iso.pt(18, -10, -10))
+        ctx.stroke(grid, with: .color(ink.opacity(0.22)), style: StrokeStyle(lineWidth: thinW, lineCap: .round))
+
+        // Three ascending isometric pillars (Local, Cloud, Content)
+        let h0: CGFloat = 10 + wave0 * 4.5
+        let h1: CGFloat = 18 + wave1 * 5.0
+        let h2: CGFloat = 26 + wave2 * 5.5
+
+        iso.drawSlab(in: &ctx, u0: -18, v0: -6, u1: -8, v1: 6, zBottom: -10, zTop: -10 + h0, r: 2.2, ink: ink, surface: surface, lineWidth: lw)
+        iso.drawSlab(in: &ctx, u0: -5, v0: -6, u1: 5, v1: 6, zBottom: -10, zTop: -10 + h1, r: 2.2, ink: ink, surface: surface, lineWidth: lw)
+        iso.drawSlab(in: &ctx, u0: 8, v0: -6, u1: 18, v1: 6, zBottom: -10, zTop: -10 + h2, r: 2.2, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: true)
+
+        // Dashed rising trend line connecting pillar tops
+        var trend = Path()
+        trend.move(to: iso.pt(-13, 0, -6 + h0))
+        trend.addLine(to: iso.pt(0, 0, -6 + h1))
+        trend.addLine(to: iso.pt(13, 0, -6 + h2))
+        ctx.stroke(trend, with: .color(ink.opacity(0.55)), style: StrokeStyle(lineWidth: thinW, lineCap: .round, dash: [2.8 * iso.scale, 2.6 * iso.scale]))
+
+        // Floating peak diamond + burst ticks
+        let peakPt = iso.pt(13, 0, -2 + h2)
+        iso.drawHollowDiamond(in: &ctx, at: peakPt, radius: 3.2 * iso.scale, ink: ink, surface: surface, lineWidth: lw * 0.9)
+        iso.drawBurstTicks(in: &ctx, origin: peakPt, anglesDeg: [-135, -90, -45], innerR: 6 * iso.scale, outerR: 13 * iso.scale, progress: burst, ink: ink, lineWidth: thinW)
+        iso.drawHollowDiamond(in: &ctx, at: iso.pt(-24, -12, 8 + wave0 * 3), radius: 2.4 * iso.scale, ink: ink, surface: surface, lineWidth: thinW)
+        iso.drawIsoPill(in: &ctx, u: 16, v: 24, z: -13, length: 8, alongV: false, thickness: 2.6, ink: ink, surface: surface, lineWidth: thinW)
     }
 }
 

@@ -1,3 +1,4 @@
+import Photos
 import PhotosUI
 import SwiftUI
 import UIKit
@@ -88,21 +89,13 @@ struct IOSCalendarTasksView: View {
         .navigationTitle(mode == .calendar ? "" : "Tasks")
         .navigationBarTitleDisplayMode(mode == .calendar ? .inline : .large)
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                Button {
-                    IOSHaptics.shared.tap()
-                    onOpenSettings()
-                } label: {
-                    IOSSpaceAvatar(
-                        space: store.space,
-                        size: 32,
-                        cornerRadius: 9,
-                        syncPulseId: store.syncPulseId,
-                        syncPulseDirection: store.syncPulseDirection
-                    )
-                }
-                .matchedTransitionSource(id: "settings-avatar", in: zoomNamespace)
-            }
+            iosSettingsAvatarToolbarItem(
+                space: store.space,
+                syncPulseId: store.syncPulseId,
+                syncPulseDirection: store.syncPulseDirection,
+                zoomNamespace: zoomNamespace,
+                action: onOpenSettings
+            )
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Toggle("Show Completed", isOn: $showCompleted)
@@ -697,15 +690,7 @@ struct IOSTaskRow: View {
                         .transition(.scale(scale: 0.78).combined(with: .opacity))
                 }
 
-                if item.isInbox {
-                    Text("Inbox")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.08)))
-                        .transition(.scale(scale: 0.78).combined(with: .opacity))
-                }
+
             }
             .opacity(holdContentForUnfurl ? 0 : 1)
             .blur(radius: holdContentForUnfurl ? 7 : 0)
@@ -868,6 +853,12 @@ private struct OptionalComposerGlassModifier: ViewModifier {
     }
 }
 
+private enum IOSQuickAddComposerMode: Equatable {
+    case compose
+    case photoPicker
+    case deleteConfirm
+}
+
 struct IOSQuickAddTaskCard: View {
     @Environment(\.colorScheme) private var systemColorScheme
     @Bindable var store: WorkspaceStore
@@ -892,8 +883,9 @@ struct IOSQuickAddTaskCard: View {
     @State private var scheduleDate: Date
     @State private var repeatRule: RepeatRule?
     @State private var attachedImagesBase64: [String]
+    @State private var composerMode: IOSQuickAddComposerMode = .compose
     @State private var showCalendarPicker: Bool = false
-    @State private var showPhotosPicker: Bool = false
+    @State private var expandPhotoPicker: Bool = false
     @State private var selectedPhotoItem: PhotosPickerItem? = nil
     @State private var previewImageIndex: Int? = nil
     @State private var didCopyPreviewImage: Bool = false
@@ -902,12 +894,12 @@ struct IOSQuickAddTaskCard: View {
     @State private var dragOffsetY: CGFloat = 0
     @State private var dismissOpacity: Double = 1.0
     @State private var isDismissingBySwipe: Bool = false
-    @State private var showDeleteConfirmation: Bool = false
     @State private var promptPlaceholder: String
     @State private var undoStack: [String] = []
     @State private var redoStack: [String] = []
     @State private var isApplyingHistory = false
     @FocusState private var isFocused: Bool
+    @Namespace private var photoExpandNS
 
     init(
         store: WorkspaceStore,
@@ -947,6 +939,8 @@ struct IOSQuickAddTaskCard: View {
 
     private var isEditing: Bool { editingItem != nil }
 
+    private var reduceMotion: Bool { store.settings.reduceAnimations }
+
     private var isDarkMode: Bool {
         switch store.settings.appearanceMode {
         case .system: systemColorScheme == .dark
@@ -967,7 +961,133 @@ struct IOSQuickAddTaskCard: View {
 
     private let allowedRepeats: [RepeatFrequency] = [.daily, .weekly, .monthly]
 
+    private func switchMode(to target: IOSQuickAddComposerMode, refocusWhenCompose: Bool = false) {
+        if target != .compose {
+            IOSKeyboard.dismiss()
+            isFocused = false
+        }
+        withAnimation(reduceMotion ? .easeInOut(duration: 0.16) : .spring(response: 0.34, dampingFraction: 0.84)) {
+            showCalendarPicker = false
+            composerMode = target
+        }
+        if target == .photoPicker {
+            Task { await IOSPhotoLibraryPermission.ensureAuthorized() }
+        } else if target == .compose && refocusWhenCompose {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                isFocused = true
+            }
+        }
+    }
+
     var body: some View {
+        Group {
+            switch composerMode {
+            case .compose:
+                composeContent
+                    .transition(.opacity.combined(with: .scale(scale: 0.97)))
+            case .photoPicker:
+                inlinePhotoPickerContent
+                    .transition(.opacity.combined(with: .scale(scale: 0.97)))
+            case .deleteConfirm:
+                deleteConfirmContent
+                    .transition(.opacity.combined(with: .scale(scale: 0.97)))
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 14)
+        .padding(.bottom, 16)
+        .clipped()
+        .animation(reduceMotion ? .easeInOut(duration: 0.16) : .spring(response: 0.34, dampingFraction: 0.84), value: composerMode)
+        .modifier(OptionalComposerGlassModifier(enabled: embedGlassBackground))
+        .scaleEffect(embedGlassBackground ? max(0.94, 1.0 - max(0, dragOffsetY) / 1800.0) : 1.0)
+        .offset(y: embedGlassBackground ? dragOffsetY : 0)
+        .opacity(embedGlassBackground ? dismissOpacity : 1.0)
+        .highPriorityGesture(
+            DragGesture(minimumDistance: 8, coordinateSpace: .global)
+                .onChanged { value in
+                    guard !isDismissingBySwipe else { return }
+                    let dy = value.translation.height
+                    let dx = value.translation.width
+                    guard abs(dy) > abs(dx) * 0.9 || dragOffsetY > 0 else { return }
+                    dragOffsetY = dy > 0 ? dy : dy * 0.14
+                }
+                .onEnded { value in
+                    guard !isDismissingBySwipe else { return }
+                    let dy = value.translation.height
+                    let predicted = value.predictedEndTranslation.height
+                    if dy > 44 || predicted > 95 {
+                        isDismissingBySwipe = true
+                        IOSHaptics.shared.tap()
+                        IOSKeyboard.dismiss()
+                        if let onSwipeDismiss {
+                            onSwipeDismiss()
+                        } else {
+                            onClose()
+                        }
+                        isDismissingBySwipe = false
+                    } else {
+                        withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
+                            dragOffsetY = 0
+                        }
+                    }
+                },
+            including: embedGlassBackground ? .all : .subviews
+        )
+        .onGeometryChange(for: CGRect.self) { proxy in
+            proxy.frame(in: .global)
+        } action: { frame in
+            cardFrame = frame
+        }
+        .fullScreenCover(isPresented: $expandPhotoPicker) {
+            NavigationStack {
+                PhotosPicker("", selection: $selectedPhotoItem, matching: .images, photoLibrary: .shared())
+                    .photosPickerStyle(.inline)
+                    .navigationTitle("Photos")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("Done") { expandPhotoPicker = false }
+                        }
+                    }
+            }
+            .navigationTransition(.zoom(sourceID: "task-photo-expand", in: photoExpandNS))
+        }
+        .sheet(isPresented: Binding(
+            get: { previewImageIndex != nil },
+            set: { if !$0 { previewImageIndex = nil; didCopyPreviewImage = false } }
+        )) {
+            if let idx = previewImageIndex, attachedImagesBase64.indices.contains(idx) {
+                imagePreviewSheet(index: idx, base64: attachedImagesBase64[idx])
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+            }
+        }
+        .onChange(of: selectedPhotoItem) { _, newItem in
+            guard let newItem else { return }
+            Task {
+                if let data = try? await newItem.loadTransferable(type: Data.self),
+                   let img = UIImage(data: data),
+                   let encoded = Self.encodeCompressedBase64(img) {
+                    await MainActor.run {
+                        IOSHaptics.shared.tap()
+                        attachedImagesBase64.append(encoded)
+                        selectedPhotoItem = nil
+                        expandPhotoPicker = false
+                        switchMode(to: .compose, refocusWhenCompose: true)
+                    }
+                }
+            }
+        }
+        .onAppear {
+            if immediateFocus && composerMode == .compose {
+                isFocused = true
+            }
+        }
+    }
+
+    // MARK: - Mode 1: Compose
+
+    private var composeContent: some View {
         VStack(alignment: .leading, spacing: 12) {
             // 1. Top bar: When to schedule (Today, Tomorrow, Open Calendar) + Close
             HStack {
@@ -975,14 +1095,14 @@ struct IOSQuickAddTaskCard: View {
                     Button("Today", systemImage: "sun.max") {
                         IOSHaptics.shared.tap()
                         scheduleDate = Calendar.current.startOfDay(for: Date())
-                        withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                        withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
                             showCalendarPicker = false
                         }
                     }
                     Button("Tomorrow", systemImage: "sunrise") {
                         IOSHaptics.shared.tap()
                         scheduleDate = Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: Date())) ?? Date()
-                        withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                        withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
                             showCalendarPicker = false
                         }
                     }
@@ -991,7 +1111,7 @@ struct IOSQuickAddTaskCard: View {
                         IOSHaptics.shared.tap()
                         IOSKeyboard.dismiss()
                         isFocused = false
-                        withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                        withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
                             showCalendarPicker.toggle()
                         }
                     }
@@ -1039,7 +1159,7 @@ struct IOSQuickAddTaskCard: View {
                 .onChange(of: scheduleDate) { _, newDate in
                     IOSHaptics.shared.tap()
                     scheduleDate = Calendar.current.startOfDay(for: newDate)
-                    withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                    withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
                         showCalendarPicker = false
                     }
                     isFocused = true
@@ -1072,102 +1192,129 @@ struct IOSQuickAddTaskCard: View {
 
             composerToolbar
         }
-        .padding(.horizontal, 18)
-        .padding(.top, 14)
-        .padding(.bottom, 16)
-        .modifier(OptionalComposerGlassModifier(enabled: embedGlassBackground))
-        .scaleEffect(embedGlassBackground ? max(0.94, 1.0 - max(0, dragOffsetY) / 1800.0) : 1.0)
-        .offset(y: embedGlassBackground ? dragOffsetY : 0)
-        .opacity(embedGlassBackground ? dismissOpacity : 1.0)
-        .highPriorityGesture(
-            DragGesture(minimumDistance: 8, coordinateSpace: .global)
-                .onChanged { value in
-                    guard !isDismissingBySwipe else { return }
-                    let dy = value.translation.height
-                    let dx = value.translation.width
-                    guard abs(dy) > abs(dx) * 0.9 || dragOffsetY > 0 else { return }
-                    dragOffsetY = dy > 0 ? dy : dy * 0.14
+    }
+
+    // MARK: - Mode 2: Morphing Inline Photo Picker
+
+    private var inlinePhotoPickerContent: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Button {
+                    IOSHaptics.shared.tap()
+                    switchMode(to: .compose, refocusWhenCompose: true)
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 28, height: 28)
+                        .background(Circle().fill(Color.primary.opacity(0.08)))
+                        .contentShape(Circle())
                 }
-                .onEnded { value in
-                    guard !isDismissingBySwipe else { return }
-                    let dy = value.translation.height
-                    let predicted = value.predictedEndTranslation.height
-                    if dy > 44 || predicted > 95 {
-                        isDismissingBySwipe = true
-                        IOSHaptics.shared.tap()
-                        IOSKeyboard.dismiss()
-                        withAnimation(.easeIn(duration: 0.18)) {
-                            dragOffsetY = 280
-                            dismissOpacity = 0.0
-                        }
-                        Task { @MainActor in
-                            try? await Task.sleep(nanoseconds: 185_000_000)
-                            if let onSwipeDismiss {
-                                onSwipeDismiss()
-                            } else {
-                                onClose()
-                            }
-                        }
-                    } else {
-                        withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
-                            dragOffsetY = 0
-                        }
+                .buttonStyle(RowePressScaleStyle())
+
+                Text("Add Photo")
+                    .font(.system(size: 15.5, weight: .semibold))
+                    .foregroundStyle(.primary)
+
+                Spacer()
+
+                Button {
+                    pasteClipboardImage()
+                    if !attachedImagesBase64.isEmpty {
+                        switchMode(to: .compose, refocusWhenCompose: true)
                     }
-                },
-            including: embedGlassBackground ? .all : .subviews
-        )
-        .onGeometryChange(for: CGRect.self) { proxy in
-            proxy.frame(in: .global)
-        } action: { frame in
-            cardFrame = frame
-        }
-        .photosPicker(isPresented: $showPhotosPicker, selection: $selectedPhotoItem, matching: .images)
-        .confirmationDialog(
-            "Delete Task?",
-            isPresented: $showDeleteConfirmation,
-            titleVisibility: .visible
-        ) {
-            Button("Delete Task", role: .destructive) {
-                guard let item = editingItem else { return }
-                IOSHaptics.shared.errorBuzz()
-                store.deleteBlock(in: item.documentId, blockId: item.block.id)
-                onClose()
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty {
-                Text("\"\(String(trimmed.prefix(60)))\" will be permanently deleted.")
-            } else {
-                Text("This task will be permanently deleted.")
-            }
-        }
-        .sheet(isPresented: Binding(
-            get: { previewImageIndex != nil },
-            set: { if !$0 { previewImageIndex = nil; didCopyPreviewImage = false } }
-        )) {
-            if let idx = previewImageIndex, attachedImagesBase64.indices.contains(idx) {
-                imagePreviewSheet(index: idx, base64: attachedImagesBase64[idx])
-                    .presentationDetents([.medium, .large])
-                    .presentationDragIndicator(.visible)
-            }
-        }
-        .onChange(of: selectedPhotoItem) { _, newItem in
-            guard let newItem else { return }
-            Task {
-                if let data = try? await newItem.loadTransferable(type: Data.self),
-                   let img = UIImage(data: data),
-                   let encoded = Self.encodeCompressedBase64(img) {
-                    await MainActor.run {
-                        IOSHaptics.shared.tap()
-                        attachedImagesBase64.append(encoded)
-                        selectedPhotoItem = nil
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "doc.on.clipboard")
+                            .font(.system(size: 11.5, weight: .semibold))
+                        Text("Paste")
+                            .font(.system(size: 12.5, weight: .semibold))
                     }
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 10)
+                    .frame(height: 28)
+                    .background(Capsule().fill(Color.primary.opacity(0.08)))
                 }
+                .buttonStyle(RowePressScaleStyle())
+
+                Button {
+                    IOSHaptics.shared.tap()
+                    expandPhotoPicker = true
+                } label: {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .frame(width: 28, height: 28)
+                        .background(Circle().fill(Color.primary.opacity(0.08)))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(RowePressScaleStyle())
+                .matchedTransitionSource(id: "task-photo-expand", in: photoExpandNS)
             }
+
+            PhotosPicker("", selection: $selectedPhotoItem, matching: .images, photoLibrary: .shared())
+                .photosPickerStyle(.inline)
+                .photosPickerDisabledCapabilities(.collectionNavigation)
+                .photosPickerAccessoryVisibility(.hidden)
+                .frame(maxWidth: .infinity)
+                .frame(height: 248)
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
-        .onAppear {
-            isFocused = true
+    }
+
+    // MARK: - Mode 3: Morphing Isometric Delete Confirmation
+
+    private var deleteConfirmContent: some View {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return VStack(spacing: 12) {
+            RoweIsometricDeleteConfirmArt(isPaused: reduceMotion)
+                .frame(height: 92)
+                .padding(.top, 2)
+
+            VStack(spacing: 4) {
+                Text("Delete Task?")
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundStyle(.primary)
+                Text(trimmed.isEmpty ? "This task will be permanently deleted." : "\"\(String(trimmed.prefix(54)))\" will be permanently deleted.")
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .padding(.horizontal, 6)
+            }
+
+            HStack(spacing: 10) {
+                Button {
+                    IOSHaptics.shared.tap()
+                    switchMode(to: .compose, refocusWhenCompose: true)
+                } label: {
+                    Text("Cancel")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 42)
+                        .background(Capsule().fill(Color.primary.opacity(0.08)))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(RowePressScaleStyle())
+
+                Button(role: .destructive) {
+                    guard let item = editingItem else { return }
+                    IOSHaptics.shared.errorBuzz()
+                    store.deleteBlock(in: item.documentId, blockId: item.block.id)
+                    onClose()
+                } label: {
+                    Text("Delete")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 42)
+                        .background(Capsule().fill(Color.red))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(RowePressScaleStyle())
+            }
+            .padding(.top, 2)
         }
     }
 
@@ -1271,14 +1418,9 @@ struct IOSQuickAddTaskCard: View {
                 )
             }
 
-            Menu {
-                Button("Paste Photo from Clipboard", systemImage: "doc.on.clipboard") {
-                    pasteClipboardImage()
-                }
-                Button("Choose from Photos…", systemImage: "photo.on.rectangle") {
-                    IOSHaptics.shared.tap()
-                    showPhotosPicker = true
-                }
+            Button {
+                IOSHaptics.shared.tap()
+                switchMode(to: .photoPicker)
             } label: {
                 Image(systemName: attachedImagesBase64.isEmpty ? "photo.badge.plus" : "photo.fill")
                     .font(.system(size: 14, weight: .medium))
@@ -1287,18 +1429,21 @@ struct IOSQuickAddTaskCard: View {
                     .background(
                         Circle().fill(attachedImagesBase64.isEmpty ? Color.primary.opacity(0.06) : resolvedAccent.opacity(0.15))
                     )
+                    .contentShape(Circle())
             }
+            .buttonStyle(RowePressScaleStyle())
 
             if isEditing, editingItem != nil {
-                Button(role: .destructive) {
+                Button {
                     IOSHaptics.shared.tap()
-                    showDeleteConfirmation = true
+                    switchMode(to: .deleteConfirm)
                 } label: {
                     Image(systemName: "trash")
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(.red)
                         .frame(width: 32, height: 32)
                         .background(Circle().fill(Color.red.opacity(0.10)))
+                        .contentShape(Circle())
                 }
                 .buttonStyle(RowePressScaleStyle())
             } else {
@@ -1376,7 +1521,7 @@ struct IOSQuickAddTaskCard: View {
                         kind: .imageUnavailable,
                         title: "Image unavailable.",
                         subtitleHeadline: "Could not decode attachment.",
-                        isPaused: store.settings.reduceAnimations
+                        isPaused: reduceMotion
                     )
                 }
 
@@ -1388,13 +1533,14 @@ struct IOSQuickAddTaskCard: View {
                         }
                     } label: {
                         Label(didCopyPreviewImage ? "Copied" : "Copy Image", systemImage: didCopyPreviewImage ? "checkmark" : "doc.on.doc")
-                            .font(.system(size: 15, weight: .semibold))
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(didCopyPreviewImage ? .green : .primary)
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 11)
-                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(resolvedAccent))
-                            .foregroundStyle(store.settings.accentColor.prefersDarkForeground(isDark: isDarkMode) ? Color.black : .white)
+                            .frame(height: 50)
+                            .contentShape(Capsule())
                     }
                     .buttonStyle(RowePressScaleStyle())
+                    .roweIOSGlassCapsule(interactive: true)
 
                     Button(role: .destructive) {
                         IOSHaptics.shared.tap()
@@ -1404,13 +1550,14 @@ struct IOSQuickAddTaskCard: View {
                         previewImageIndex = nil
                     } label: {
                         Label("Remove", systemImage: "trash")
-                            .font(.system(size: 15, weight: .semibold))
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 11)
-                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.red.opacity(0.14)))
+                            .font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(.red)
+                            .padding(.horizontal, 20)
+                            .frame(height: 50)
+                            .contentShape(Capsule())
                     }
                     .buttonStyle(RowePressScaleStyle())
+                    .roweIOSGlassCapsule(interactive: true)
                 }
             }
             .padding(20)
@@ -1480,7 +1627,7 @@ struct IOSQuickAddTaskCard: View {
                 repeatRule: repeatRule,
                 attachedImagesBase64: attachedImagesBase64
             )
-            if !store.settings.reduceAnimations && store.settings.crazyTaskComposeAnimation, let onCreatedTaskForFlight {
+            if !reduceMotion && store.settings.crazyTaskComposeAnimation, let onCreatedTaskForFlight {
                 IOSHaptics.shared.tap()
                 onCreatedTaskForFlight(created, textFieldFrame, cardFrame)
             } else {
@@ -1488,5 +1635,155 @@ struct IOSQuickAddTaskCard: View {
                 onClose()
             }
         }
+    }
+}
+
+/// Bespoke animated 30° isometric monochrome trash-discard illustration for the task delete confirmation card.
+/// Shows a bevelled open-lid isometric bin with a floating task slip gently hovering & dipping into the bin
+/// while crisp hollow 4-point diamond motes drift upward.
+private struct RoweIsometricDeleteConfirmArt: View {
+    @Environment(\.colorScheme) private var colorScheme
+    var isPaused: Bool = false
+
+    private let cos30: CGFloat = 0.8660254037844386
+    private let sin30: CGFloat = 0.5
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: isPaused)) { timeline in
+            let t = isPaused ? 0.35 : timeline.date.timeIntervalSinceReferenceDate
+            Canvas { ctx, size in
+                let ink = colorScheme == .dark ? Color(white: 0.94) : Color(white: 0.08)
+                let fill = colorScheme == .dark ? Color(red: 0.11, green: 0.115, blue: 0.125) : Color.white
+                let accentRed = Color.red.opacity(colorScheme == .dark ? 0.88 : 0.82)
+                let cx = size.width * 0.5
+                let cy = size.height * 0.68
+                let unit: CGFloat = min(size.width, size.height) * 0.44
+
+                func proj(_ u: CGFloat, _ v: CGFloat, _ z: CGFloat = 0) -> CGPoint {
+                    CGPoint(
+                        x: cx + (u - v) * cos30 * unit,
+                        y: cy + (u + v) * sin30 * unit - z * unit
+                    )
+                }
+
+                // 1. Subtle shadow base beneath bin
+                var baseShadow = Path()
+                baseShadow.move(to: proj(-0.56, -0.46, -0.02))
+                baseShadow.addLine(to: proj(0.56, -0.46, -0.02))
+                baseShadow.addLine(to: proj(0.56, 0.46, -0.02))
+                baseShadow.addLine(to: proj(-0.56, 0.46, -0.02))
+                baseShadow.closeSubpath()
+                ctx.fill(baseShadow, with: .color(ink.opacity(0.08)))
+
+                // 2. Isometric bin body (solid-ink lower-left bevel + right wall)
+                let bx: CGFloat = 0.46
+                let by: CGFloat = 0.38
+                let bh: CGFloat = 0.72
+
+                var leftWall = Path()
+                leftWall.move(to: proj(-bx, by, 0))
+                leftWall.addLine(to: proj(bx, by, 0))
+                leftWall.addLine(to: proj(bx, by, bh))
+                leftWall.addLine(to: proj(-bx, by, bh))
+                leftWall.closeSubpath()
+                ctx.fill(leftWall, with: .color(ink))
+
+                var rightWall = Path()
+                rightWall.move(to: proj(bx, by, 0))
+                rightWall.addLine(to: proj(bx, -by, 0))
+                rightWall.addLine(to: proj(bx, -by, bh))
+                rightWall.addLine(to: proj(bx, by, bh))
+                rightWall.closeSubpath()
+                ctx.fill(rightWall, with: .color(fill))
+                ctx.stroke(rightWall, with: .color(ink), style: StrokeStyle(lineWidth: 1.5, lineJoin: .round))
+
+                for rib in [-0.14, 0.14] as [CGFloat] {
+                    var rPath = Path()
+                    rPath.move(to: proj(bx, rib, 0.14))
+                    rPath.addLine(to: proj(bx, rib, bh - 0.12))
+                    ctx.stroke(rPath, with: .color(ink.opacity(0.32)), style: StrokeStyle(lineWidth: 1.15, lineCap: .round))
+                }
+
+                var cavity = Path()
+                cavity.move(to: proj(-bx, -by, bh))
+                cavity.addLine(to: proj(bx, -by, bh))
+                cavity.addLine(to: proj(bx, by, bh))
+                cavity.addLine(to: proj(-bx, by, bh))
+                cavity.closeSubpath()
+                ctx.fill(cavity, with: .color(ink.opacity(0.16)))
+                ctx.stroke(cavity, with: .color(ink), style: StrokeStyle(lineWidth: 1.5, lineJoin: .round))
+
+                // 3. Hinged isometric lid hovering/breathing open at back-left edge
+                let lidBreath = CGFloat(sin(t * 2.4)) * 0.06
+                let lidLift: CGFloat = 0.42 + lidBreath
+                var lid = Path()
+                lid.move(to: proj(-bx - 0.04, -by - 0.04, bh + 0.06))
+                lid.addLine(to: proj(-bx - 0.04, by + 0.04, bh + 0.06))
+                lid.addLine(to: proj(-bx - 0.50, by + 0.04, bh + lidLift))
+                lid.addLine(to: proj(-bx - 0.50, -by - 0.04, bh + lidLift))
+                lid.closeSubpath()
+                ctx.fill(lid, with: .color(fill))
+                ctx.stroke(lid, with: .color(ink), style: StrokeStyle(lineWidth: 1.5, lineJoin: .round))
+
+                var handle = Path()
+                handle.move(to: proj(-bx - 0.28, -0.10, bh + lidLift * 0.58 + 0.05))
+                handle.addLine(to: proj(-bx - 0.28, 0.10, bh + lidLift * 0.58 + 0.05))
+                ctx.stroke(handle, with: .color(ink), style: StrokeStyle(lineWidth: 2.0, lineCap: .round))
+
+                // 4. Floating isometric task slip hovering above the open cavity
+                let slipBob = CGFloat(sin(t * 2.4 - 0.6)) * 0.09
+                let slipZ: CGFloat = bh + 0.34 + slipBob
+                let su: CGFloat = 0.28
+                let sv: CGFloat = 0.22
+                var slip = Path()
+                slip.move(to: proj(-su, -sv, slipZ))
+                slip.addLine(to: proj(su, -sv, slipZ))
+                slip.addLine(to: proj(su, sv, slipZ))
+                slip.addLine(to: proj(-su, sv, slipZ))
+                slip.closeSubpath()
+                ctx.fill(slip, with: .color(fill))
+                ctx.stroke(slip, with: .color(accentRed), style: StrokeStyle(lineWidth: 1.5, lineJoin: .round))
+
+                var x1 = Path()
+                x1.move(to: proj(-0.18, -0.06, slipZ))
+                x1.addLine(to: proj(-0.04, 0.08, slipZ))
+                var x2 = Path()
+                x2.move(to: proj(-0.04, -0.06, slipZ))
+                x2.addLine(to: proj(-0.18, 0.08, slipZ))
+                ctx.stroke(x1, with: .color(accentRed), style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
+                ctx.stroke(x2, with: .color(accentRed), style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
+
+                var line1 = Path()
+                line1.move(to: proj(0.04, -0.04, slipZ))
+                line1.addLine(to: proj(0.18, -0.04, slipZ))
+                var line2 = Path()
+                line2.move(to: proj(0.04, 0.08, slipZ))
+                line2.addLine(to: proj(0.15, 0.08, slipZ))
+                ctx.stroke(line1, with: .color(ink.opacity(0.65)), style: StrokeStyle(lineWidth: 1.3, lineCap: .round))
+                ctx.stroke(line2, with: .color(ink.opacity(0.45)), style: StrokeStyle(lineWidth: 1.3, lineCap: .round))
+
+                var guide = Path()
+                guide.move(to: proj(0, 0, slipZ - 0.05))
+                guide.addLine(to: proj(0, 0, bh + 0.03))
+                ctx.stroke(guide, with: .color(accentRed.opacity(0.55)), style: StrokeStyle(lineWidth: 1.1, lineCap: .round, dash: [2.5, 3]))
+
+                // 5. Crisp hollow 4-point diamond motes gently rising
+                let d1Phase = CGFloat(sin(t * 2.0 + 0.4)) * 0.07
+                let d2Phase = CGFloat(cos(t * 1.8)) * 0.06
+                drawHollowDiamond(ctx: ctx, center: proj(0.72, -0.35, bh + 0.36 + d1Phase), radius: 5.5, color: ink)
+                drawHollowDiamond(ctx: ctx, center: proj(-0.78, 0.25, bh + 0.56 + d2Phase), radius: 4.0, color: accentRed)
+            }
+        }
+    }
+
+    private func drawHollowDiamond(ctx: GraphicsContext, center: CGPoint, radius: CGFloat, color: Color) {
+        var p = Path()
+        p.move(to: CGPoint(x: center.x, y: center.y - radius))
+        p.addQuadCurve(to: CGPoint(x: center.x + radius, y: center.y), control: center)
+        p.addQuadCurve(to: CGPoint(x: center.x, y: center.y + radius), control: center)
+        p.addQuadCurve(to: CGPoint(x: center.x - radius, y: center.y), control: center)
+        p.addQuadCurve(to: CGPoint(x: center.x, y: center.y - radius), control: center)
+        p.closeSubpath()
+        ctx.stroke(p, with: .color(color), style: StrokeStyle(lineWidth: 1.25, lineJoin: .round))
     }
 }
