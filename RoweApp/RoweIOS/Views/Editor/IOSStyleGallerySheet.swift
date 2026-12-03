@@ -63,6 +63,10 @@ struct IOSStyleGallerySheet: View {
         return colorScheme == .dark ? "#1C1E26" : "#FFFFFF"
     }
 
+    static let allDetents: Set<PresentationDetent> = [
+        .height(236), .height(280), .height(392), .height(436), .height(444), .height(452), .height(540), .large
+    ]
+
     private func detentHeight(for target: IOSStyleSheetPage) -> CGFloat {
         switch target {
         case .hub: 436
@@ -283,7 +287,7 @@ struct IOSStyleGallerySheet: View {
                     }
                     .frame(maxWidth: .infinity)
                     .frame(height: 112)
-                    .background(tileBackground)
+                    .background(IOSStyleTileBackground())
                     .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
                 }
                 .buttonStyle(RowePressScaleStyle())
@@ -820,12 +824,7 @@ struct IOSStyleGallerySheet: View {
     // MARK: - Helpers
 
     private var tileBackground: some View {
-        RoundedRectangle(cornerRadius: 20, style: .continuous)
-            .fill(Color.primary.opacity(0.075))
-            .overlay(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
-            )
+        IOSStyleTileBackground()
     }
 
     private func subviewHeader(_ title: String, showReset: Bool, onReset: @escaping () -> Void) -> some View {
@@ -923,6 +922,17 @@ struct IOSStyleGallerySheet: View {
             finalImage = image
         }
         return finalImage.jpegData(compressionQuality: quality) ?? data
+    }
+}
+
+private struct IOSStyleTileBackground: View {
+    var body: some View {
+        RoundedRectangle(cornerRadius: 20, style: .continuous)
+            .fill(Color.primary.opacity(0.075))
+            .overlay(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
+            )
     }
 }
 

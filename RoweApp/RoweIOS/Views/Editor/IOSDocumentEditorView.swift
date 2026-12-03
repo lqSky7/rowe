@@ -111,114 +111,7 @@ struct IOSDocumentEditorView: View {
         .toolbarColorScheme(chromeColorScheme, for: .navigationBar)
         .background(IOSTabBarDismissRevealBridge())
         .toolbar {
-            if isBlockSelectionMode {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("Done") {
-                        exitBlockSelection()
-                    }
-                    .fontWeight(.semibold)
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(store.selectedBlockIds.count == visibleBlocks.count ? "None" : "All") {
-                        IOSHaptics.shared.tap()
-                        let allIds = Set(visibleBlocks.map(\.id))
-                        if store.selectedBlockIds == allIds {
-                            store.selectedBlockIds.removeAll()
-                        } else {
-                            store.selectAllBlocks(in: document.id)
-                        }
-                    }
-                    .fontWeight(.semibold)
-                }
-            } else {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button {
-                        IOSHaptics.shared.tap()
-                        withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
-                            showFindBar.toggle()
-                            if showFindBar {
-                                isFindFieldFocused = true
-                            } else {
-                                findQuery = ""
-                                store.inDocumentMatches = []
-                                isFindFieldFocused = false
-                            }
-                        }
-                    } label: {
-                        Image(systemName: "magnifyingglass")
-                    }
-
-                    Button {
-                        IOSHaptics.shared.tap()
-                        IOSKeyboard.dismiss()
-                        withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
-                            store.requestToggleLock(for: document.id)
-                        }
-                    } label: {
-                        let isLocked = document.isLocked
-                        let isUnlocked = store.isDocumentUnlocked(document.id)
-                        Image(systemName: isLocked ? (isUnlocked ? "lock.open.fill" : "lock.fill") : "lock.open")
-                            .foregroundStyle(isLocked ? (isUnlocked ? .green : .orange) : .primary)
-                            .contentTransition(.symbolEffect(.replace))
-                    }
-
-                    Menu {
-                        Button("Export as PDF", systemImage: "doc.richtext") {
-                            exportAndSharePDF()
-                        }
-                        Button("Export as Markdown", systemImage: "doc.text") {
-                            exportAndShareMarkdown()
-                        }
-                    } label: {
-                        Image(systemName: "square.and.arrow.up")
-                    }
-
-                    Menu {
-                        Button("Document Style", systemImage: "paintbrush") {
-                            IOSKeyboard.dismiss()
-                            styleSheetHeight = 436
-                            styleSheetDetent = .height(436)
-                            showStyleSheet = true
-                        }
-                        Button("Table of Contents", systemImage: "list.bullet.indent") {
-                            IOSKeyboard.dismiss()
-                            showTOCSheet = true
-                        }
-                        Button("Find in Document", systemImage: "magnifyingglass") {
-                            withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
-                                showFindBar = true
-                                isFindFieldFocused = true
-                            }
-                        }
-                        Button("Select Blocks", systemImage: "checkmark.circle") {
-                            IOSKeyboard.dismiss()
-                            withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
-                                isBlockSelectionMode = true
-                                if let first = visibleBlocks.first { store.selectSingleBlock(first.id) }
-                            }
-                        }
-                        Divider()
-                        Button(document.isStarred ? "Unstar" : "Star Document", systemImage: document.isStarred ? "star.slash" : "star") {
-                            store.toggleStarDocument(docId: document.id)
-                        }
-                        Button("Duplicate Document", systemImage: "plus.square.on.square") {
-                            store.duplicateDocument(docId: document.id)
-                        }
-                        if document.isLocked && store.isDocumentUnlocked(document.id) {
-                            Button("Remove Lock Permanently", systemImage: "lock.slash") {
-                                store.removeLockPermanently(docId: document.id)
-                            }
-                        }
-                        Button("Move to Trash", systemImage: "trash", role: .destructive) {
-                            IOSHaptics.shared.destructive()
-                            store.moveDocumentToTrash(docId: document.id)
-                            dismiss()
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis")
-                    }
-                }
-            }
+            editorToolbarContent
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             if showFindBar && store.isDocumentUnlocked(document.id) {
@@ -312,6 +205,122 @@ struct IOSDocumentEditorView: View {
             guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
             let screenH = (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.screen.bounds.height ?? 900
             isKeyboardVisible = frame.minY < screenH - 20 && frame.height > 40
+        }
+    }
+
+    @ToolbarContentBuilder
+    private var editorToolbarContent: some ToolbarContent {
+        if isBlockSelectionMode {
+            ToolbarItem(placement: .topBarLeading) {
+                Button("Done") {
+                    exitBlockSelection()
+                }
+                .fontWeight(.semibold)
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(store.selectedBlockIds.count == visibleBlocks.count ? "None" : "All") {
+                    IOSHaptics.shared.tap()
+                    let allIds = Set(visibleBlocks.map(\.id))
+                    if store.selectedBlockIds == allIds {
+                        store.selectedBlockIds.removeAll()
+                    } else {
+                        store.selectAllBlocks(in: document.id)
+                    }
+                }
+                .fontWeight(.semibold)
+            }
+        } else {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    IOSHaptics.shared.tap()
+                    withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+                        showFindBar.toggle()
+                        if showFindBar {
+                            isFindFieldFocused = true
+                        } else {
+                            findQuery = ""
+                            store.inDocumentMatches = []
+                            isFindFieldFocused = false
+                        }
+                    }
+                } label: {
+                    Image(systemName: "magnifyingglass")
+                }
+
+                Button {
+                    IOSHaptics.shared.tap()
+                    IOSKeyboard.dismiss()
+                    withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+                        store.requestToggleLock(for: document.id)
+                    }
+                } label: {
+                    let isLocked = document.isLocked
+                    let isUnlocked = store.isDocumentUnlocked(document.id)
+                    Image(systemName: isLocked ? (isUnlocked ? "lock.open.fill" : "lock.fill") : "lock.open")
+                        .foregroundStyle(isLocked ? (isUnlocked ? .green : .orange) : .primary)
+                        .contentTransition(.symbolEffect(.replace))
+                }
+
+                Menu {
+                    Button("Export as PDF", systemImage: "doc.richtext") {
+                        exportAndSharePDF()
+                    }
+                    Button("Export as Markdown", systemImage: "doc.text") {
+                        exportAndShareMarkdown()
+                    }
+                } label: {
+                    Image(systemName: "square.and.arrow.up")
+                }
+
+                editorMoreMenu
+            }
+        }
+    }
+
+    private var editorMoreMenu: some View {
+        Menu {
+            Button("Document Style", systemImage: "paintbrush") {
+                IOSKeyboard.dismiss()
+                styleSheetHeight = 436
+                styleSheetDetent = .height(436)
+                showStyleSheet = true
+            }
+            Button("Table of Contents", systemImage: "list.bullet.indent") {
+                IOSKeyboard.dismiss()
+                showTOCSheet = true
+            }
+            Button("Find in Document", systemImage: "magnifyingglass") {
+                withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+                    showFindBar = true
+                    isFindFieldFocused = true
+                }
+            }
+            Button("Select Blocks", systemImage: "checkmark.circle") {
+                IOSKeyboard.dismiss()
+                withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+                    isBlockSelectionMode = true
+                    if let first = visibleBlocks.first { store.selectSingleBlock(first.id) }
+                }
+            }
+            Divider()
+            Button(document.isStarred ? "Unstar" : "Star Document", systemImage: document.isStarred ? "star.slash" : "star") {
+                store.toggleStarDocument(docId: document.id)
+            }
+            Button("Duplicate Document", systemImage: "plus.square.on.square") {
+                store.duplicateDocument(docId: document.id)
+            }
+            if document.isLocked && store.isDocumentUnlocked(document.id) {
+                Button("Remove Lock Permanently", systemImage: "lock.slash") {
+                    store.removeLockPermanently(docId: document.id)
+                }
+            }
+            Button("Move to Trash", systemImage: "trash", role: .destructive) {
+                IOSHaptics.shared.destructive()
+                store.moveDocumentToTrash(docId: document.id)
+                dismiss()
+            }
+        } label: {
+            Image(systemName: "ellipsis")
         }
     }
 
@@ -1680,62 +1689,7 @@ struct IOSDocumentEditorView: View {
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 0) {
                         ForEach(Array(headings.enumerated()), id: \.element.id) { idx, h in
-                            let level: Int = {
-                                switch h.textStyle {
-                                case .title, .pageRegular, .pageCard: return 0
-                                case .subtitle: return 1
-                                default: return 2
-                                }
-                            }()
-                            Button {
-                                IOSHaptics.shared.tap()
-                                showTOCSheet = false
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                                    pendingScrollBlockId = h.id
-                                }
-                            } label: {
-                                HStack(spacing: 10) {
-                                    if level > 0 {
-                                        Rectangle()
-                                            .fill(Color.primary.opacity(0.14))
-                                            .frame(width: 1.5, height: 18)
-                                            .padding(.leading, CGFloat(level - 1) * 14 + 4)
-                                    }
-
-                                    Group {
-                                        if level == 0 {
-                                            Circle()
-                                                .fill(Color.primary.opacity(0.75))
-                                                .frame(width: 5.5, height: 5.5)
-                                        } else if level == 1 {
-                                            Circle()
-                                                .strokeBorder(Color.primary.opacity(0.45), lineWidth: 1.2)
-                                                .frame(width: 5.5, height: 5.5)
-                                        } else {
-                                            RoundedRectangle(cornerRadius: 1)
-                                                .fill(Color.primary.opacity(0.32))
-                                                .frame(width: 6, height: 1.5)
-                                        }
-                                    }
-
-                                    Text(h.content.isEmpty ? "Untitled Section" : h.content)
-                                        .font(.system(size: level == 0 ? 15 : (level == 1 ? 14 : 13.5), weight: level == 0 ? .semibold : (level == 1 ? .medium : .regular)))
-                                        .foregroundStyle(level == 0 ? .primary : (level == 1 ? .primary.opacity(0.86) : .secondary))
-                                        .lineLimit(1)
-                                        .truncationMode(.tail)
-
-                                    Spacer(minLength: 6)
-
-                                    Image(systemName: "chevron.right")
-                                        .font(.system(size: 10, weight: .semibold))
-                                        .foregroundStyle(.tertiary)
-                                }
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 12)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-
+                            tocRow(for: h)
                             if idx < headings.count - 1 {
                                 Divider()
                                     .opacity(0.5)
@@ -1757,6 +1711,69 @@ struct IOSDocumentEditorView: View {
             }
         }
         .tint(.primary)
+    }
+
+    private func tocLevel(for style: TextStyle) -> Int {
+        switch style {
+        case .title, .pageRegular, .pageCard: return 0
+        case .subtitle: return 1
+        default: return 2
+        }
+    }
+
+    @ViewBuilder
+    private func tocLevelIndicator(level: Int) -> some View {
+        if level == 0 {
+            Circle()
+                .fill(Color.primary.opacity(0.75))
+                .frame(width: 5.5, height: 5.5)
+        } else if level == 1 {
+            Circle()
+                .strokeBorder(Color.primary.opacity(0.45), lineWidth: 1.2)
+                .frame(width: 5.5, height: 5.5)
+        } else {
+            RoundedRectangle(cornerRadius: 1)
+                .fill(Color.primary.opacity(0.32))
+                .frame(width: 6, height: 1.5)
+        }
+    }
+
+    private func tocRow(for h: Block) -> some View {
+        let level = tocLevel(for: h.textStyle)
+        let fontSize: CGFloat = level == 0 ? 15 : (level == 1 ? 14 : 13.5)
+        let fontWeight: Font.Weight = level == 0 ? .semibold : (level == 1 ? .medium : .regular)
+        let textColor: Color = level == 0 ? .primary : (level == 1 ? .primary.opacity(0.86) : .secondary)
+
+        return Button {
+            IOSHaptics.shared.tap()
+            showTOCSheet = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                pendingScrollBlockId = h.id
+            }
+        } label: {
+            HStack(spacing: 10) {
+                if level > 0 {
+                    Rectangle()
+                        .fill(Color.primary.opacity(0.14))
+                        .frame(width: 1.5, height: 18)
+                        .padding(.leading, CGFloat(level - 1) * 14 + 4)
+                }
+                tocLevelIndicator(level: level)
+                Text(h.content.isEmpty ? "Untitled Section" : h.content)
+                    .font(.system(size: fontSize, weight: fontWeight))
+                    .foregroundStyle(textColor)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 6)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private var colorPickerSheet: some View {
