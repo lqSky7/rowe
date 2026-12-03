@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.32",
+          "buildVersion": "33",
+          "date": "2026-12-03",
+          "localizedDescription": "Rowe Pinboard with Liquid Glass bubble composer, on-device Apple Intelligence + Vision OCR auto-tagging, masonry board, MCP/REST parity, and cloud sync.",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.32/Rowe-1.0.32.ipa",
+          "size": 8925669,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.31",
           "buildVersion": "32",
           "date": "2026-12-03",
