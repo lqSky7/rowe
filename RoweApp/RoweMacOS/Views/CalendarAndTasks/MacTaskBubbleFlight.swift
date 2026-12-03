@@ -38,8 +38,8 @@ struct MacTaskBubbleFlightPayload: Identifiable {
 
 /// Coordinates the reworked macOS Metal Liquid Glass Bubble flight:
 /// - Composer smoothly condenses into one pure Liquid Glass droplet (zero detached floating text).
-/// - A moving app-accent shade sits near the lower (+y) edge underneath the lens in z-order so the
-///   spherical barrel Metal shader refracts and disperses it into a rich bottom crescent, paired with a ~15% soft under-glow.
+/// - A restrained app-accent tint sits near the lower (+y) edge underneath the lens in z-order so the
+///   spherical barrel Metal shader refracts it into a subtle bottom caustic, paired with a ~6% soft under-glow.
 /// - Follows a single silky quintic-eased quadratic Bezier arc with zero overshoot into a locked target:
 ///   either the visible task row's checkbox (unfurling the real row rightward on landing) or the Calendar nav item if off-screen.
 @MainActor
@@ -361,7 +361,7 @@ private struct MacTaskBubbleFrameMetrics {
 
         let pulseU = clamp((u - 0.72) / 0.28)
         let calendarPulseProgress = smoothstep(pulseU)
-        let calendarPulseOpacity = target.isCalendarFallback ? sin(pulseU * .pi) * 0.65 : 0
+        let calendarPulseOpacity = target.isCalendarFallback ? sin(pulseU * .pi) * 0.40 : 0
 
         return MacTaskBubbleFrameMetrics(
             center: currentCenter,
@@ -451,11 +451,11 @@ final class MacBubbleMetalCache {
         float2 invRes = 1.0f / max(u.resolution, float2(1.0f));
         float3 bg = backdrop.sample(s, clamp(posPx * invRes, 0.0f, 1.0f)).rgb;
         if (u.accentRgba.w > 0.002f) {
-            float2 glowCenter = u.center + float2(0.0f, u.halfSize.y * 0.54f);
-            float2 gRadii = max(float2(u.halfSize.x * 0.85f, u.halfSize.y * 0.58f), float2(6.0f));
+            float2 glowCenter = u.center + float2(0.0f, u.halfSize.y * 0.56f);
+            float2 gRadii = max(float2(u.halfSize.x * 0.72f, u.halfSize.y * 0.48f), float2(5.0f));
             float2 gd = (posPx - glowCenter) / gRadii;
-            float falloff = exp(-dot(gd, gd) * 2.0f);
-            float strength = clamp(falloff * u.accentRgba.w * 0.88f, 0.0f, 0.90f);
+            float falloff = exp(-dot(gd, gd) * 2.3f);
+            float strength = clamp(falloff * u.accentRgba.w * 0.30f, 0.0f, 0.34f);
             bg = mix(bg, u.accentRgba.rgb, strength);
         }
         return bg;
@@ -671,23 +671,23 @@ struct MacTaskBubbleFlightOverlay: View {
                     )
 
                     ZStack {
-                        // 1. Subtle ~15% soft ambient accent shadow/glow beneath the floating glass bubble
+                        // 1. Subtle ~6% soft ambient accent shadow/glow beneath the floating glass bubble
                         if m.accentEnvelope > 0.01 {
                             Ellipse()
-                                .fill(payload.accentColor.opacity(0.16 * m.accentEnvelope))
+                                .fill(payload.accentColor.opacity(0.06 * m.accentEnvelope))
                                 .frame(
-                                    width: max(20, m.halfSize.width * 1.9),
-                                    height: max(14, m.halfSize.height * 1.35)
+                                    width: max(16, m.halfSize.width * 1.55),
+                                    height: max(11, m.halfSize.height * 1.05)
                                 )
-                                .blur(radius: 11)
+                                .blur(radius: 9)
                                 .position(
                                     x: m.center.x,
-                                    y: m.center.y + m.halfSize.height * 0.62
+                                    y: m.center.y + m.halfSize.height * 0.58
                                 )
                                 .allowsHitTesting(false)
                         }
 
-                        // 2. True refracting Metal glass bubble passing OVER backdrop + bottom (+y) app-accent shade
+                        // 2. True refracting Metal glass bubble passing OVER backdrop + restrained bottom (+y) app-accent tint
                         if m.lensOpacity > 0.01 {
                             MacTaskBubbleMetalView(
                                 backdropImage: payload.backdropCGImage,
@@ -727,7 +727,7 @@ struct MacTaskBubbleFlightOverlay: View {
                                         colors: [
                                             .white.opacity(0.74),
                                             .white.opacity(0.12),
-                                            payload.accentColor.opacity(0.48 * m.accentEnvelope + 0.14)
+                                            payload.accentColor.opacity(0.18 * m.accentEnvelope + 0.05)
                                         ],
                                         startPoint: .topLeading,
                                         endPoint: .bottom
@@ -743,7 +743,7 @@ struct MacTaskBubbleFlightOverlay: View {
                         // 4. Seamless checkbox handoff rim (crossfades cleanly onto the real row's checkbox)
                         if m.checkboxBorderOpacity > 0.01 {
                             RoundedRectangle(cornerRadius: m.cornerRadius, style: .continuous)
-                                .strokeBorder(payload.accentColor.opacity(0.55 * m.checkboxAccentKiss), lineWidth: 1.4)
+                                .strokeBorder(payload.accentColor.opacity(0.28 * m.checkboxAccentKiss), lineWidth: 1.4)
                                 .background(
                                     RoundedRectangle(cornerRadius: m.cornerRadius, style: .continuous)
                                         .strokeBorder(Color.primary.opacity(0.32), lineWidth: 1.25)

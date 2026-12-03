@@ -467,11 +467,11 @@ func TestMCPClassCreateManageAndSmartPageBreaks(t *testing.T) {
 		return out
 	}
 
-	// 1. Create an empty Class via MCP
+	// 1. Create an empty Class via MCP (with empty subtitle and show_solid_bevel: false)
 	created := callTool(1, "create_class", map[string]any{
 		"title":            "Operating Systems",
 		"course_code":      "CS 320",
-		"subtitle":         "Tue/Thu 2:00 PM",
+		"subtitle":         "",
 		"pattern":          "Isometric Grid",
 		"surface":          "Noir Ink",
 		"show_solid_bevel": false,
@@ -479,6 +479,33 @@ func TestMCPClassCreateManageAndSmartPageBreaks(t *testing.T) {
 	docID, _ := created["documentId"].(string)
 	if docID == "" || created["isClass"] != true {
 		t.Fatalf("expected created class, got %+v", created)
+	}
+
+	// Verify sync pull payload ALWAYS includes all 5 classCardStyle keys (no omitted keys that break Swift Codable)
+	pullRec := reqJSON(http.MethodGet, "https://rowe.example.test/api/v1/sync/pull?since=0", jwt, nil)
+	if pullRec.Code != http.StatusOK {
+		t.Fatalf("sync pull expected 200, got %d: %s", pullRec.Code, pullRec.Body.String())
+	}
+	var pullResp struct {
+		Documents []struct {
+			ID          string `json:"id"`
+			PayloadJSON string `json:"payloadJson"`
+		} `json:"documents"`
+	}
+	_ = json.Unmarshal(pullRec.Body.Bytes(), &pullResp)
+	foundPulledClass := false
+	for _, d := range pullResp.Documents {
+		if d.ID == docID {
+			foundPulledClass = true
+			for _, key := range []string{`"isClassDocument":true`, `"courseCode":"CS 320"`, `"subtitle":""`, `"pattern":"Isometric Grid"`, `"surface":"Noir Ink"`, `"showSolidBevel":false`} {
+				if !strings.Contains(d.PayloadJSON, key) {
+					t.Fatalf("expected sync payload to contain %s, got: %s", key, d.PayloadJSON)
+				}
+			}
+		}
+	}
+	if !foundPulledClass {
+		t.Fatalf("expected created class %s in sync pull response", docID)
 	}
 
 	// 2. List classes -> should return CS 320 with 1 session

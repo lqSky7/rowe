@@ -68,11 +68,11 @@ type roweTaskMeta struct {
 }
 
 type roweClassCardStyle struct {
-	CourseCode     string `json:"courseCode,omitempty"`
-	Subtitle       string `json:"subtitle,omitempty"`
-	Pattern        string `json:"pattern,omitempty"`
-	Surface        string `json:"surface,omitempty"`
-	ShowSolidBevel bool   `json:"showSolidBevel,omitempty"`
+	CourseCode     string `json:"courseCode"`
+	Subtitle       string `json:"subtitle"`
+	Pattern        string `json:"pattern"`
+	Surface        string `json:"surface"`
+	ShowSolidBevel bool   `json:"showSolidBevel"`
 }
 
 type roweClassMeta struct {
@@ -661,7 +661,7 @@ func (h *MCPHandler) toolCreateDocumentPolicy(ctx context.Context, p accessPolic
 	now := time.Now().UTC()
 	var blocks []roweBlock
 	var baseEnvelope string
-	if args.IsClass {
+	if args.IsClass || strings.TrimSpace(args.CourseCode) != "" {
 		todayKey := now.Format("2006-01-02")
 		blocks = buildInitialClassBlocks(docID, now, args.Markdown)
 		metaBytes, _ := json.Marshal(roweClassMeta{
@@ -1912,6 +1912,44 @@ func decodeClassMetadata(payloadJSON string) roweClassMeta {
 		_ = json.Unmarshal([]byte(trimmed), &meta)
 	}
 	return meta
+}
+
+// normalizeClassPayloadForSync ensures classCardStyle always serializes all 5 fields
+// (courseCode, subtitle, pattern, surface, showSolidBevel) so existing DB rows created
+// before omitempty removal decode cleanly on all iOS/macOS client versions.
+func normalizeClassPayloadForSync(payloadJSON string) string {
+	trimmed := strings.TrimSpace(payloadJSON)
+	if !strings.HasPrefix(trimmed, "{") || !strings.Contains(trimmed, `"isClassDocument"`) {
+		return payloadJSON
+	}
+	var env map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(trimmed), &env); err != nil {
+		return payloadJSON
+	}
+	styleRaw, ok := env["classCardStyle"]
+	if !ok {
+		return payloadJSON
+	}
+	var style roweClassCardStyle
+	if err := json.Unmarshal(styleRaw, &style); err != nil {
+		return payloadJSON
+	}
+	if style.Pattern == "" {
+		style.Pattern = "Stacked Pages"
+	}
+	if style.Surface == "" {
+		style.Surface = "Adaptive"
+	}
+	normalizedStyle, err := json.Marshal(style)
+	if err != nil {
+		return payloadJSON
+	}
+	env["classCardStyle"] = json.RawMessage(normalizedStyle)
+	out, err := json.Marshal(env)
+	if err != nil {
+		return payloadJSON
+	}
+	return string(out)
 }
 
 func decodeRoweBlocks(payloadJSON string) []roweBlock {

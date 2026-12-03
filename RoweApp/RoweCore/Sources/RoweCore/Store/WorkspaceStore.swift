@@ -3116,15 +3116,42 @@ public final class WorkspaceStore {
         return enc
     }
 
-    private struct SyncDocumentPayloadEnvelope: Codable {
+    internal struct SyncDocumentPayloadEnvelope: Codable {
         let blocks: [Block]
         let style: DocumentStyle?
         let isClassDocument: Bool?
         let lastClassPageDateKey: String?
         let classCardStyle: ClassCardStyle?
+
+        init(
+            blocks: [Block],
+            style: DocumentStyle?,
+            isClassDocument: Bool?,
+            lastClassPageDateKey: String?,
+            classCardStyle: ClassCardStyle?
+        ) {
+            self.blocks = blocks
+            self.style = style
+            self.isClassDocument = isClassDocument
+            self.lastClassPageDateKey = lastClassPageDateKey
+            self.classCardStyle = classCardStyle
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case blocks, style, isClassDocument, lastClassPageDateKey, classCardStyle
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            blocks = try c.decodeIfPresent([Block].self, forKey: .blocks) ?? []
+            style = try? c.decodeIfPresent(DocumentStyle.self, forKey: .style)
+            isClassDocument = try c.decodeIfPresent(Bool.self, forKey: .isClassDocument)
+            lastClassPageDateKey = try c.decodeIfPresent(String.self, forKey: .lastClassPageDateKey)
+            classCardStyle = try? c.decodeIfPresent(ClassCardStyle.self, forKey: .classCardStyle)
+        }
     }
 
-    private func decodeSyncPayload(from rawJson: String?, decoder: JSONDecoder) -> SyncDocumentPayloadEnvelope? {
+    internal func decodeSyncPayload(from rawJson: String?, decoder: JSONDecoder) -> SyncDocumentPayloadEnvelope? {
         guard let raw = rawJson?.data(using: .utf8) else { return nil }
         if let envelope = try? decoder.decode(SyncDocumentPayloadEnvelope.self, from: raw) {
             return envelope
@@ -3447,14 +3474,10 @@ public final class WorkspaceStore {
                     if let remoteStyle = decodedRemoteStyle {
                         documents[idx].style = remoteStyle
                     }
-                    if let remoteIsClass = decodedEnv?.isClassDocument {
-                        documents[idx].isClassDocument = remoteIsClass
-                    }
-                    if let remoteClassDateKey = decodedEnv?.lastClassPageDateKey {
-                        documents[idx].lastClassPageDateKey = remoteClassDateKey
-                    }
-                    if let remoteCardStyle = decodedEnv?.classCardStyle {
-                        documents[idx].classCardStyle = remoteCardStyle
+                    if let remoteEnv = decodedEnv {
+                        documents[idx].isClassDocument = remoteEnv.isClassDocument ?? false
+                        documents[idx].lastClassPageDateKey = remoteEnv.lastClassPageDateKey
+                        documents[idx].classCardStyle = remoteEnv.classCardStyle
                     }
                     if r.isLocked {
                         documents[idx].encryptedPayload = r.encryptedPayload

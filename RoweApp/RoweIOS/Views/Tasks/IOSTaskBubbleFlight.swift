@@ -35,8 +35,8 @@ struct TaskBubbleFlightPayload: Identifiable {
 
 /// Coordinates the reworked iOS Liquid Glass Bubble task-creation animation:
 /// - Composer smoothly condenses into a single pure Liquid Glass droplet (zero detached floating text).
-/// - A soft app-accent shade rides underneath the lower (+y) edge of the bubble (in z-order under the lens)
-///   so the spherical barrel shader refracts and disperses it into a rich bottom crescent, paired with a ~15% under-glow.
+/// - A subtle app-accent tint rides underneath the lower (+y) edge of the bubble (in z-order under the lens)
+///   so the spherical barrel shader refracts it into a restrained bottom caustic, paired with a ~6% soft under-glow.
 /// - Follows one silky quintic-eased quadratic Bezier arc with zero overshoot into a locked target:
 ///   either the visible task row's checkbox (unfurling the real row rightward on landing) or the Calendar tab icon if off-screen.
 @MainActor
@@ -312,7 +312,7 @@ private struct TaskBubbleFrameMetrics {
         // Calendar icon absorption pulse (only when landing on the off-screen Calendar tab icon)
         let pulseU = clamp((u - 0.72) / 0.28)
         let calendarPulseProgress = smoothstep(pulseU)
-        let calendarPulseOpacity = target.isCalendarFallback ? sin(pulseU * .pi) * 0.65 : 0
+        let calendarPulseOpacity = target.isCalendarFallback ? sin(pulseU * .pi) * 0.40 : 0
 
         return TaskBubbleFrameMetrics(
             center: currentCenter,
@@ -372,23 +372,23 @@ struct IOSTaskBubbleFlightOverlay: View {
                     )
 
                     ZStack {
-                        // 1. Subtle ~15% soft ambient accent shadow/glow underneath the floating glass bubble
+                        // 1. Subtle ~6% soft ambient accent shadow/glow underneath the floating glass bubble
                         if m.accentEnvelope > 0.01 {
                             Ellipse()
-                                .fill(payload.accentColor.opacity(0.16 * m.accentEnvelope))
+                                .fill(payload.accentColor.opacity(0.06 * m.accentEnvelope))
                                 .frame(
-                                    width: max(22, m.halfSize.width * 1.9),
-                                    height: max(16, m.halfSize.height * 1.35)
+                                    width: max(18, m.halfSize.width * 1.55),
+                                    height: max(12, m.halfSize.height * 1.05)
                                 )
-                                .blur(radius: 12)
+                                .blur(radius: 10)
                                 .position(
                                     x: m.center.x,
-                                    y: m.center.y + m.halfSize.height * 0.62
+                                    y: m.center.y + m.halfSize.height * 0.58
                                 )
                                 .allowsHitTesting(false)
                         }
 
-                        // 2. Optical Liquid Glass lens refracting the backdrop + the bottom (+y) app-accent shade beneath it
+                        // 2. Optical Liquid Glass lens refracting the backdrop + a restrained bottom (+y) app-accent tint beneath it
                         if m.lensOpacity > 0.01 {
                             ZStack {
                                 if let snap = payload.backdropSnapshot {
@@ -400,30 +400,30 @@ struct IOSTaskBubbleFlightOverlay: View {
                                         .frame(width: geo.size.width, height: geo.size.height)
                                 }
 
-                                // App-accent shade placed UNDER the lens near the lower (+y) rim so barrel refraction
-                                // stretches and disperses it into a rich liquid bottom crescent inside the bubble
+                                // Restrained app-accent tint placed UNDER the lens near the lower (+y) rim so barrel refraction
+                                // adds a subtle liquid bottom tint without overpowering the glass
                                 if m.accentEnvelope > 0.01 {
                                     Ellipse()
                                         .fill(
                                             RadialGradient(
                                                 colors: [
-                                                    payload.accentColor.opacity(0.92 * m.accentEnvelope),
-                                                    payload.accentColor.opacity(0.42 * m.accentEnvelope),
+                                                    payload.accentColor.opacity(0.32 * m.accentEnvelope),
+                                                    payload.accentColor.opacity(0.12 * m.accentEnvelope),
                                                     payload.accentColor.opacity(0.0)
                                                 ],
                                                 center: .center,
                                                 startRadius: 1,
-                                                endRadius: max(10, m.halfSize.width * 0.85)
+                                                endRadius: max(8, m.halfSize.width * 0.72)
                                             )
                                         )
                                         .frame(
-                                            width: max(16, m.halfSize.width * 1.65),
-                                            height: max(12, m.halfSize.height * 1.10)
+                                            width: max(14, m.halfSize.width * 1.38),
+                                            height: max(10, m.halfSize.height * 0.90)
                                         )
-                                        .blur(radius: max(3.5, m.halfSize.height * 0.22))
+                                        .blur(radius: max(3.0, m.halfSize.height * 0.18))
                                         .position(
                                             x: m.center.x,
-                                            y: m.center.y + m.halfSize.height * 0.54
+                                            y: m.center.y + m.halfSize.height * 0.56
                                         )
                                 }
                             }
@@ -454,7 +454,7 @@ struct IOSTaskBubbleFlightOverlay: View {
                                         colors: [
                                             .white.opacity(0.74),
                                             .white.opacity(0.12),
-                                            payload.accentColor.opacity(0.48 * m.accentEnvelope + 0.14)
+                                            payload.accentColor.opacity(0.18 * m.accentEnvelope + 0.05)
                                         ],
                                         startPoint: .topLeading,
                                         endPoint: .bottom
@@ -471,7 +471,7 @@ struct IOSTaskBubbleFlightOverlay: View {
                         if m.checkboxBorderOpacity > 0.01 {
                             RoundedRectangle(cornerRadius: m.cornerRadius, style: .continuous)
                                 .strokeBorder(
-                                    payload.accentColor.opacity(0.55 * m.checkboxAccentKiss)
+                                    payload.accentColor.opacity(0.28 * m.checkboxAccentKiss)
                                         .blendMode(.normal),
                                     lineWidth: 1.5
                                 )

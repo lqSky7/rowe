@@ -429,6 +429,29 @@ public struct ClassCardStyle: Codable, Hashable, Sendable {
         self.surface = surface
         self.showSolidBevel = showSolidBevel
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case courseCode, subtitle, pattern, surface, showSolidBevel
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        courseCode = try c.decodeIfPresent(String.self, forKey: .courseCode) ?? ""
+        subtitle = try c.decodeIfPresent(String.self, forKey: .subtitle) ?? ""
+        if let rawPattern = try c.decodeIfPresent(String.self, forKey: .pattern),
+           let parsedPattern = ClassCardPattern(rawValue: rawPattern) {
+            pattern = parsedPattern
+        } else {
+            pattern = .stackedSheets
+        }
+        if let rawSurface = try c.decodeIfPresent(String.self, forKey: .surface),
+           let parsedSurface = ClassCardSurface(rawValue: rawSurface) {
+            surface = parsedSurface
+        } else {
+            surface = .adaptive
+        }
+        showSolidBevel = try c.decodeIfPresent(Bool.self, forKey: .showSolidBevel) ?? true
+    }
 }
 
 public struct RoweDocument: Identifiable, Codable, Hashable, Sendable {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"rowe-server/internal/middleware"
@@ -40,6 +41,11 @@ func (h *SyncHandler) Pull(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not pull documents")
 		return
+	}
+	for i := range docs {
+		if !docs[i].IsLocked && strings.Contains(docs[i].PayloadJSON, `"isClassDocument"`) {
+			docs[i].PayloadJSON = normalizeClassPayloadForSync(docs[i].PayloadJSON)
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"serverTime": time.Now().UTC().UnixMilli(),
@@ -113,6 +119,9 @@ func (h *SyncHandler) GetDocument(w http.ResponseWriter, r *http.Request) {
 		}
 		writeError(w, http.StatusInternalServerError, "could not load document")
 		return
+	}
+	if !doc.IsLocked && strings.Contains(doc.PayloadJSON, `"isClassDocument"`) {
+		doc.PayloadJSON = normalizeClassPayloadForSync(doc.PayloadJSON)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"document": doc})
 }

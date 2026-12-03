@@ -223,4 +223,52 @@ struct DocumentAndTableOperationsTests {
         #expect(decodedAudio.audioWaveformSamples == [0.2, 0.8, 0.5])
         #expect(decodedAudio.content == "Prof Q&A")
     }
+
+    @Test("MCP class sync payload with omitted optional ClassCardStyle keys decodes as a Class document")
+    @MainActor
+    func testMCPClassPayloadWithOmittedFieldsDecodesCleanly() {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("rowe-mcp-class-\(UUID().uuidString)")
+        let store = WorkspaceStore(directoryURL: tempDir)
+
+        // Simulates a legacy MCP payload where Go omitempty omitted subtitle, courseCode, or showSolidBevel
+        let rawPayload = """
+        {
+          "blocks": [
+            {
+              "id": "b1",
+              "documentId": "cls-1",
+              "kind": "text",
+              "content": "Thu, Dec 3, 2026",
+              "textStyle": "caption",
+              "listStyle": "none",
+              "indentLevel": 0,
+              "alignment": "leading",
+              "decoration": "none",
+              "color": "Gray",
+              "updatedAt": "2026-12-03T10:00:00Z"
+            }
+          ],
+          "isClassDocument": true,
+          "lastClassPageDateKey": "2026-12-03",
+          "classCardStyle": {
+            "courseCode": "CS 320",
+            "pattern": "Isometric Grid",
+            "surface": "Noir Ink"
+          }
+        }
+        """
+
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let env = store.decodeSyncPayload(from: rawPayload, decoder: decoder)
+        #expect(env != nil)
+        #expect(env?.isClassDocument == true)
+        #expect(env?.lastClassPageDateKey == "2026-12-03")
+        #expect(env?.blocks.count == 1)
+        #expect(env?.classCardStyle?.courseCode == "CS 320")
+        #expect(env?.classCardStyle?.subtitle == "")
+        #expect(env?.classCardStyle?.pattern == .isoGrid)
+        #expect(env?.classCardStyle?.surface == .inverted)
+        #expect(env?.classCardStyle?.showSolidBevel == true)
+    }
 }
