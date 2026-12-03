@@ -34,7 +34,6 @@ struct IOSCompactImagePicker<Label: View, S: InsettableShape>: View {
                         NavigationStack {
                             PhotosPicker("", selection: $selection, matching: .images)
                                 .photosPickerStyle(.inline)
-                                .photosPickerMetadataOptions([.removeLocation])
                                 .navigationTitle("Photos")
                                 .navigationBarTitleDisplayMode(.inline)
                                 .toolbar {
@@ -58,7 +57,6 @@ struct IOSCompactImagePicker<Label: View, S: InsettableShape>: View {
     private var inlinePickerContent: some View {
         PhotosPicker("", selection: $selection, matching: .images)
             .photosPickerStyle(.inline)
-            .photosPickerMetadataOptions([.removeLocation])
             .photosPickerDisabledCapabilities(.collectionNavigation)
             .photosPickerAccessoryVisibility(.hidden)
     }
