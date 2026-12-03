@@ -23,7 +23,7 @@ struct WorkspaceSidebarView: View {
     }
 
     private var activeVisibleDocs: [RoweDocument] {
-        store.visibleDocuments.filter { !$0.isTrashed }
+        store.visibleDocuments.filter { !$0.isTrashed && !$0.isClassDocument }
     }
 
     var body: some View {

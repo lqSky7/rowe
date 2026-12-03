@@ -204,10 +204,21 @@ struct IOSStyleGallerySheet: View {
         }
     }
 
-    // MARK: - 1. Main Style Hub (Pure Monochrome 30° Isometric Vector Tiles)
+    // MARK: - 1. Main Style Hub (Expressive, Distinct, Tactile Preview Tiles)
 
     private var hubGridView: some View {
-        VStack(spacing: 12) {
+        let activeTextInk: Color = document.style.safeTextColorHex.map(Color.init(hex:)) ?? .primary
+        let activePaperColor: Color = document.style.documentColorHex.map(Color.init(hex:))
+            ?? (colorScheme == .dark ? Color(hex: "#262830") : Color(hex: "#FAF6EE"))
+        let activeBackdropColors: [Color] = {
+            if !document.style.backdropColorsHex.isEmpty {
+                let mapped = document.style.backdropColorsHex.map(Color.init(hex:))
+                return mapped.count >= 2 ? mapped : [mapped[0], mapped[0].opacity(0.65)]
+            }
+            return [Color(hex: "#F5CBA7"), Color(hex: "#C5B4FF")]
+        }()
+
+        return VStack(spacing: 12) {
             HStack {
                 Text("Document Style")
                     .font(.system(size: 18, weight: .bold))
@@ -233,9 +244,24 @@ struct IOSStyleGallerySheet: View {
                     IOSHaptics.shared.tap()
                     navigateTo(.textColor)
                 } label: {
-                    VStack(spacing: 6) {
-                        IOSStyleIsoTileArt(kind: .textColor)
-                            .frame(width: 58, height: 54)
+                    VStack(spacing: 8) {
+                        ZStack {
+                            HStack(spacing: -5) {
+                                Circle().fill(Color(hex: "#FF6D00")).frame(width: 15, height: 15)
+                                Circle().fill(Color(hex: "#4A90E2")).frame(width: 15, height: 15)
+                                Circle().fill(Color(hex: "#00BFA5")).frame(width: 15, height: 15)
+                                Circle().fill(Color(hex: "#C5B4FF")).frame(width: 15, height: 15)
+                            }
+                            .offset(y: 17)
+                            .opacity(0.92)
+
+                            Image(systemName: "pencil.tip")
+                                .font(.system(size: 28, weight: .semibold))
+                                .foregroundStyle(activeTextInk)
+                                .rotationEffect(.degrees(-14))
+                                .offset(y: -6)
+                        }
+                        .frame(height: 52)
                         Text("Text Color")
                             .font(.system(size: 13.5, weight: .medium))
                             .foregroundStyle(.primary)
@@ -252,7 +278,7 @@ struct IOSStyleGallerySheet: View {
                     IOSHaptics.shared.tap()
                     navigateTo(.font)
                 } label: {
-                    HStack(spacing: 12) {
+                    HStack(spacing: 8) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(document.style.fontFamily.rawValue)
                                 .font(IOSTheme.font(for: .title, family: document.style.fontFamily, isBold: true))
@@ -263,8 +289,17 @@ struct IOSStyleGallerySheet: View {
                                 .foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 4)
-                        IOSStyleIsoTileArt(kind: .font)
-                            .frame(width: 68, height: 64)
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(Color.primary.opacity(0.06))
+                                .frame(width: 64, height: 64)
+                                .rotationEffect(.degrees(6))
+                            Text("Aa")
+                                .font(IOSTheme.font(for: .title, family: document.style.fontFamily, isBold: true))
+                                .font(.system(size: 30, weight: .bold))
+                                .foregroundStyle(.primary)
+                                .rotationEffect(.degrees(-4))
+                        }
                     }
                     .padding(.horizontal, 16)
                     .frame(maxWidth: .infinity)
@@ -278,9 +313,35 @@ struct IOSStyleGallerySheet: View {
             // Row 2: Cover + Backdrop + Paper
             HStack(spacing: 12) {
                 PhotosPicker(selection: $pickedCoverItem, matching: .images, photoLibrary: .shared()) {
-                    VStack(spacing: 6) {
-                        IOSStyleIsoTileArt(kind: .cover)
-                            .frame(width: 58, height: 54)
+                    VStack(spacing: 8) {
+                        ZStack {
+                            if let b64 = document.style.customBackdropBase64,
+                               let data = Data(base64Encoded: b64),
+                               let uiImg = UIImage(data: data) {
+                                Image(uiImage: uiImg)
+                                    .resizable()
+                                    .scaledToFill()
+                            } else if let cover = document.style.coverImageName {
+                                IOSCoverArtwork(artworkName: cover)
+                            } else {
+                                LinearGradient(
+                                    colors: [Color(hex: "#FFB38A"), Color(hex: "#FF7B89"), Color(hex: "#6B5CE7")],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                                Image(systemName: "photo.fill")
+                                    .font(.system(size: 20, weight: .semibold))
+                                    .foregroundStyle(.white.opacity(0.92))
+                            }
+                        }
+                        .frame(width: 56, height: 48)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(.white.opacity(0.24), lineWidth: 0.9)
+                        )
+                        .shadow(color: .black.opacity(0.18), radius: 5, y: 2)
+
                         Text("Cover")
                             .font(.system(size: 13.5, weight: .medium))
                             .foregroundStyle(.primary)
@@ -296,9 +357,22 @@ struct IOSStyleGallerySheet: View {
                     IOSHaptics.shared.tap()
                     navigateTo(.backdrop)
                 } label: {
-                    VStack(spacing: 6) {
-                        IOSStyleIsoTileArt(kind: .backdrop)
-                            .frame(width: 58, height: 54)
+                    VStack(spacing: 8) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(
+                                    LinearGradient(
+                                        colors: activeBackdropColors,
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    )
+                                )
+                                .frame(width: 56, height: 48)
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(activePaperColor)
+                                .frame(width: 28, height: 34)
+                                .shadow(color: .black.opacity(0.22), radius: 4, y: 2)
+                        }
                         Text("Backdrop")
                             .font(.system(size: 13.5, weight: .medium))
                             .foregroundStyle(.primary)
@@ -314,9 +388,30 @@ struct IOSStyleGallerySheet: View {
                     IOSHaptics.shared.tap()
                     navigateTo(.paper)
                 } label: {
-                    VStack(spacing: 6) {
-                        IOSStyleIsoTileArt(kind: .paper)
-                            .frame(width: 58, height: 54)
+                    VStack(spacing: 8) {
+                        ZStack(alignment: .leading) {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(activePaperColor)
+                                .frame(width: 44, height: 50)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .strokeBorder(Color.primary.opacity(0.18), lineWidth: 1)
+                                )
+                                .shadow(color: .black.opacity(0.16), radius: 4, y: 2)
+                            Rectangle()
+                                .fill(Color(hex: "#E57373").opacity(0.55))
+                                .frame(width: 1.2, height: 44)
+                                .padding(.leading, 10)
+                            VStack(spacing: 6) {
+                                ForEach(0..<4, id: \.self) { idx in
+                                    Capsule()
+                                        .fill(Color.primary.opacity(0.25))
+                                        .frame(width: idx == 3 ? 16 : 24, height: 1.8)
+                                }
+                            }
+                            .padding(.leading, 14)
+                        }
+                        .rotationEffect(.degrees(-4))
                         Text("Paper")
                             .font(.system(size: 13.5, weight: .medium))
                             .foregroundStyle(.primary)
@@ -346,8 +441,29 @@ struct IOSStyleGallerySheet: View {
                                 .lineLimit(1)
                         }
                         Spacer(minLength: 4)
-                        IOSStyleIsoTileArt(kind: .styles)
-                            .frame(width: 78, height: 68)
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(LinearGradient(colors: [Color(hex: "#F5CBA7"), Color(hex: "#F4B400")], startPoint: .top, endPoint: .bottom))
+                                .frame(width: 34, height: 46)
+                                .rotationEffect(.degrees(-14))
+                                .offset(x: -16, y: 4)
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(LinearGradient(colors: [Color(hex: "#4A90E2"), Color(hex: "#6B5CE7")], startPoint: .top, endPoint: .bottom))
+                                .frame(width: 34, height: 46)
+                                .rotationEffect(.degrees(13))
+                                .offset(x: 16, y: 4)
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(LinearGradient(colors: [Color(hex: "#00BFA5"), Color(hex: "#045D44")], startPoint: .topLeading, endPoint: .bottomTrailing))
+                                .frame(width: 36, height: 50)
+                                .overlay(
+                                    VStack(spacing: 4) {
+                                        Capsule().fill(.white.opacity(0.85)).frame(width: 18, height: 3)
+                                        Capsule().fill(.white.opacity(0.55)).frame(width: 14, height: 2.5)
+                                    }
+                                )
+                                .shadow(color: .black.opacity(0.24), radius: 5, y: 2)
+                        }
+                        .frame(width: 74, height: 60)
                     }
                     .padding(.horizontal, 16)
                     .frame(maxWidth: .infinity)
@@ -361,9 +477,19 @@ struct IOSStyleGallerySheet: View {
                     IOSHaptics.shared.tap()
                     navigateTo(.separators)
                 } label: {
-                    VStack(spacing: 6) {
-                        IOSStyleIsoTileArt(kind: .separators)
-                            .frame(width: 58, height: 54)
+                    VStack(spacing: 8) {
+                        VStack(spacing: 8) {
+                            HStack(spacing: 5) {
+                                ForEach(0..<3, id: \.self) { _ in
+                                    Circle().fill(Color.primary.opacity(0.65)).frame(width: 4, height: 4)
+                                }
+                            }
+                            IOSDoodleSeparatorView(color: .primary.opacity(0.85))
+                                .frame(width: 68, height: 10)
+                            IOSWashiSeparatorView(patternId: document.style.washiPatternId ?? "peachy_peach", height: 12)
+                                .frame(width: 68)
+                        }
+                        .frame(height: 50)
                         Text("Separators")
                             .font(.system(size: 13.5, weight: .medium))
                             .foregroundStyle(.primary)

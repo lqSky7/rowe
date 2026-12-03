@@ -138,3 +138,94 @@ static inline float3 sdgRoundedBox(float2 p, float2 b, float r) {
 
     return half4(rS.r, gS.g, bS.b, alpha) * clipMask;
 }
+
+/// Layer 3: Apple Intelligence / GlassGlow volumetric luminous aura for Pinboard cards while tagging.
+/// Derived from GlassGlow.metal's multi-blob volumetric light field + beveled edge refraction + outward bloom halo,
+/// using exact analytical `sdgRoundedBox` so it tracks live SpringBoard card expansion at 120Hz with zero CPU snapshots.
+[[ stitchable ]] half4 pinCardAppleGlow(
+    float2 position,
+    half4 color,
+    float2 boundsSize,
+    float padding,
+    float cornerRadius,
+    float phase,
+    float intensity,
+    float expandScale,
+    float isDark
+) {
+    if (intensity <= 0.002f) {
+        return half4(0.0h);
+    }
+
+    float2 center = boundsSize * 0.5f;
+    float2 cardHalf = max(boundsSize * 0.5f - float2(padding), float2(12.0f)) * max(expandScale, 0.95f);
+    float rCorner = clamp(cornerRadius, 6.0f, min(cardHalf.x, cardHalf.y));
+    float2 delta = position - center;
+
+    float3 sdg = sdgRoundedBox(delta, cardHalf, rCorner);
+    float sd = sdg.x;
+    float2 normal = float2(sdg.y, sdg.z);
+
+    float boxH = max(cardHalf.y * 2.0f, 32.0f);
+    float stretch = max(1.0f, (cardHalf.x / max(cardHalf.y, 1.0f)) / 1.15f);
+    float2 p = float2(delta.x / (boxH * stretch), -delta.y / boxH);
+
+    float3 palette[5] = {
+        float3(0.66f, 0.35f, 0.99f),
+        float3(0.22f, 0.76f, 0.99f),
+        float3(0.98f, 0.44f, 0.72f),
+        float3(1.00f, 0.62f, 0.28f),
+        float3(0.42f, 0.46f, 1.00f)
+    };
+    float speeds[5] = { 1.05f, -0.88f, 1.32f, -1.14f, 0.74f };
+    float offsets[5] = { 0.0f, 1.25f, 2.51f, 3.77f, 5.02f };
+
+    float depth = max(-sd, 0.0f);
+    float outside = max(sd, 0.0f);
+    float bevelW = clamp(min(cardHalf.x, cardHalf.y) * 0.24f, 10.0f, 28.0f);
+    float bev = pow(clamp(1.0f - depth / bevelW, 0.0f, 1.0f), 2.1f);
+    float2 refractedP = p - float2(normal.x, -normal.y) * (0.065f * bev);
+
+    float3 rimLight = float3(0.0f);
+    float3 innerLight = float3(0.0f);
+    float3 haloLight = float3(0.0f);
+
+    for (int k = 0; k < 5; k++) {
+        float ang = phase * speeds[k] + offsets[k];
+        float2 blobPos = float2(
+            0.54f * cos(ang) + 0.12f * sin(ang * 1.7f),
+            0.48f * sin(ang * 0.92f) + 0.10f * cos(ang * 1.3f)
+        );
+        float r2 = 0.26f;
+
+        float2 dRim = p - blobPos;
+        rimLight += exp(-dot(dRim, dRim) / r2) * palette[k];
+
+        float2 dIn = refractedP - blobPos;
+        innerLight += exp(-dot(dIn, dIn) / (r2 * 1.15f)) * palette[k];
+
+        float2 dHalo = p - blobPos;
+        haloLight += exp(-dot(dHalo, dHalo) / (r2 * 1.85f)) * palette[k];
+    }
+
+    rimLight = 1.0f - exp(-1.55f * rimLight);
+    innerLight = 1.0f - exp(-1.25f * innerLight);
+    haloLight = 1.0f - exp(-1.45f * haloLight);
+
+    float rimWidth = isDark > 0.5f ? 2.6f : 2.9f;
+    float rimMask = exp(-abs(sd) / rimWidth);
+    float3 rimRGB = rimMask * (mix(rimLight, float3(1.0f), 0.28f) * (isDark > 0.5f ? 1.15f : 0.95f));
+
+    float insideMask = 1.0f - smoothstep(-1.0f, 1.0f, sd);
+    float innerBand = insideMask * exp(-depth / 14.0f) * (isDark > 0.5f ? 0.42f : 0.28f);
+    float3 innerRGB = innerBand * innerLight;
+
+    float haloFalloff = exp(-outside / max(padding * 0.42f, 5.0f)) * smoothstep(-1.5f, 2.5f, sd);
+    float borderDist = min(min(position.x, position.y), min(boundsSize.x - position.x, boundsSize.y - position.y));
+    float edgeFade = smoothstep(0.0f, max(padding * 0.48f, 4.0f), borderDist);
+    float3 haloRGB = haloFalloff * edgeFade * haloLight * (isDark > 0.5f ? 0.72f : 0.48f);
+
+    float3 totalRGB = (rimRGB + innerRGB + haloRGB) * intensity;
+    float outAlpha = clamp(max(totalRGB.r, max(totalRGB.g, totalRGB.b)), 0.0f, 1.0f);
+    return half4(half3(clamp(totalRGB, float3(0.0f), float3(1.0f))), half(outAlpha));
+}

@@ -15,6 +15,7 @@ struct IOSDocumentEditorView: View {
     let document: RoweDocument
 
     @Namespace private var editorSheetNS
+    @Namespace private var editorBottomMorphNS
     @State private var isBlockSelectionMode = false
     @State private var showStyleSheet = false
     @State private var styleSheetHeight: CGFloat = 436
@@ -241,6 +242,8 @@ struct IOSDocumentEditorView: View {
                     exitBlockSelection()
                 }
                 .fontWeight(.semibold)
+                .foregroundStyle(.primary)
+                .tint(.primary)
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button(store.selectedBlockIds.count == visibleBlocks.count ? "None" : "All") {
@@ -253,6 +256,8 @@ struct IOSDocumentEditorView: View {
                     }
                 }
                 .fontWeight(.semibold)
+                .foregroundStyle(.primary)
+                .tint(.primary)
             }
         } else {
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -270,7 +275,9 @@ struct IOSDocumentEditorView: View {
                     }
                 } label: {
                     Image(systemName: "magnifyingglass")
+                        .foregroundStyle(.primary)
                 }
+                .tint(.primary)
 
                 Button {
                     IOSHaptics.shared.tap()
@@ -285,6 +292,7 @@ struct IOSDocumentEditorView: View {
                         .foregroundStyle(isLocked ? (isUnlocked ? .green : .orange) : .primary)
                         .contentTransition(.symbolEffect(.replace))
                 }
+                .tint(.primary)
 
                 Menu {
                     Button("Export as PDF", systemImage: "doc.richtext") {
@@ -295,7 +303,9 @@ struct IOSDocumentEditorView: View {
                     }
                 } label: {
                     Image(systemName: "square.and.arrow.up")
+                        .foregroundStyle(.primary)
                 }
+                .tint(.primary)
 
                 editorMoreMenu
             }
@@ -346,7 +356,9 @@ struct IOSDocumentEditorView: View {
             }
         } label: {
             Image(systemName: "ellipsis")
+                .foregroundStyle(.primary)
         }
+        .tint(.primary)
     }
 
     private func decodeCustomBackdropIfNeeded() {
@@ -923,7 +935,7 @@ struct IOSDocumentEditorView: View {
                 surfaceColor: hasCardSurface ? nil : pageSurfaceColor
             )
 
-            Group {
+            IOSGlassMorphContainer(spacing: 16) {
                 if showVoiceRecorder {
                     RoweCompactVoiceRecorderView(
                         onSave: { clip in
@@ -958,7 +970,6 @@ struct IOSDocumentEditorView: View {
                     blockSelectionFormatSheet
                         .padding(.horizontal, 12)
                         .padding(.bottom, 8)
-                        .transition(.roweConvergeUnblur)
                 } else if showKeyboardPhotoPicker {
                     docInlinePhotoPickerCard
                         .padding(.horizontal, 12)
@@ -973,7 +984,6 @@ struct IOSDocumentEditorView: View {
                     normalBottomBar
                         .padding(.horizontal, 18)
                         .padding(.bottom, 10)
-                        .transition(.roweConvergeUnblur)
                 }
             }
         }
@@ -1104,9 +1114,7 @@ struct IOSDocumentEditorView: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
             }
-            .background(pageSurfaceColor.opacity(0.76), in: Capsule())
-            .background(.ultraThinMaterial, in: Capsule())
-            .roweIOSGlassCapsule(interactive: false)
+            .roweIOSGlassCapsule(interactive: true)
 
             Button {
                 IOSHaptics.shared.tap()
@@ -1121,8 +1129,6 @@ struct IOSDocumentEditorView: View {
                     .contentShape(Circle())
             }
             .buttonStyle(RowePressScaleStyle())
-            .background(pageSurfaceColor.opacity(0.76), in: Circle())
-            .background(.ultraThinMaterial, in: Circle())
             .roweIOSGlass(in: Circle(), interactive: true)
         }
     }
@@ -1139,7 +1145,7 @@ struct IOSDocumentEditorView: View {
                 } label: {
                     Image(systemName: "paintbrush")
                         .font(.system(size: 17, weight: .medium))
-                        .frame(width: 48, height: 44)
+                        .frame(width: 46, height: 46)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(RowePressScaleStyle())
@@ -1157,7 +1163,7 @@ struct IOSDocumentEditorView: View {
                 } label: {
                     Image(systemName: "textformat")
                         .font(.system(size: 17, weight: .medium))
-                        .frame(width: 48, height: 44)
+                        .frame(width: 46, height: 46)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(RowePressScaleStyle())
@@ -1169,7 +1175,7 @@ struct IOSDocumentEditorView: View {
                 } label: {
                     Image(systemName: "list.bullet.indent")
                         .font(.system(size: 17, weight: .medium))
-                        .frame(width: 48, height: 44)
+                        .frame(width: 46, height: 46)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(RowePressScaleStyle())
@@ -1177,10 +1183,8 @@ struct IOSDocumentEditorView: View {
             }
             .foregroundStyle(.primary)
             .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(pageSurfaceColor.opacity(0.76), in: Capsule())
-            .background(.ultraThinMaterial, in: Capsule())
-            .roweIOSGlassCapsule(interactive: false)
+            .roweIOSGlassCapsule(interactive: true)
+            .roweIOSGlassMorphID("editorBlockFormatMorph", in: editorBottomMorphNS)
 
             Spacer()
 
@@ -1220,8 +1224,6 @@ struct IOSDocumentEditorView: View {
                         .contentShape(Circle())
                 }
                 .buttonStyle(RowePressScaleStyle())
-                .background(pageSurfaceColor.opacity(0.76), in: Circle())
-                .background(.ultraThinMaterial, in: Circle())
                 .roweIOSGlass(in: Circle(), interactive: true)
 
                 Button {
@@ -1230,14 +1232,12 @@ struct IOSDocumentEditorView: View {
                     showInsertSheet = true
                 } label: {
                     Image(systemName: "plus")
-                        .font(.system(size: 20, weight: .semibold))
+                        .font(.system(size: 19, weight: .semibold))
                         .foregroundStyle(.primary)
-                        .frame(width: 48, height: 48)
+                        .frame(width: 46, height: 46)
                         .contentShape(Circle())
                 }
                 .buttonStyle(RowePressScaleStyle())
-                .background(pageSurfaceColor.opacity(0.76), in: Circle())
-                .background(.ultraThinMaterial, in: Circle())
                 .roweIOSGlass(in: Circle(), interactive: true)
                 .matchedTransitionSource(id: "editor-insert", in: editorSheetNS)
             }
@@ -1659,9 +1659,8 @@ struct IOSDocumentEditorView: View {
             .foregroundStyle(.primary)
         }
         .padding(14)
-        .background(pageSurfaceColor.opacity(0.82), in: RoundedRectangle(cornerRadius: 26, style: .continuous))
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
         .roweIOSGlassRoundedRect(radius: 26, interactive: false)
+        .roweIOSGlassMorphID("editorBlockFormatMorph", in: editorBottomMorphNS)
         .iosDragToDismiss { exitBlockSelection() }
     }
 

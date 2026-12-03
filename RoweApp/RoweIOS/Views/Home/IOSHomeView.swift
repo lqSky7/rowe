@@ -28,7 +28,7 @@ struct IOSHomeView: View {
     }
 
     private var allUnfilteredDocs: [RoweDocument] {
-        store.visibleDocuments.filter { !$0.isTrashed }.sorted { $0.updatedAt > $1.updatedAt }
+        store.visibleDocuments.filter { !$0.isTrashed && !$0.isClassDocument }.sorted { $0.updatedAt > $1.updatedAt }
     }
 
     private var activeDocs: [RoweDocument] {

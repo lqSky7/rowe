@@ -26,12 +26,16 @@ struct PinboardView: View {
 
     private var isDark: Bool { colorScheme == .dark }
 
+    private var resolvedAccentHex: String {
+        store.settings.accentColor.resolvedHex(isDark: isDark)
+    }
+
     private var resolvedAccent: Color {
-        Color(hex: store.settings.accentColor.resolvedHex(isDark: isDark))
+        Color(hex: resolvedAccentHex)
     }
 
     private var onAccentForeground: Color {
-        store.settings.accentColor.prefersDarkForeground(isDark: isDark)
+        (DocumentStyle.isHexLight(resolvedAccentHex) || store.settings.accentColor.prefersDarkForeground(isDark: isDark))
             ? Color(hex: "#111317")
             : .white
     }
@@ -91,6 +95,11 @@ struct PinboardView: View {
                                 .frame(maxWidth: .infinity)
                                 .padding(.top, 72)
                         } else {
+                            let layoutAnimationKey = pins.map { doc -> String in
+                                let tagCount = doc.pinMetadata?.effectiveTags.count ?? 0
+                                let tagging = doc.pinMetadata?.isTaggingInFlight == true ? 1 : 0
+                                return "\(doc.id)-\(tagCount)-\(tagging)"
+                            }
                             PinboardMasonryLayout(columns: cols, spacing: 14) {
                                 ForEach(pins) { doc in
                                     if let pin = doc.pinMetadata {
@@ -99,6 +108,7 @@ struct PinboardView: View {
                                             pin: pin,
                                             isHighlighted: store.highlightedPinId == doc.id,
                                             resolvedAccent: resolvedAccent,
+                                            reduceMotion: store.settings.reduceAnimations,
                                             onTap: {
                                                 HapticsManager.shared.tap()
                                                 withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
@@ -120,8 +130,8 @@ struct PinboardView: View {
                             .padding(.top, 14)
                             .padding(.bottom, 48)
                             .animation(
-                                store.settings.reduceAnimations ? .easeInOut(duration: 0.14) : .spring(response: 0.36, dampingFraction: 0.84),
-                                value: pins.map(\.id)
+                                store.settings.reduceAnimations ? .easeInOut(duration: 0.14) : .spring(response: 0.40, dampingFraction: 0.82),
+                                value: layoutAnimationKey
                             )
                         }
                     }
@@ -285,23 +295,20 @@ struct PinboardView: View {
                                     selectedTag = isActive ? nil : entry.tag
                                 }
                             } label: {
-                                if isActive {
-                                    Text("#\(entry.tag)")
-                                        .font(.system(size: 11.5, weight: .semibold))
-                                        .foregroundStyle(onAccentForeground)
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 5)
-                                        .background(Capsule().fill(resolvedAccent))
-                                        .contentShape(Capsule())
-                                } else {
-                                    Text("#\(entry.tag)")
-                                        .font(.system(size: 11.5, weight: .medium))
-                                        .foregroundStyle(.secondary)
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 5)
-                                        .contentShape(Capsule())
-                                        .roweGlassCapsule(interactive: true)
-                                }
+                                Text("#\(entry.tag)")
+                                    .font(.system(size: 11.5, weight: isActive ? .semibold : .medium))
+                                    .foregroundStyle(isActive ? onAccentForeground : .primary.opacity(0.84))
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(
+                                        Capsule()
+                                            .fill(isActive ? resolvedAccent : Color.primary.opacity(isDark ? 0.12 : 0.07))
+                                    )
+                                    .overlay(
+                                        Capsule()
+                                            .strokeBorder(Color.primary.opacity(isActive ? 0 : (isDark ? 0.10 : 0.07)), lineWidth: 0.65)
+                                    )
+                                    .contentShape(Capsule())
                             }
                             .buttonStyle(.plain)
                         }
@@ -452,11 +459,16 @@ private struct MacPinMasonryCard: View {
     let pin: PinMetadata
     let isHighlighted: Bool
     let resolvedAccent: Color
+    let reduceMotion: Bool
     let onTap: () -> Void
     let onConvertToDoc: () -> Void
     let onDelete: () -> Void
 
     @State private var isHovered: Bool = false
+    @State private var isGlowRunning: Bool = false
+    @State private var glowIntensity: Double = 0.0
+    @State private var glowExpandScale: Double = 1.0
+    @State private var glowFadeTask: Task<Void, Never>? = nil
 
     var body: some View {
         let trimmed = pin.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -467,6 +479,7 @@ private struct MacPinMasonryCard: View {
                 ZStack(alignment: .topTrailing) {
                     Color(hex: first.dominantHex ?? (colorScheme == .dark ? "#222326" : "#EAEAE6"))
                         .aspectRatio(CGFloat(first.aspectRatio), contentMode: .fit)
+                        .frame(maxWidth: .infinity)
                         .overlay {
                             PinCachedCGImageView(
                                 attachmentId: first.id,
@@ -520,30 +533,30 @@ private struct MacPinMasonryCard: View {
                                 weight: isShortQuote ? .semibold : (pin.kind == .text ? .medium : .regular),
                                 design: isShortQuote ? .serif : .default
                             ))
+                            .frame(maxWidth: .infinity, alignment: .leading)
                             .lineLimit(pin.kind == .text ? 9 : 3)
                     }
 
                     if !pin.effectiveTags.isEmpty {
-                        HStack(spacing: 4) {
-                            ForEach(pin.effectiveTags.prefix(3), id: \.self) { tag in
+                        HStack(spacing: 5) {
+                            ForEach(pin.effectiveTags.prefix(2), id: \.self) { tag in
                                 Text("#\(tag)")
                                     .font(.system(size: 10.5, weight: .medium))
-                                    .foregroundStyle(.secondary)
-                                    .padding(.horizontal, 6.5)
+                                    .foregroundStyle(.primary.opacity(0.76))
+                                    .padding(.horizontal, 7)
                                     .padding(.vertical, 2.5)
-                                    .background(Capsule().fill(Color.primary.opacity(0.06)))
+                                    .background(Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.07)))
                                     .lineLimit(1)
                             }
                         }
-                    } else if pin.isTaggingInFlight {
-                        Text("Tagging…")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.tertiary)
+                        .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .leading)))
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(12)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(nsColor: .controlBackgroundColor).opacity(colorScheme == .dark ? 0.76 : 0.96))
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(
@@ -553,12 +566,61 @@ private struct MacPinMasonryCard: View {
                     lineWidth: isHighlighted ? 2.0 : 0.9
                 )
         )
+        .overlay {
+            if isGlowRunning {
+                MacPinCardAppleGlowOverlay(
+                    cornerRadius: 16,
+                    intensity: glowIntensity,
+                    expandScale: glowExpandScale,
+                    isDark: colorScheme == .dark,
+                    reduceMotion: reduceMotion
+                )
+            }
+        }
         .shadow(color: .black.opacity(isHovered ? 0.16 : 0.06), radius: isHovered ? 14 : 6, y: isHovered ? 5 : 2)
         .scaleEffect(isHovered ? 1.01 : 1.0)
         .animation(.easeOut(duration: 0.14), value: isHovered)
+        .animation(reduceMotion ? .easeInOut(duration: 0.16) : .spring(response: 0.42, dampingFraction: 0.80), value: pin.effectiveTags)
         .onHover { isHovered = $0 }
         .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .onTapGesture(perform: onTap)
+        .onAppear {
+            if pin.isTaggingInFlight {
+                isGlowRunning = true
+                glowIntensity = 1.0
+                glowExpandScale = 1.0
+            }
+        }
+        .onChange(of: pin.isTaggingInFlight) { wasTagging, isNowTagging in
+            glowFadeTask?.cancel()
+            if isNowTagging {
+                isGlowRunning = true
+                withAnimation(.easeOut(duration: 0.24)) {
+                    glowIntensity = 1.0
+                    glowExpandScale = 1.0
+                }
+            } else if wasTagging {
+                withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) {
+                    glowExpandScale = 1.045
+                    glowIntensity = 1.15
+                }
+                glowFadeTask = Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 140_000_000)
+                    guard !Task.isCancelled else { return }
+                    withAnimation(.easeOut(duration: 0.88)) {
+                        glowIntensity = 0.0
+                        glowExpandScale = 1.07
+                    }
+                    try? await Task.sleep(nanoseconds: 920_000_000)
+                    guard !Task.isCancelled else { return }
+                    isGlowRunning = false
+                    glowExpandScale = 1.0
+                }
+            }
+        }
+        .onDisappear {
+            glowFadeTask?.cancel()
+        }
         .contextMenu {
             if let urlStr = pin.link?.urlString, let url = URL(string: urlStr) {
                 Button("Open Link") { NSWorkspace.shared.open(url) }
@@ -579,7 +641,6 @@ private struct MacPinMasonryCard: View {
         !pin.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || pin.link != nil
             || !pin.effectiveTags.isEmpty
-            || pin.isTaggingInFlight
     }
 }
 
@@ -845,7 +906,7 @@ private struct MacPinDetailModal: View {
                                 .padding(.leading, 10)
                                 .padding(.trailing, 6)
                                 .padding(.vertical, 5)
-                                .roweGlassCapsule(interactive: true)
+                                .background(Capsule().fill(Color.primary.opacity(0.09)))
                             }
                         }
                     }
@@ -923,5 +984,41 @@ private struct MacPinDetailModal: View {
         HapticsManager.shared.tap()
         store.addPinTag(id: doc.id, tag: cleaned)
         newTagDraft = ""
+    }
+}
+
+private struct MacPinCardAppleGlowOverlay: View {
+    let cornerRadius: CGFloat
+    let intensity: Double
+    let expandScale: Double
+    let isDark: Bool
+    let reduceMotion: Bool
+
+    private let pad: CGFloat = 18
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width + pad * 2
+            let h = geo.size.height + pad * 2
+            TimelineView(.animation(paused: reduceMotion || intensity <= 0.002)) { timeline in
+                let phase = Float(timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 628.0) * 1.45)
+                Color.clear
+                    .frame(width: w, height: h)
+                    .colorEffect(
+                        ShaderLibrary.pinCardAppleGlow(
+                            .float2(Float(w), Float(h)),
+                            .float(Float(pad)),
+                            .float(Float(cornerRadius)),
+                            .float(phase),
+                            .float(Float(intensity)),
+                            .float(Float(expandScale)),
+                            .float(isDark ? 1.0 : 0.0)
+                        )
+                    )
+            }
+            .frame(width: w, height: h)
+            .offset(x: -pad, y: -pad)
+        }
+        .allowsHitTesting(false)
     }
 }

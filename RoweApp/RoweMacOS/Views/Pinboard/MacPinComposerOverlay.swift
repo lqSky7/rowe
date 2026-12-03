@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
 import RoweCore
@@ -6,13 +7,7 @@ import RoweCore
 // MARK: - macOS Image Compression & Dominant Hex Sampling
 
 enum MacPinImageEncoder {
-    static func makeAttachment(from image: NSImage, maxDimension: CGFloat = 1280, quality: CGFloat = 0.74) -> PinMediaAttachment? {
-        guard let tiff = image.tiffRepresentation,
-              let bitmap = NSBitmapImageRep(data: tiff),
-              let cgImage = bitmap.cgImage else {
-            return nil
-        }
-
+    static func makeAttachment(from cgImage: CGImage, maxDimension: CGFloat = 1280, quality: CGFloat = 0.74) -> PinMediaAttachment? {
         let origW = CGFloat(cgImage.width)
         let origH = CGFloat(cgImage.height)
         guard origW > 0, origH > 0 else { return nil }
@@ -41,15 +36,43 @@ enum MacPinImageEncoder {
         }
 
         let hex = sampleDominantHex(from: resizedCG)
-        return PinMediaAttachment(
+        let att = PinMediaAttachment(
             imageBase64: jpegData.base64EncodedString(),
             width: targetW,
             height: targetH,
             dominantHex: hex
         )
+        PinDecodedImageCache.shared.store(resizedCG, id: att.id, maxPixel: 960)
+        PinDecodedImageCache.shared.store(resizedCG, id: att.id, maxPixel: 320)
+        return att
+    }
+
+    static func makeAttachment(from image: NSImage, maxDimension: CGFloat = 1280, quality: CGFloat = 0.74) -> PinMediaAttachment? {
+        if let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            return makeAttachment(from: cg, maxDimension: maxDimension, quality: quality)
+        }
+        guard let tiff = image.tiffRepresentation,
+              let bitmap = NSBitmapImageRep(data: tiff),
+              let cgImage = bitmap.cgImage else {
+            return nil
+        }
+        return makeAttachment(from: cgImage, maxDimension: maxDimension, quality: quality)
     }
 
     static func makeAttachment(from url: URL) -> PinMediaAttachment? {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        if let src = CGImageSourceCreateWithURL(url as CFURL, nil) {
+            let opts: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 1280
+            ]
+            if let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary)
+                ?? CGImageSourceCreateImageAtIndex(src, 0, nil) {
+                return makeAttachment(from: cg)
+            }
+        }
         guard let img = NSImage(contentsOf: url) else { return nil }
         return makeAttachment(from: img)
     }
@@ -86,6 +109,7 @@ enum MacPinImageEncoder {
 // MARK: - Clean Native macOS Pin Composer Sheet
 
 struct MacPinComposerSheet: View {
+    @Environment(\.colorScheme) private var colorScheme
     @Bindable var store: WorkspaceStore
     var onClose: () -> Void
 
@@ -102,6 +126,7 @@ struct MacPinComposerSheet: View {
             HStack {
                 Text("New Pin")
                     .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.primary)
                 Spacer()
                 Button {
                     onClose()
@@ -118,62 +143,93 @@ struct MacPinComposerSheet: View {
 
             if !draftAttachments.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: 10) {
                         ForEach(draftAttachments) { att in
                             ZStack(alignment: .topTrailing) {
-                                if let data = Data(base64Encoded: att.imageBase64), let nsImg = NSImage(data: data) {
-                                    Image(nsImage: nsImg)
-                                        .resizable()
-                                        .scaledToFill()
-                                        .frame(width: 72, height: 72)
-                                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                }
+                                PinCachedCGImageView(
+                                    attachmentId: att.id,
+                                    base64: att.imageBase64,
+                                    dominantHex: att.dominantHex,
+                                    maxPixel: 320,
+                                    contentMode: .fill
+                                )
+                                .frame(width: 78, height: 78)
+                                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                        .stroke(Color.primary.opacity(0.12), lineWidth: 0.8)
+                                )
+
                                 Button {
-                                    draftAttachments.removeAll { $0.id == att.id }
+                                    withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                                        draftAttachments.removeAll { $0.id == att.id }
+                                    }
                                 } label: {
                                     Image(systemName: "xmark")
                                         .font(.system(size: 8.5, weight: .bold))
                                         .foregroundStyle(.white)
-                                        .frame(width: 17, height: 17)
-                                        .background(Circle().fill(.black.opacity(0.68)))
+                                        .frame(width: 18, height: 18)
+                                        .background(Circle().fill(.black.opacity(0.72)))
                                 }
                                 .buttonStyle(.plain)
                                 .offset(x: 4, y: -4)
                             }
+                            .padding(.top, 5)
+                            .padding(.trailing, 5)
                         }
                     }
-                    .padding(.top, 4)
                 }
-                .frame(height: 80)
+                .frame(height: 88)
             }
 
-            ZStack(alignment: .topLeading) {
-                if draftText.isEmpty {
-                    Text("Write a note, paste a link, or attach images…")
-                        .font(.system(size: 14.5))
-                        .foregroundStyle(.secondary.opacity(0.75))
-                        .padding(.top, 8)
-                        .padding(.leading, 8)
-                        .allowsHitTesting(false)
-                }
-                TextEditor(text: $draftText)
+            // Explicit foregroundStyle(.primary) auto-growing TextField guarantees crisp visible text in both light & dark mode!
+            ScrollView {
+                TextField("Write a note, paste a link, or drop images…", text: $draftText, axis: .vertical)
+                    .textFieldStyle(.plain)
                     .font(.system(size: 14.5))
-                    .scrollContentBackground(.hidden)
+                    .foregroundStyle(.primary)
                     .focused($isTextFocused)
-                    .padding(4)
-                    .frame(minHeight: 84, maxHeight: 170)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.05)))
+                    .lineLimit(4...12)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    .padding(11)
             }
+            .frame(minHeight: 96, maxHeight: 190)
+            .background(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(Color(nsColor: .textBackgroundColor).opacity(colorScheme == .dark ? 0.55 : 0.92))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .stroke(Color.primary.opacity(0.14), lineWidth: 0.8)
+            )
 
             HStack(spacing: 10) {
                 Button {
                     let picked = MacPinImageEncoder.pickImagesViaOpenPanel()
-                    draftAttachments.append(contentsOf: picked)
+                    if !picked.isEmpty {
+                        withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
+                            draftAttachments.append(contentsOf: picked)
+                        }
+                    }
                 } label: {
                     Label("Add Images…", systemImage: "photo.badge.plus")
                         .font(.system(size: 13, weight: .medium))
                 }
                 .buttonStyle(.bordered)
+
+                if let clipImg = NSImage(pasteboard: .general) {
+                    Button {
+                        if let att = MacPinImageEncoder.makeAttachment(from: clipImg) {
+                            withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
+                                draftAttachments.append(att)
+                            }
+                        }
+                    } label: {
+                        Label("Paste Image", systemImage: "doc.on.clipboard")
+                            .font(.system(size: 13, weight: .medium))
+                    }
+                    .buttonStyle(.bordered)
+                }
 
                 Spacer()
 
@@ -191,7 +247,8 @@ struct MacPinComposerSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 460)
+        .frame(width: 470)
+        .background(Color(nsColor: .windowBackgroundColor))
         .onAppear {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
                 isTextFocused = true

@@ -25,6 +25,12 @@ final class IOSPinBubbleCoordinator {
     var restingOrbCenter: CGPoint = .zero
     var topLeftSlotRect: CGRect = CGRect(x: 14, y: 186, width: 175, height: 150)
     var inFlightPinId: String? = nil
+    var inFlightCardRect: CGRect? = nil
+    var launchSurfaceProgress: Double = 0
+    var overlayOpacity: Double = 1
+    var launchSpring: Animation = .spring(response: 0.36, dampingFraction: 0.82)
+    var launchingPinText: String = ""
+    var launchingAttachments: [PinMediaAttachment] = []
     var didCrossStretchThreshold: Bool = false
     var isArmedForLaunch: Bool = false
     var backdropSnapshot: UIImage? = nil
@@ -79,6 +85,11 @@ final class IOSPinBubbleCoordinator {
     func resetDraft() {
         draftText = ""
         draftAttachments = []
+        launchingPinText = ""
+        launchingAttachments = []
+        inFlightCardRect = nil
+        launchSurfaceProgress = 0
+        overlayOpacity = 1
         sloshVelocity = 0
         smoothedFingerVelocity = .zero
         didCrossStretchThreshold = false
@@ -192,15 +203,23 @@ private struct PinTransparentTextInputView: UIViewRepresentable {
 
 private struct PinRefractingBackdropCanvas: View, Animatable {
     var metrics: PinBubbleLensMetrics
+    var launchProgress: Double
     let screenSize: CGSize
     let backdropSnapshot: UIImage?
     let accentColor: Color
     let isDark: Bool
     let reduceTransparency: Bool
 
-    nonisolated var animatableData: PinBubbleLensMetrics {
-        get { metrics }
-        set { metrics = newValue }
+    nonisolated var animatableData: AnimatablePair<PinBubbleLensMetrics, Double> {
+        get { AnimatablePair(metrics, launchProgress) }
+        set {
+            metrics = newValue.first
+            launchProgress = newValue.second
+        }
+    }
+
+    private var cardSurface: Color {
+        isDark ? Color(uiColor: .secondarySystemBackground) : Color(uiColor: .systemBackground)
     }
 
     var body: some View {
@@ -209,89 +228,109 @@ private struct PinRefractingBackdropCanvas: View, Animatable {
         let r = metrics.cornerRadius
         let blurAmt = metrics.backdropBlur
         let veilOpacity = min(0.22, Double(blurAmt) / 28.0)
+        let backdropFade = max(0.0, 1.0 - launchProgress * 2.4)
+        let glassFade = max(0.0, 1.0 - launchProgress)
+        let cardSolid = min(1.0, max(0.0, launchProgress))
 
         ZStack {
-            // 1. Softly blurred readable Pinboard backdrop
-            if let snap = backdropSnapshot {
-                Image(uiImage: snap)
-                    .resizable()
-                    .frame(width: screenSize.width, height: screenSize.height)
-                    .blur(radius: blurAmt, opaque: true)
-                    .overlay(Color.black.opacity(isDark ? veilOpacity : veilOpacity * 0.55))
-            } else {
-                Color.black.opacity(veilOpacity)
-            }
-
-            // 2. Soft ambient under-shadow beneath the floating glass bubble
-            RoundedRectangle(cornerRadius: r, style: .continuous)
-                .fill(Color.black.opacity(isDark ? 0.36 : 0.14))
-                .frame(width: w * 0.94, height: h * 0.94)
-                .blur(radius: 18)
-                .position(x: metrics.x, y: metrics.y + 10)
-
-            // 3. True Metal optical lens (`pinBackdropLens`) refracting the blurred Pinboard + subtle bottom accent caustic
-            if !reduceTransparency, let snap = backdropSnapshot, metrics.power > 0.02 {
-                ZStack {
+            if backdropFade > 0.005 {
+                if let snap = backdropSnapshot {
                     Image(uiImage: snap)
                         .resizable()
                         .frame(width: screenSize.width, height: screenSize.height)
-                        .blur(radius: max(1.5, blurAmt * 0.55), opaque: true)
-
-                    // Subtle app-accent caustic beneath the lower (+y) rim so barrel refraction bends it into the glass edge
-                    Ellipse()
-                        .fill(
-                            RadialGradient(
-                                colors: [
-                                    accentColor.opacity(0.26),
-                                    accentColor.opacity(0.08),
-                                    accentColor.opacity(0.0)
-                                ],
-                                center: .center,
-                                startRadius: 2,
-                                endRadius: max(16, metrics.halfW * 0.85)
-                            )
-                        )
-                        .frame(width: w * 0.86, height: max(20, h * 0.42))
-                        .blur(radius: 8)
-                        .position(x: metrics.x, y: metrics.y + metrics.halfH * 0.62)
+                        .blur(radius: blurAmt, opaque: true)
+                        .overlay(Color.black.opacity(isDark ? veilOpacity : veilOpacity * 0.55))
+                        .opacity(backdropFade)
+                } else {
+                    Color.black.opacity(veilOpacity * backdropFade)
                 }
-                .frame(width: screenSize.width, height: screenSize.height)
-                .compositingGroup()
-                .layerEffect(
-                    ShaderLibrary.pinBackdropLens(
-                        .float2(Float(metrics.x), Float(metrics.y)),
-                        .float2(Float(metrics.halfW), Float(metrics.halfH)),
-                        .float(Float(r)),
-                        .float(Float(metrics.power)),
-                        .float(Float(metrics.dispersion)),
-                        .float(isDark ? 1.0 : 0.0)
-                    ),
-                    maxSampleOffset: CGSize(width: 96, height: 96)
-                )
-            } else {
-                RoundedRectangle(cornerRadius: r, style: .continuous)
-                    .fill(.ultraThinMaterial)
-                    .frame(width: w, height: h)
-                    .position(x: metrics.x, y: metrics.y)
             }
 
-            // 4. Crisp optical specular glass rim
             RoundedRectangle(cornerRadius: r, style: .continuous)
-                .strokeBorder(
-                    LinearGradient(
-                        colors: [
-                            .white.opacity(isDark ? 0.62 : 0.85),
-                            .white.opacity(isDark ? 0.10 : 0.24),
-                            accentColor.opacity(0.22),
-                            .white.opacity(isDark ? 0.26 : 0.45)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 1.0
-                )
-                .frame(width: w, height: h)
-                .position(x: metrics.x, y: metrics.y)
+                .fill(Color.black.opacity(isDark ? (0.36 - 0.08 * cardSolid) : (0.14 - 0.08 * cardSolid)))
+                .frame(width: w * (0.94 + 0.06 * cardSolid), height: h * (0.94 + 0.06 * cardSolid))
+                .blur(radius: 18 - 10 * cardSolid)
+                .position(x: metrics.x, y: metrics.y + (10 - 7 * cardSolid))
+
+            if glassFade > 0.01 {
+                if !reduceTransparency, let snap = backdropSnapshot, metrics.power > 0.02 {
+                    ZStack {
+                        Image(uiImage: snap)
+                            .resizable()
+                            .frame(width: screenSize.width, height: screenSize.height)
+                            .blur(radius: max(1.5, blurAmt * 0.55), opaque: true)
+
+                        Ellipse()
+                            .fill(
+                                RadialGradient(
+                                    colors: [
+                                        accentColor.opacity(0.26),
+                                        accentColor.opacity(0.08),
+                                        accentColor.opacity(0.0)
+                                    ],
+                                    center: .center,
+                                    startRadius: 2,
+                                    endRadius: max(16, metrics.halfW * 0.85)
+                                )
+                            )
+                            .frame(width: w * 0.86, height: max(20, h * 0.42))
+                            .blur(radius: 8)
+                            .position(x: metrics.x, y: metrics.y + metrics.halfH * 0.62)
+                    }
+                    .frame(width: screenSize.width, height: screenSize.height)
+                    .compositingGroup()
+                    .layerEffect(
+                        ShaderLibrary.pinBackdropLens(
+                            .float2(Float(metrics.x), Float(metrics.y)),
+                            .float2(Float(metrics.halfW), Float(metrics.halfH)),
+                            .float(Float(r)),
+                            .float(Float(metrics.power)),
+                            .float(Float(metrics.dispersion)),
+                            .float(isDark ? 1.0 : 0.0)
+                        ),
+                        maxSampleOffset: CGSize(width: 96, height: 96)
+                    )
+                    .opacity(glassFade)
+                } else {
+                    RoundedRectangle(cornerRadius: r, style: .continuous)
+                        .fill(.ultraThinMaterial)
+                        .frame(width: w, height: h)
+                        .position(x: metrics.x, y: metrics.y)
+                        .opacity(glassFade)
+                }
+            }
+
+            if cardSolid > 0.005 {
+                RoundedRectangle(cornerRadius: r, style: .continuous)
+                    .fill(cardSurface)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: r, style: .continuous)
+                            .stroke(Color.primary.opacity(isDark ? 0.13 : 0.08), lineWidth: 0.8)
+                    )
+                    .frame(width: w, height: h)
+                    .position(x: metrics.x, y: metrics.y)
+                    .opacity(cardSolid)
+            }
+
+            if glassFade > 0.01 {
+                RoundedRectangle(cornerRadius: r, style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                .white.opacity(isDark ? 0.62 : 0.85),
+                                .white.opacity(isDark ? 0.10 : 0.24),
+                                accentColor.opacity(0.22),
+                                .white.opacity(isDark ? 0.26 : 0.45)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 1.0
+                    )
+                    .frame(width: w, height: h)
+                    .position(x: metrics.x, y: metrics.y)
+                    .opacity(glassFade)
+            }
         }
         .frame(width: screenSize.width, height: screenSize.height)
         .allowsHitTesting(false)
@@ -355,21 +394,40 @@ struct IOSPinComposerOverlay: View {
 
                     PinRefractingBackdropCanvas(
                         metrics: coordinator.animatedMetrics,
+                        launchProgress: coordinator.launchSurfaceProgress,
                         screenSize: geo.size,
                         backdropSnapshot: coordinator.backdropSnapshot,
                         accentColor: resolvedAccent,
                         isDark: isDark,
                         reduceTransparency: reduceTransparency
                     )
+                    .opacity(coordinator.overlayOpacity)
 
                     PinAnimatableBubbleFrame(metrics: coordinator.animatedMetrics) { bubbleSize, radius in
                         bubbleInteriorContent(bubbleSize: bubbleSize, cornerRadius: radius, screenSize: geo.size)
                     }
+                    .opacity(coordinator.overlayOpacity)
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height)
             .onChange(of: coordinator.mode) { oldMode, newMode in
                 syncAnimatedMetricsForModeTransition(from: oldMode, to: newMode, screenSize: geo.size)
+            }
+            .onChange(of: coordinator.inFlightCardRect) { _, exactRect in
+                guard coordinator.mode == .launching, let rect = exactRect, rect.width > 40, rect.height > 24 else { return }
+                let exactMetrics = PinBubbleLensMetrics(
+                    x: Double(rect.midX),
+                    y: Double(rect.midY),
+                    halfW: Double(rect.width * 0.5),
+                    halfH: Double(rect.height * 0.5),
+                    cornerRadius: 18,
+                    power: 0.0,
+                    dispersion: 0.0,
+                    backdropBlur: 0
+                )
+                withAnimation(coordinator.launchSpring) {
+                    coordinator.animatedMetrics = exactMetrics
+                }
             }
             .onChange(of: measuredTextHeight) { _, _ in
                 if coordinator.mode == .composing {
@@ -435,7 +493,10 @@ struct IOSPinComposerOverlay: View {
                 }
             )
 
-        case .composing, .draggingToLaunch, .launching:
+        case .launching:
+            launchingCardMorphPreview(bubbleSize: bubbleSize)
+
+        case .composing, .draggingToLaunch:
             ZStack {
                 // LAYER A: Pure SwiftUI visual tree refracted by `pinInteriorMeniscus` (ZERO UIViewRepresentable!)
                 pureSwiftUIComposerVisuals
@@ -658,20 +719,13 @@ struct IOSPinComposerOverlay: View {
                 }
                 .frame(width: 36, height: 36)
 
-                // Hit target for Tick (✓): arms & centers bubble if keyboard is up, or launches onto board!
+                // Hit target for Tick (✓): immediately saves and launches the pin onto the board!
                 if coordinator.hasReadyContent {
                     Button {
-                        if keyboardHeight > 20 && !coordinator.isArmedForLaunch {
-                            IOSHaptics.shared.playPinTickArmed()
-                            isTextFocused = false
-                            coordinator.isArmedForLaunch = true
-                            IOSKeyboard.dismiss()
-                        } else {
-                            launchPinOntoBoard(
-                                fromMetrics: coordinator.animatedMetrics,
-                                releaseVelocity: CGSize(width: 0, height: -950)
-                            )
-                        }
+                        launchPinOntoBoard(
+                            fromMetrics: coordinator.animatedMetrics,
+                            releaseVelocity: CGSize(width: 0, height: -950)
+                        )
                     } label: {
                         Color.clear
                             .frame(width: 44, height: 44)
@@ -729,18 +783,53 @@ struct IOSPinComposerOverlay: View {
 
     private func restingMetrics(for screenSize: CGSize) -> PinBubbleLensMetrics {
         let pt = coordinator.restingOrbCenter == .zero
-            ? CGPoint(x: screenSize.width - 43, y: screenSize.height - 52)
+            ? CGPoint(x: screenSize.width, y: screenSize.height)
             : coordinator.restingOrbCenter
         return PinBubbleLensMetrics(
             x: Double(pt.x),
             y: Double(pt.y),
-            halfW: 25,
-            halfH: 25,
-            cornerRadius: 25,
-            power: 0.56,
-            dispersion: 0.40,
+            halfW: 62,
+            halfH: 62,
+            cornerRadius: 62,
+            power: 0.72,
+            dispersion: 0.48,
             backdropBlur: 0
         )
+    }
+
+    /// Pixel-identical card preview rendered inside the flying frame during `.launching` so handoff has ZERO blink.
+    private func launchingCardMorphPreview(bubbleSize: CGSize) -> some View {
+        let trimmed = coordinator.launchingPinText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasMedia = !coordinator.launchingAttachments.isEmpty
+        let isShortQuote = !hasMedia && !trimmed.isEmpty && trimmed.count <= 72
+        return VStack(alignment: .leading, spacing: 0) {
+            if let first = coordinator.launchingAttachments.first {
+                PinCachedCGImageView(
+                    attachmentId: first.id,
+                    base64: first.imageBase64,
+                    dominantHex: first.dominantHex,
+                    maxPixel: 720,
+                    contentMode: .fill
+                )
+                .frame(width: bubbleSize.width)
+                .aspectRatio(CGFloat(first.aspectRatio), contentMode: .fit)
+                .clipped()
+            }
+            if !trimmed.isEmpty {
+                Text(trimmed)
+                    .font(.system(
+                        size: isShortQuote ? 17.5 : (!hasMedia ? 15 : 13.5),
+                        weight: isShortQuote ? .semibold : (!hasMedia ? .medium : .regular),
+                        design: isShortQuote ? .serif : .default
+                    ))
+                    .foregroundStyle(.primary)
+                    .lineLimit(!hasMedia ? 8 : 3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(width: bubbleSize.width, height: bubbleSize.height, alignment: .topLeading)
     }
 
     private func syncAnimatedMetricsForModeTransition(
@@ -851,17 +940,14 @@ struct IOSPinComposerOverlay: View {
         isTextFocused = false
         IOSKeyboard.dismiss()
 
-        // 1. Insert the Pin immediately with `inFlightPinId` hidden so Masonry springs existing cards aside NOW!
-        let created = store.createPin(text: textToSave, attachments: attachmentsToSave)
-        coordinator.inFlightPinId = created.id
-
-        // Estimate target slot dimensions matching the new Pin's natural aspect ratio
         let slotRect = coordinator.topLeftSlotRect
         let estHeight: CGFloat = {
             if let first = attachmentsToSave.first {
-                return min(260, max(108, slotRect.width / CGFloat(first.aspectRatio)))
+                let mediaH = slotRect.width / max(0.35, CGFloat(first.aspectRatio))
+                let textH: CGFloat = textToSave.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0 : 44
+                return min(340, max(96, mediaH + textH))
             }
-            return min(176, max(92, measuredTextHeight + 48))
+            return min(176, max(52, measuredTextHeight + 24))
         }()
         let landingCenter = CGPoint(x: slotRect.midX, y: slotRect.minY + estHeight * 0.5)
         let landingMetrics = PinBubbleLensMetrics(
@@ -870,8 +956,8 @@ struct IOSPinComposerOverlay: View {
             halfW: Double(slotRect.width * 0.5),
             halfH: Double(estHeight * 0.5),
             cornerRadius: 18,
-            power: 0.18,
-            dispersion: 0.12,
+            power: 0.0,
+            dispersion: 0.0,
             backdropBlur: 0
         )
 
@@ -883,22 +969,38 @@ struct IOSPinComposerOverlay: View {
         )
         IOSHaptics.shared.playPinSettle(speedNorm: speedNorm)
 
+        coordinator.launchingPinText = textToSave
+        coordinator.launchingAttachments = attachmentsToSave
+        coordinator.inFlightCardRect = nil
+        coordinator.launchSpring = spring
+        coordinator.overlayOpacity = 1.0
+
         withAnimation(spring) {
+            let created = store.createPin(text: textToSave, attachments: attachmentsToSave)
+            coordinator.inFlightPinId = created.id
             coordinator.mode = .launching
+            coordinator.launchSurfaceProgress = 1.0
             coordinator.animatedMetrics = landingMetrics
         }
 
-        let settleDuration = reduceMotion ? 0.18 : (0.38 - 0.08 * speedNorm)
+        let settleDuration = reduceMotion ? 0.18 : (0.42 - 0.08 * speedNorm)
         coordinator.scheduleLaunchCompletion(after: settleDuration) {
-            withAnimation(.easeOut(duration: 0.12)) {
+            var revealNoAnim = Transaction()
+            revealNoAnim.disablesAnimations = true
+            withTransaction(revealNoAnim) {
                 coordinator.inFlightPinId = nil
             }
-            var noAnim = Transaction()
-            noAnim.disablesAnimations = true
-            withTransaction(noAnim) {
-                coordinator.resetDraft()
-                coordinator.backdropSnapshot = nil
-                coordinator.mode = .resting
+            withAnimation(.easeOut(duration: 0.09)) {
+                coordinator.overlayOpacity = 0.0
+            }
+            coordinator.scheduleLaunchCompletion(after: 0.10) {
+                var resetNoAnim = Transaction()
+                resetNoAnim.disablesAnimations = true
+                withTransaction(resetNoAnim) {
+                    coordinator.resetDraft()
+                    coordinator.backdropSnapshot = nil
+                    coordinator.mode = .resting
+                }
             }
         }
     }

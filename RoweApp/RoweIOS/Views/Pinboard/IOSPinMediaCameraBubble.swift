@@ -321,7 +321,44 @@ final class PinRecentPhotosModel {
     }
 }
 
-// MARK: - Full Edge-to-Edge Refracting Camera + Photos Inside the Same Bubble
+// MARK: - Native Camera Sheet (Launched ONLY on Explicit Camera Button Click)
+
+private struct PinSystemCameraPicker: UIViewControllerRepresentable {
+    var onCapture: (UIImage) -> Void
+    var onCancel: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let picker = UIImagePickerController()
+        picker.sourceType = .camera
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: UIImagePickerController, context: Context) {}
+
+    final class Coordinator: NSObject, UINavigationControllerDelegate, UIImagePickerControllerDelegate {
+        let parent: PinSystemCameraPicker
+        init(parent: PinSystemCameraPicker) { self.parent = parent }
+
+        func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+            if let image = info[.originalImage] as? UIImage {
+                parent.onCapture(image)
+            } else {
+                parent.onCancel()
+            }
+        }
+
+        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+            parent.onCancel()
+        }
+    }
+}
+
+// MARK: - Full Edge-to-Edge Native Inline Photos Picker + On-Click Camera
 
 struct IOSPinMediaCameraBubble: View {
     @Binding var attachments: [PinMediaAttachment]
@@ -333,67 +370,78 @@ struct IOSPinMediaCameraBubble: View {
     var onDone: () -> Void
 
     @State private var permissions = PinMediaPermissionManager.shared
-    @State private var photosModel = PinRecentPhotosModel()
-    @State private var cameraController = PinLiveCameraController()
-    @State private var livePreviewCGImage: CGImage? = nil
-    @State private var selectedAssetIds: [String] = []
-    @State private var fullLibraryItems: [PhotosPickerItem] = []
+    @State private var pickedItems: [PhotosPickerItem] = []
     @State private var isImporting: Bool = false
-    @State private var isCapturingShutter: Bool = false
+    @State private var showSystemCamera: Bool = false
     @State private var hasClipboardImage: Bool = false
 
-    private let gridColumns = [
-        GridItem(.flexible(), spacing: 2),
-        GridItem(.flexible(), spacing: 2),
-        GridItem(.flexible(), spacing: 2)
-    ]
-
     var body: some View {
-        GeometryReader { geo in
-            ZStack(alignment: .bottom) {
-                // Full edge-to-edge (0pt inset) pure-SwiftUI Camera + Photo Grid refracted by pinInteriorMeniscus!
-                ScrollView {
-                    LazyVGrid(columns: gridColumns, spacing: 2) {
-                        cameraTile
-                        if hasClipboardImage {
-                            clipboardTile
-                        }
-                        ForEach(photosModel.assets) { item in
-                            photoCell(for: item)
+        ZStack {
+            // Native inline PhotosPicker rendered edge-to-edge WITHOUT Metal `.layerEffect`
+            // (Metal layerEffect over ScrollView/PhotosPicker causes blank rendering on iOS 26).
+            PhotosPicker(
+                "",
+                selection: $pickedItems,
+                maxSelectionCount: 8,
+                matching: .images,
+                photoLibrary: .shared()
+            )
+            .photosPickerStyle(.inline)
+            .photosPickerDisabledCapabilities(.collectionNavigation)
+            .photosPickerAccessoryVisibility(.hidden)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+
+            if isImporting {
+                ZStack {
+                    Color.black.opacity(0.28)
+                    ProgressView()
+                        .tint(.white)
+                        .scaleEffect(1.15)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            floatingIconButton(systemImage: "chevron.left") {
+                IOSHaptics.shared.tap()
+                onDone()
+            }
+            .padding(10)
+        }
+        .overlay(alignment: .topTrailing) {
+            HStack(spacing: 8) {
+                if hasClipboardImage {
+                    floatingIconButton(systemImage: "doc.on.clipboard") {
+                        if let img = UIPasteboard.general.image,
+                           let att = PinImageEncoder.makeAttachment(from: img) {
+                            attachments.append(att)
+                            IOSHaptics.shared.playPinTickArmed()
+                            onDone()
                         }
                     }
-                    .padding(.bottom, 58)
                 }
-                .scrollIndicators(.hidden)
-                .compositingGroup()
-                .modifier(PureSwiftUIMeniscusEffect(
-                    size: geo.size,
-                    cornerRadius: cornerRadius,
-                    intensity: meniscusIntensity,
-                    sloshVelocity: sloshVelocity
-                ))
 
-                bottomControlsBar
-            }
-            .frame(width: geo.size.width, height: geo.size.height)
-        }
-        .task {
-            hasClipboardImage = UIPasteboard.general.hasImages
-            cameraController.onPreviewFrame = { cgImg in
-                Task { @MainActor in
-                    livePreviewCGImage = cgImg
+                if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                    floatingIconButton(systemImage: "camera.fill") {
+                        IOSHaptics.shared.tap()
+                        Task { @MainActor in
+                            let granted = await permissions.requestCameraIfNeeded()
+                            if granted {
+                                showSystemCamera = true
+                            } else if let url = URL(string: UIApplication.openSettingsURLString) {
+                                await UIApplication.shared.open(url)
+                            }
+                        }
+                    }
                 }
             }
-            let camOK = await permissions.requestCameraIfNeeded()
-            if camOK {
-                cameraController.start()
-            }
-            let photosOK = await permissions.requestPhotosIfNeeded()
-            if photosOK {
-                photosModel.loadRecentPhotos()
-            }
+            .padding(10)
         }
-        .onChange(of: fullLibraryItems) { _, items in
+        .onAppear {
+            hasClipboardImage = UIPasteboard.general.hasImages
+        }
+        .onChange(of: pickedItems) { _, items in
             guard !items.isEmpty else { return }
             isImporting = true
             Task { @MainActor in
@@ -404,229 +452,45 @@ struct IOSPinMediaCameraBubble: View {
                         attachments.append(att)
                     }
                 }
-                fullLibraryItems = []
+                pickedItems = []
                 isImporting = false
                 IOSHaptics.shared.playPinTickArmed()
                 onDone()
             }
         }
-        .onDisappear {
-            cameraController.onPreviewFrame = nil
-            cameraController.stop()
-        }
-    }
-
-    private var cameraTile: some View {
-        ZStack {
-            if permissions.cameraStatus == .authorized {
-                if let cgImg = livePreviewCGImage {
-                    Image(decorative: cgImg, scale: 1.0, orientation: .up)
-                        .resizable()
-                        .scaledToFill()
-                } else {
-                    Color.black.opacity(0.75)
-                    Image(systemName: "camera.fill")
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.75))
-                }
-
-                VStack {
-                    Spacer()
-                    Circle()
-                        .fill(.white.opacity(isCapturingShutter ? 0.50 : 0.94))
-                        .frame(width: 30, height: 30)
-                        .overlay(
-                            Circle()
-                                .stroke(.black.opacity(0.28), lineWidth: 1.6)
-                                .padding(3)
-                        )
-                        .shadow(color: .black.opacity(0.35), radius: 4, y: 1)
-                        .padding(.bottom, 8)
-                }
-            } else if permissions.cameraStatus == .denied || permissions.cameraStatus == .restricted {
-                Color.primary.opacity(0.09)
-                VStack(spacing: 4) {
-                    Image(systemName: "camera.badge.ellipsis")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(.primary)
-                    Text("Allow Camera")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                }
-            } else {
-                Color.primary.opacity(0.08)
-                VStack(spacing: 4) {
-                    Image(systemName: "camera.fill")
-                        .font(.system(size: 19, weight: .medium))
-                        .foregroundStyle(.secondary)
-                    Text("Camera")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
-                }
-            }
-        }
-        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
-        .aspectRatio(1, contentMode: .fill)
-        .clipped()
-        .contentShape(Rectangle())
-        .onTapGesture {
-            if permissions.cameraStatus == .denied || permissions.cameraStatus == .restricted {
-                if let url = URL(string: UIApplication.openSettingsURLString) {
-                    UIApplication.shared.open(url)
-                }
-                return
-            }
-            guard permissions.cameraStatus == .authorized, !isCapturingShutter else { return }
-            isCapturingShutter = true
-            IOSHaptics.shared.snap()
-            cameraController.capturePhoto { captured in
-                Task { @MainActor in
-                    isCapturingShutter = false
-                    if let captured, let att = PinImageEncoder.makeAttachment(from: captured) {
+        .fullScreenCover(isPresented: $showSystemCamera) {
+            PinSystemCameraPicker(
+                onCapture: { captured in
+                    showSystemCamera = false
+                    if let att = PinImageEncoder.makeAttachment(from: captured) {
                         attachments.append(att)
                         IOSHaptics.shared.playPinTickArmed()
                         onDone()
                     }
+                },
+                onCancel: {
+                    showSystemCamera = false
                 }
-            }
+            )
+            .ignoresSafeArea()
         }
     }
 
-    private var clipboardTile: some View {
-        ZStack {
-            Color.primary.opacity(0.10)
-            VStack(spacing: 4) {
-                Image(systemName: "doc.on.clipboard.fill")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(.primary)
-                Text("Paste")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
-        .aspectRatio(1, contentMode: .fill)
-        .clipped()
-        .contentShape(Rectangle())
-        .onTapGesture {
-            if let img = UIPasteboard.general.image, let att = PinImageEncoder.makeAttachment(from: img) {
-                attachments.append(att)
-                IOSHaptics.shared.playPinTickArmed()
-                onDone()
-            }
-        }
-    }
-
-    private func photoCell(for item: PinRecentPhotosModel.AssetItem) -> some View {
-        let selectionIndex = selectedAssetIds.firstIndex(of: item.id)
-        let isSelected = selectionIndex != nil
-        return ZStack(alignment: .topTrailing) {
-            if let thumb = photosModel.thumbnails[item.id] {
-                Image(uiImage: thumb)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
-                    .clipped()
-            } else {
-                Color.primary.opacity(0.07)
-            }
-
-            if isSelected {
-                Color.black.opacity(0.16)
-            }
-
-            if let idx = selectionIndex {
-                Text("\(idx + 1)")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(onAccentForeground)
-                    .frame(width: 22, height: 22)
-                    .background(Circle().fill(resolvedAccent))
-                    .shadow(color: .black.opacity(0.28), radius: 3, y: 1)
-                    .padding(6)
-            }
-        }
-        .aspectRatio(1, contentMode: .fill)
-        .clipped()
-        .contentShape(Rectangle())
-        .onTapGesture {
-            IOSHaptics.shared.toggle()
-            if let idx = selectedAssetIds.firstIndex(of: item.id) {
-                selectedAssetIds.remove(at: idx)
-            } else {
-                selectedAssetIds.append(item.id)
-            }
-        }
-    }
-
-    private var bottomControlsBar: some View {
-        HStack(spacing: 10) {
-            PhotosPicker(
-                selection: $fullLibraryItems,
-                maxSelectionCount: 12,
-                matching: .images
-            ) {
-                HStack(spacing: 5) {
-                    Image(systemName: "photo.stack")
-                        .font(.system(size: 12.5, weight: .semibold))
-                    Text("Albums")
-                        .font(.system(size: 12.5, weight: .semibold))
-                }
+    @ViewBuilder
+    private func floatingIconButton(systemImage: String, action: @escaping () -> Void) -> some View {
+        let btn = Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 13.5, weight: .semibold))
                 .foregroundStyle(.primary)
-                .padding(.horizontal, 12)
-                .frame(height: 36)
-                .background(.ultraThinMaterial, in: Capsule())
-            }
-
-            Spacer()
-
-            Button {
-                confirmSelectedPhotos()
-            } label: {
-                HStack(spacing: 5) {
-                    if isImporting {
-                        ProgressView()
-                            .controlSize(.small)
-                    } else {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 14, weight: .bold))
-                        if !selectedAssetIds.isEmpty {
-                            Text("\(selectedAssetIds.count)")
-                                .font(.system(size: 13, weight: .bold))
-                        }
-                    }
-                }
-                .foregroundStyle(onAccentForeground)
-                .padding(.horizontal, selectedAssetIds.isEmpty ? 12 : 14)
-                .frame(height: 38)
-                .background(Capsule().fill(resolvedAccent))
-                .shadow(color: .black.opacity(0.25), radius: 8, y: 3)
-            }
-            .buttonStyle(RowePressScaleStyle())
-            .disabled(isImporting)
+                .frame(width: 34, height: 34)
+                .contentShape(Circle())
         }
-        .padding(.horizontal, 14)
-        .padding(.bottom, 12)
-    }
-
-    private func confirmSelectedPhotos() {
-        guard !selectedAssetIds.isEmpty else {
-            IOSHaptics.shared.tap()
-            onDone()
-            return
-        }
-        isImporting = true
-        let chosenAssets = selectedAssetIds.compactMap { id in
-            photosModel.assets.first(where: { $0.id == id })?.asset
-        }
-        Task { @MainActor in
-            for asset in chosenAssets {
-                if let att = await photosModel.loadFullAttachment(for: asset) {
-                    attachments.append(att)
-                }
-            }
-            isImporting = false
-            IOSHaptics.shared.playPinTickArmed()
-            onDone()
+        if #available(iOS 26.0, *) {
+            btn.buttonStyle(.glass)
+        } else {
+            btn
+                .buttonStyle(.plain)
+                .background(.ultraThinMaterial, in: Circle())
         }
     }
 }

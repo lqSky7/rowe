@@ -3685,6 +3685,46 @@ public final class WorkspaceStore {
                     continue
                 }
 
+                let isPinContainer = localDoc.isPinboardItem
+                    || r.id.hasPrefix(RoweDocument.pinboardDocumentIdPrefix)
+                    || (decodedEnv?.isPinboardItem == true)
+
+                if isPinContainer && !r.isLocked {
+                    // Never fork Pinboard items into (Sync Conflict) documents — merge metadata cleanly by LWW + tag union.
+                    documents[idx].isPinboardItem = true
+                    documents[idx].isTrashed = r.isTrashed
+                    documents[idx].isStarred = r.isStarred || localDoc.isStarred
+                    if var remotePin = decodedEnv?.pinMetadata {
+                        if let localPin = localDoc.pinMetadata {
+                            let mergedManual = PinMetadata.normalizeTagList(remotePin.manualTags + localPin.manualTags)
+                            let mergedDismissed = PinMetadata.normalizeTagList(remotePin.dismissedAutoTags + localPin.dismissedAutoTags)
+                            let mergedAuto = PinMetadata.normalizeTagList(remotePin.autoTags + localPin.autoTags).filter { !mergedDismissed.contains($0) }
+                            if remoteUpdated > localDoc.updatedAt {
+                                remotePin.manualTags = mergedManual
+                                remotePin.dismissedAutoTags = mergedDismissed
+                                remotePin.autoTags = mergedAuto
+                                if remotePin.extractedOCRText == nil { remotePin.extractedOCRText = localPin.extractedOCRText }
+                                if remotePin.link == nil { remotePin.link = localPin.link }
+                                documents[idx].pinMetadata = remotePin
+                            } else {
+                                var mergedLocal = localPin
+                                mergedLocal.manualTags = mergedManual
+                                mergedLocal.dismissedAutoTags = mergedDismissed
+                                mergedLocal.autoTags = mergedAuto
+                                if mergedLocal.extractedOCRText == nil { mergedLocal.extractedOCRText = remotePin.extractedOCRText }
+                                if mergedLocal.link == nil { mergedLocal.link = remotePin.link }
+                                documents[idx].pinMetadata = mergedLocal
+                            }
+                        } else {
+                            documents[idx].pinMetadata = remotePin
+                        }
+                        documents[idx].title = documents[idx].pinMetadata?.displayTitle ?? (r.title.isEmpty ? localDoc.title : r.title)
+                    }
+                    documents[idx].updatedAt = max(localDoc.updatedAt, remoteUpdated)
+                    mergedAny = true
+                    continue
+                }
+
                 let bothEdited = isLocalDirty && remoteUpdated > localDoc.updatedAt
                 if bothEdited {
                     let conflictDoc = RoweDocument(
@@ -3863,6 +3903,31 @@ public final class WorkspaceStore {
                 for oldId in legacyIds {
                     pendingRemoteDeleteIds.insert(oldId)
                     Task { await deleteRemoteDocument(docId: oldId) }
+                }
+            }
+        }
+
+        // Purge any empty "(Sync Conflict)" ghost documents previously forked from Pinboard items
+        let emptyPinConflicts = documents.filter { doc in
+            guard !doc.isLocked, !doc.isPinboardItem, doc.title.hasSuffix("(Sync Conflict)") else { return false }
+            let hasAnyContent = doc.blocks.contains { blk in
+                !blk.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || blk.imageBase64 != nil
+                    || blk.audioBase64 != nil
+                    || blk.tableData != nil
+                    || blk.collectionData != nil
+                    || !blk.subblocks.isEmpty
+            }
+            return !hasAnyContent
+        }
+        if !emptyPinConflicts.isEmpty {
+            let conflictIds = Set(emptyPinConflicts.map(\.id))
+            documents.removeAll(where: { conflictIds.contains($0.id) })
+            dirtyDocumentIds.subtract(conflictIds)
+            if authSession != nil {
+                for cid in conflictIds {
+                    pendingRemoteDeleteIds.insert(cid)
+                    Task { await deleteRemoteDocument(docId: cid) }
                 }
             }
         }
