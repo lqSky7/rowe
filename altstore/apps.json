@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.35",
+          "buildVersion": "36",
+          "date": "2026-12-03",
+          "localizedDescription": "Keep keyboard open for inline photo pickers across docs, tasks, and pinboard; add fade-unblur entry animation for new pins",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.35/Rowe-1.0.35.ipa",
+          "size": 9118704,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.34",
           "buildVersion": "35",
           "date": "2026-12-03",
