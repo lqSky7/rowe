@@ -452,31 +452,7 @@ struct AllDocsView: View {
                 .transition(.roweUnblur)
             }
 
-            if !docs.isEmpty {
-                Button {
-                    HapticsManager.shared.tap()
-                    withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
-                        if isSelectModeActive || !selectedDocIds.isEmpty {
-                            clearSelection()
-                        } else {
-                            isSelectModeActive = true
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: (isSelectModeActive || !selectedDocIds.isEmpty) ? "checkmark.circle.fill" : "checkmark.circle")
-                            .font(.system(size: 12.5, weight: .medium))
-                        Text((isSelectModeActive || !selectedDocIds.isEmpty) ? "Done" : "Select")
-                            .font(.system(size: 12.5, weight: .medium))
-                    }
-                    .foregroundStyle((isSelectModeActive || !selectedDocIds.isEmpty) ? selectedAccent : .primary)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 6)
-                }
-                .buttonStyle(RowePressScaleButtonStyle())
-                .roweGlassCapsule(interactive: true)
-                .help("Toggle Multi-Select Mode (or ⌘-click / ⇧-click / drag marquee)")
-            }
+
 
             LiquidGlassSegmentedControl(
                 items: [AllDocsViewStyle.gallery, .grid, .list],
@@ -1112,13 +1088,18 @@ struct AllDocsView: View {
         let hasSelection = !selectedDocIds.isEmpty
         let allStarred = isSelectedDocSetAllStarred(selectedDocIds)
 
-        return HStack(spacing: 12) {
-            Text(hasSelection ? "\(selectedDocIds.count) Selected" : "Click or drag to select")
+        return HStack(spacing: 6) {
+            Text(hasSelection ? "\(selectedDocIds.count) Selected" : "Drag to select")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(hasSelection ? .primary : .secondary)
                 .contentTransition(.numericText())
+                .padding(.leading, 6)
+                .padding(.trailing, 4)
 
-            Button {
+            MacSelectionBarButton(
+                title: allSelected ? "Deselect All" : "Select All",
+                tint: selectedAccent
+            ) {
                 HapticsManager.shared.tap()
                 if allSelected {
                     selectedDocIds.removeAll()
@@ -1126,37 +1107,23 @@ struct AllDocsView: View {
                     selectedDocIds = allIds
                     selectionAnchorDocId = docs.first?.id
                 }
-            } label: {
-                Text(allSelected ? "Deselect All" : "Select All")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(selectedAccent)
             }
-            .buttonStyle(RowePressScaleButtonStyle())
 
             if hasSelection {
-                Divider().frame(height: 18).opacity(0.3)
+                Divider().frame(height: 18).opacity(0.3).padding(.horizontal, 2)
 
                 if isTrashMode {
-                    Button {
+                    MacSelectionBarButton(title: "Restore", systemImage: "arrow.uturn.backward") {
                         HapticsManager.shared.tap()
                         store.restoreDocuments(docIds: selectedDocIds)
                         clearSelection()
-                    } label: {
-                        Label("Restore", systemImage: "arrow.uturn.backward")
-                            .font(.system(size: 12.5, weight: .medium))
                     }
-                    .buttonStyle(RowePressScaleButtonStyle())
 
-                    Button {
+                    MacSelectionBarButton(title: "Delete Forever", systemImage: "trash", tint: .red) {
                         HapticsManager.shared.destructive()
                         store.permanentlyDeleteDocuments(docIds: selectedDocIds)
                         clearSelection()
-                    } label: {
-                        Label("Delete Forever", systemImage: "trash")
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(.red)
                     }
-                    .buttonStyle(RowePressScaleButtonStyle())
                 } else {
                     if selectedDocIds.count == 1, let onlyId = selectedDocIds.first,
                        let idx = docs.firstIndex(where: { $0.id == onlyId }) {
@@ -1169,9 +1136,10 @@ struct AllDocsView: View {
                             } label: {
                                 Image(systemName: viewStyle == .list ? "arrow.up" : "arrow.left")
                                     .font(.system(size: 12, weight: .semibold))
-                                    .frame(width: 24, height: 24)
+                                    .frame(width: 28, height: 28)
+                                    .contentShape(Circle())
                             }
-                            .buttonStyle(RowePressScaleButtonStyle())
+                            .buttonStyle(.plain)
                             .disabled(idx == 0)
                             .help("Move Earlier (⌥⌘←)")
 
@@ -1183,14 +1151,15 @@ struct AllDocsView: View {
                             } label: {
                                 Image(systemName: viewStyle == .list ? "arrow.down" : "arrow.right")
                                     .font(.system(size: 12, weight: .semibold))
-                                    .frame(width: 24, height: 24)
+                                    .frame(width: 28, height: 28)
+                                    .contentShape(Circle())
                             }
-                            .buttonStyle(RowePressScaleButtonStyle())
+                            .buttonStyle(.plain)
                             .disabled(idx >= docs.count - 1)
                             .help("Move Later (⌥⌘→)")
                         }
 
-                        Divider().frame(height: 18).opacity(0.3)
+                        Divider().frame(height: 18).opacity(0.3).padding(.horizontal, 2)
                     }
 
                     Menu {
@@ -1210,52 +1179,55 @@ struct AllDocsView: View {
                     } label: {
                         Label("Move", systemImage: "folder")
                             .font(.system(size: 12.5, weight: .medium))
+                            .padding(.horizontal, 10)
+                            .frame(height: 30)
+                            .contentShape(Capsule())
                     }
                     .menuStyle(.borderlessButton)
                     .fixedSize()
 
-                    Button {
+                    MacSelectionBarButton(
+                        title: allStarred ? "Unstar" : "Star",
+                        systemImage: allStarred ? "star.slash" : "star"
+                    ) {
                         HapticsManager.shared.toggle()
                         store.setDocumentsStarred(docIds: selectedDocIds, starred: !allStarred)
-                    } label: {
-                        Label(allStarred ? "Unstar" : "Star", systemImage: allStarred ? "star.slash" : "star")
-                            .font(.system(size: 12.5, weight: .medium))
                     }
-                    .buttonStyle(RowePressScaleButtonStyle())
 
-                    Button {
+                    MacSelectionBarButton(title: "Duplicate", systemImage: "plus.square.on.square") {
                         HapticsManager.shared.tap()
                         let ordered = docs.filter { selectedDocIds.contains($0.id) }.map(\.id)
                         _ = store.duplicateDocuments(docIds: ordered)
                         clearSelection()
-                    } label: {
-                        Label("Duplicate", systemImage: "plus.square.on.square")
-                            .font(.system(size: 12.5, weight: .medium))
                     }
-                    .buttonStyle(RowePressScaleButtonStyle())
 
-                    Button {
+                    MacSelectionBarButton(title: "Trash", systemImage: "trash", tint: .red) {
                         HapticsManager.shared.destructive()
                         store.moveDocumentsToTrash(docIds: selectedDocIds)
                         clearSelection()
-                    } label: {
-                        Label("Trash", systemImage: "trash")
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(.red)
                     }
-                    .buttonStyle(RowePressScaleButtonStyle())
                 }
             }
 
-            Divider().frame(height: 18).opacity(0.3)
+            Divider().frame(height: 18).opacity(0.3).padding(.horizontal, 2)
 
-            GlassCircleButton(systemImage: "xmark", helpText: "Done (Esc)", size: 26, iconSize: 10) {
+            Button {
+                HapticsManager.shared.tap()
                 clearSelection()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 30, height: 30)
+                    .background(Circle().fill(Color.primary.opacity(0.08)))
+                    .contentShape(Circle())
             }
+            .buttonStyle(.plain)
+            .help("Done (Esc)")
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 10)
-        .roweGlassCapsule(interactive: true)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .roweGlassCapsule(interactive: false)
         .shadow(color: .black.opacity(0.18), radius: 16, y: 6)
     }
 

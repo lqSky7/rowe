@@ -21,14 +21,18 @@ struct PinboardView: View {
     @State private var selectedFilter: MacPinMediaFilter = .all
     @State private var selectedTag: String? = nil
     @State private var searchText: String = ""
-    @State private var showNewPinSheet: Bool = false
+    @State private var bubbleCoordinator = MacPinBubbleCoordinator()
     @State private var activeDetailPinId: String? = nil
     @State private var isDropTargeted: Bool = false
     @State private var keyMonitor: Any? = nil
 
-    // Batch selection state
-    @State private var isSelectingPins: Bool = false
+    // Batch selection & marquee drag state
     @State private var selectedPinIds: Set<String> = []
+    @State private var selectionAnchorPinId: String? = nil
+    @State private var marqueeInitialSelection: Set<String> = []
+    @State private var pinFrames: [String: CGRect] = [:]
+    @State private var dragStartPoint: CGPoint? = nil
+    @State private var dragCurrentPoint: CGPoint? = nil
     @State private var showBatchTagField: Bool = false
     @State private var batchTagDraft: String = ""
     @State private var batchCopyConfirmed: Bool = false
@@ -95,7 +99,7 @@ struct PinboardView: View {
 
             ZStack {
                 VStack(spacing: 0) {
-                    headerBar(pins: pins)
+                    headerBar
                     filterStrip
 
                     ScrollView {
@@ -109,73 +113,128 @@ struct PinboardView: View {
                                 let tagging = doc.pinMetadata?.isTaggingInFlight == true ? 1 : 0
                                 return "\(doc.id)-\(tagCount)-\(tagging)"
                             }
-                            PinboardMasonryLayout(columns: cols, spacing: 14) {
-                                ForEach(pins) { doc in
-                                    if let pin = doc.pinMetadata {
-                                        let isPicked = selectedPinIds.contains(doc.id)
-                                        MacPinMasonryCard(
-                                            doc: doc,
-                                            pin: pin,
-                                            isHighlighted: store.highlightedPinId == doc.id,
-                                            isSelecting: isSelectingPins || !selectedPinIds.isEmpty,
-                                            isSelected: isPicked,
-                                            resolvedAccent: resolvedAccent,
-                                            onAccentForeground: onAccentForeground,
-                                            reduceMotion: store.settings.reduceAnimations,
-                                            onTap: {
-                                                HapticsManager.shared.tap()
-                                                let cmdHeld = NSEvent.modifierFlags.contains(.command)
-                                                if isSelectingPins || cmdHeld {
-                                                    if !isSelectingPins { isSelectingPins = true }
+                            ZStack(alignment: .topLeading) {
+                                PinboardMasonryLayout(columns: cols, spacing: 14) {
+                                    ForEach(pins) { doc in
+                                        if let pin = doc.pinMetadata {
+                                            let isPicked = selectedPinIds.contains(doc.id)
+                                            let isInFlight = bubbleCoordinator.inFlightPinId == doc.id
+                                            MacPinMasonryCard(
+                                                doc: doc,
+                                                pin: pin,
+                                                isHighlighted: store.highlightedPinId == doc.id,
+                                                isSelecting: !selectedPinIds.isEmpty,
+                                                isSelected: isPicked,
+                                                resolvedAccent: resolvedAccent,
+                                                onAccentForeground: onAccentForeground,
+                                                reduceMotion: store.settings.reduceAnimations,
+                                                onTap: {
+                                                    handlePinClick(doc, in: pins)
+                                                },
+                                                onToggleSelect: {
+                                                    HapticsManager.shared.tap()
                                                     toggleSelection(doc.id)
-                                                } else {
-                                                    withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
-                                                        activeDetailPinId = doc.id
-                                                    }
+                                                },
+                                                onConvertToDoc: {
+                                                    _ = store.convertPinToDocument(pinId: doc.id, openImmediately: true)
+                                                },
+                                                onDelete: {
+                                                    HapticsManager.shared.destructive()
+                                                    store.deletePin(id: doc.id)
+                                                    showUndoToast(for: [doc.id])
                                                 }
-                                            },
-                                            onToggleSelect: {
-                                                HapticsManager.shared.tap()
-                                                if !isSelectingPins { isSelectingPins = true }
-                                                toggleSelection(doc.id)
-                                            },
-                                            onConvertToDoc: {
-                                                _ = store.convertPinToDocument(pinId: doc.id, openImmediately: true)
-                                            },
-                                            onDelete: {
-                                                HapticsManager.shared.destructive()
-                                                store.deletePin(id: doc.id)
-                                                showUndoToast(for: [doc.id])
+                                            )
+                                            .opacity(isInFlight ? 0 : 1)
+                                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("pinboardCanvas")) } action: { rect in
+                                                pinFrames[doc.id] = rect
+                                                if doc.id == pins.first?.id && rect.width > 40 {
+                                                    bubbleCoordinator.topLeftSlotRect = rect
+                                                }
                                             }
-                                        )
+                                        }
                                     }
                                 }
+                                .padding(.horizontal, 24)
+                                .padding(.top, 14)
+                                .padding(.bottom, 120)
+                                .animation(
+                                    store.settings.reduceAnimations ? .easeInOut(duration: 0.14) : .spring(response: 0.40, dampingFraction: 0.82),
+                                    value: layoutAnimationKey
+                                )
+
+                                if let rect = selectionMarqueeRect {
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .fill(resolvedAccent.opacity(0.14))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                                .strokeBorder(resolvedAccent.opacity(0.70), lineWidth: 1.2)
+                                        )
+                                        .frame(width: rect.width, height: rect.height)
+                                        .offset(x: rect.minX, y: rect.minY)
+                                        .allowsHitTesting(false)
+                                }
                             }
-                            .padding(.horizontal, 24)
-                            .padding(.top, 14)
-                            .padding(.bottom, (isSelectingPins || !recentlyDeletedPinIds.isEmpty) ? 96 : 48)
-                            .animation(
-                                store.settings.reduceAnimations ? .easeInOut(duration: 0.14) : .spring(response: 0.40, dampingFraction: 0.82),
-                                value: layoutAnimationKey
+                            .frame(minHeight: max(360, geo.size.height - 130), alignment: .topLeading)
+                            .coordinateSpace(name: "pinboardCanvas")
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                if !selectedPinIds.isEmpty {
+                                    exitSelectionMode()
+                                }
+                            }
+                            .simultaneousGesture(
+                                DragGesture(minimumDistance: 8, coordinateSpace: .named("pinboardCanvas"))
+                                    .onChanged { value in
+                                        guard !bubbleCoordinator.isExpanded && activeDetailPinId == nil else { return }
+                                        if dragStartPoint == nil {
+                                            dragStartPoint = value.startLocation
+                                            let additive = NSEvent.modifierFlags.intersection([.command, .shift]).isEmpty == false
+                                            marqueeInitialSelection = additive ? selectedPinIds : []
+                                        }
+                                        dragCurrentPoint = value.location
+                                        if let marquee = selectionMarqueeRect {
+                                            let hitIds = Set(pinFrames.compactMap { id, frame in
+                                                frame.intersects(marquee) ? id : nil
+                                            })
+                                            selectedPinIds = marqueeInitialSelection.union(hitIds)
+                                        }
+                                    }
+                                    .onEnded { _ in
+                                        dragStartPoint = nil
+                                        dragCurrentPoint = nil
+                                        marqueeInitialSelection = []
+                                    }
                             )
                         }
                     }
                 }
+                .blur(radius: bubbleCoordinator.mode == .composing ? 4.5 : 0)
+                .animation(.easeOut(duration: 0.22), value: bubbleCoordinator.mode == .composing)
+
+                // Full-Bottom Liquid Glass Bubble Composer (lnreader-ios onboarding style)
+                MacPinComposerOverlay(
+                    store: store,
+                    coordinator: bubbleCoordinator,
+                    canvasSize: geo.size,
+                    resolvedAccent: resolvedAccent,
+                    onAccentForeground: onAccentForeground,
+                    isHiddenForSelection: !selectedPinIds.isEmpty || activeDetailPinId != nil
+                )
 
                 // Bottom Floating Batch Action Dock or Undo Banner
                 VStack {
                     Spacer()
-                    if isSelectingPins || !selectedPinIds.isEmpty {
+                    if !selectedPinIds.isEmpty {
                         batchActionDock(pins: pins)
                             .padding(.bottom, 22)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     } else if !recentlyDeletedPinIds.isEmpty {
                         undoDeleteBanner(pinIds: recentlyDeletedPinIds)
-                            .padding(.bottom, 22)
+                            .padding(.bottom, 86)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                 }
-                .animation(.spring(response: 0.30, dampingFraction: 0.84), value: isSelectingPins || !selectedPinIds.isEmpty)
+                .animation(.spring(response: 0.30, dampingFraction: 0.84), value: !selectedPinIds.isEmpty)
 
                 // Sculptural Frosted-Glass Pin Detail Modal
                 if let id = activeDetailPinId,
@@ -216,11 +275,6 @@ struct PinboardView: View {
                 return true
             }
         }
-        .sheet(isPresented: $showNewPinSheet) {
-            MacPinComposerSheet(store: store) {
-                showNewPinSheet = false
-            }
-        }
         .onAppear {
             installBoardKeyMonitor()
             if let highlight = store.highlightedPinId {
@@ -243,20 +297,52 @@ struct PinboardView: View {
         }
     }
 
+    private var selectionMarqueeRect: CGRect? {
+        guard let start = dragStartPoint, let cur = dragCurrentPoint else { return nil }
+        let minX = min(start.x, cur.x)
+        let minY = min(start.y, cur.y)
+        let w = abs(cur.x - start.x)
+        let h = abs(cur.y - start.y)
+        guard w > 4 || h > 4 else { return nil }
+        return CGRect(x: minX, y: minY, width: w, height: h)
+    }
+
+    private func handlePinClick(_ doc: RoweDocument, in pins: [RoweDocument]) {
+        HapticsManager.shared.tap()
+        let flags = NSEvent.modifierFlags
+        if flags.contains(.shift), let anchorId = selectionAnchorPinId ?? selectedPinIds.first,
+           let aIdx = pins.firstIndex(where: { $0.id == anchorId }),
+           let bIdx = pins.firstIndex(where: { $0.id == doc.id }) {
+            let range = min(aIdx, bIdx)...max(aIdx, bIdx)
+            let rangeIds = Set(pins[range].map(\.id))
+            selectedPinIds = flags.contains(.command) ? selectedPinIds.union(rangeIds) : rangeIds
+            return
+        }
+        if flags.contains(.command) || !selectedPinIds.isEmpty {
+            toggleSelection(doc.id)
+            return
+        }
+        selectionAnchorPinId = doc.id
+        withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+            activeDetailPinId = doc.id
+        }
+    }
+
     private func toggleSelection(_ id: String) {
         withAnimation(.spring(response: 0.24, dampingFraction: 0.84)) {
             if selectedPinIds.contains(id) {
                 selectedPinIds.remove(id)
             } else {
                 selectedPinIds.insert(id)
+                selectionAnchorPinId = id
             }
         }
     }
 
     private func exitSelectionMode() {
         withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
-            isSelectingPins = false
             selectedPinIds.removeAll()
+            selectionAnchorPinId = nil
             showBatchTagField = false
             batchTagDraft = ""
         }
@@ -274,7 +360,7 @@ struct PinboardView: View {
         return 3
     }
 
-    private func headerBar(pins: [RoweDocument]) -> some View {
+    private var headerBar: some View {
         HStack(spacing: 12) {
             Text("Pinboard")
                 .font(.system(size: 24, weight: .bold))
@@ -304,44 +390,6 @@ struct PinboardView: View {
             .padding(.vertical, 7)
             .roweGlassCapsule(interactive: true)
 
-            if !pins.isEmpty {
-                Button {
-                    HapticsManager.shared.tap()
-                    if isSelectingPins || !selectedPinIds.isEmpty {
-                        exitSelectionMode()
-                    } else {
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
-                            isSelectingPins = true
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: (isSelectingPins || !selectedPinIds.isEmpty) ? "checkmark.circle.fill" : "checkmark.circle")
-                            .font(.system(size: 12.5, weight: .medium))
-                        Text((isSelectingPins || !selectedPinIds.isEmpty) ? "Done" : "Select")
-                            .font(.system(size: 12.5, weight: .medium))
-                    }
-                    .foregroundStyle((isSelectingPins || !selectedPinIds.isEmpty) ? resolvedAccent : .primary)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 6)
-                }
-                .buttonStyle(RowePressScaleButtonStyle())
-                .roweGlassCapsule(interactive: true)
-                .help("Batch Select Pins (or ⌘-click any pin)")
-            }
-
-            GlassPillButton("Add Images", systemImage: "photo.badge.plus") {
-                let picked = MacPinImageEncoder.pickImagesViaOpenPanel()
-                if !picked.isEmpty {
-                    HapticsManager.shared.boundarySnap()
-                    _ = store.createPin(attachments: picked)
-                }
-            }
-
-            GlassPillButton("New Pin", systemImage: "plus") {
-                showNewPinSheet = true
-            }
-
             Menu {
                 Button("Export as Markdown…") { exportPinboard(format: "md") }
                 Button("Export as Plain Text…") { exportPinboard(format: "txt") }
@@ -366,10 +414,9 @@ struct PinboardView: View {
         let allIds = Set(pins.map(\.id))
         let allSelected = !pins.isEmpty && selectedPinIds == allIds
         let count = selectedPinIds.count
-        let hasSelection = count > 0
 
         return VStack(spacing: 8) {
-            if showBatchTagField && hasSelection {
+            if showBatchTagField {
                 HStack(spacing: 8) {
                     Image(systemName: "number")
                         .font(.system(size: 12, weight: .semibold))
@@ -383,95 +430,100 @@ struct PinboardView: View {
                         Text("Apply")
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(onAccentForeground)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 5)
+                            .padding(.horizontal, 12)
+                            .frame(height: 26)
                             .background(Capsule().fill(resolvedAccent))
+                            .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
                     .disabled(batchTagDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
-                .roweGlassCapsule(interactive: true)
+                .roweGlassCapsule(interactive: false)
                 .shadow(color: .black.opacity(0.18), radius: 14, y: 6)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
-            HStack(spacing: 12) {
-                Text(hasSelection ? "\(count) Selected" : "Click pins to select")
+            HStack(spacing: 6) {
+                Text("\(count) Selected")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(hasSelection ? .primary : .secondary)
+                    .foregroundStyle(.primary)
                     .contentTransition(.numericText())
+                    .padding(.leading, 6)
+                    .padding(.trailing, 4)
+
+                MacSelectionBarButton(
+                    title: allSelected ? "Deselect All" : "Select All",
+                    tint: resolvedAccent
+                ) {
+                    HapticsManager.shared.tap()
+                    selectedPinIds = allSelected ? [] : allIds
+                }
+
+                Divider().frame(height: 18).opacity(0.3).padding(.horizontal, 2)
+
+                MacSelectionBarButton(
+                    title: "Tag",
+                    systemImage: showBatchTagField ? "tag.fill" : "tag",
+                    tint: showBatchTagField ? resolvedAccent : .primary
+                ) {
+                    HapticsManager.shared.tap()
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                        showBatchTagField.toggle()
+                    }
+                }
+
+                MacSelectionBarButton(
+                    title: "Merge to Doc",
+                    systemImage: "doc.text"
+                ) {
+                    HapticsManager.shared.tap()
+                    let ordered = pins.filter { selectedPinIds.contains($0.id) }.map(\.id)
+                    _ = store.convertPinsToDocument(pinIds: ordered, openImmediately: true)
+                    exitSelectionMode()
+                }
+
+                MacSelectionBarButton(
+                    title: batchCopyConfirmed ? "Copied" : "Copy",
+                    systemImage: batchCopyConfirmed ? "checkmark" : "doc.on.doc",
+                    tint: batchCopyConfirmed ? .green : .primary
+                ) {
+                    HapticsManager.shared.tap()
+                    copySelectedPins(pins: pins)
+                }
+
+                MacSelectionBarButton(
+                    title: "Delete",
+                    systemImage: "trash",
+                    tint: .red
+                ) {
+                    HapticsManager.shared.destructive()
+                    let toDelete = Array(selectedPinIds)
+                    store.deletePins(ids: selectedPinIds)
+                    exitSelectionMode()
+                    showUndoToast(for: toDelete)
+                }
+
+                Divider().frame(height: 18).opacity(0.3).padding(.horizontal, 2)
 
                 Button {
                     HapticsManager.shared.tap()
-                    selectedPinIds = allSelected ? [] : allIds
-                } label: {
-                    Text(allSelected ? "Deselect All" : "Select All")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(resolvedAccent)
-                }
-                .buttonStyle(RowePressScaleButtonStyle())
-
-                if hasSelection {
-                    Divider().frame(height: 18).opacity(0.3)
-
-                    Button {
-                        HapticsManager.shared.tap()
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
-                            showBatchTagField.toggle()
-                        }
-                    } label: {
-                        Label("Tag", systemImage: showBatchTagField ? "tag.fill" : "tag")
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(showBatchTagField ? resolvedAccent : .primary)
-                    }
-                    .buttonStyle(RowePressScaleButtonStyle())
-
-                    Button {
-                        HapticsManager.shared.tap()
-                        let ordered = pins.filter { selectedPinIds.contains($0.id) }.map(\.id)
-                        _ = store.convertPinsToDocument(pinIds: ordered, openImmediately: true)
-                        exitSelectionMode()
-                    } label: {
-                        Label("Merge to Doc", systemImage: "doc.text")
-                            .font(.system(size: 12.5, weight: .medium))
-                    }
-                    .buttonStyle(RowePressScaleButtonStyle())
-
-                    Button {
-                        HapticsManager.shared.tap()
-                        copySelectedPins(pins: pins)
-                    } label: {
-                        Label(batchCopyConfirmed ? "Copied" : "Copy", systemImage: batchCopyConfirmed ? "checkmark" : "doc.on.doc")
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(batchCopyConfirmed ? .green : .primary)
-                    }
-                    .buttonStyle(RowePressScaleButtonStyle())
-
-                    Button {
-                        HapticsManager.shared.destructive()
-                        let toDelete = Array(selectedPinIds)
-                        store.deletePins(ids: selectedPinIds)
-                        exitSelectionMode()
-                        showUndoToast(for: toDelete)
-                    } label: {
-                        Label("Delete", systemImage: "trash")
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(.red)
-                    }
-                    .buttonStyle(RowePressScaleButtonStyle())
-                }
-
-                Divider().frame(height: 18).opacity(0.3)
-
-                GlassCircleButton(systemImage: "xmark", helpText: "Done (Esc)", size: 26, iconSize: 10) {
                     exitSelectionMode()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 30, height: 30)
+                        .background(Circle().fill(Color.primary.opacity(0.08)))
+                        .contentShape(Circle())
                 }
+                .buttonStyle(.plain)
+                .help("Done (Esc)")
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 10)
-            .roweGlassCapsule(interactive: true)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .roweGlassCapsule(interactive: false)
             .shadow(color: .black.opacity(0.20), radius: 18, y: 6)
         }
     }
@@ -616,12 +668,12 @@ struct PinboardView: View {
             RoweIsometricEmptyStateView(
                 kind: .pinboardEmpty,
                 title: "Your Pinboard is clear.",
-                subtitleHeadline: "Drop images, paste (⌘V), or add a pin.",
-                message: "Everything auto-tags on device with Apple Intelligence and indexes photo text via Vision OCR.",
-                actionTitle: "New Pin",
+                subtitleHeadline: "Click or drag up the bottom bubble to pin.",
+                message: "Drop images, paste (⌘V), or type a quick thought. Everything auto-tags on device and stays searchable.",
+                actionTitle: "Open Pin Bubble",
                 isPaused: store.settings.reduceAnimations
             ) {
-                showNewPinSheet = true
+                bubbleCoordinator.open(reduceMotion: store.settings.reduceAnimations)
             }
         }
     }
@@ -684,7 +736,11 @@ struct PinboardView: View {
                     closeDetailModal()
                     return nil
                 }
-                if isSelectingPins || !selectedPinIds.isEmpty {
+                if bubbleCoordinator.isExpanded {
+                    bubbleCoordinator.closeAndReset(reduceMotion: store.settings.reduceAnimations)
+                    return nil
+                }
+                if !selectedPinIds.isEmpty {
                     exitSelectionMode()
                     return nil
                 }
@@ -693,8 +749,7 @@ struct PinboardView: View {
             let key = event.charactersIgnoringModifiers?.lowercased()
             let isTypingInField = (NSApp.keyWindow?.firstResponder as? NSTextView) != nil
 
-            if mods == .command && key == "a" && !isTypingInField && activeDetailPinId == nil && !showNewPinSheet {
-                isSelectingPins = true
+            if mods == .command && key == "a" && !isTypingInField && activeDetailPinId == nil && !bubbleCoordinator.isExpanded {
                 selectedPinIds = Set(filteredPins.map(\.id))
                 return nil
             }
@@ -706,11 +761,11 @@ struct PinboardView: View {
                 showUndoToast(for: toDelete)
                 return nil
             }
-            if mods == .command && key == "n" && !showNewPinSheet && activeDetailPinId == nil {
-                showNewPinSheet = true
+            if mods == .command && key == "n" && !bubbleCoordinator.isExpanded && activeDetailPinId == nil {
+                bubbleCoordinator.open(reduceMotion: store.settings.reduceAnimations)
                 return nil
             }
-            if mods == .command && key == "v" && !isTypingInField && !showNewPinSheet && activeDetailPinId == nil {
+            if mods == .command && key == "v" && !isTypingInField && !bubbleCoordinator.isExpanded && activeDetailPinId == nil {
                 if handleClipboardPaste() {
                     return nil
                 }
