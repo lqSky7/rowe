@@ -425,6 +425,14 @@ struct SettingsView: View {
                         store.updateSettings { $0.crazySyncAnimation = val }
                     }
                 ))
+                Divider().opacity(0.25)
+                Toggle("Crazy Random Card Preview", isOn: Binding(
+                    get: { store.settings.crazyRandomCardPreview },
+                    set: { val in
+                        HapticsManager.shared.toggle()
+                        store.updateSettings { $0.crazyRandomCardPreview = val }
+                    }
+                ))
             }
         }
 

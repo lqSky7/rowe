@@ -148,6 +148,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
     public var crazyTaskComposeAnimation: Bool
     public var crazySyncAnimation: Bool
     public var crazyPinboardComposer: Bool
+    public var crazyRandomCardPreview: Bool
     public var selectedAppIconIndex: Int
     public var allDocsViewStyleRaw: String
     public var allDocsSortOrderRaw: String
@@ -181,6 +182,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
         crazyTaskComposeAnimation: Bool = true,
         crazySyncAnimation: Bool = true,
         crazyPinboardComposer: Bool = false,
+        crazyRandomCardPreview: Bool = true,
         selectedAppIconIndex: Int = 0,
         allDocsViewStyleRaw: String = "grid",
         allDocsSortOrderRaw: String = "Updated",
@@ -210,6 +212,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
         self.crazyTaskComposeAnimation = crazyTaskComposeAnimation
         self.crazySyncAnimation = crazySyncAnimation
         self.crazyPinboardComposer = crazyPinboardComposer
+        self.crazyRandomCardPreview = crazyRandomCardPreview
         self.selectedAppIconIndex = selectedAppIconIndex
         self.allDocsViewStyleRaw = allDocsViewStyleRaw
         self.allDocsSortOrderRaw = allDocsSortOrderRaw
@@ -242,6 +245,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
         crazyTaskComposeAnimation = try c.decodeIfPresent(Bool.self, forKey: .crazyTaskComposeAnimation) ?? true
         crazySyncAnimation = try c.decodeIfPresent(Bool.self, forKey: .crazySyncAnimation) ?? true
         crazyPinboardComposer = try c.decodeIfPresent(Bool.self, forKey: .crazyPinboardComposer) ?? false
+        crazyRandomCardPreview = try c.decodeIfPresent(Bool.self, forKey: .crazyRandomCardPreview) ?? true
         selectedAppIconIndex = try c.decodeIfPresent(Int.self, forKey: .selectedAppIconIndex) ?? 0
         allDocsViewStyleRaw = try c.decodeIfPresent(String.self, forKey: .allDocsViewStyleRaw) ?? "grid"
         allDocsSortOrderRaw = try c.decodeIfPresent(String.self, forKey: .allDocsSortOrderRaw) ?? "Updated"

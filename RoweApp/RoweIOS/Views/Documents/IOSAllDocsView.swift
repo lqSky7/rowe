@@ -639,8 +639,11 @@ struct IOSAllDocsView: View {
     }
 
     private func gridCard(_ doc: RoweDocument, in docs: [RoweDocument], height: CGFloat) -> some View {
+        let useCrazyFluid = store.settings.crazyRandomCardPreview && doc.isUnstyledForCardPreview
         let surface = doc.style.documentColorHex.map(Color.init(hex:)) ?? (colorScheme == .dark ? Color(hex: "#1E1F24") : .white)
-        let ink = doc.style.textColorHex.map(Color.init(hex:)) ?? (colorScheme == .dark ? Color(hex: "#F2F3F5") : Color(hex: "#1C1E22"))
+        let ink: Color = useCrazyFluid
+            ? .white
+            : (doc.style.textColorHex.map(Color.init(hex:)) ?? (colorScheme == .dark ? Color(hex: "#F2F3F5") : Color(hex: "#1C1E22")))
         let isPicked = selectedIds.contains(doc.id)
         let isDropTarget = dropTargetDocId == doc.id
 
@@ -649,6 +652,8 @@ struct IOSAllDocsView: View {
                 ZStack(alignment: .topLeading) {
                     if let cover = doc.style.coverImageName {
                         IOSCoverArtwork(artworkName: cover)
+                    } else if useCrazyFluid {
+                        RoweCrazyFluidCardBackdrop(seedKey: doc.id, isDark: colorScheme == .dark)
                     } else {
                         surface
                     }
@@ -658,7 +663,7 @@ struct IOSAllDocsView: View {
                             if doc.isLocked {
                                 Image(systemName: "lock.fill")
                                     .font(.system(size: 12))
-                                    .foregroundStyle(.orange)
+                                    .foregroundStyle(useCrazyFluid ? .white.opacity(0.92) : .orange)
                             }
                             if doc.isStarred && !isSelecting {
                                 Image(systemName: "star.fill")
@@ -668,18 +673,19 @@ struct IOSAllDocsView: View {
                             Text(doc.displayTitle)
                                 .font(.system(size: 16, weight: .bold))
                                 .foregroundStyle(ink)
+                                .shadow(color: useCrazyFluid ? .black.opacity(0.22) : .clear, radius: 4, y: 1)
                                 .lineLimit(2)
                         }
                         if doc.isLocked {
                             Spacer()
                             Label("End-to-End Encrypted", systemImage: "lock.shield.fill")
                                 .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(.orange)
+                                .foregroundStyle(useCrazyFluid ? .white.opacity(0.92) : .orange)
                             Spacer()
                         } else {
                             Text(doc.previewSnippet)
                                 .font(.system(size: 12.5))
-                                .foregroundStyle(ink.opacity(0.70))
+                                .foregroundStyle(ink.opacity(useCrazyFluid ? 0.84 : 0.70))
                                 .lineLimit(5)
                                 .multilineTextAlignment(.leading)
                             Spacer(minLength: 0)
@@ -689,7 +695,7 @@ struct IOSAllDocsView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .background(
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .fill(surface.opacity(doc.style.coverImageName != nil ? 0.88 : 1.0))
+                            .fill(useCrazyFluid ? Color.clear : surface.opacity(doc.style.coverImageName != nil ? 0.88 : 1.0))
                     )
                     .padding(doc.style.coverImageName != nil ? 7 : 0)
                 }
@@ -698,7 +704,7 @@ struct IOSAllDocsView: View {
                 .overlay(
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
                         .strokeBorder(
-                            isDropTarget ? Color.accentColor : (isPicked ? Color.accentColor : Color.primary.opacity(0.12)),
+                            isDropTarget ? Color.accentColor : (isPicked ? Color.accentColor : (useCrazyFluid ? Color.white.opacity(0.18) : Color.primary.opacity(0.12))),
                             lineWidth: isDropTarget ? 2.8 : (isPicked ? 2.5 : 0.75)
                         )
                 )
@@ -707,8 +713,8 @@ struct IOSAllDocsView: View {
                 if isSelecting {
                     Image(systemName: isPicked ? "checkmark.circle.fill" : "circle")
                         .font(.system(size: 22))
-                        .foregroundStyle(isPicked ? Color.accentColor : ink.opacity(0.55))
-                        .background(Circle().fill(surface.opacity(0.85)))
+                        .foregroundStyle(isPicked ? Color.accentColor : (useCrazyFluid ? Color.white.opacity(0.88) : ink.opacity(0.55)))
+                        .background(Circle().fill(useCrazyFluid ? Color.black.opacity(0.32) : surface.opacity(0.85)))
                         .padding(12)
                 }
             }

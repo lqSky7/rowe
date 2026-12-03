@@ -1985,11 +1985,46 @@ public final class WorkspaceStore {
         persistAndReindex(documents[idx], fastSync: true)
     }
 
+    public func deletePins(ids: Set<String>) {
+        guard !ids.isEmpty else { return }
+        let now = Date()
+        var mutated = false
+        for idx in documents.indices where ids.contains(documents[idx].id) && documents[idx].isPinboardItem && !documents[idx].isTrashed {
+            documents[idx].isTrashed = true
+            documents[idx].updatedAt = now
+            dirtyDocumentIds.insert(documents[idx].id)
+            dirtyDocumentVersions[documents[idx].id, default: 0] &+= 1
+            pendingReindexDocIds.insert(documents[idx].id)
+            mutated = true
+        }
+        if let h = highlightedPinId, ids.contains(h) { highlightedPinId = nil }
+        guard mutated else { return }
+        scheduleDebouncedCloudSync(delayOverride: 0.12)
+        schedulePersistence(debounceMs: 120)
+    }
+
     public func restorePin(id: String) {
         guard let idx = documents.firstIndex(where: { $0.id == id && $0.isPinboardItem }) else { return }
         documents[idx].isTrashed = false
         documents[idx].updatedAt = Date()
         persistAndReindex(documents[idx], fastSync: true)
+    }
+
+    public func restorePins(ids: Set<String>) {
+        guard !ids.isEmpty else { return }
+        let now = Date()
+        var mutated = false
+        for idx in documents.indices where ids.contains(documents[idx].id) && documents[idx].isPinboardItem && documents[idx].isTrashed {
+            documents[idx].isTrashed = false
+            documents[idx].updatedAt = now
+            dirtyDocumentIds.insert(documents[idx].id)
+            dirtyDocumentVersions[documents[idx].id, default: 0] &+= 1
+            pendingReindexDocIds.insert(documents[idx].id)
+            mutated = true
+        }
+        guard mutated else { return }
+        scheduleDebouncedCloudSync(delayOverride: 0.12)
+        schedulePersistence(debounceMs: 120)
     }
 
     public func addPinTag(id: String, tag: String) {
@@ -2001,6 +2036,29 @@ public final class WorkspaceStore {
                 meta.manualTags.append(norm)
             }
         }
+    }
+
+    public func addPinTag(ids: Set<String>, tag: String) {
+        let norm = PinMetadata.normalizeTag(tag)
+        guard !norm.isEmpty, !ids.isEmpty else { return }
+        let now = Date()
+        var mutated = false
+        for idx in documents.indices where ids.contains(documents[idx].id) && documents[idx].isPinboardItem {
+            guard var meta = documents[idx].pinMetadata else { continue }
+            meta.dismissedAutoTags.removeAll { $0 == norm }
+            if !meta.manualTags.contains(norm) {
+                meta.manualTags.append(norm)
+            }
+            documents[idx].pinMetadata = meta
+            documents[idx].updatedAt = now
+            dirtyDocumentIds.insert(documents[idx].id)
+            dirtyDocumentVersions[documents[idx].id, default: 0] &+= 1
+            pendingReindexDocIds.insert(documents[idx].id)
+            mutated = true
+        }
+        guard mutated else { return }
+        scheduleDebouncedCloudSync(delayOverride: 0.20)
+        schedulePersistence(debounceMs: 120)
     }
 
     public func removePinTag(id: String, tag: String) {
@@ -2019,28 +2077,49 @@ public final class WorkspaceStore {
 
     @discardableResult
     public func convertPinToDocument(pinId: String, openImmediately: Bool = true) -> RoweDocument? {
-        guard let pinDoc = documents.first(where: { $0.id == pinId && $0.isPinboardItem }),
-              let pin = pinDoc.pinMetadata else { return nil }
+        convertPinsToDocument(pinIds: [pinId], openImmediately: openImmediately)
+    }
+
+    @discardableResult
+    public func convertPinsToDocument(pinIds: [String], openImmediately: Bool = true) -> RoweDocument? {
+        let matched = pinIds.compactMap { id -> (RoweDocument, PinMetadata)? in
+            guard let doc = documents.first(where: { $0.id == id && $0.isPinboardItem }),
+                  let meta = doc.pinMetadata else { return nil }
+            return (doc, meta)
+        }
+        guard !matched.isEmpty else { return nil }
+
         let newDocId = UUID().uuidString
         var blocks: [Block] = []
-        if let link = pin.link {
-            blocks.append(Block(documentId: newDocId, kind: .text, content: link.urlString, textStyle: .caption, color: .gray))
-        }
-        if !pin.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            blocks.append(Block(documentId: newDocId, kind: .text, content: pin.text))
-        }
-        for att in pin.attachments {
-            blocks.append(Block(documentId: newDocId, kind: .image, content: "", imageBase64: att.imageBase64))
+        var allTags: [String] = []
+        for (idx, entry) in matched.enumerated() {
+            let pin = entry.1
+            if idx > 0 {
+                blocks.append(Block(documentId: newDocId, kind: .line, content: "---", separatorStyle: .regular))
+            }
+            if let link = pin.link {
+                blocks.append(Block(documentId: newDocId, kind: .text, content: link.urlString, textStyle: .caption, color: .gray))
+            }
+            if !pin.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                blocks.append(Block(documentId: newDocId, kind: .text, content: pin.text))
+            }
+            for att in pin.attachments {
+                blocks.append(Block(documentId: newDocId, kind: .image, content: "", imageBase64: att.imageBase64))
+            }
+            allTags.append(contentsOf: pin.effectiveTags)
         }
         if blocks.isEmpty {
             blocks.append(Block(documentId: newDocId, content: ""))
         }
+        let title: String = matched.count == 1
+            ? matched[0].1.displayTitle
+            : "Pinboard Collection (\(matched.count))"
         let created = RoweDocument(
             id: newDocId,
             spaceId: space.id,
-            title: pin.displayTitle,
+            title: title,
             blocks: blocks,
-            tags: pin.effectiveTags,
+            tags: PinMetadata.normalizeTagList(allTags),
             authorName: space.authorName
         )
         documents.insert(created, at: 0)

@@ -687,6 +687,7 @@ struct AllDocsView: View {
         let isSelected = selectedDocIds.contains(doc.id)
         let isDropTarget = dropTargetDocId == doc.id
         let folderName = store.folders.first(where: { $0.id == doc.folderId })?.name
+        let useCrazyFluid = store.settings.crazyRandomCardPreview && doc.isUnstyledForCardPreview
         let palette = cardPalette(for: doc)
         let cardHeight: CGFloat = isGallery ? 196 : 154
         let coverName = resolvedCoverArtworkName(for: doc)
@@ -715,6 +716,7 @@ struct AllDocsView: View {
                             design: doc.style.fontFamily == .serif ? .serif : (doc.style.fontFamily == .mono ? .monospaced : .default)
                         ))
                         .foregroundStyle(palette.primaryInk)
+                        .shadow(color: useCrazyFluid ? .black.opacity(0.22) : .clear, radius: 4, y: 1)
                         .lineLimit(1)
                         .padding(.trailing, 22)
 
@@ -723,7 +725,7 @@ struct AllDocsView: View {
                             Spacer(minLength: 4)
                             Image(systemName: "lock.fill")
                                 .font(.system(size: 18, weight: .semibold))
-                                .foregroundStyle(.orange.opacity(0.85))
+                                .foregroundStyle(useCrazyFluid ? .white.opacity(0.92) : .orange.opacity(0.85))
                             Text("Locked Note")
                                 .font(.system(size: 10.5, weight: .medium))
                                 .foregroundStyle(palette.secondaryInk)
@@ -735,7 +737,7 @@ struct AllDocsView: View {
                         if previewBlocks.isEmpty {
                             Text("Start writing…")
                                 .font(.system(size: 11))
-                                .foregroundStyle(palette.secondaryInk.opacity(0.7))
+                                .foregroundStyle(palette.secondaryInk.opacity(0.75))
                                 .padding(.top, 2)
                         } else {
                             VStack(alignment: .leading, spacing: 3.5) {
@@ -752,7 +754,13 @@ struct AllDocsView: View {
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
             .frame(height: cardHeight, alignment: .topLeading)
-            .background(palette.surface)
+            .background {
+                if useCrazyFluid {
+                    RoweCrazyFluidCardBackdrop(seedKey: doc.id, isDark: colorScheme == .dark)
+                } else {
+                    palette.surface
+                }
+            }
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -935,6 +943,14 @@ struct AllDocsView: View {
     }
 
     private func cardPalette(for doc: RoweDocument) -> CardColorPalette {
+        if store.settings.crazyRandomCardPreview && doc.isUnstyledForCardPreview {
+            return CardColorPalette(
+                surface: Color(hex: "#18294A"),
+                primaryInk: .white,
+                secondaryInk: Color.white.opacity(0.84),
+                border: Color.white.opacity(0.18)
+            )
+        }
         if let bgHex = doc.style.documentColorHex {
             let primary = doc.style.textColorHex.map(Color.init(hex:)) ?? Color(hex: "#1F2225")
             return CardColorPalette(

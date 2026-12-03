@@ -1,6 +1,8 @@
 import AppKit
+import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
+import Vision
 import RoweCore
 
 enum MacPinMediaFilter: String, CaseIterable, Identifiable {
@@ -23,6 +25,14 @@ struct PinboardView: View {
     @State private var activeDetailPinId: String? = nil
     @State private var isDropTargeted: Bool = false
     @State private var keyMonitor: Any? = nil
+
+    // Batch selection state
+    @State private var isSelectingPins: Bool = false
+    @State private var selectedPinIds: Set<String> = []
+    @State private var showBatchTagField: Bool = false
+    @State private var batchTagDraft: String = ""
+    @State private var batchCopyConfirmed: Bool = false
+    @State private var recentlyDeletedPinIds: [String] = []
 
     private var isDark: Bool { colorScheme == .dark }
 
@@ -84,9 +94,8 @@ struct PinboardView: View {
             let cols = adaptiveColumns(for: geo.size.width)
 
             ZStack {
-                // Main Pinboard Canvas (softly blurs when the Liquid Glass Pin Composer rises, keeping content readable!)
                 VStack(spacing: 0) {
-                    headerBar
+                    headerBar(pins: pins)
                     filterStrip
 
                     ScrollView {
@@ -103,17 +112,32 @@ struct PinboardView: View {
                             PinboardMasonryLayout(columns: cols, spacing: 14) {
                                 ForEach(pins) { doc in
                                     if let pin = doc.pinMetadata {
+                                        let isPicked = selectedPinIds.contains(doc.id)
                                         MacPinMasonryCard(
                                             doc: doc,
                                             pin: pin,
                                             isHighlighted: store.highlightedPinId == doc.id,
+                                            isSelecting: isSelectingPins || !selectedPinIds.isEmpty,
+                                            isSelected: isPicked,
                                             resolvedAccent: resolvedAccent,
+                                            onAccentForeground: onAccentForeground,
                                             reduceMotion: store.settings.reduceAnimations,
                                             onTap: {
                                                 HapticsManager.shared.tap()
-                                                withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
-                                                    activeDetailPinId = doc.id
+                                                let cmdHeld = NSEvent.modifierFlags.contains(.command)
+                                                if isSelectingPins || cmdHeld {
+                                                    if !isSelectingPins { isSelectingPins = true }
+                                                    toggleSelection(doc.id)
+                                                } else {
+                                                    withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                                                        activeDetailPinId = doc.id
+                                                    }
                                                 }
+                                            },
+                                            onToggleSelect: {
+                                                HapticsManager.shared.tap()
+                                                if !isSelectingPins { isSelectingPins = true }
+                                                toggleSelection(doc.id)
                                             },
                                             onConvertToDoc: {
                                                 _ = store.convertPinToDocument(pinId: doc.id, openImmediately: true)
@@ -121,6 +145,7 @@ struct PinboardView: View {
                                             onDelete: {
                                                 HapticsManager.shared.destructive()
                                                 store.deletePin(id: doc.id)
+                                                showUndoToast(for: [doc.id])
                                             }
                                         )
                                     }
@@ -128,7 +153,7 @@ struct PinboardView: View {
                             }
                             .padding(.horizontal, 24)
                             .padding(.top, 14)
-                            .padding(.bottom, 48)
+                            .padding(.bottom, (isSelectingPins || !recentlyDeletedPinIds.isEmpty) ? 96 : 48)
                             .animation(
                                 store.settings.reduceAnimations ? .easeInOut(duration: 0.14) : .spring(response: 0.40, dampingFraction: 0.82),
                                 value: layoutAnimationKey
@@ -137,10 +162,25 @@ struct PinboardView: View {
                     }
                 }
 
-                // Sleek Content-Hugging Liquid Glass Pin Detail Modal (Replaces AppKit .sheet!)
+                // Bottom Floating Batch Action Dock or Undo Banner
+                VStack {
+                    Spacer()
+                    if isSelectingPins || !selectedPinIds.isEmpty {
+                        batchActionDock(pins: pins)
+                            .padding(.bottom, 22)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    } else if !recentlyDeletedPinIds.isEmpty {
+                        undoDeleteBanner(pinIds: recentlyDeletedPinIds)
+                            .padding(.bottom, 22)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                }
+                .animation(.spring(response: 0.30, dampingFraction: 0.84), value: isSelectingPins || !selectedPinIds.isEmpty)
+
+                // Sculptural Frosted-Glass Pin Detail Modal
                 if let id = activeDetailPinId,
                    let doc = store.documents.first(where: { $0.id == id && $0.isPinboardItem }) {
-                    Color.black.opacity(isDark ? 0.34 : 0.18)
+                    Color.black.opacity(isDark ? 0.38 : 0.20)
                         .ignoresSafeArea()
                         .onTapGesture {
                             closeDetailModal()
@@ -152,6 +192,10 @@ struct PinboardView: View {
                         doc: doc,
                         resolvedAccent: resolvedAccent,
                         onAccentForeground: onAccentForeground,
+                        onDeleted: {
+                            closeDetailModal()
+                            showUndoToast(for: [id])
+                        },
                         onClose: closeDetailModal
                     )
                     .padding(28)
@@ -199,6 +243,25 @@ struct PinboardView: View {
         }
     }
 
+    private func toggleSelection(_ id: String) {
+        withAnimation(.spring(response: 0.24, dampingFraction: 0.84)) {
+            if selectedPinIds.contains(id) {
+                selectedPinIds.remove(id)
+            } else {
+                selectedPinIds.insert(id)
+            }
+        }
+    }
+
+    private func exitSelectionMode() {
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+            isSelectingPins = false
+            selectedPinIds.removeAll()
+            showBatchTagField = false
+            batchTagDraft = ""
+        }
+    }
+
     private func closeDetailModal() {
         withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
             activeDetailPinId = nil
@@ -211,7 +274,7 @@ struct PinboardView: View {
         return 3
     }
 
-    private var headerBar: some View {
+    private func headerBar(pins: [RoweDocument]) -> some View {
         HStack(spacing: 12) {
             Text("Pinboard")
                 .font(.system(size: 24, weight: .bold))
@@ -240,6 +303,32 @@ struct PinboardView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
             .roweGlassCapsule(interactive: true)
+
+            if !pins.isEmpty {
+                Button {
+                    HapticsManager.shared.tap()
+                    if isSelectingPins || !selectedPinIds.isEmpty {
+                        exitSelectionMode()
+                    } else {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                            isSelectingPins = true
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: (isSelectingPins || !selectedPinIds.isEmpty) ? "checkmark.circle.fill" : "checkmark.circle")
+                            .font(.system(size: 12.5, weight: .medium))
+                        Text((isSelectingPins || !selectedPinIds.isEmpty) ? "Done" : "Select")
+                            .font(.system(size: 12.5, weight: .medium))
+                    }
+                    .foregroundStyle((isSelectingPins || !selectedPinIds.isEmpty) ? resolvedAccent : .primary)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 6)
+                }
+                .buttonStyle(RowePressScaleButtonStyle())
+                .roweGlassCapsule(interactive: true)
+                .help("Batch Select Pins (or ⌘-click any pin)")
+            }
 
             GlassPillButton("Add Images", systemImage: "photo.badge.plus") {
                 let picked = MacPinImageEncoder.pickImagesViaOpenPanel()
@@ -271,6 +360,192 @@ struct PinboardView: View {
         .padding(.horizontal, 24)
         .padding(.top, 18)
         .padding(.bottom, 10)
+    }
+
+    private func batchActionDock(pins: [RoweDocument]) -> some View {
+        let allIds = Set(pins.map(\.id))
+        let allSelected = !pins.isEmpty && selectedPinIds == allIds
+        let count = selectedPinIds.count
+        let hasSelection = count > 0
+
+        return VStack(spacing: 8) {
+            if showBatchTagField && hasSelection {
+                HStack(spacing: 8) {
+                    Image(systemName: "number")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    TextField("Add tag to \(count) pins…", text: $batchTagDraft)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 13))
+                        .frame(width: 190)
+                        .onSubmit(applyBatchTag)
+                    Button(action: applyBatchTag) {
+                        Text("Apply")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(onAccentForeground)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 5)
+                            .background(Capsule().fill(resolvedAccent))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(batchTagDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .roweGlassCapsule(interactive: true)
+                .shadow(color: .black.opacity(0.18), radius: 14, y: 6)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+
+            HStack(spacing: 12) {
+                Text(hasSelection ? "\(count) Selected" : "Click pins to select")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(hasSelection ? .primary : .secondary)
+                    .contentTransition(.numericText())
+
+                Button {
+                    HapticsManager.shared.tap()
+                    selectedPinIds = allSelected ? [] : allIds
+                } label: {
+                    Text(allSelected ? "Deselect All" : "Select All")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(resolvedAccent)
+                }
+                .buttonStyle(RowePressScaleButtonStyle())
+
+                if hasSelection {
+                    Divider().frame(height: 18).opacity(0.3)
+
+                    Button {
+                        HapticsManager.shared.tap()
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                            showBatchTagField.toggle()
+                        }
+                    } label: {
+                        Label("Tag", systemImage: showBatchTagField ? "tag.fill" : "tag")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(showBatchTagField ? resolvedAccent : .primary)
+                    }
+                    .buttonStyle(RowePressScaleButtonStyle())
+
+                    Button {
+                        HapticsManager.shared.tap()
+                        let ordered = pins.filter { selectedPinIds.contains($0.id) }.map(\.id)
+                        _ = store.convertPinsToDocument(pinIds: ordered, openImmediately: true)
+                        exitSelectionMode()
+                    } label: {
+                        Label("Merge to Doc", systemImage: "doc.text")
+                            .font(.system(size: 12.5, weight: .medium))
+                    }
+                    .buttonStyle(RowePressScaleButtonStyle())
+
+                    Button {
+                        HapticsManager.shared.tap()
+                        copySelectedPins(pins: pins)
+                    } label: {
+                        Label(batchCopyConfirmed ? "Copied" : "Copy", systemImage: batchCopyConfirmed ? "checkmark" : "doc.on.doc")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(batchCopyConfirmed ? .green : .primary)
+                    }
+                    .buttonStyle(RowePressScaleButtonStyle())
+
+                    Button {
+                        HapticsManager.shared.destructive()
+                        let toDelete = Array(selectedPinIds)
+                        store.deletePins(ids: selectedPinIds)
+                        exitSelectionMode()
+                        showUndoToast(for: toDelete)
+                    } label: {
+                        Label("Delete", systemImage: "trash")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(.red)
+                    }
+                    .buttonStyle(RowePressScaleButtonStyle())
+                }
+
+                Divider().frame(height: 18).opacity(0.3)
+
+                GlassCircleButton(systemImage: "xmark", helpText: "Done (Esc)", size: 26, iconSize: 10) {
+                    exitSelectionMode()
+                }
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 10)
+            .roweGlassCapsule(interactive: true)
+            .shadow(color: .black.opacity(0.20), radius: 18, y: 6)
+        }
+    }
+
+    private func applyBatchTag() {
+        let cleaned = batchTagDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty, !selectedPinIds.isEmpty else { return }
+        HapticsManager.shared.tap()
+        store.addPinTag(ids: selectedPinIds, tag: cleaned)
+        batchTagDraft = ""
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+            showBatchTagField = false
+        }
+    }
+
+    private func copySelectedPins(pins: [RoweDocument]) {
+        let chosen = pins.filter { selectedPinIds.contains($0.id) }
+        var textChunks: [String] = []
+        var images: [NSImage] = []
+        for doc in chosen {
+            guard let pin = doc.pinMetadata else { continue }
+            let trimmed = pin.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { textChunks.append(trimmed) }
+            if let url = pin.link?.urlString, !url.isEmpty { textChunks.append(url) }
+            for att in pin.attachments {
+                if let data = Data(base64Encoded: att.imageBase64), let img = NSImage(data: data) {
+                    images.append(img)
+                }
+            }
+        }
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        if !images.isEmpty && textChunks.isEmpty {
+            pb.writeObjects(images)
+        } else if !textChunks.isEmpty {
+            pb.setString(textChunks.joined(separator: "\n\n"), forType: .string)
+        }
+        withAnimation { batchCopyConfirmed = true }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_300_000_000)
+            withAnimation { batchCopyConfirmed = false }
+        }
+    }
+
+    private func undoDeleteBanner(pinIds: [String]) -> some View {
+        let label = pinIds.count == 1 ? "Pin deleted" : "\(pinIds.count) pins deleted"
+        return HStack(spacing: 14) {
+            Text(label)
+                .font(.system(size: 13, weight: .medium))
+            Button("Undo") {
+                HapticsManager.shared.tap()
+                store.restorePins(ids: Set(pinIds))
+                withAnimation { recentlyDeletedPinIds = [] }
+            }
+            .buttonStyle(.plain)
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(resolvedAccent)
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 10)
+        .roweGlassCapsule(interactive: true)
+        .shadow(color: .black.opacity(0.18), radius: 14, y: 6)
+    }
+
+    private func showUndoToast(for pinIds: [String]) {
+        withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
+            recentlyDeletedPinIds = pinIds
+        }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            if recentlyDeletedPinIds == pinIds {
+                withAnimation { recentlyDeletedPinIds = [] }
+            }
+        }
     }
 
     private var filterStrip: some View {
@@ -404,14 +679,33 @@ struct PinboardView: View {
     private func installBoardKeyMonitor() {
         removeBoardKeyMonitor()
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            if event.keyCode == 53 && activeDetailPinId != nil {
-                closeDetailModal()
-                return nil
+            if event.keyCode == 53 {
+                if activeDetailPinId != nil {
+                    closeDetailModal()
+                    return nil
+                }
+                if isSelectingPins || !selectedPinIds.isEmpty {
+                    exitSelectionMode()
+                    return nil
+                }
             }
             let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
             let key = event.charactersIgnoringModifiers?.lowercased()
             let isTypingInField = (NSApp.keyWindow?.firstResponder as? NSTextView) != nil
 
+            if mods == .command && key == "a" && !isTypingInField && activeDetailPinId == nil && !showNewPinSheet {
+                isSelectingPins = true
+                selectedPinIds = Set(filteredPins.map(\.id))
+                return nil
+            }
+            if (event.keyCode == 51 || event.keyCode == 117) && !isTypingInField && !selectedPinIds.isEmpty && activeDetailPinId == nil {
+                HapticsManager.shared.destructive()
+                let toDelete = Array(selectedPinIds)
+                store.deletePins(ids: selectedPinIds)
+                exitSelectionMode()
+                showUndoToast(for: toDelete)
+                return nil
+            }
             if mods == .command && key == "n" && !showNewPinSheet && activeDetailPinId == nil {
                 showNewPinSheet = true
                 return nil
@@ -458,9 +752,13 @@ private struct MacPinMasonryCard: View {
     let doc: RoweDocument
     let pin: PinMetadata
     let isHighlighted: Bool
+    let isSelecting: Bool
+    let isSelected: Bool
     let resolvedAccent: Color
+    let onAccentForeground: Color
     let reduceMotion: Bool
     let onTap: () -> Void
+    let onToggleSelect: () -> Void
     let onConvertToDoc: () -> Void
     let onDelete: () -> Void
 
@@ -473,6 +771,7 @@ private struct MacPinMasonryCard: View {
     var body: some View {
         let trimmed = pin.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let isShortQuote = pin.kind == .text && trimmed.count > 0 && trimmed.count <= 72
+        let showSelectBadge = isSelecting || isSelected || isHovered
 
         VStack(alignment: .leading, spacing: 0) {
             if let first = pin.attachments.first {
@@ -562,10 +861,34 @@ private struct MacPinMasonryCard: View {
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .stroke(
-                    isHighlighted ? resolvedAccent : Color.primary.opacity(isHovered ? 0.20 : 0.09),
-                    lineWidth: isHighlighted ? 2.0 : 0.9
+                    (isSelected || isHighlighted) ? resolvedAccent : Color.primary.opacity(isHovered ? 0.20 : 0.09),
+                    lineWidth: (isSelected || isHighlighted) ? 2.2 : 0.9
                 )
         )
+        .overlay(alignment: .topLeading) {
+            if showSelectBadge {
+                Button(action: onToggleSelect) {
+                    ZStack {
+                        Circle()
+                            .fill(isSelected ? resolvedAccent : Color.black.opacity(0.36))
+                            .frame(width: 22, height: 22)
+                        if isSelected {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 10.5, weight: .bold))
+                                .foregroundStyle(onAccentForeground)
+                        } else {
+                            Circle()
+                                .strokeBorder(Color.white.opacity(0.88), lineWidth: 1.4)
+                                .frame(width: 20, height: 20)
+                        }
+                    }
+                    .shadow(color: .black.opacity(0.18), radius: 3, y: 1)
+                }
+                .buttonStyle(.plain)
+                .padding(8)
+                .transition(.opacity)
+            }
+        }
         .overlay {
             if isGlowRunning {
                 MacPinCardAppleGlowOverlay(
@@ -578,8 +901,9 @@ private struct MacPinMasonryCard: View {
             }
         }
         .shadow(color: .black.opacity(isHovered ? 0.16 : 0.06), radius: isHovered ? 14 : 6, y: isHovered ? 5 : 2)
-        .scaleEffect(isHovered ? 1.01 : 1.0)
+        .scaleEffect(isSelected ? 0.985 : (isHovered ? 1.01 : 1.0))
         .animation(.easeOut(duration: 0.14), value: isHovered)
+        .animation(.spring(response: 0.24, dampingFraction: 0.82), value: isSelected)
         .animation(reduceMotion ? .easeInOut(duration: 0.16) : .spring(response: 0.42, dampingFraction: 0.80), value: pin.effectiveTags)
         .onHover { isHovered = $0 }
         .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -622,6 +946,15 @@ private struct MacPinMasonryCard: View {
             glowFadeTask?.cancel()
         }
         .contextMenu {
+            if let first = pin.attachments.first {
+                Button("Copy Image") {
+                    if let data = Data(base64Encoded: first.imageBase64), let img = NSImage(data: data) {
+                        let pb = NSPasteboard.general
+                        pb.clearContents()
+                        pb.writeObjects([img])
+                    }
+                }
+            }
             if let urlStr = pin.link?.urlString, let url = URL(string: urlStr) {
                 Button("Open Link") { NSWorkspace.shared.open(url) }
             }
@@ -632,6 +965,7 @@ private struct MacPinMasonryCard: View {
                     NSPasteboard.general.setString(pin.text, forType: .string)
                 }
             }
+            Button(isSelected ? "Deselect" : "Select Multiple", action: onToggleSelect)
             Divider()
             Button("Delete Pin", role: .destructive, action: onDelete)
         }
@@ -644,7 +978,14 @@ private struct MacPinMasonryCard: View {
     }
 }
 
-// MARK: - Redesigned Content-Hugging Liquid Glass Pin Detail Modal (Zero Dead Space!)
+// MARK: - Sculptural Frosted-Glass Pin Detail Modal (Luna Ring 4 Dock + On-Demand OCR)
+
+private enum MacPinOCRCopyState: Equatable {
+    case idle
+    case scanning
+    case copied
+    case empty
+}
 
 private struct MacPinDetailModal: View {
     @Environment(\.colorScheme) private var colorScheme
@@ -652,87 +993,80 @@ private struct MacPinDetailModal: View {
     let doc: RoweDocument
     let resolvedAccent: Color
     let onAccentForeground: Color
+    let onDeleted: () -> Void
     let onClose: () -> Void
 
     @State private var noteDraft: String = ""
     @State private var newTagDraft: String = ""
+    @State private var isAddingTag: Bool = false
     @State private var currentPhotoIndex: Int = 0
     @State private var isTrashHovered: Bool = false
+    @State private var imageCopiedFeedback: Bool = false
+    @State private var noteCopiedFeedback: Bool = false
+    @State private var ocrState: MacPinOCRCopyState = .idle
+    @FocusState private var tagFieldFocused: Bool
+
+    private var isDark: Bool { colorScheme == .dark }
 
     private var livePin: PinMetadata? {
         store.documents.first(where: { $0.id == doc.id })?.pinMetadata
     }
 
-    private var kindLabel: (icon: String, title: String) {
+    private var kindTitle: String {
         switch livePin?.kind ?? .text {
-        case .media: return ("photo.on.rectangle.angled", "Photo Pin")
-        case .link: return ("link", "Link Pin")
-        case .text: return ("quote.opening", "Note Pin")
+        case .media: return "Photo Pin"
+        case .link: return "Link Pin"
+        case .text: return "Note Pin"
         }
+    }
+
+    private var dockTileFill: Color {
+        isDark ? Color.white.opacity(0.11) : Color.white.opacity(0.86)
+    }
+
+    private var dockPrimaryFill: Color {
+        isDark ? Color.white.opacity(0.92) : Color.white
+    }
+
+    private var dockPrimaryInk: Color {
+        Color(hex: "#14161A")
     }
 
     var body: some View {
         let hasPhotos = !(livePin?.attachments.isEmpty ?? true)
-        let hasLongOCR = (livePin?.extractedOCRText?.count ?? 0) > 220
 
         VStack(alignment: .leading, spacing: 16) {
-            // Sleek Liquid Glass Header
-            HStack(spacing: 10) {
-                HStack(spacing: 6) {
-                    Image(systemName: kindLabel.icon)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(resolvedAccent)
-                    Text(kindLabel.title)
-                        .font(.system(size: 13.5, weight: .semibold))
+            // 1. Minimal Floating Header
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(kindTitle)
+                        .font(.system(size: 17, weight: .semibold, design: .rounded))
                         .foregroundStyle(.primary)
                     if let created = livePin?.createdAt {
-                        Text("· \(created.formatted(date: .abbreviated, time: .shortened))")
-                            .font(.system(size: 12))
+                        Text(created.formatted(date: .abbreviated, time: .shortened))
+                            .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(.secondary)
                     }
                 }
 
                 Spacer(minLength: 12)
 
-                // Convert to Document Glass Pill (>= 34x30pt hit target)
-                Button {
-                    HapticsManager.shared.tap()
-                    _ = store.convertPinToDocument(pinId: doc.id, openImmediately: true)
-                    onClose()
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "doc.text")
-                            .font(.system(size: 11.5, weight: .semibold))
-                        Text("Open as Doc")
-                            .font(.system(size: 12, weight: .semibold))
-                    }
-                    .foregroundStyle(.primary)
-                    .padding(.horizontal, 11)
-                    .frame(height: 30)
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .roweGlassCapsule(interactive: true)
-                .help("Convert Pin into a Rowe Document")
-
-                // Delete Glass Circle (>= 34x30pt hit target)
                 Button {
                     HapticsManager.shared.destructive()
                     store.deletePin(id: doc.id)
-                    onClose()
+                    onDeleted()
                 } label: {
                     Image(systemName: "trash")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(isTrashHovered ? Color.red : .secondary)
-                        .frame(width: 34, height: 30)
-                        .contentShape(Capsule())
+                        .frame(width: 32, height: 32)
+                        .background(Circle().fill(Color.primary.opacity(isDark ? 0.10 : 0.06)))
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .roweGlassCapsule(interactive: true)
                 .onHover { isTrashHovered = $0 }
                 .help("Delete Pin")
 
-                // Close Glass Circle (Esc)
                 Button {
                     HapticsManager.shared.tap()
                     onClose()
@@ -740,241 +1074,499 @@ private struct MacPinDetailModal: View {
                     Image(systemName: "xmark")
                         .font(.system(size: 11.5, weight: .bold))
                         .foregroundStyle(.secondary)
-                        .frame(width: 34, height: 30)
-                        .contentShape(Capsule())
+                        .frame(width: 32, height: 32)
+                        .background(Circle().fill(Color.primary.opacity(isDark ? 0.10 : 0.06)))
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .roweGlassCapsule(interactive: true)
                 .keyboardShortcut(.escape, modifiers: [])
                 .help("Close (Esc)")
             }
 
             if let pin = livePin {
-                if hasPhotos || hasLongOCR {
-                    ScrollView {
-                        detailBody(pin: pin)
-                    }
-                    .frame(maxHeight: 520)
-                } else {
-                    detailBody(pin: pin)
+                // 2. Hero Photo Stage
+                if !pin.attachments.isEmpty {
+                    photoHeroStage(pin.attachments)
                 }
+
+                // 3. Compact Link Banner
+                if let link = pin.link {
+                    linkBanner(link)
+                }
+
+                // 4. Borderless Editorial Note directly on frosted surface
+                TextField("Add a note…", text: $noteDraft, axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: hasPhotos ? 14.5 : 16.5, weight: hasPhotos ? .regular : .medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1...8)
+                    .padding(.horizontal, 2)
+                    .onChange(of: noteDraft) { _, updated in
+                        store.updatePin(id: doc.id) { $0.text = updated }
+                    }
+
+                // 5. Compact Inline Tag Strip (+ expands inline)
+                inlineTagStrip(pin)
+
+                // 6. Sculptural 3-Node Bottom Action Dock
+                sculpturalActionDock(pin)
+                    .padding(.top, 2)
             }
         }
-        .padding(20)
-        .frame(width: hasPhotos ? 560 : 488)
-        .fixedSize(horizontal: false, vertical: !hasPhotos && !hasLongOCR)
-        .roweGlassRoundedRect(radius: 24, interactive: false)
-        .shadow(color: .black.opacity(colorScheme == .dark ? 0.48 : 0.18), radius: 30, y: 12)
+        .padding(22)
+        .frame(width: hasPhotos ? 520 : 440)
+        .fixedSize(horizontal: false, vertical: true)
+        .roweGlassRoundedRect(radius: 28, interactive: false)
+        .shadow(color: .black.opacity(isDark ? 0.50 : 0.18), radius: 34, y: 14)
         .onAppear {
             noteDraft = livePin?.text ?? ""
             currentPhotoIndex = 0
         }
     }
 
-    @ViewBuilder
-    private func detailBody(pin: PinMetadata) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            // 1. Hero Photo Stage (only when media attachments exist)
-            if !pin.attachments.isEmpty {
-                let safeIndex = min(max(0, currentPhotoIndex), pin.attachments.count - 1)
-                let currentAtt = pin.attachments[safeIndex]
-                ZStack {
-                    PinCachedCGImageView(
-                        attachmentId: currentAtt.id,
-                        base64: currentAtt.imageBase64,
-                        dominantHex: currentAtt.dominantHex,
-                        maxPixel: 1280,
-                        contentMode: .fit
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: 330)
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-
-                    if pin.attachments.count > 1 {
-                        HStack {
-                            Button {
-                                HapticsManager.shared.tap()
-                                currentPhotoIndex = (safeIndex - 1 + pin.attachments.count) % pin.attachments.count
-                            } label: {
-                                Image(systemName: "chevron.left")
-                                    .font(.system(size: 12, weight: .bold))
-                                    .frame(width: 34, height: 34)
-                                    .contentShape(Circle())
-                            }
-                            .buttonStyle(.plain)
-                            .roweGlass(in: Circle(), interactive: true)
-
-                            Spacer()
-
-                            Button {
-                                HapticsManager.shared.tap()
-                                currentPhotoIndex = (safeIndex + 1) % pin.attachments.count
-                            } label: {
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: 12, weight: .bold))
-                                    .frame(width: 34, height: 34)
-                                    .contentShape(Circle())
-                            }
-                            .buttonStyle(.plain)
-                            .roweGlass(in: Circle(), interactive: true)
-                        }
-                        .padding(.horizontal, 10)
-
-                        VStack {
-                            Spacer()
-                            Text("\(safeIndex + 1) / \(pin.attachments.count)")
-                                .font(.system(size: 11, weight: .semibold))
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 3.5)
-                                .roweGlassCapsule(interactive: false)
-                                .padding(.bottom, 8)
-                        }
+    private func photoHeroStage(_ attachments: [PinMediaAttachment]) -> some View {
+        let safeIndex = min(max(0, currentPhotoIndex), attachments.count - 1)
+        let currentAtt = attachments[safeIndex]
+        return ZStack {
+            PinCachedCGImageView(
+                attachmentId: currentAtt.id,
+                base64: currentAtt.imageBase64,
+                dominantHex: currentAtt.dominantHex,
+                maxPixel: 1280,
+                contentMode: .fit
+            )
+            .frame(maxWidth: .infinity, maxHeight: 300)
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .contextMenu {
+                Button("Copy Image") {
+                    copyImageAttachment(currentAtt)
+                }
+                Button("Copy Image Text") {
+                    if let pin = livePin {
+                        runOnDemandOCRAndCopy(pin: pin)
                     }
                 }
             }
 
-            // 2. Rich Link Card (only when URL metadata exists)
-            if let link = pin.link {
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        if let title = link.title, !title.isEmpty {
-                            Text(title)
-                                .font(.system(size: 14.5, weight: .semibold))
-                                .lineLimit(2)
-                        }
-                        if let summary = link.summary, !summary.isEmpty {
-                            Text(summary)
-                                .font(.system(size: 12.5))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(2)
-                        }
-                        Text(link.domain)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(resolvedAccent)
+            if attachments.count > 1 {
+                HStack {
+                    Button {
+                        HapticsManager.shared.tap()
+                        currentPhotoIndex = (safeIndex - 1 + attachments.count) % attachments.count
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 12, weight: .bold))
+                            .frame(width: 34, height: 34)
+                            .contentShape(Circle())
                     }
+                    .buttonStyle(.plain)
+                    .roweGlass(in: Circle(), interactive: true)
+
                     Spacer()
-                    if let url = URL(string: link.urlString) {
+
+                    Button {
+                        HapticsManager.shared.tap()
+                        currentPhotoIndex = (safeIndex + 1) % attachments.count
+                    } label: {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 12, weight: .bold))
+                            .frame(width: 34, height: 34)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .roweGlass(in: Circle(), interactive: true)
+                }
+                .padding(.horizontal, 10)
+
+                VStack {
+                    Spacer()
+                    Text("\(safeIndex + 1) / \(attachments.count)")
+                        .font(.system(size: 11, weight: .semibold))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3.5)
+                        .roweGlassCapsule(interactive: false)
+                        .padding(.bottom, 8)
+                }
+            }
+        }
+    }
+
+    private func linkBanner(_ link: PinLinkMetadata) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                if let title = link.title, !title.isEmpty {
+                    Text(title)
+                        .font(.system(size: 14, weight: .semibold))
+                        .lineLimit(2)
+                }
+                Text(link.domain)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer()
+            if let url = URL(string: link.urlString) {
+                Button {
+                    NSWorkspace.shared.open(url)
+                } label: {
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 12, weight: .bold))
+                        .frame(width: 32, height: 32)
+                        .background(Circle().fill(Color.primary.opacity(isDark ? 0.12 : 0.07)))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                .fill(Color.primary.opacity(isDark ? 0.08 : 0.05))
+        )
+    }
+
+    private func inlineTagStrip(_ pin: PinMetadata) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(pin.effectiveTags, id: \.self) { tag in
+                    HStack(spacing: 5) {
+                        Text("#\(tag)")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.primary.opacity(0.9))
                         Button {
-                            NSWorkspace.shared.open(url)
+                            HapticsManager.shared.tap()
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                                store.removePinTag(id: doc.id, tag: tag)
+                            }
                         } label: {
-                            Image(systemName: "arrow.up.right")
-                                .font(.system(size: 12.5, weight: .bold))
-                                .frame(width: 34, height: 32)
+                            Image(systemName: "xmark")
+                                .font(.system(size: 8.5, weight: .bold))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 14, height: 14)
                                 .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
-                        .roweGlass(in: Circle(), interactive: true)
                     }
-                }
-                .padding(13)
-                .roweGlassRoundedRect(radius: 15, interactive: false)
-            }
-
-            // 3. Auto-Growing Editorial Note Well (Zero Ugly Fixed Black Box!)
-            TextField("Write a note or caption…", text: $noteDraft, axis: .vertical)
-                .textFieldStyle(.plain)
-                .font(.system(size: 15, weight: .regular))
-                .lineLimit(2...10)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
-                .roweGlassRoundedRect(radius: 15, interactive: true)
-                .onChange(of: noteDraft) { _, updated in
-                    store.updatePin(id: doc.id) { $0.text = updated }
+                    .padding(.leading, 10)
+                    .padding(.trailing, 7)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(Color.primary.opacity(isDark ? 0.11 : 0.07)))
                 }
 
-            // 4. Compact Liquid Glass Tag Bar + Inline Add Input
-            VStack(alignment: .leading, spacing: 9) {
-                HStack(spacing: 6) {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ForEach(pin.effectiveTags, id: \.self) { tag in
-                                HStack(spacing: 5) {
-                                    Text("#\(tag)")
-                                        .font(.system(size: 12, weight: .medium))
-                                        .foregroundStyle(.primary)
-                                    Button {
-                                        HapticsManager.shared.tap()
-                                        store.removePinTag(id: doc.id, tag: tag)
-                                    } label: {
-                                        Image(systemName: "xmark")
-                                            .font(.system(size: 9, weight: .bold))
-                                            .foregroundStyle(.secondary)
-                                            .frame(width: 16, height: 16)
-                                            .contentShape(Circle())
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                                .padding(.leading, 10)
-                                .padding(.trailing, 6)
-                                .padding(.vertical, 5)
-                                .background(Capsule().fill(Color.primary.opacity(0.09)))
-                            }
-                        }
-                    }
-
-                    Spacer(minLength: 4)
-
-                    HStack(spacing: 6) {
-                        TextField("+ tag", text: $newTagDraft)
-                            .textFieldStyle(.plain)
-                            .font(.system(size: 12))
-                            .frame(width: 96)
-                            .onSubmit(commitTag)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5.5)
-                            .roweGlassCapsule(interactive: true)
-
-                        if !newTagDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            Button(action: commitTag) {
-                                Text("Add")
-                                    .font(.system(size: 11.5, weight: .semibold))
-                                    .foregroundStyle(onAccentForeground)
-                                    .padding(.horizontal, 11)
-                                    .frame(height: 27)
-                                    .background(Capsule().fill(resolvedAccent))
-                                    .contentShape(Capsule())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
-            }
-
-            // 5. Vision OCR Excerpt (only when image text was recognized)
-            if let ocr = pin.extractedOCRText, !ocr.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("Detected Image Text")
-                            .font(.system(size: 11, weight: .semibold))
+                if isAddingTag {
+                    HStack(spacing: 4) {
+                        Text("#")
+                            .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(.secondary)
-                            .textCase(.uppercase)
-                        Spacer()
-                        Button {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(ocr, forType: .string)
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "doc.on.doc")
-                                    .font(.system(size: 10.5, weight: .semibold))
-                                Text("Copy")
-                                    .font(.system(size: 11.5, weight: .semibold))
+                        TextField("tag", text: $newTagDraft)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12, weight: .medium))
+                            .focused($tagFieldFocused)
+                            .frame(width: 78)
+                            .onSubmit {
+                                commitTag()
+                                withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                                    isAddingTag = false
+                                }
                             }
-                            .foregroundStyle(resolvedAccent)
-                            .padding(.horizontal, 9)
-                            .frame(height: 26)
-                            .contentShape(Capsule())
+                        Button {
+                            if !newTagDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                commitTag()
+                            }
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                                isAddingTag = false
+                            }
+                        } label: {
+                            Image(systemName: newTagDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "xmark" : "checkmark")
+                                .font(.system(size: 9.5, weight: .bold))
+                                .foregroundStyle(.primary)
                         }
                         .buttonStyle(.plain)
-                        .roweGlassCapsule(interactive: true)
                     }
-                    Text(ocr)
-                        .font(.system(size: 12.5))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(Color.primary.opacity(isDark ? 0.15 : 0.09)))
+                    .transition(.scale(scale: 0.9, anchor: .leading).combined(with: .opacity))
+                } else {
+                    Button {
+                        HapticsManager.shared.tap()
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                            isAddingTag = true
+                        }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
+                            tagFieldFocused = true
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "plus")
+                                .font(.system(size: 10, weight: .bold))
+                            if pin.effectiveTags.isEmpty {
+                                Text("Tag")
+                                    .font(.system(size: 11.5, weight: .medium))
+                            }
+                        }
                         .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                        .padding(12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .roweGlassRoundedRect(radius: 14, interactive: false)
+                        .padding(.horizontal, pin.effectiveTags.isEmpty ? 10 : 8)
+                        .padding(.vertical, 5)
+                        .background(Capsule().fill(Color.primary.opacity(isDark ? 0.08 : 0.055)))
+                    }
+                    .buttonStyle(.plain)
                 }
             }
+        }
+    }
+
+    private func sculpturalActionDock(_ pin: PinMetadata) -> some View {
+        let hasPhotos = !pin.attachments.isEmpty
+        return HStack(spacing: 10) {
+            if hasPhotos {
+                // Left Circle: Copy Image
+                Button {
+                    let safeIndex = min(max(0, currentPhotoIndex), pin.attachments.count - 1)
+                    copyImageAttachment(pin.attachments[safeIndex])
+                } label: {
+                    VStack(spacing: 2) {
+                        Image(systemName: imageCopiedFeedback ? "checkmark" : "photo.on.rectangle")
+                            .font(.system(size: 14.5, weight: .semibold))
+                            .foregroundStyle(imageCopiedFeedback ? .green : .primary)
+                        Text(imageCopiedFeedback ? "Copied" : "Image")
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(width: 52, height: 52)
+                    .background(Circle().fill(dockTileFill))
+                    .overlay(Circle().strokeBorder(Color.primary.opacity(isDark ? 0.14 : 0.08), lineWidth: 0.7))
+                    .contentShape(Circle())
+                }
+                .buttonStyle(RowePressScaleButtonStyle())
+                .help("Copy Image to Clipboard")
+
+                // Center Wide Pill: On-Demand Copy Text (OCR direct to clipboard)
+                Button {
+                    runOnDemandOCRAndCopy(pin: pin)
+                } label: {
+                    HStack(spacing: 7) {
+                        switch ocrState {
+                        case .idle:
+                            Image(systemName: "text.viewfinder")
+                                .font(.system(size: 14, weight: .semibold))
+                            Text("Copy Text")
+                                .font(.system(size: 14, weight: .semibold))
+                        case .scanning:
+                            ProgressView()
+                                .controlSize(.small)
+                            Text("Reading…")
+                                .font(.system(size: 14, weight: .semibold))
+                        case .copied:
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 13.5, weight: .bold))
+                            Text("Copied Text")
+                                .font(.system(size: 14, weight: .semibold))
+                        case .empty:
+                            Image(systemName: "text.magnifyingglass")
+                                .font(.system(size: 13.5, weight: .semibold))
+                            Text("No Text Found")
+                                .font(.system(size: 13.5, weight: .semibold))
+                        }
+                    }
+                    .foregroundStyle(dockPrimaryInk)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 52)
+                    .background(Capsule().fill(dockPrimaryFill))
+                    .shadow(color: .black.opacity(isDark ? 0.22 : 0.08), radius: 10, y: 4)
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(RowePressScaleButtonStyle())
+                .disabled(ocrState == .scanning)
+                .help("Detect and copy text from image directly to clipboard")
+
+                // Right Circle: Open as Doc
+                Button {
+                    HapticsManager.shared.tap()
+                    _ = store.convertPinToDocument(pinId: doc.id, openImmediately: true)
+                    onClose()
+                } label: {
+                    VStack(spacing: 2) {
+                        Image(systemName: "doc.text")
+                            .font(.system(size: 14.5, weight: .semibold))
+                            .foregroundStyle(.primary)
+                        Text("Doc")
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(width: 52, height: 52)
+                    .background(Circle().fill(dockTileFill))
+                    .overlay(Circle().strokeBorder(Color.primary.opacity(isDark ? 0.14 : 0.08), lineWidth: 0.7))
+                    .contentShape(Circle())
+                }
+                .buttonStyle(RowePressScaleButtonStyle())
+                .help("Convert Pin into a Rowe Document")
+            } else {
+                // Non-Photo 3-Node Dock: [Copy] [Open as Doc] [Open Link / Delete]
+                Button {
+                    HapticsManager.shared.tap()
+                    let payload = noteDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ? (pin.link?.urlString ?? "")
+                        : noteDraft
+                    if !payload.isEmpty {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(payload, forType: .string)
+                        withAnimation { noteCopiedFeedback = true }
+                        Task { @MainActor in
+                            try? await Task.sleep(nanoseconds: 1_400_000_000)
+                            withAnimation { noteCopiedFeedback = false }
+                        }
+                    }
+                } label: {
+                    VStack(spacing: 2) {
+                        Image(systemName: noteCopiedFeedback ? "checkmark" : "doc.on.doc")
+                            .font(.system(size: 14.5, weight: .semibold))
+                            .foregroundStyle(noteCopiedFeedback ? .green : .primary)
+                        Text(noteCopiedFeedback ? "Copied" : "Copy")
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(width: 52, height: 52)
+                    .background(Circle().fill(dockTileFill))
+                    .overlay(Circle().strokeBorder(Color.primary.opacity(isDark ? 0.14 : 0.08), lineWidth: 0.7))
+                    .contentShape(Circle())
+                }
+                .buttonStyle(RowePressScaleButtonStyle())
+
+                Button {
+                    HapticsManager.shared.tap()
+                    _ = store.convertPinToDocument(pinId: doc.id, openImmediately: true)
+                    onClose()
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "doc.text")
+                            .font(.system(size: 14, weight: .semibold))
+                        Text("Open as Doc")
+                            .font(.system(size: 14, weight: .semibold))
+                    }
+                    .foregroundStyle(dockPrimaryInk)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 52)
+                    .background(Capsule().fill(dockPrimaryFill))
+                    .shadow(color: .black.opacity(isDark ? 0.22 : 0.08), radius: 10, y: 4)
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(RowePressScaleButtonStyle())
+
+                if let urlStr = pin.link?.urlString, let url = URL(string: urlStr) {
+                    Button {
+                        NSWorkspace.shared.open(url)
+                    } label: {
+                        VStack(spacing: 2) {
+                            Image(systemName: "safari")
+                                .font(.system(size: 14.5, weight: .semibold))
+                                .foregroundStyle(.primary)
+                            Text("Open")
+                                .font(.system(size: 9.5, weight: .medium))
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(width: 52, height: 52)
+                        .background(Circle().fill(dockTileFill))
+                        .overlay(Circle().strokeBorder(Color.primary.opacity(isDark ? 0.14 : 0.08), lineWidth: 0.7))
+                        .contentShape(Circle())
+                    }
+                    .buttonStyle(RowePressScaleButtonStyle())
+                } else {
+                    Button {
+                        HapticsManager.shared.destructive()
+                        store.deletePin(id: doc.id)
+                        onDeleted()
+                    } label: {
+                        VStack(spacing: 2) {
+                            Image(systemName: "trash")
+                                .font(.system(size: 14.5, weight: .semibold))
+                                .foregroundStyle(.red)
+                            Text("Delete")
+                                .font(.system(size: 9.5, weight: .medium))
+                                .foregroundStyle(.red.opacity(0.85))
+                        }
+                        .frame(width: 52, height: 52)
+                        .background(Circle().fill(dockTileFill))
+                        .overlay(Circle().strokeBorder(Color.primary.opacity(isDark ? 0.14 : 0.08), lineWidth: 0.7))
+                        .contentShape(Circle())
+                    }
+                    .buttonStyle(RowePressScaleButtonStyle())
+                }
+            }
+        }
+    }
+
+    private func copyImageAttachment(_ att: PinMediaAttachment) {
+        HapticsManager.shared.tap()
+        if let data = Data(base64Encoded: att.imageBase64), let img = NSImage(data: data) {
+            let pb = NSPasteboard.general
+            pb.clearContents()
+            pb.writeObjects([img])
+            withAnimation { imageCopiedFeedback = true }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                withAnimation { imageCopiedFeedback = false }
+            }
+        }
+    }
+
+    private func runOnDemandOCRAndCopy(pin: PinMetadata) {
+        HapticsManager.shared.tap()
+        if let cached = pin.extractedOCRText?.trimmingCharacters(in: .whitespacesAndNewlines), !cached.isEmpty {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(cached, forType: .string)
+            withAnimation { ocrState = .copied }
+            resetOCRFeedback()
+            return
+        }
+
+        let base64List = pin.attachments.map(\.imageBase64)
+        guard !base64List.isEmpty else {
+            withAnimation { ocrState = .empty }
+            resetOCRFeedback()
+            return
+        }
+
+        withAnimation { ocrState = .scanning }
+        Task {
+            let recognized = await Task.detached(priority: .userInitiated) { () -> String in
+                var chunks: [String] = []
+                for b64 in base64List {
+                    guard let data = Data(base64Encoded: b64),
+                          let src = CGImageSourceCreateWithData(data as CFData, nil),
+                          let cgImg = CGImageSourceCreateImageAtIndex(src, 0, nil) else { continue }
+                    let req = VNRecognizeTextRequest()
+                    req.recognitionLevel = .accurate
+                    req.usesLanguageCorrection = true
+                    let handler = VNImageRequestHandler(cgImage: cgImg, options: [:])
+                    try? handler.perform([req])
+                    let lines = (req.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+                    let joined = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !joined.isEmpty { chunks.append(joined) }
+                }
+                return chunks.joined(separator: "\n\n")
+            }.value
+
+            await MainActor.run {
+                if !recognized.isEmpty {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(recognized, forType: .string)
+                    store.updatePin(id: doc.id) { $0.extractedOCRText = recognized }
+                    HapticsManager.shared.tap()
+                    withAnimation { ocrState = .copied }
+                } else {
+                    withAnimation { ocrState = .empty }
+                }
+                resetOCRFeedback()
+            }
+        }
+    }
+
+    private func resetOCRFeedback() {
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_700_000_000)
+            withAnimation { ocrState = .idle }
         }
     }
 
