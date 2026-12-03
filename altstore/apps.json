@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.29",
+          "buildVersion": "30",
+          "date": "2026-12-03",
+          "localizedDescription": "Classes & smart page breaks, MCP updates, isometric artwork, and iOS 18+ compatibility fixes",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.29/Rowe-1.0.29.ipa",
+          "size": 8393641,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.28",
           "buildVersion": "29",
           "date": "2026-12-02",
