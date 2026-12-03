@@ -1268,8 +1268,8 @@ struct IOSQuickAddTaskCard: View {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return VStack(spacing: 12) {
             RoweIsometricDeleteConfirmArt(isPaused: reduceMotion)
-                .frame(height: 92)
-                .padding(.top, 2)
+                .frame(height: 112)
+                .padding(.top, 4)
 
             VStack(spacing: 4) {
                 Text("Delete Task?")
@@ -1656,8 +1656,8 @@ private struct RoweIsometricDeleteConfirmArt: View {
                 let fill = colorScheme == .dark ? Color(red: 0.11, green: 0.115, blue: 0.125) : Color.white
                 let accentRed = Color.red.opacity(colorScheme == .dark ? 0.88 : 0.82)
                 let cx = size.width * 0.5
-                let cy = size.height * 0.68
-                let unit: CGFloat = min(size.width, size.height) * 0.44
+                let cy = size.height * 0.76
+                let unit: CGFloat = min(size.width, size.height) * 0.36
 
                 func proj(_ u: CGFloat, _ v: CGFloat, _ z: CGFloat = 0) -> CGPoint {
                     CGPoint(
