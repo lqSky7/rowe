@@ -80,6 +80,15 @@ struct WorkspaceSidebarView: View {
                         dropHighlightTarget = targeted ? "allDocs" : (dropHighlightTarget == "allDocs" ? nil : dropHighlightTarget)
                     }
 
+                    sidebarActionRow(
+                        title: "Classes",
+                        icon: "books.vertical",
+                        badgeCount: store.classDocuments.count,
+                        isSelected: store.currentDestination == .classes
+                    ) {
+                        store.navigate(to: .classes)
+                    }
+
                     sidebarActionRow(title: "Tasks", icon: "checkmark.circle", isSelected: store.currentDestination == .tasks) {
                         store.navigate(to: .tasks)
                     }

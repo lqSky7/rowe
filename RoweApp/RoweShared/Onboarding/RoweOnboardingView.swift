@@ -534,8 +534,10 @@ public struct RoweOnboardingView: View {
                 } label: {
                     HStack(spacing: 8) {
                         if store.isAuthBusy {
-                            ProgressView()
-                                .controlSize(.small)
+                            RoweIsometricLoader(
+                                size: 16,
+                                tint: colorScheme == .dark ? .black : .white
+                            )
                         }
                         Text(isRegisterMode ? "Create Account & Start" : "Sign In & Continue")
                             .font(.system(size: 15, weight: .semibold))

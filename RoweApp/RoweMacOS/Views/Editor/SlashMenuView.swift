@@ -52,6 +52,8 @@ enum SlashAction {
     case setReminder(TimeInterval)
     case insertTable(rows: Int, cols: Int)
     case insertCodeBlock
+    case insertImage
+    case insertVoice
     case insertSeparator(SeparatorStyle)
     case insertCollection(CollectionViewMode)
     case insertURL
@@ -436,6 +438,8 @@ struct SlashMenuView: View {
                 SlashMenuEntry(id: "root-remind", title: "Remind me", icon: "alarm", keywords: ["reminder", "alarm", "schedule"], submenu: .remindMe),
                 SlashMenuEntry(id: "root-datetime", title: "Date & Time", icon: "calendar", keywords: ["today", "time", "now"], submenu: .dateTime),
                 SlashMenuEntry(id: "root-table", title: "Insert Table", icon: "tablecells", keywords: ["grid", "spreadsheet", "matrix"], submenu: .insertTable),
+                SlashMenuEntry(id: "root-image", title: "Insert Image", icon: "photo", keywords: ["image", "photo", "picture", "media"], action: .insertImage),
+                SlashMenuEntry(id: "root-voice", title: "Voice Recording", icon: "waveform", keywords: ["voice", "audio", "record", "mic", "memo"], action: .insertVoice),
                 SlashMenuEntry(id: "root-snippet", title: "Insert Snippet", icon: "chevron.left.forwardslash.chevron.right", keywords: ["code", "url", "link", "formula"], submenu: .insertSnippet),
                 SlashMenuEntry(id: "root-separator", title: "Insert Separator", icon: "minus", keywords: ["divider", "line", "hr", "washi", "doodle", "page break"], submenu: .insertSeparator),
                 SlashMenuEntry(id: "root-style", title: "Cover Image / Style", icon: "photo", keywords: ["theme", "wallpaper", "backdrop"], action: .openStyleGallery),
@@ -523,6 +527,8 @@ struct SlashMenuView: View {
             }
         case .insertSnippet:
             return [
+                SlashMenuEntry(title: "Image", icon: "photo", keywords: ["image", "photo", "picture", "media"], action: .insertImage),
+                SlashMenuEntry(title: "Voice Recording", icon: "waveform", keywords: ["voice", "audio", "record", "mic", "memo"], action: .insertVoice),
                 SlashMenuEntry(title: "Code Block", icon: "chevron.left.forwardslash.chevron.right", keywords: ["code", "snippet", "programming", "syntax"], action: .insertCodeBlock),
                 SlashMenuEntry(title: "Smart Link / URL", icon: "link", keywords: ["url", "link", "web", "snippet"], action: .insertURL),
                 SlashMenuEntry(title: "Math Formula", icon: "x.squareroot", keywords: ["formula", "latex", "math", "equation"], action: .insertDate("$$E = mc^2$$"))

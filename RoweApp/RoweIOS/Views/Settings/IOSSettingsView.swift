@@ -77,18 +77,14 @@ struct IOSSettingsView: View {
                     .buttonStyle(.plain)
                 }
 
-                // GlassGlow Showcase / Reset Onboarding
+                // Replay Onboarding
                 Button {
                     IOSHaptics.shared.tap()
                     store.updateSettings { $0.hasCompletedOnboarding = false }
                     onReplayOnboarding()
                 } label: {
                     HStack(spacing: 14) {
-                        RoweRibbonMark()
-                            .stroke(style: StrokeStyle(lineWidth: 16, lineCap: .round, lineJoin: .round))
-                            .foregroundStyle(.white)
-                            .frame(width: 34, height: 26)
-                            .glassGlow(RoweOnboardingView.monochromePalette, speed: 0.7, glow: 0.9)
+                        RoweIsometricArtwork(kind: .welcome, size: 42, isPaused: store.settings.reduceAnimations)
 
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Rowe for iOS")

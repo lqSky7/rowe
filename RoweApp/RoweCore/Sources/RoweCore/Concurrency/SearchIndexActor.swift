@@ -389,7 +389,7 @@ public actor SearchIndexActor {
             case .settings:
                 if case .settingsSection = rec.kind { return true }
                 return false
-            case .allDocs, .trash:
+            case .allDocs, .classes, .trash:
                 if case .document = rec.kind { return true }
                 if case .folder = rec.kind { return true }
                 return false

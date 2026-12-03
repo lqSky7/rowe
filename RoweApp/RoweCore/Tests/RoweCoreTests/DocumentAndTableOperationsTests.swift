@@ -138,4 +138,67 @@ struct DocumentAndTableOperationsTests {
         col.deleteRow(id: "r2")
         #expect(col.rows.map(\.id) == ["r1"])
     }
+
+    @Test("Class documents auto-append a page break and dated caption on each new calendar day")
+    @MainActor
+    func testClassDocumentDailyAutoPageBreak() {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("rowe-class-\(UUID().uuidString)")
+        let store = WorkspaceStore(directoryURL: tempDir)
+
+        let style = ClassCardStyle(courseCode: "CS 401", subtitle: "Distributed Systems", pattern: .stackedSheets, surface: .inverted)
+        let cls = store.createClassDocument(title: "Distributed Systems", cardStyle: style, openImmediately: false)
+        #expect(cls.isClassDocument == true)
+        #expect(cls.classCardStyle?.courseCode == "CS 401")
+        #expect(store.classDocuments.contains(where: { $0.id == cls.id }))
+
+        let initialCount = store.documents.first(where: { $0.id == cls.id })?.blocks.count ?? 0
+        let sameDayAdded = store.ensureDailyClassPageIfNeeded(docId: cls.id, now: Date())
+        #expect(sameDayAdded == false)
+        let afterSameDayCount = store.documents.first(where: { $0.id == cls.id })?.blocks.count ?? 0
+        #expect(afterSameDayCount == initialCount)
+
+        let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: Date())!
+        let nextDayAdded = store.ensureDailyClassPageIfNeeded(docId: cls.id, now: tomorrow)
+        #expect(nextDayAdded == true)
+        let updatedBlocks = store.documents.first(where: { $0.id == cls.id })?.blocks ?? []
+        #expect(updatedBlocks.count == initialCount + 3)
+        #expect(updatedBlocks[initialCount].kind == BlockKind.line)
+        #expect(updatedBlocks[initialCount].separatorStyle == SeparatorStyle.pageBreak)
+        #expect(updatedBlocks[initialCount + 1].textStyle == BlockTextStyle.caption)
+        #expect(!updatedBlocks[initialCount + 1].content.isEmpty)
+
+        #expect(store.ensureDailyClassPageIfNeeded(docId: cls.id, now: tomorrow) == false)
+    }
+
+    @Test("Image and Voice blocks persist media payloads cleanly through JSON round-trip")
+    @MainActor
+    func testImageAndVoiceBlockRoundTrip() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("rowe-media-\(UUID().uuidString)")
+        let store = WorkspaceStore(directoryURL: tempDir)
+        let doc = store.createDocument(title: "Lecture Media", openImmediately: false)
+
+        let imgBlk = store.insertImageBlock(in: doc.id, after: doc.blocks.first?.id, imageBase64: "aW1hZ2U=", caption: "Whiteboard")
+        let audioBlk = store.insertVoiceBlock(
+            in: doc.id,
+            after: imgBlk.id,
+            audioBase64: "YXVkaW8=",
+            durationSeconds: 42.5,
+            waveformSamples: [0.2, 0.8, 0.5],
+            title: "Prof Q&A"
+        )
+
+        let encodedImg = try JSONEncoder().encode(imgBlk)
+        let decodedImg = try JSONDecoder().decode(Block.self, from: encodedImg)
+        #expect(decodedImg.kind == .image)
+        #expect(decodedImg.imageBase64 == "aW1hZ2U=")
+        #expect(decodedImg.content == "Whiteboard")
+
+        let encodedAudio = try JSONEncoder().encode(audioBlk)
+        let decodedAudio = try JSONDecoder().decode(Block.self, from: encodedAudio)
+        #expect(decodedAudio.kind == .audio)
+        #expect(decodedAudio.audioBase64 == "YXVkaW8=")
+        #expect(decodedAudio.audioDurationSeconds == 42.5)
+        #expect(decodedAudio.audioWaveformSamples == [0.2, 0.8, 0.5])
+        #expect(decodedAudio.content == "Prof Q&A")
+    }
 }

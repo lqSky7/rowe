@@ -787,21 +787,8 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var aboutBody: some View {
-        // GlassGlow Metal hero card in Settings -> About
         HStack(spacing: 18) {
-            RoweRibbonMark()
-                .stroke(style: StrokeStyle(lineWidth: 12, lineCap: .round, lineJoin: .round))
-                .foregroundStyle(.white)
-                .frame(width: 72, height: 54)
-                .glassGlow(
-                    GlassGlowPalette(
-                        Color(white: 0.96),
-                        Color(white: 0.56),
-                        Color(white: 0.22)
-                    ),
-                    speed: 0.72,
-                    glow: 0.95
-                )
+            RoweIsometricArtwork(kind: .welcome, size: 68, isPaused: store.settings.reduceAnimations)
 
             VStack(alignment: .leading, spacing: 4) {
                 Text("Rowe for macOS")
@@ -821,7 +808,7 @@ struct SettingsView: View {
         settingsCard {
             statRow("App", value: "Rowe for macOS")
             Divider().opacity(0.25)
-            statRow("Architecture", value: "Shared RoweCore (Swift 6) + SwiftUI Liquid Glass + GlassGlow Metal")
+            statRow("Architecture", value: "Shared RoweCore (Swift 6) + SwiftUI Liquid Glass + Isometric Vector Kit")
             Divider().opacity(0.25)
             statRow("Trackpad Haptics", value: "Force Touch Taptic Patterns Enabled")
         }

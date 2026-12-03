@@ -219,10 +219,13 @@ struct FocusPatternsSettingsView: View {
                     .foregroundStyle(.secondary)
 
                 if rows.isEmpty {
-                    Text("No scroll sessions recorded yet. Rowe observes silently for the first 3 sessions per app before suggesting tasks.")
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(.secondary)
-                        .padding(.vertical, 4)
+                    RoweIsometricEmptyStateView(
+                        kind: .focusPatterns,
+                        title: "Calibrating quietly",
+                        message: "No scroll sessions recorded yet. Rowe observes silently for the first 3 sessions per app before suggesting tasks.",
+                        density: .compact,
+                        isPaused: store.settings.reduceAnimations
+                    )
                 } else {
                     VStack(spacing: 10) {
                         ForEach(rows, id: \.slug) { row in

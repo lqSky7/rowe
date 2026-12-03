@@ -25,12 +25,8 @@ struct LoginModalView: View {
     var body: some View {
         ZStack(alignment: .topTrailing) {
             VStack(spacing: 18) {
-                RoweRibbonMark()
-                    .stroke(style: StrokeStyle(lineWidth: 11, lineCap: .round, lineJoin: .round))
-                    .foregroundStyle(.white)
-                    .frame(width: 88, height: 66)
-                    .glassGlow(RoweOnboardingView.monochromePalette, speed: 0.72, glow: 1.0)
-                    .padding(.top, 6)
+                RoweIsometricArtwork(kind: .welcome, size: 84, isPaused: store.settings.reduceAnimations)
+                    .padding(.top, 4)
 
                 VStack(spacing: 5) {
                     Text(isRegisterMode ? "Create your Rowe account" : "Sign in to Rowe")
@@ -112,8 +108,10 @@ struct LoginModalView: View {
                     } label: {
                         HStack(spacing: 8) {
                             if store.isAuthBusy {
-                                ProgressView()
-                                    .controlSize(.small)
+                                RoweIsometricLoader(
+                                    size: 16,
+                                    tint: colorScheme == .dark ? .black : .white
+                                )
                             }
                             Text(isRegisterMode ? "Create Account" : "Sign In")
                                 .font(.system(size: 14.5, weight: .semibold))

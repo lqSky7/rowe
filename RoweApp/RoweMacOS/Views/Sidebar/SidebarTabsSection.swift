@@ -92,6 +92,7 @@ struct SidebarTabsSection: View {
     private func iconForDestination(_ dest: WorkspaceDestination) -> String {
         switch dest {
         case .allDocs: "doc.text"
+        case .classes: "books.vertical"
         case .tasks: "checkmark.circle"
         case .calendar: "calendar"
         case .connections: "cloud"

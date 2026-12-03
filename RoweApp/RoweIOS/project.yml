@@ -52,6 +52,7 @@ targets:
       - sdk: MetalKit.framework
       - sdk: QuartzCore.framework
       - sdk: CryptoKit.framework
+      - sdk: AVFoundation.framework
 
   RoweWidgetExtension:
     type: app-extension

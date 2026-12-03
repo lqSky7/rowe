@@ -1,0 +1,170 @@
+import SwiftUI
+import RoweCore
+
+struct IOSClassesView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Bindable var store: WorkspaceStore
+    let zoomNamespace: Namespace.ID
+    var onOpenDoc: (String) -> Void
+    var onOpenSettings: () -> Void
+    var onCreateClass: () -> Void
+
+    @State private var searchText: String = ""
+    @State private var customizingClassDoc: RoweDocument? = nil
+    @State private var renamingDocId: String? = nil
+    @State private var renameDraft: String = ""
+
+    private var filteredClasses: [RoweDocument] {
+        let base = store.classDocuments.sorted { $0.updatedAt > $1.updatedAt }
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return base }
+        return base.filter { doc in
+            doc.displayTitle.lowercased().contains(q)
+                || (doc.classCardStyle?.courseCode.lowercased().contains(q) ?? false)
+                || (doc.classCardStyle?.subtitle.lowercased().contains(q) ?? false)
+                || doc.previewSnippet.lowercased().contains(q)
+        }
+    }
+
+    var body: some View {
+        let classes = filteredClasses
+        let isSearching = !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                if classes.isEmpty {
+                    if isSearching {
+                        RoweIsometricEmptyStateView(
+                            kind: .searchEmpty,
+                            title: "No classes matched.",
+                            subtitleHeadline: "Try another course or code.",
+                            message: "Nothing in Classes matched \"\(searchText)\".",
+                            actionTitle: "Clear Search",
+                            isPaused: store.settings.reduceAnimations
+                        ) {
+                            searchText = ""
+                        }
+                        .padding(.top, 36)
+                    } else {
+                        RoweIsometricEmptyStateView(
+                            kind: .documents,
+                            title: "No classes yet.",
+                            subtitleHeadline: "Start your first course.",
+                            message: "Each class is a living notebook that adds a fresh dated page every day you open it.",
+                            actionTitle: "New Class",
+                            isPaused: store.settings.reduceAnimations
+                        ) {
+                            IOSHaptics.shared.tap()
+                            onCreateClass()
+                        }
+                        .padding(.top, 36)
+                    }
+                } else {
+                    LazyVStack(spacing: 14) {
+                        ForEach(classes) { doc in
+                            Button {
+                                IOSHaptics.shared.tap()
+                                IOSKeyboard.dismiss()
+                                store.ensureDailyClassPageIfNeeded(docId: doc.id)
+                                onOpenDoc(doc.id)
+                            } label: {
+                                RoweClassCardView(document: doc)
+                            }
+                            .buttonStyle(RowePressScaleStyle())
+                            .matchedTransitionSource(id: "doc-\(doc.id)", in: zoomNamespace)
+                            .contextMenu {
+                                Section {
+                                    Button("Open Class", systemImage: "arrow.right.circle") {
+                                        store.ensureDailyClassPageIfNeeded(docId: doc.id)
+                                        onOpenDoc(doc.id)
+                                    }
+                                    Button("Customize Card…", systemImage: "paintbrush") {
+                                        customizingClassDoc = doc
+                                    }
+                                    Button("Rename…", systemImage: "pencil") {
+                                        renameDraft = doc.title
+                                        renamingDocId = doc.id
+                                    }
+                                    Button(doc.isStarred ? "Unstar" : "Star", systemImage: doc.isStarred ? "star.slash" : "star") {
+                                        store.toggleStarDocument(docId: doc.id)
+                                    }
+                                    Button(doc.isLocked ? "Unlock / Re-lock" : "Lock with PIN", systemImage: doc.isLocked ? "lock.open" : "lock") {
+                                        store.requestToggleLock(for: doc.id)
+                                    }
+                                }
+                                Section {
+                                    Button("Move to Trash", systemImage: "trash", role: .destructive) {
+                                        IOSHaptics.shared.destructive()
+                                        store.moveDocumentToTrash(docId: doc.id)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 18)
+                }
+            }
+            .padding(.top, 6)
+            .padding(.bottom, 120)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .iosPullDownToSearch(isPresented: $store.isQuickOpenPresented, reduceMotion: store.settings.reduceAnimations)
+        .navigationTitle("Classes")
+        .navigationBarTitleDisplayMode(.large)
+        .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search classes")
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button {
+                    IOSHaptics.shared.tap()
+                    onOpenSettings()
+                } label: {
+                    IOSSpaceAvatar(
+                        space: store.space,
+                        size: 32,
+                        cornerRadius: 9,
+                        syncPulseId: store.syncPulseId,
+                        syncPulseDirection: store.syncPulseDirection
+                    )
+                }
+                .matchedTransitionSource(id: "settings-avatar", in: zoomNamespace)
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    IOSHaptics.shared.tap()
+                    onCreateClass()
+                } label: {
+                    Image(systemName: "plus")
+                }
+            }
+        }
+        .sheet(item: $customizingClassDoc) { doc in
+            RoweClassEditorSheet(
+                existingDoc: doc,
+                onSave: { newTitle, newStyle in
+                    store.updateDocumentTitle(docId: doc.id, title: newTitle)
+                    store.updateClassCardStyle(docId: doc.id) { $0 = newStyle }
+                    customizingClassDoc = nil
+                },
+                onCancel: {
+                    customizingClassDoc = nil
+                }
+            )
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+            .presentationCornerRadius(28)
+        }
+        .alert("Rename Class", isPresented: Binding(
+            get: { renamingDocId != nil },
+            set: { if !$0 { renamingDocId = nil } }
+        )) {
+            TextField("Class name", text: $renameDraft)
+            Button("Save") {
+                if let id = renamingDocId {
+                    store.updateDocumentTitle(docId: id, title: renameDraft.trimmingCharacters(in: .whitespacesAndNewlines))
+                }
+                renamingDocId = nil
+            }
+            Button("Cancel", role: .cancel) { renamingDocId = nil }
+        }
+    }
+}

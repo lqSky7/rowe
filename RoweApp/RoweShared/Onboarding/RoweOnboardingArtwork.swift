@@ -202,8 +202,8 @@ public enum RoweArtworkKind: Hashable, Sendable {
     }
 }
 
-/// Renders any bespoke Rowe onboarding artwork through the GlassGlow Metal shader,
-/// scalable from large onboarding hero illustrations to compact Settings section headers.
+/// Renders any Rowe onboarding or Settings artwork using the pure monochrome isometric vector engine
+/// (replacing the former GlassGlow Metal shader artwork everywhere across iOS and macOS).
 public struct RoweGlassGlowArtworkView: View {
     public let kind: RoweArtworkKind
     public var size: CGFloat
@@ -222,45 +222,18 @@ public struct RoweGlassGlowArtworkView: View {
         self.glow = glow
     }
 
-    private var strokeWidth: CGFloat {
-        max(2.6, size * 0.042)
+    private var isometricKind: RoweIsometricKind {
+        switch kind {
+        case .welcome: .welcome
+        case .documents: .documents
+        case .vaultLock: .vaultLock
+        case .focusPermissions: .focusPatterns
+        case .syncOrbit: .syncOrbit
+        }
     }
 
     public var body: some View {
-        Group {
-            switch kind {
-            case .welcome:
-                RoweRibbonMark()
-                    .stroke(style: StrokeStyle(lineWidth: max(3.5, size * 0.075), lineCap: .round, lineJoin: .round))
-                    .foregroundStyle(.white)
-                    .frame(width: size * 1.18, height: size * 0.90)
-                    .glassGlow(kind.palette, speed: speed, glow: glow)
-            case .documents:
-                RoweDocumentsMark()
-                    .stroke(style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round, lineJoin: .round))
-                    .foregroundStyle(.white)
-                    .frame(width: size, height: size)
-                    .glassGlow(kind.palette, speed: speed, glow: glow)
-            case .vaultLock:
-                RoweVaultLockMark()
-                    .stroke(style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round, lineJoin: .round))
-                    .foregroundStyle(.white)
-                    .frame(width: size, height: size)
-                    .glassGlow(kind.palette, speed: speed, glow: glow)
-            case .focusPermissions:
-                RoweFocusPermissionsMark()
-                    .stroke(style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round, lineJoin: .round))
-                    .foregroundStyle(.white)
-                    .frame(width: size, height: size)
-                    .glassGlow(kind.palette, speed: speed, glow: glow)
-            case .syncOrbit:
-                RoweSyncOrbitMark()
-                    .stroke(style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round, lineJoin: .round))
-                    .foregroundStyle(.white)
-                    .frame(width: size, height: size)
-                    .glassGlow(kind.palette, speed: speed, glow: glow)
-            }
-        }
+        RoweIsometricArtwork(kind: isometricKind, size: size)
     }
 }
 
@@ -335,99 +308,28 @@ public enum RoweEmptyArtworkKind: Hashable, Sendable {
     case sharedSpace
 }
 
-/// Crisp, editorial vector line-art illustrations used across empty states in macOS & iOS
-/// (replacing generic SF Symbol placeholders with bespoke architectural vector geometry).
+/// Pure black-and-white animated isometric empty-state artwork shared across macOS & iOS.
 public struct RoweEmptyStateArtwork: View {
     public let kind: RoweEmptyArtworkKind
     public var accent: Color
     public var size: CGFloat
 
-    public init(kind: RoweEmptyArtworkKind, accent: Color = .accentColor, size: CGFloat = 92) {
+    public init(kind: RoweEmptyArtworkKind, accent: Color = .accentColor, size: CGFloat = 112) {
         self.kind = kind
         self.accent = accent
         self.size = size
     }
 
-    public var body: some View {
-        let primaryStroke = Color.primary.opacity(0.62)
-        let secondaryStroke = Color.primary.opacity(0.22)
-        let accentFill = accent.opacity(0.16)
-        let accentStroke = accent.opacity(0.85)
-
-        Canvas { ctx, sz in
-            let s = min(sz.width, sz.height) / 100.0
-            let ox = (sz.width - 100 * s) * 0.5
-            let oy = (sz.height - 100 * s) * 0.5
-            func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: ox + x * s, y: oy + y * s) }
-            func rect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGRect {
-                CGRect(x: ox + x * s, y: oy + y * s, width: w * s, height: h * s)
-            }
-
-            let halo = Path(ellipseIn: rect(12, 12, 76, 76))
-            ctx.fill(halo, with: .color(accentFill.opacity(0.55)))
-            ctx.stroke(halo, with: .color(secondaryStroke), style: StrokeStyle(lineWidth: 1.0 * s, dash: [3 * s, 3 * s]))
-
-            switch kind {
-            case .documents:
-                let back = Path(roundedRect: rect(34, 18, 42, 54), cornerRadius: 7 * s)
-                ctx.stroke(back, with: .color(secondaryStroke), lineWidth: 1.5 * s)
-                let front = Path(roundedRect: rect(22, 26, 44, 56), cornerRadius: 8 * s)
-                ctx.fill(front, with: .color(accentFill))
-                ctx.stroke(front, with: .color(primaryStroke), lineWidth: 1.8 * s)
-                var lines = Path()
-                lines.move(to: pt(31, 41)); lines.addLine(to: pt(52, 41))
-                lines.move(to: pt(31, 51)); lines.addLine(to: pt(57, 51))
-                lines.move(to: pt(31, 61)); lines.addLine(to: pt(47, 61))
-                ctx.stroke(lines, with: .color(primaryStroke), style: StrokeStyle(lineWidth: 1.7 * s, lineCap: .round))
-                var star = Path()
-                star.move(to: pt(76, 18))
-                star.addQuadCurve(to: pt(84, 26), control: pt(77, 25))
-                star.addQuadCurve(to: pt(76, 34), control: pt(77, 27))
-                star.addQuadCurve(to: pt(68, 26), control: pt(75, 27))
-                star.addQuadCurve(to: pt(76, 18), control: pt(75, 25))
-                ctx.fill(star, with: .color(accentStroke))
-
-            case .tasksClear:
-                let card = Path(roundedRect: rect(22, 20, 56, 60), cornerRadius: 12 * s)
-                ctx.fill(card, with: .color(accentFill))
-                ctx.stroke(card, with: .color(primaryStroke), lineWidth: 1.8 * s)
-                var check = Path()
-                check.move(to: pt(36, 51))
-                check.addLine(to: pt(46, 61))
-                check.addLine(to: pt(65, 39))
-                ctx.stroke(check, with: .color(accentStroke), style: StrokeStyle(lineWidth: 3.0 * s, lineCap: .round, lineJoin: .round))
-
-            case .trashEmpty:
-                var lid = Path()
-                lid.move(to: pt(26, 31)); lid.addLine(to: pt(74, 31))
-                ctx.stroke(lid, with: .color(primaryStroke), style: StrokeStyle(lineWidth: 2.0 * s, lineCap: .round))
-                let handle = Path(roundedRect: rect(42, 23, 16, 8), cornerRadius: 3 * s)
-                ctx.stroke(handle, with: .color(primaryStroke), lineWidth: 1.6 * s)
-                var body = Path()
-                body.move(to: pt(31, 35))
-                body.addLine(to: pt(35, 76))
-                body.addQuadCurve(to: pt(41, 81), control: pt(35.5, 81))
-                body.addLine(to: pt(59, 81))
-                body.addQuadCurve(to: pt(65, 76), control: pt(64.5, 81))
-                body.addLine(to: pt(69, 35))
-                ctx.fill(body, with: .color(accentFill))
-                ctx.stroke(body, with: .color(primaryStroke), style: StrokeStyle(lineWidth: 1.8 * s, lineCap: .round, lineJoin: .round))
-                var sp = Path()
-                sp.move(to: pt(50, 48)); sp.addLine(to: pt(50, 66))
-                sp.move(to: pt(41, 57)); sp.addLine(to: pt(59, 57))
-                ctx.stroke(sp, with: .color(accentStroke), style: StrokeStyle(lineWidth: 1.6 * s, lineCap: .round))
-
-            case .sharedSpace:
-                let left = Path(ellipseIn: rect(20, 32, 36, 36))
-                let right = Path(ellipseIn: rect(44, 32, 36, 36))
-                ctx.fill(left, with: .color(accentFill))
-                ctx.fill(right, with: .color(accentFill))
-                ctx.stroke(left, with: .color(primaryStroke), lineWidth: 1.8 * s)
-                ctx.stroke(right, with: .color(accentStroke), lineWidth: 1.8 * s)
-                let centerDot = Path(ellipseIn: rect(46, 46, 8, 8))
-                ctx.fill(centerDot, with: .color(accentStroke))
-            }
+    private var isometricKind: RoweIsometricKind {
+        switch kind {
+        case .documents: .documents
+        case .tasksClear: .tasksClear
+        case .trashEmpty: .trashEmpty
+        case .sharedSpace: .sharedSpace
         }
-        .frame(width: size, height: size)
+    }
+
+    public var body: some View {
+        RoweIsometricArtwork(kind: isometricKind, size: size)
     }
 }

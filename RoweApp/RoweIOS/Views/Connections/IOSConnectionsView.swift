@@ -487,7 +487,7 @@ private struct IOSConnectionEditorSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     if isWorking {
-                        ProgressView()
+                        RoweIsometricLoader(size: 18)
                     } else {
                         Button(isNew ? "Create" : "Save") {
                             Task { await saveAction() }

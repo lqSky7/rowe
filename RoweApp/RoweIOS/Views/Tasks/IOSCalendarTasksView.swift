@@ -416,16 +416,18 @@ struct IOSCalendarTasksView: View {
             .padding(.horizontal, 18)
 
             if pending.isEmpty {
-                VStack(spacing: 14) {
-                    RoweEmptyStateArtwork(kind: .tasksClear, accent: selectedAccent, size: 96)
-                    Text("All Tasks Done")
-                        .font(.system(size: 18, weight: .semibold, design: .rounded))
-                    Text("Tap + below to capture a new task.")
-                        .font(.system(size: 14))
-                        .foregroundStyle(.secondary)
+                RoweIsometricEmptyStateView(
+                    kind: .tasksClear,
+                    title: "All caught up.",
+                    subtitleHeadline: "Nothing left on your list.",
+                    message: "Capture a quick task to keep your day moving.",
+                    actionTitle: "Add Task",
+                    isPaused: reduceMotion
+                ) {
+                    IOSHaptics.shared.tap()
+                    onOpenQuickAdd(nil)
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.top, 40)
+                .padding(.top, 28)
             } else {
                 ForEach(pending) { item in
                     let isDownsynced = downsyncWaveCoordinator?.highlightedTaskIds.contains(item.block.id) == true
@@ -1370,7 +1372,12 @@ struct IOSQuickAddTaskCard: View {
                         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    ContentUnavailableView("Image Unavailable", systemImage: "photo")
+                    RoweIsometricEmptyStateView(
+                        kind: .imageUnavailable,
+                        title: "Image unavailable.",
+                        subtitleHeadline: "Could not decode attachment.",
+                        isPaused: store.settings.reduceAnimations
+                    )
                 }
 
                 HStack(spacing: 12) {

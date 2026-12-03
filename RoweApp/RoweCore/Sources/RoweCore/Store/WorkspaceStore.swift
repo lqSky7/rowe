@@ -29,6 +29,7 @@ public enum TaskEditorRequest: Identifiable, Hashable, Sendable {
 
 public enum WorkspaceDestination: Hashable, Codable, Sendable {
     case allDocs
+    case classes
     case tasks
     case calendar
     case connections
@@ -386,6 +387,9 @@ public final class WorkspaceStore {
         if case .document(let docId) = destination,
            let docIdx = documents.firstIndex(where: { $0.id == docId }) {
             documents[docIdx].lastViewedAt = Date()
+            if documents[docIdx].isClassDocument {
+                ensureDailyClassPageIfNeeded(docId: docId)
+            }
             recomputeTables(in: documents[docIdx])
         }
 
@@ -455,6 +459,7 @@ public final class WorkspaceStore {
     public func tabTitle(for destination: WorkspaceDestination) -> String {
         switch destination {
         case .allDocs: return "All Docs"
+        case .classes: return "Classes"
         case .tasks: return "Tasks"
         case .calendar: return "Calendar"
         case .connections: return "Connections"
@@ -473,14 +478,16 @@ public final class WorkspaceStore {
     // MARK: - Document CRUD
 
     public func isDocumentEmpty(_ doc: RoweDocument) -> Bool {
-        guard !doc.isLocked, doc.encryptedPayload == nil, !doc.isTrashed else { return false }
+        guard !doc.isLocked, doc.encryptedPayload == nil, !doc.isTrashed, !doc.isClassDocument else { return false }
         if !doc.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return false }
         return doc.blocks.allSatisfy { block in
             block.kind == .text &&
             block.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
             block.subblocks.isEmpty &&
             block.tableData == nil &&
-            block.collectionData == nil
+            block.collectionData == nil &&
+            block.imageBase64 == nil &&
+            block.audioBase64 == nil
         }
     }
 
@@ -516,6 +523,154 @@ public final class WorkspaceStore {
             activeBlockId = initialBlock.id
         }
         return doc
+    }
+
+    // MARK: - Classes (Regular Documents with Daily Auto Page-Break & Date Stamp)
+
+    public var classDocuments: [RoweDocument] {
+        visibleDocuments.filter { $0.isClassDocument && !$0.isTrashed }
+    }
+
+    nonisolated public static func classPageDateLabel(for date: Date) -> String {
+        let f = DateFormatter()
+        f.dateFormat = "EEE, MMM d, yyyy"
+        return f.string(from: date)
+    }
+
+    @discardableResult
+    public func createClassDocument(
+        title: String,
+        courseCode: String = "",
+        subtitle: String = "",
+        cardStyle: ClassCardStyle? = nil,
+        openImmediately: Bool = true,
+        now: Date = Date()
+    ) -> RoweDocument {
+        let docId = UUID().uuidString
+        let todayKey = Self.taskDayDateKey(for: now)
+        let dateStampBlock = Block(
+            documentId: docId,
+            kind: .text,
+            content: Self.classPageDateLabel(for: now),
+            textStyle: .caption,
+            color: .gray
+        )
+        let bodyBlock = Block(documentId: docId, content: "")
+        var resolvedCard = cardStyle ?? ClassCardStyle(
+            courseCode: courseCode.trimmingCharacters(in: .whitespacesAndNewlines),
+            subtitle: subtitle.trimmingCharacters(in: .whitespacesAndNewlines),
+            pattern: ClassCardPattern.allCases[classDocuments.count % ClassCardPattern.allCases.count]
+        )
+        if !courseCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && resolvedCard.courseCode.isEmpty {
+            resolvedCard.courseCode = courseCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if !subtitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && resolvedCard.subtitle.isEmpty {
+            resolvedCard.subtitle = subtitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let doc = RoweDocument(
+            id: docId,
+            spaceId: space.id,
+            title: title.trimmingCharacters(in: .whitespacesAndNewlines),
+            blocks: [dateStampBlock, bodyBlock],
+            isClassDocument: true,
+            lastClassPageDateKey: todayKey,
+            classCardStyle: resolvedCard,
+            authorName: space.authorName,
+            createdAt: now,
+            updatedAt: now,
+            lastViewedAt: now
+        )
+        documents.insert(doc, at: 0)
+        persistAndReindex(doc, fastSync: true)
+        if openImmediately {
+            navigate(to: .document(doc.id))
+            activeBlockId = bodyBlock.id
+        }
+        return doc
+    }
+
+    /// Automatically appends a Page Break + small date stamp + fresh body block when a Class
+    /// document is opened on a new calendar day.
+    @discardableResult
+    public func ensureDailyClassPageIfNeeded(docId: String, now: Date = Date()) -> Bool {
+        guard let idx = documents.firstIndex(where: { $0.id == docId }),
+              documents[idx].isClassDocument,
+              !documents[idx].isTrashed,
+              !documents[idx].isLocked else {
+            return false
+        }
+        let todayKey = Self.taskDayDateKey(for: now)
+        let todayLabel = Self.classPageDateLabel(for: now)
+        guard documents[idx].lastClassPageDateKey != todayKey else { return false }
+
+        let liveBlocks = documents[idx].blocks.filter { $0.deletedAt == nil }
+        let lastBreakIdx = liveBlocks.lastIndex(where: { $0.kind == .line && $0.separatorStyle == .pageBreak })
+        let latestPageFirstBlock = lastBreakIdx.map { liveBlocks.index(after: $0) } ?? liveBlocks.startIndex
+        if latestPageFirstBlock < liveBlocks.endIndex,
+           liveBlocks[latestPageFirstBlock].textStyle == .caption,
+           liveBlocks[latestPageFirstBlock].content == todayLabel {
+            documents[idx].lastClassPageDateKey = todayKey
+            schedulePersistence()
+            return false
+        }
+
+        let pageBreak = Block(documentId: docId, kind: .line, content: "---", separatorStyle: .pageBreak, updatedAt: now)
+        let dateStamp = Block(documentId: docId, kind: .text, content: todayLabel, textStyle: .caption, color: .gray, updatedAt: now)
+        let bodyBlock = Block(documentId: docId, kind: .text, content: "", updatedAt: now)
+
+        if !liveBlocks.isEmpty {
+            documents[idx].blocks.append(pageBreak)
+        }
+        documents[idx].blocks.append(dateStamp)
+        documents[idx].blocks.append(bodyBlock)
+        documents[idx].lastClassPageDateKey = todayKey
+        documents[idx].updatedAt = now
+        activeBlockId = bodyBlock.id
+        persistAndReindex(documents[idx])
+        return true
+    }
+
+    public func updateClassCardStyle(docId: String, _ mutate: (inout ClassCardStyle) -> Void) {
+        guard let idx = documents.firstIndex(where: { $0.id == docId }) else { return }
+        var style = documents[idx].classCardStyle ?? ClassCardStyle()
+        mutate(&style)
+        documents[idx].classCardStyle = style
+        documents[idx].isClassDocument = true
+        documents[idx].updatedAt = Date()
+        persistAndReindex(documents[idx])
+    }
+
+    // MARK: - Media Blocks (Image & Voice Recording)
+
+    @discardableResult
+    public func insertImageBlock(in docId: String, after targetId: String?, imageBase64: String, caption: String = "") -> Block {
+        let blk = Block(
+            documentId: docId,
+            kind: .image,
+            content: caption,
+            imageBase64: imageBase64
+        )
+        return insertStructuredBlock(in: docId, after: targetId, block: blk, focusTrailingBody: true)
+    }
+
+    @discardableResult
+    public func insertVoiceBlock(
+        in docId: String,
+        after targetId: String?,
+        audioBase64: String,
+        durationSeconds: Double,
+        waveformSamples: [Double],
+        title: String = ""
+    ) -> Block {
+        let blk = Block(
+            documentId: docId,
+            kind: .audio,
+            content: title,
+            audioBase64: audioBase64,
+            audioDurationSeconds: durationSeconds,
+            audioWaveformSamples: waveformSamples
+        )
+        return insertStructuredBlock(in: docId, after: targetId, block: blk, focusTrailingBody: true)
     }
 
     public func updateDocumentTitle(docId: String, title: String) {

@@ -1,0 +1,101 @@
+import PhotosUI
+import SwiftUI
+import UIKit
+
+/// Compact Liquid Glass inline PhotosPicker popover with seamless expand-to-full-screen cover,
+/// modeled directly after the user's CompactImagePicker design.
+struct IOSCompactImagePicker<Label: View, S: InsettableShape>: View {
+    var maxWidth: CGFloat = 320
+    var clipShape: S
+    @Binding var isPresented: Bool
+    @ViewBuilder var label: Label
+    var onSelection: (PhotosPickerItem) -> Void
+
+    @State private var selection: PhotosPickerItem?
+    @State private var expandPicker: Bool = false
+    @Namespace private var namespace
+
+    var body: some View {
+        label
+            .clipShape(clipShape)
+            .matchedTransitionSource(id: "P_SOURCE", in: namespace)
+            .roweIOSGlass(in: clipShape, interactive: true)
+            .popover(isPresented: $isPresented) {
+                inlinePickerContent
+                    .presentationCompactAdaptation(.popover)
+                    .frame(width: maxWidth, height: 256)
+                    .overlay(alignment: .topTrailing) {
+                        expandButton
+                            .padding(10)
+                    }
+                    .matchedTransitionSource(id: "P_C_SOURCE", in: namespace)
+                    .navigationTransition(.zoom(sourceID: "P_SOURCE", in: namespace))
+                    .fullScreenCover(isPresented: $expandPicker) {
+                        NavigationStack {
+                            PhotosPicker("", selection: $selection, matching: .images)
+                                .photosPickerStyle(.inline)
+                                .photosPickerMetadataOptions([.removeLocation])
+                                .navigationTitle("Photos")
+                                .navigationBarTitleDisplayMode(.inline)
+                                .toolbar {
+                                    ToolbarItem(placement: .topBarTrailing) {
+                                        Button("Done") { expandPicker = false }
+                                    }
+                                }
+                        }
+                        .navigationTransition(.zoom(sourceID: "P_C_SOURCE", in: namespace))
+                    }
+            }
+            .onChange(of: selection) { _, newValue in
+                guard let newValue else { return }
+                onSelection(newValue)
+                selection = nil
+                expandPicker = false
+                isPresented = false
+            }
+    }
+
+    private var inlinePickerContent: some View {
+        PhotosPicker("", selection: $selection, matching: .images)
+            .photosPickerStyle(.inline)
+            .photosPickerMetadataOptions([.removeLocation])
+            .photosPickerDisabledCapabilities(.collectionNavigation)
+            .photosPickerAccessoryVisibility(.hidden)
+    }
+
+    @ViewBuilder
+    private var expandButton: some View {
+        let btn = Button {
+            IOSHaptics.shared.tap()
+            expandPicker.toggle()
+        } label: {
+            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.primary)
+                .frame(width: 30, height: 30)
+                .contentShape(Circle())
+        }
+
+        if #available(iOS 26.0, *) {
+            btn.buttonStyle(.glass)
+        } else {
+            btn
+                .buttonStyle(.plain)
+                .background(.ultraThinMaterial, in: Circle())
+        }
+    }
+}
+
+enum IOSImageEncoding {
+    static func compressToBase64(_ image: UIImage, maxDimension: CGFloat = 1400) -> String? {
+        let orig = image.size
+        guard orig.width > 0, orig.height > 0 else { return nil }
+        let scale = min(1.0, maxDimension / max(orig.width, orig.height))
+        let target = CGSize(width: round(orig.width * scale), height: round(orig.height * scale))
+        let renderer = UIGraphicsImageRenderer(size: target)
+        let resized = renderer.image { _ in
+            image.draw(in: CGRect(origin: .zero, size: target))
+        }
+        return resized.jpegData(compressionQuality: 0.80)?.base64EncodedString()
+    }
+}

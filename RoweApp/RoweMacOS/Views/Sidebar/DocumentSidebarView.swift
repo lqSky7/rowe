@@ -125,10 +125,13 @@ struct DocumentSidebarView: View {
 
         let headings = document.blocks.filter(\.isHeadingForTOC)
         if headings.isEmpty {
-            Text("Use titles, pages or cards to create a table of contents.")
-                .font(.system(size: 12.5))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            RoweIsometricEmptyStateView(
+                kind: .outlineEmpty,
+                title: "No headings yet",
+                message: "Use titles, pages or cards to build an outline.",
+                density: .compact,
+                isPaused: store.settings.reduceAnimations
+            )
         } else {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(headings) { block in
@@ -168,10 +171,13 @@ struct DocumentSidebarView: View {
 
         let tasks = document.blocks.filter(\.isTask)
         if tasks.isEmpty {
-            Text("Tasks inside this document will appear here.")
-                .font(.system(size: 12.5))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            RoweIsometricEmptyStateView(
+                kind: .tasksClear,
+                title: "No document tasks",
+                message: "Tasks added inside this page appear here.",
+                density: .compact,
+                isPaused: store.settings.reduceAnimations
+            )
         } else {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(tasks) { block in
@@ -222,10 +228,13 @@ struct DocumentSidebarView: View {
         }
 
         if todayTasks.isEmpty && upcomingTasks.isEmpty {
-            Text("No pending calendar tasks. Press + or ⌘J to add one.")
-                .font(.system(size: 12.5))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            RoweIsometricEmptyStateView(
+                kind: .tasksClear,
+                title: "Calendar is clear",
+                message: "Press + or ⌘J to capture a task.",
+                density: .compact,
+                isPaused: store.settings.reduceAnimations
+            )
         } else {
             if !todayTasks.isEmpty {
                 Text("Today")
@@ -285,10 +294,13 @@ struct DocumentSidebarView: View {
             $0.kind == .image || $0.kind == .file || $0.kind == .url || $0.kind == .video
         }
         if attachments.isEmpty {
-            Text("Images, Links and Files added to this document will appear here.")
-                .font(.system(size: 12.5))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            RoweIsometricEmptyStateView(
+                kind: .attachmentsEmpty,
+                title: "No attachments",
+                message: "Images, links, and files in this doc appear here.",
+                density: .compact,
+                isPaused: store.settings.reduceAnimations
+            )
         } else {
             ForEach(attachments) { item in
                 Button {

@@ -21,17 +21,15 @@ struct SharedWithMeView: View {
             .animation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations), value: store.isLeftSidebarVisible)
 
             if store.sharedDocuments.isEmpty {
-                VStack(spacing: 10) {
+                VStack {
                     Spacer()
-                    Image(systemName: "person.2")
-                        .font(.system(size: 30))
-                        .foregroundStyle(.tertiary)
-                    Text("No shared documents yet")
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(.secondary)
-                    Text("Documents shared with you by collaborators will appear here.")
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(.tertiary)
+                    RoweIsometricEmptyStateView(
+                        kind: .sharedSpace,
+                        title: "Nothing shared yet.",
+                        subtitleHeadline: "Collaborations appear here.",
+                        message: "Documents shared with you by collaborators will show up here automatically.",
+                        isPaused: store.settings.reduceAnimations
+                    )
                     Spacer()
                 }
                 .frame(maxWidth: .infinity)

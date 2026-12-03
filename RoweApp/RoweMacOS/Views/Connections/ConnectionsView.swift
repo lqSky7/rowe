@@ -550,7 +550,7 @@ private struct ConnectionDetailsPopover: View {
                     } label: {
                         HStack(spacing: 6) {
                             if isWorking {
-                                ProgressView().controlSize(.small)
+                                RoweIsometricLoader(size: 14, tint: colorScheme == .dark ? .black : .white)
                             }
                             Text(isWorking ? "Creating…" : "Create Connection")
                         }

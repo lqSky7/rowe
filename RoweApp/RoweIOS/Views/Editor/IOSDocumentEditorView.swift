@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 import UIKit
 import RoweCore
@@ -31,6 +32,9 @@ struct IOSDocumentEditorView: View {
     @State private var focusedBlockId: String?
     @State private var pendingScrollBlockId: String? = nil
     @State private var cachedCustomBackdropImage: UIImage? = nil
+    @State private var showPhotoPopover = false
+    @State private var showVoiceRecorder = false
+    @State private var previewImageBase64: String? = nil
     @FocusState private var isTitleFocused: Bool
     @FocusState private var isFindFieldFocused: Bool
 
@@ -255,6 +259,29 @@ struct IOSDocumentEditorView: View {
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(28)
         }
+        .fullScreenCover(isPresented: Binding(get: { previewImageBase64 != nil }, set: { if !$0 { previewImageBase64 = nil } })) {
+            if let b64 = previewImageBase64, let data = Data(base64Encoded: b64), let img = UIImage(data: data) {
+                ZStack(alignment: .topTrailing) {
+                    Color.black.ignoresSafeArea()
+                    Image(uiImage: img)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .padding(16)
+                    Button {
+                        previewImageBase64 = nil
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 36, height: 36)
+                            .background(Circle().fill(Color.white.opacity(0.18)))
+                    }
+                    .padding(20)
+                }
+                .onTapGesture { previewImageBase64 = nil }
+            }
+        }
         .onAppear {
             decodeCustomBackdropIfNeeded()
         }
@@ -477,6 +504,9 @@ struct IOSDocumentEditorView: View {
                                         },
                                         onSlashCheck: { text in
                                             updateSlashTrigger(for: text, blockId: block.id)
+                                        },
+                                        onPreviewImage: { b64 in
+                                            previewImageBase64 = b64
                                         }
                                     )
                                     .id(block.id)
@@ -618,6 +648,20 @@ struct IOSDocumentEditorView: View {
             IOSSlashCommandItem(id: "collection", title: "Collection", icon: "tablecells.badge.ellipsis", keywords: "collection database kanban gallery") {
                 stripTrailingSlash()
                 insertDefaultCollection(after: slashTargetBlockId ?? store.activeBlockId)
+            },
+            IOSSlashCommandItem(id: "image", title: "Photo", icon: "photo", keywords: "image photo picture media") {
+                stripTrailingSlash()
+                IOSKeyboard.dismiss()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
+                    showPhotoPopover = true
+                }
+            },
+            IOSSlashCommandItem(id: "voice", title: "Voice Recording", icon: "waveform", keywords: "voice audio record mic memo") {
+                stripTrailingSlash()
+                IOSKeyboard.dismiss()
+                withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+                    showVoiceRecorder = true
+                }
             },
             IOSSlashCommandItem(id: "code", title: "Code Block", icon: "chevron.left.forwardslash.chevron.right", keywords: "code snippet") {
                 stripTrailingSlash()
@@ -791,7 +835,32 @@ struct IOSDocumentEditorView: View {
             )
 
             Group {
-                if isSlashMenuOpen {
+                if showVoiceRecorder {
+                    RoweCompactVoiceRecorderView(
+                        onSave: { clip in
+                            IOSHaptics.shared.tap()
+                            let b = store.insertVoiceBlock(
+                                in: document.id,
+                                after: store.activeBlockId ?? visibleBlocks.last?.id,
+                                audioBase64: clip.base64,
+                                durationSeconds: clip.durationSeconds,
+                                waveformSamples: clip.waveformSamples
+                            )
+                            withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+                                showVoiceRecorder = false
+                            }
+                            pendingScrollBlockId = b.id
+                        },
+                        onCancel: {
+                            withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+                                showVoiceRecorder = false
+                            }
+                        }
+                    )
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 10)
+                    .transition(.roweConvergeUnblur)
+                } else if isSlashMenuOpen {
                     iosSlashCommandMenu
                         .padding(.horizontal, 12)
                         .padding(.bottom, 8)
@@ -828,6 +897,28 @@ struct IOSDocumentEditorView: View {
                     } label: {
                         Image(systemName: "plus.circle.fill")
                             .font(.system(size: 17, weight: .semibold))
+                    }
+
+                    Button {
+                        IOSHaptics.shared.tap()
+                        IOSKeyboard.dismiss()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
+                            showPhotoPopover = true
+                        }
+                    } label: {
+                        Image(systemName: "photo")
+                            .font(.system(size: 15, weight: .medium))
+                    }
+
+                    Button {
+                        IOSHaptics.shared.tap()
+                        IOSKeyboard.dismiss()
+                        withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+                            showVoiceRecorder = true
+                        }
+                    } label: {
+                        Image(systemName: "waveform")
+                            .font(.system(size: 15, weight: .medium))
                     }
 
                     Button {
@@ -1000,21 +1091,79 @@ struct IOSDocumentEditorView: View {
 
             Spacer()
 
-            Button {
-                IOSHaptics.shared.tap()
-                IOSKeyboard.dismiss()
-                showInsertSheet = true
-            } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .frame(width: 50, height: 50)
-                    .contentShape(Circle())
+            HStack(spacing: 8) {
+                IOSCompactImagePicker(
+                    clipShape: Circle(),
+                    isPresented: $showPhotoPopover,
+                    label: {
+                        Button {
+                            IOSHaptics.shared.tap()
+                            IOSKeyboard.dismiss()
+                            showPhotoPopover.toggle()
+                        } label: {
+                            Image(systemName: "photo")
+                                .font(.system(size: 16.5, weight: .medium))
+                                .foregroundStyle(.primary)
+                                .frame(width: 46, height: 46)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(RowePressScaleStyle())
+                    },
+                    onSelection: { item in
+                        handlePickedPhotoItem(item)
+                    }
+                )
+
+                Button {
+                    IOSHaptics.shared.tap()
+                    IOSKeyboard.dismiss()
+                    withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+                        showVoiceRecorder = true
+                    }
+                } label: {
+                    Image(systemName: "mic.fill")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .frame(width: 46, height: 46)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(RowePressScaleStyle())
+                .background(pageSurfaceColor.opacity(0.76), in: Circle())
+                .background(.ultraThinMaterial, in: Circle())
+                .roweIOSGlass(in: Circle(), interactive: true)
+
+                Button {
+                    IOSHaptics.shared.tap()
+                    IOSKeyboard.dismiss()
+                    showInsertSheet = true
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .frame(width: 48, height: 48)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(RowePressScaleStyle())
+                .background(pageSurfaceColor.opacity(0.76), in: Circle())
+                .background(.ultraThinMaterial, in: Circle())
+                .roweIOSGlass(in: Circle(), interactive: true)
             }
-            .buttonStyle(RowePressScaleStyle())
-            .background(pageSurfaceColor.opacity(0.76), in: Circle())
-            .background(.ultraThinMaterial, in: Circle())
-            .roweIOSGlass(in: Circle(), interactive: true)
+        }
+    }
+
+    private func handlePickedPhotoItem(_ item: PhotosPickerItem) {
+        let targetId = store.activeBlockId ?? visibleBlocks.last?.id
+        let docId = document.id
+        Task {
+            if let data = try? await item.loadTransferable(type: Data.self),
+               let img = UIImage(data: data),
+               let b64 = IOSImageEncoding.compressToBase64(img) {
+                await MainActor.run {
+                    IOSHaptics.shared.tap()
+                    let inserted = store.insertImageBlock(in: docId, after: targetId, imageBase64: b64)
+                    pendingScrollBlockId = inserted.id
+                }
+            }
         }
     }
 
@@ -1022,6 +1171,14 @@ struct IOSDocumentEditorView: View {
         NavigationStack {
             ScrollView {
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                    insertTile("Photo", icon: "photo") {
+                        showPhotoPopover = true
+                    }
+                    insertTile("Voice Note", icon: "waveform") {
+                        withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+                            showVoiceRecorder = true
+                        }
+                    }
                     insertTile("Heading", icon: "textformat.size.larger") {
                         let b = store.insertBlock(in: document.id, after: store.activeBlockId, block: Block(documentId: document.id, content: "", textStyle: .heading))
                         pendingScrollBlockId = b.id
@@ -1322,26 +1479,16 @@ struct IOSDocumentEditorView: View {
     private var lockedCoverView: some View {
         VStack(spacing: 18) {
             Spacer()
-            Image(systemName: "lock.shield.fill")
-                .font(.system(size: 74, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 110, height: 110)
-                .glassGlow(RoweOnboardingView.paleGreySkyBluePalette, speed: 0.75, glow: 1.0)
-
-            Text(document.displayTitle)
-                .font(.system(size: 22, weight: .bold))
-                .foregroundStyle(pageInkColor)
-
-            Text("Encrypted on your device with AES-256-GCM. Enter your PIN to unlock.")
-                .font(.system(size: 14))
-                .foregroundStyle(pageInkColor.opacity(0.65))
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 36)
-
-            IOSGlassPillButton(title: "Enter PIN to Unlock", systemImage: "key.fill") {
+            RoweIsometricEmptyStateView(
+                kind: .vaultLock,
+                title: document.displayTitle,
+                subtitleHeadline: "Locked with zero-knowledge PIN.",
+                message: "Encrypted on your device with AES-256-GCM. Enter your PIN to unlock.",
+                actionTitle: "Enter PIN to Unlock",
+                isPaused: reduceMotion
+            ) {
                 store.pinPromptRequest = .unlockDocument(docId: document.id)
             }
-            .padding(.top, 6)
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1354,7 +1501,14 @@ struct IOSDocumentEditorView: View {
         return NavigationStack {
             List {
                 if headings.isEmpty {
-                    ContentUnavailableView("No Headings Yet", systemImage: "list.bullet.indent")
+                    RoweIsometricEmptyStateView(
+                        kind: .outlineEmpty,
+                        title: "No headings yet.",
+                        subtitleHeadline: "Add a title or heading.",
+                        message: "Titles, headings, and subpages automatically build your outline.",
+                        isPaused: reduceMotion
+                    )
+                    .listRowBackground(Color.clear)
                 } else {
                     ForEach(headings) { h in
                         Button {
@@ -1528,6 +1682,7 @@ private struct IOSBlockRowView: View {
     var onFocusChanged: (Bool) -> Void
     var onSyncFocusedToStoreActive: () -> Void
     var onSlashCheck: (String) -> Void
+    var onPreviewImage: (String) -> Void
 
     @State private var activeTableCell: IOSTableCellCoord?
     @State private var renamingColId: String?
@@ -1550,6 +1705,10 @@ private struct IOSBlockRowView: View {
                     iosSeparatorView
                 case .code:
                     iosCodeBlockView
+                case .image:
+                    iosImageBlockView
+                case .audio:
+                    iosAudioBlockView
                 case .table:
                     iosTableBlockView
                 case .objectList:
@@ -1794,6 +1953,75 @@ private struct IOSBlockRowView: View {
             }
         }
         .padding(.vertical, 10)
+    }
+
+    @ViewBuilder
+    private var iosImageBlockView: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let b64 = block.imageBase64,
+               let data = Data(base64Encoded: b64),
+               let img = UIImage(data: data) {
+                Image(uiImage: img)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(maxWidth: .infinity, maxHeight: 360)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(pageInkColor.opacity(0.10), lineWidth: 0.75)
+                    )
+                    .onTapGesture {
+                        IOSHaptics.shared.tap()
+                        onPreviewImage(b64)
+                    }
+                    .contextMenu {
+                        Button("View Full Screen", systemImage: "arrow.up.left.and.arrow.down.right") {
+                            onPreviewImage(b64)
+                        }
+                        Button("Copy Image", systemImage: "doc.on.doc") {
+                            UIPasteboard.general.image = img
+                        }
+                        Button("Delete Image", systemImage: "trash", role: .destructive) {
+                            IOSHaptics.shared.destructive()
+                            store.deleteBlock(in: documentId, blockId: block.id)
+                        }
+                    }
+            } else {
+                HStack(spacing: 8) {
+                    Image(systemName: "photo")
+                        .foregroundStyle(pageInkColor.opacity(0.45))
+                    Text("Image unavailable")
+                        .font(.system(size: 13))
+                        .foregroundStyle(pageInkColor.opacity(0.55))
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(pageInkColor.opacity(0.05)))
+            }
+            TextField("Add caption…", text: Binding(
+                get: { block.content },
+                set: { val in store.updateBlock(in: documentId, blockId: block.id, coalesceUndo: true) { $0.content = val } }
+            ))
+            .font(.system(size: 12.5))
+            .foregroundStyle(pageInkColor.opacity(0.60))
+        }
+        .padding(.vertical, 4)
+    }
+
+    private var iosAudioBlockView: some View {
+        RoweVoiceBlockCard(
+            blockId: block.id,
+            title: block.content,
+            audioBase64: block.audioBase64,
+            durationSeconds: block.audioDurationSeconds ?? 0,
+            waveformSamples: block.audioWaveformSamples ?? [],
+            inkColor: pageInkColor,
+            onDelete: {
+                IOSHaptics.shared.destructive()
+                store.deleteBlock(in: documentId, blockId: block.id)
+            }
+        )
+        .padding(.vertical, 4)
     }
 
     private var iosCodeBlockView: some View {

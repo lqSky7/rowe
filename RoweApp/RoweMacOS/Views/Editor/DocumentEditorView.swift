@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 import RoweCore
 
 struct DocumentEditorView: View {
@@ -20,6 +21,8 @@ struct DocumentEditorView: View {
     @State private var slashCaretWindowRect: CGRect?
     @State private var frameStore = BlockFrameStore()
     @State private var isSharePopoverOpen = false
+    @State private var isVoiceRecorderOpen = false
+    @State private var voiceTargetBlockId: String? = nil
     @State private var blockKeyMonitor: Any?
     @State private var blockMarqueeStart: CGPoint? = nil
     @State private var blockMarqueeCurrent: CGPoint? = nil
@@ -363,6 +366,29 @@ struct DocumentEditorView: View {
                                 .shadow(color: .black.opacity(0.16), radius: 18, y: 6)
                                 .transition(.roweUnblur)
                                 .padding(.bottom, 18)
+                            } else if isVoiceRecorderOpen {
+                                RoweCompactVoiceRecorderView(
+                                    onSave: { clip in
+                                        HapticsManager.shared.tap()
+                                        _ = store.insertVoiceBlock(
+                                            in: document.id,
+                                            after: voiceTargetBlockId ?? store.activeBlockId ?? visibleBlocks.last?.id,
+                                            audioBase64: clip.base64,
+                                            durationSeconds: clip.durationSeconds,
+                                            waveformSamples: clip.waveformSamples
+                                        )
+                                        withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
+                                            isVoiceRecorderOpen = false
+                                        }
+                                    },
+                                    onCancel: {
+                                        withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
+                                            isVoiceRecorderOpen = false
+                                        }
+                                    }
+                                )
+                                .padding(.bottom, 16)
+                                .transition(.roweUnblur)
                             } else {
                                 HStack(spacing: 12) {
                                     Button {
@@ -378,6 +404,31 @@ struct DocumentEditorView: View {
                                     }
                                     .buttonStyle(RowePressScaleButtonStyle())
                                     .help("Open Command Menu (/)")
+
+                                    Divider().frame(height: 14).opacity(0.3)
+
+                                    Button {
+                                        HapticsManager.shared.tap()
+                                        pickAndInsertImage(after: store.activeBlockId ?? visibleBlocks.last?.id)
+                                    } label: {
+                                        Image(systemName: "photo")
+                                            .font(.system(size: 13, weight: .medium))
+                                    }
+                                    .buttonStyle(RowePressScaleButtonStyle())
+                                    .help("Insert Image")
+
+                                    Button {
+                                        HapticsManager.shared.tap()
+                                        voiceTargetBlockId = store.activeBlockId ?? visibleBlocks.last?.id
+                                        withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
+                                            isVoiceRecorderOpen = true
+                                        }
+                                    } label: {
+                                        Image(systemName: "waveform")
+                                            .font(.system(size: 13, weight: .medium))
+                                    }
+                                    .buttonStyle(RowePressScaleButtonStyle())
+                                    .help("Record Voice Note")
 
                                     Divider().frame(height: 14).opacity(0.3)
 
@@ -767,30 +818,18 @@ struct DocumentEditorView: View {
         )
         return VStack {
             Spacer(minLength: 40)
-            VStack(spacing: 16) {
-                ZStack {
-                    Circle()
-                        .fill(Color.orange.opacity(0.14))
-                        .frame(width: 66, height: 66)
-                    Image(systemName: "lock.fill")
-                        .font(.system(size: 26, weight: .semibold))
-                        .foregroundStyle(.orange)
-                }
-                Text(document.displayTitle)
-                    .font(CraftTheme.font(for: .heading, family: document.style.fontFamily, isBold: true))
-                    .foregroundStyle(pageTextColor)
-                Text("End-to-end encrypted with your PIN. Unreadable even in the database.")
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(pageTextColor.opacity(0.62))
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 320)
-                GlassPillButton("Enter PIN to Unlock", systemImage: "key.fill") {
-                    store.pinPromptRequest = .unlockDocument(docId: document.id)
-                }
-                .padding(.top, 4)
+            RoweIsometricEmptyStateView(
+                kind: .vaultLock,
+                title: document.displayTitle,
+                subtitleHeadline: "Locked with zero-knowledge PIN.",
+                message: "End-to-end encrypted on your device. Enter your PIN to unlock.",
+                actionTitle: "Enter PIN to Unlock",
+                isPaused: reduceMotion
+            ) {
+                store.pinPromptRequest = .unlockDocument(docId: document.id)
             }
             .padding(.horizontal, 44)
-            .padding(.vertical, 52)
+            .padding(.vertical, 48)
             .frame(width: pageWidth)
             .background(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -932,6 +971,11 @@ struct DocumentEditorView: View {
             case .insertCodeBlock:
                 let codeBlock = Block(documentId: document.id, kind: .code, content: "", codeLanguage: "auto")
                 _ = store.insertStructuredBlock(in: document.id, after: targetId, block: codeBlock, focusTrailingBody: false)
+            case .insertImage:
+                pickAndInsertImage(after: targetId)
+            case .insertVoice:
+                voiceTargetBlockId = targetId
+                isVoiceRecorderOpen = true
             case .insertSeparator(let style):
                 store.insertOrUpdateSeparator(in: document.id, after: targetId, style: style)
             case .insertCollection(let mode):
@@ -970,5 +1014,33 @@ struct DocumentEditorView: View {
                 store.deleteBlocks(in: document.id, blockIds: targetIds)
             }
         }
+    }
+
+    private func pickAndInsertImage(after targetId: String?) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.prompt = "Insert Image"
+        guard panel.runModal() == .OK, let url = panel.url,
+              let nsImg = NSImage(contentsOf: url) else { return }
+
+        let maxDim: CGFloat = 1400
+        let orig = nsImg.size
+        guard orig.width > 0, orig.height > 0 else { return }
+        let scale = min(1.0, maxDim / max(orig.width, orig.height))
+        let targetSize = NSSize(width: round(orig.width * scale), height: round(orig.height * scale))
+
+        let resized = NSImage(size: targetSize)
+        resized.lockFocus()
+        nsImg.draw(in: NSRect(origin: .zero, size: targetSize), from: .zero, operation: .copy, fraction: 1.0)
+        resized.unlockFocus()
+
+        guard let tiff = resized.tiffRepresentation,
+              let bitmap = NSBitmapImageRep(data: tiff),
+              let jpeg = bitmap.representation(using: .jpeg, properties: [.compressionFactor: 0.80]) else {
+            return
+        }
+        _ = store.insertImageBlock(in: document.id, after: targetId, imageBase64: jpeg.base64EncodedString())
     }
 }

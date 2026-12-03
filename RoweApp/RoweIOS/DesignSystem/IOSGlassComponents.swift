@@ -431,13 +431,15 @@ extension View {
     }
 }
 
-/// Smooth progressive blur & edge fade for top & bottom of scrollable iOS views in both Light & Dark Mode.
-/// Supports an optional custom `surfaceColor` for editors with custom paper backgrounds.
+/// Smooth edge fade for top & bottom of scrollable iOS views in both Light & Dark Mode.
+/// Uses pure surface color fade in Light Mode / custom paper backgrounds so white pages never get a grayish haze.
 struct IOSProgressiveBlurEdge: View {
     enum Edge { case top, bottom }
     let edge: Edge
     var height: CGFloat = 72
     var surfaceColor: Color? = nil
+
+    @Environment(\.colorScheme) private var colorScheme
 
     init(edge: Edge, height: CGFloat = 72, surfaceColor: Color? = nil) {
         self.edge = edge
@@ -449,33 +451,37 @@ struct IOSProgressiveBlurEdge: View {
         let bg = surfaceColor ?? Color(uiColor: .systemBackground)
         let stops: [Gradient.Stop] = edge == .top
             ? [
-                .init(color: bg.opacity(0.95), location: 0.0),
-                .init(color: bg.opacity(0.68), location: 0.38),
-                .init(color: bg.opacity(0.22), location: 0.72),
+                .init(color: bg.opacity(0.96), location: 0.0),
+                .init(color: bg.opacity(0.72), location: 0.38),
+                .init(color: bg.opacity(0.24), location: 0.72),
                 .init(color: bg.opacity(0.0), location: 1.0)
             ]
             : [
                 .init(color: bg.opacity(0.0), location: 0.0),
-                .init(color: bg.opacity(0.22), location: 0.28),
-                .init(color: bg.opacity(0.68), location: 0.62),
-                .init(color: bg.opacity(0.95), location: 1.0)
+                .init(color: bg.opacity(0.24), location: 0.30),
+                .init(color: bg.opacity(0.72), location: 0.65),
+                .init(color: bg.opacity(0.96), location: 1.0)
             ]
         return LinearGradient(stops: stops, startPoint: .top, endPoint: .bottom)
     }
 
     var body: some View {
         ZStack {
-            Rectangle()
-                .fill(.ultraThinMaterial)
-                .mask(
-                    LinearGradient(
-                        stops: edge == .top
-                            ? [.init(color: .black, location: 0.0), .init(color: .black.opacity(0.45), location: 0.55), .init(color: .clear, location: 1.0)]
-                            : [.init(color: .clear, location: 0.0), .init(color: .black.opacity(0.45), location: 0.45), .init(color: .black, location: 1.0)],
-                        startPoint: .top,
-                        endPoint: .bottom
+            // Only layer .ultraThinMaterial in Dark Mode without an explicit light paper color;
+            // in Light Mode, .ultraThinMaterial over white paper creates a muddy gray haze.
+            if surfaceColor == nil && colorScheme == .dark {
+                Rectangle()
+                    .fill(.ultraThinMaterial)
+                    .mask(
+                        LinearGradient(
+                            stops: edge == .top
+                                ? [.init(color: .black, location: 0.0), .init(color: .black.opacity(0.45), location: 0.55), .init(color: .clear, location: 1.0)]
+                                : [.init(color: .clear, location: 0.0), .init(color: .black.opacity(0.45), location: 0.45), .init(color: .black, location: 1.0)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
                     )
-                )
+            }
             fadeGradient
         }
         .frame(height: height)

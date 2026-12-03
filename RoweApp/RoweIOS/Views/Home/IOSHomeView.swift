@@ -59,8 +59,17 @@ struct IOSHomeView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 if isSearching && allActive.isEmpty {
-                    ContentUnavailableView.search(text: searchText)
-                        .padding(.top, 48)
+                    RoweIsometricEmptyStateView(
+                        kind: .searchEmpty,
+                        title: "No matches found.",
+                        subtitleHeadline: "Try a different keyword.",
+                        message: "Nothing in \(store.space.name) matched \"\(searchText)\".",
+                        actionTitle: "Clear Search",
+                        isPaused: store.settings.reduceAnimations
+                    ) {
+                        searchText = ""
+                    }
+                    .padding(.top, 36)
                 } else {
                     // Recent / Starred Filter + Horizontal Carousel
                     if !allActive.isEmpty {
@@ -145,18 +154,14 @@ struct IOSHomeView: View {
                                 newFolderName = ""
                                 isCreatingFolder = true
                             } label: {
-                                HStack(spacing: 10) {
-                                    Image(systemName: "folder.badge.plus")
-                                        .font(.system(size: 16))
-                                        .foregroundStyle(.secondary)
-                                    Text("Create your first folder to organize documents")
-                                        .font(.system(size: 14))
-                                        .foregroundStyle(.secondary)
-                                    Spacer()
-                                }
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 12)
-                                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.05)))
+                                RoweIsometricEmptyStateView(
+                                    kind: .foldersEmpty,
+                                    title: "No folders yet",
+                                    message: "Create your first folder to organize documents.",
+                                    density: .compact,
+                                    isPaused: store.settings.reduceAnimations
+                                )
+                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.045)))
                             }
                             .buttonStyle(.plain)
                             .padding(.horizontal, 18)

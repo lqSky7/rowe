@@ -79,6 +79,26 @@ struct AllTasksView: View {
                 .padding(.horizontal, 24)
                 .padding(.bottom, 12)
 
+                if filteredTasks.isEmpty {
+                    VStack {
+                        Spacer()
+                        RoweIsometricEmptyStateView(
+                            kind: .tasksClear,
+                            title: scope == .logbook ? "No completed tasks yet." : "All caught up.",
+                            subtitleHeadline: scope == .logbook ? "Finished items land here." : "Nothing left on your list.",
+                            message: scope == .logbook
+                                ? "Check off tasks across your workspace to build your logbook."
+                                : "Capture a quick task to keep your day moving.",
+                            actionTitle: scope == .logbook ? nil : "Add Task",
+                            isPaused: store.settings.reduceAnimations
+                        ) {
+                            HapticsManager.shared.tap()
+                            store.activeTaskEditor = .create(defaultDate: Calendar.current.startOfDay(for: Date()))
+                        }
+                        Spacer()
+                    }
+                    .frame(maxWidth: .infinity)
+                } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 4) {
                         ForEach(filteredTasks) { item in
@@ -147,6 +167,7 @@ struct AllTasksView: View {
                         }
                     }
                     .padding(.bottom, 32)
+                }
                 }
             }
         }

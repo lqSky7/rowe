@@ -45,11 +45,7 @@ struct IOSLoginSheet: View {
                         // Adaptive hero header — stays spacious at rest and compacts smoothly while typing
                         VStack(spacing: isKeyboardActive ? 6 : 12) {
                             if !isKeyboardActive {
-                                RoweRibbonMark()
-                                    .stroke(style: StrokeStyle(lineWidth: 11, lineCap: .round, lineJoin: .round))
-                                    .foregroundStyle(.white)
-                                    .frame(width: 82, height: 62)
-                                    .glassGlow(RoweOnboardingView.monochromePalette, speed: 0.72, glow: 1.0)
+                                RoweIsometricArtwork(kind: .welcome, size: 84, isPaused: store.settings.reduceAnimations)
                                     .transition(.opacity.combined(with: .scale(scale: 0.88)))
                             }
 
@@ -195,8 +191,7 @@ struct IOSLoginSheet: View {
                     } label: {
                         HStack(spacing: 8) {
                             if store.isAuthBusy {
-                                ProgressView()
-                                    .tint(isDark ? .black : .white)
+                                RoweIsometricLoader(size: 18, tint: isDark ? .black : .white)
                             }
                             Text(isRegisterMode ? "Create Account" : "Continue")
                                 .font(.system(size: 16, weight: .semibold))

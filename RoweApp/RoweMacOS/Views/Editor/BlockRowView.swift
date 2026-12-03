@@ -276,6 +276,10 @@ struct BlockRowView: View, Equatable {
             separatorView
         case .code:
             codeBlockView
+        case .image:
+            imageBlockView
+        case .audio:
+            audioBlockView
         case .table:
             tableBlockView
         case .objectList:
@@ -680,6 +684,73 @@ struct BlockRowView: View, Equatable {
         .onTapGesture {
             store.activeBlockId = block.id
         }
+    }
+
+    @ViewBuilder
+    private var imageBlockView: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let b64 = block.imageBase64,
+               let data = Data(base64Encoded: b64),
+               let nsImg = NSImage(data: data) {
+                Image(nsImage: nsImg)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(maxWidth: 560, maxHeight: 400, alignment: .leading)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(pageInkColor.opacity(0.10), lineWidth: 0.75)
+                    )
+                    .contextMenu {
+                        Button("Copy Image") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.writeObjects([nsImg])
+                        }
+                        Button("Delete Image", role: .destructive) {
+                            HapticsManager.shared.destructive()
+                            store.deleteBlock(in: documentId, blockId: block.id)
+                        }
+                    }
+            } else {
+                HStack(spacing: 8) {
+                    Image(systemName: "photo")
+                        .foregroundStyle(pageInkColor.opacity(0.45))
+                    Text("Image unavailable")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(pageInkColor.opacity(0.55))
+                }
+                .padding(14)
+                .frame(maxWidth: 360, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(pageInkColor.opacity(0.05)))
+            }
+            TextField("Add caption…", text: Binding(
+                get: { block.content },
+                set: { val in store.updateBlock(in: documentId, blockId: block.id, coalesceUndo: true) { $0.content = val } }
+            ))
+            .textFieldStyle(.plain)
+            .font(.system(size: 12))
+            .foregroundStyle(pageInkColor.opacity(0.58))
+        }
+        .padding(.vertical, 6)
+        .onTapGesture {
+            store.selectSingleBlock(block.id)
+        }
+    }
+
+    private var audioBlockView: some View {
+        RoweVoiceBlockCard(
+            blockId: block.id,
+            title: block.content,
+            audioBase64: block.audioBase64,
+            durationSeconds: block.audioDurationSeconds ?? 0,
+            waveformSamples: block.audioWaveformSamples ?? [],
+            inkColor: pageInkColor,
+            onDelete: {
+                HapticsManager.shared.destructive()
+                store.deleteBlock(in: documentId, blockId: block.id)
+            }
+        )
+        .padding(.vertical, 6)
     }
 
     private var urlBlockView: some View {

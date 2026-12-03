@@ -302,23 +302,40 @@ struct IOSAllDocsView: View {
 
                 if docs.isEmpty {
                     if isSearching {
-                        ContentUnavailableView.search(text: searchText)
-                            .padding(.top, 56)
-                    } else {
-                        VStack(spacing: 14) {
-                            RoweEmptyStateArtwork(
-                                kind: isTrashMode ? .trashEmpty : .documents,
-                                accent: accentColor,
-                                size: 96
-                            )
-                            Text(isTrashMode ? "Trash is Empty" : "No Documents")
-                                .font(.system(size: 18, weight: .semibold, design: .rounded))
-                            Text(isTrashMode ? "Deleted documents appear here." : "Tap + to create a new document.")
-                                .font(.system(size: 14))
-                                .foregroundStyle(.secondary)
+                        RoweIsometricEmptyStateView(
+                            kind: .searchEmpty,
+                            title: "No matches found.",
+                            subtitleHeadline: "Try a different keyword.",
+                            message: "No documents matched \"\(searchText)\" in \(resolvedTitle).",
+                            actionTitle: "Clear Search",
+                            isPaused: store.settings.reduceAnimations
+                        ) {
+                            searchText = ""
                         }
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 56)
+                        .padding(.top, 36)
+                    } else if isTrashMode {
+                        RoweIsometricEmptyStateView(
+                            kind: .trashEmpty,
+                            title: "Trash is empty.",
+                            subtitleHeadline: "Nothing to clean up.",
+                            message: "Deleted documents stay here until you restore or remove them.",
+                            isPaused: store.settings.reduceAnimations
+                        )
+                        .padding(.top, 36)
+                    } else {
+                        RoweIsometricEmptyStateView(
+                            kind: .documents,
+                            title: "No documents yet.",
+                            subtitleHeadline: "Start your first one.",
+                            message: "Create a document to organize notes, tables, and tasks in one place.",
+                            actionTitle: "Create Document",
+                            isPaused: store.settings.reduceAnimations
+                        ) {
+                            IOSHaptics.shared.tap()
+                            let doc = store.createDocument(folderId: folderId, openImmediately: false)
+                            onOpenDoc(doc.id)
+                        }
+                        .padding(.top, 36)
                     }
                 } else {
                     ForEach(groupedDocs, id: \.0) { sectionTitle, sectionDocs in

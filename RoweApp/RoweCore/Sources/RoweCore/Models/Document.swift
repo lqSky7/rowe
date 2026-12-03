@@ -394,6 +394,43 @@ public struct ThemePreset: Identifiable, Hashable, Sendable {
     ]
 }
 
+public enum ClassCardPattern: String, Codable, CaseIterable, Sendable {
+    case stackedSheets = "Stacked Pages"
+    case isoGrid = "Isometric Grid"
+    case orbitRings = "Focus Rings"
+    case circuitNodes = "Signal Nodes"
+    case diagonalHatch = "Drafting Lines"
+    case blueprintMesh = "Blueprint Dots"
+}
+
+public enum ClassCardSurface: String, Codable, CaseIterable, Sendable {
+    case adaptive = "Adaptive"
+    case paper = "Paper Ink"
+    case inverted = "Noir Ink"
+}
+
+public struct ClassCardStyle: Codable, Hashable, Sendable {
+    public var courseCode: String
+    public var subtitle: String
+    public var pattern: ClassCardPattern
+    public var surface: ClassCardSurface
+    public var showSolidBevel: Bool
+
+    public init(
+        courseCode: String = "",
+        subtitle: String = "",
+        pattern: ClassCardPattern = .stackedSheets,
+        surface: ClassCardSurface = .adaptive,
+        showSolidBevel: Bool = true
+    ) {
+        self.courseCode = courseCode
+        self.subtitle = subtitle
+        self.pattern = pattern
+        self.surface = surface
+        self.showSolidBevel = showSolidBevel
+    }
+}
+
 public struct RoweDocument: Identifiable, Codable, Hashable, Sendable {
     public var id: String
     public var spaceId: String
@@ -407,6 +444,9 @@ public struct RoweDocument: Identifiable, Codable, Hashable, Sendable {
     public var dailyNoteDateKey: String?
     public var isTaskDayDocument: Bool
     public var taskDayDateKey: String?
+    public var isClassDocument: Bool
+    public var lastClassPageDateKey: String?
+    public var classCardStyle: ClassCardStyle?
     public var isTrashed: Bool
     public var isLocked: Bool
     public var encryptedPayload: String?
@@ -442,6 +482,9 @@ public struct RoweDocument: Identifiable, Codable, Hashable, Sendable {
         dailyNoteDateKey: String? = nil,
         isTaskDayDocument: Bool = false,
         taskDayDateKey: String? = nil,
+        isClassDocument: Bool = false,
+        lastClassPageDateKey: String? = nil,
+        classCardStyle: ClassCardStyle? = nil,
         isTrashed: Bool = false,
         isLocked: Bool = false,
         encryptedPayload: String? = nil,
@@ -464,6 +507,9 @@ public struct RoweDocument: Identifiable, Codable, Hashable, Sendable {
         self.dailyNoteDateKey = dailyNoteDateKey
         self.isTaskDayDocument = isTaskDayDocument || id.hasPrefix(Self.taskDayDocumentIdPrefix)
         self.taskDayDateKey = taskDayDateKey ?? (id.hasPrefix(Self.taskDayDocumentIdPrefix) ? String(id.dropFirst(Self.taskDayDocumentIdPrefix.count)) : nil)
+        self.isClassDocument = isClassDocument
+        self.lastClassPageDateKey = lastClassPageDateKey
+        self.classCardStyle = classCardStyle
         self.isTrashed = isTrashed
         self.isLocked = isLocked
         self.encryptedPayload = encryptedPayload
@@ -478,6 +524,7 @@ public struct RoweDocument: Identifiable, Codable, Hashable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case id, spaceId, folderId, title, blocks, style, tags, isStarred, isDailyNote, dailyNoteDateKey
         case isTaskDayDocument, taskDayDateKey
+        case isClassDocument, lastClassPageDateKey, classCardStyle
         case isTrashed, isLocked, encryptedPayload, authorName, createdAt, updatedAt, lastViewedAt, publishedURL, sortOrder
     }
 
@@ -497,6 +544,9 @@ public struct RoweDocument: Identifiable, Codable, Hashable, Sendable {
         isTaskDayDocument = decodedTaskDay || id.hasPrefix(Self.taskDayDocumentIdPrefix)
         taskDayDateKey = try c.decodeIfPresent(String.self, forKey: .taskDayDateKey)
             ?? (id.hasPrefix(Self.taskDayDocumentIdPrefix) ? String(id.dropFirst(Self.taskDayDocumentIdPrefix.count)) : nil)
+        isClassDocument = try c.decodeIfPresent(Bool.self, forKey: .isClassDocument) ?? false
+        lastClassPageDateKey = try c.decodeIfPresent(String.self, forKey: .lastClassPageDateKey)
+        classCardStyle = try c.decodeIfPresent(ClassCardStyle.self, forKey: .classCardStyle)
         isTrashed = try c.decodeIfPresent(Bool.self, forKey: .isTrashed) ?? false
         isLocked = try c.decodeIfPresent(Bool.self, forKey: .isLocked) ?? false
         encryptedPayload = try c.decodeIfPresent(String.self, forKey: .encryptedPayload)
@@ -510,7 +560,7 @@ public struct RoweDocument: Identifiable, Codable, Hashable, Sendable {
 
     public var displayTitle: String {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? "Untitled Document" : trimmed
+        return trimmed.isEmpty ? (isClassDocument ? "Untitled Class" : "Untitled Document") : trimmed
     }
 
     public var previewSnippet: String {
@@ -527,6 +577,10 @@ public struct RoweDocument: Identifiable, Codable, Hashable, Sendable {
                 texts.append(col.title)
             } else if block.kind == .table {
                 texts.append("Table")
+            } else if block.kind == .image {
+                texts.append("Photo")
+            } else if block.kind == .audio {
+                texts.append("Voice Note")
             }
             if texts.count >= 4 { break }
         }

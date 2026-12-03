@@ -4,13 +4,13 @@ import RoweCore
 
 enum IOSTab: Int, CaseIterable, Hashable {
     case home = 0
-    case tasks = 1
+    case classes = 1
     case calendar = 2
 
     var icon: String {
         switch self {
         case .home: "house.fill"
-        case .tasks: "checkmark.square.fill"
+        case .classes: "books.vertical.fill"
         case .calendar: "calendar"
         }
     }
@@ -18,7 +18,7 @@ enum IOSTab: Int, CaseIterable, Hashable {
     var label: String {
         switch self {
         case .home: "Home"
-        case .tasks: "Tasks"
+        case .classes: "Classes"
         case .calendar: "Calendar"
         }
     }
@@ -35,7 +35,7 @@ enum IOSRoute: Hashable, Codable {
 private enum IOSNavigationPersistence {
     private static let tabKey = "rowe.ios.lastSelectedTab"
     private static let homePathKey = "rowe.ios.lastHomePath"
-    private static let tasksPathKey = "rowe.ios.lastTasksPath"
+    private static let classesPathKey = "rowe.ios.lastClassesPath"
     private static let calendarPathKey = "rowe.ios.lastCalendarPath"
 
     static func loadTab() -> IOSTab {
@@ -50,7 +50,7 @@ private enum IOSNavigationPersistence {
     static func loadPath(for tab: IOSTab) -> [IOSRoute] {
         let key: String = switch tab {
         case .home: homePathKey
-        case .tasks: tasksPathKey
+        case .classes: classesPathKey
         case .calendar: calendarPathKey
         }
         guard let data = UserDefaults.standard.data(forKey: key),
@@ -63,7 +63,7 @@ private enum IOSNavigationPersistence {
     static func savePath(_ path: [IOSRoute], for tab: IOSTab) {
         let key: String = switch tab {
         case .home: homePathKey
-        case .tasks: tasksPathKey
+        case .classes: classesPathKey
         case .calendar: calendarPathKey
         }
         if let data = try? JSONEncoder().encode(path) {
@@ -98,9 +98,10 @@ struct IOSRootShellView: View {
 
     @State private var selectedTab: IOSTab = IOSNavigationPersistence.loadTab()
     @State private var homePath: [IOSRoute] = IOSNavigationPersistence.loadPath(for: .home)
-    @State private var tasksPath: [IOSRoute] = IOSNavigationPersistence.loadPath(for: .tasks)
+    @State private var classesPath: [IOSRoute] = IOSNavigationPersistence.loadPath(for: .classes)
     @State private var calendarPath: [IOSRoute] = IOSNavigationPersistence.loadPath(for: .calendar)
     @State private var showQuickAddSheet = false
+    @State private var showNewClassSheet = false
     @State private var quickAddDefaultDate: Date = Calendar.current.startOfDay(for: Date())
     @State private var editingTaskItem: ResolvedTaskItem? = nil
     @State private var tabBarPillRect: CGRect = .zero
@@ -137,7 +138,7 @@ struct IOSRootShellView: View {
     private var activePath: [IOSRoute] {
         switch selectedTab {
         case .home: homePath
-        case .tasks: tasksPath
+        case .classes: classesPath
         case .calendar: calendarPath
         }
     }
@@ -204,7 +205,7 @@ struct IOSRootShellView: View {
             }
         }
         homePath = sanitize(homePath)
-        tasksPath = sanitize(tasksPath)
+        classesPath = sanitize(classesPath)
         calendarPath = sanitize(calendarPath)
     }
 
@@ -256,6 +257,22 @@ struct IOSRootShellView: View {
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(28)
             }
+            .sheet(isPresented: $showNewClassSheet) {
+                RoweClassEditorSheet(
+                    existingDoc: nil,
+                    onSave: { title, style in
+                        let doc = store.createClassDocument(title: title, cardStyle: style, openImmediately: false)
+                        showNewClassSheet = false
+                        classesPath.append(.document(doc.id))
+                    },
+                    onCancel: {
+                        showNewClassSheet = false
+                    }
+                )
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+                .presentationCornerRadius(28)
+            }
     }
 
     private var shellWithNavigationObservers: some View {
@@ -278,8 +295,8 @@ struct IOSRootShellView: View {
             .onChange(of: homePath) { _, path in
                 IOSNavigationPersistence.savePath(path, for: .home)
             }
-            .onChange(of: tasksPath) { _, path in
-                IOSNavigationPersistence.savePath(path, for: .tasks)
+            .onChange(of: classesPath) { _, path in
+                IOSNavigationPersistence.savePath(path, for: .classes)
             }
             .onChange(of: calendarPath) { _, path in
                 IOSNavigationPersistence.savePath(path, for: .calendar)
@@ -358,7 +375,7 @@ struct IOSRootShellView: View {
                 store: store,
                 selectedTab: $selectedTab,
                 homePath: $homePath,
-                tasksPath: $tasksPath,
+                classesPath: $classesPath,
                 calendarPath: $calendarPath,
                 hidesTabBar: shouldHideBottomControls,
                 preferredScheme: preferredScheme,
@@ -375,6 +392,10 @@ struct IOSRootShellView: View {
                         showQuickAddSheet = true
                     }
                 },
+                onCreateClass: {
+                    IOSKeyboard.dismiss()
+                    showNewClassSheet = true
+                },
                 onEditTask: { item in
                     composerDragOffsetY = 0
                     composerDismissOpacity = 1.0
@@ -388,7 +409,7 @@ struct IOSRootShellView: View {
                 },
                 onReplayOnboarding: {
                     homePath.removeAll()
-                    tasksPath.removeAll()
+                    classesPath.removeAll()
                     calendarPath.removeAll()
                     showOnboarding = true
                 },
@@ -432,7 +453,7 @@ struct IOSRootShellView: View {
 
                             if !showQuickAddSheet && !shouldHidePlusOnCurrentHomeRoute {
                                 Button {
-                                    if selectedTab == .calendar || selectedTab == .tasks {
+                                    if selectedTab == .calendar {
                                         IOSHaptics.shared.playComposerMorphHaptic(expanding: true)
                                         composerDragOffsetY = 0
                                         composerDismissOpacity = 1.0
@@ -442,6 +463,10 @@ struct IOSRootShellView: View {
                                         withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
                                             showQuickAddSheet = true
                                         }
+                                    } else if selectedTab == .classes {
+                                        IOSHaptics.shared.tap()
+                                        IOSKeyboard.dismiss()
+                                        showNewClassSheet = true
                                     } else {
                                         IOSHaptics.shared.tap()
                                         IOSKeyboard.dismiss()
@@ -503,7 +528,7 @@ struct IOSRootShellView: View {
                                         }
                                         switch selectedTab {
                                         case .home: homePath.append(.document(docId))
-                                        case .tasks: tasksPath.append(.document(docId))
+                                        case .classes: classesPath.append(.document(docId))
                                         case .calendar: calendarPath.append(.document(docId))
                                         }
                                     },
@@ -640,7 +665,7 @@ struct IOSRootShellView: View {
                             if let targetTab { selectedTab = targetTab }
                             switch selectedTab {
                             case .home: homePath.append(route)
-                            case .tasks: tasksPath.append(route)
+                            case .classes: classesPath.append(route)
                             case .calendar: calendarPath.append(route)
                             }
                         }
@@ -822,7 +847,7 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
     @Bindable var store: WorkspaceStore
     @Binding var selectedTab: IOSTab
     @Binding var homePath: [IOSRoute]
-    @Binding var tasksPath: [IOSRoute]
+    @Binding var classesPath: [IOSRoute]
     @Binding var calendarPath: [IOSRoute]
     let hidesTabBar: Bool
     let preferredScheme: ColorScheme?
@@ -830,12 +855,13 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
     let flightCoordinator: IOSTaskFlightCoordinator
     let downsyncWaveCoordinator: IOSDownsyncWaveCoordinator
     let onOpenQuickAdd: (Date?) -> Void
+    let onCreateClass: () -> Void
     let onEditTask: (ResolvedTaskItem) -> Void
     let onReplayOnboarding: () -> Void
     let onTabBarFrameChange: (CGRect) -> Void
 
     @Namespace private var homeZoomNS
-    @Namespace private var tasksZoomNS
+    @Namespace private var classesZoomNS
     @Namespace private var calendarZoomNS
 
     private var uiInterfaceStyle: UIUserInterfaceStyle {
@@ -867,10 +893,10 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
         controller.delegate = context.coordinator
 
         let homeVC = makeTabHostingController(tab: .home, rootView: AnyView(homeNavStack))
-        let tasksVC = makeTabHostingController(tab: .tasks, rootView: AnyView(tasksNavStack))
+        let classesVC = makeTabHostingController(tab: .classes, rootView: AnyView(classesNavStack))
         let calVC = makeTabHostingController(tab: .calendar, rootView: AnyView(calendarNavStack))
 
-        controller.viewControllers = [homeVC, tasksVC, calVC]
+        controller.viewControllers = [homeVC, classesVC, calVC]
         controller.selectedIndex = selectedTab.rawValue
         controller.tabBar.tintColor = UIColor(resolvedAccent)
         controller.hidesCompactTabBar = hidesTabBar
@@ -893,7 +919,7 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
 
         if let vcs = uiViewController.viewControllers, vcs.count == 3 {
             (vcs[0] as? UIHostingController<AnyView>)?.rootView = AnyView(homeNavStack)
-            (vcs[1] as? UIHostingController<AnyView>)?.rootView = AnyView(tasksNavStack)
+            (vcs[1] as? UIHostingController<AnyView>)?.rootView = AnyView(classesNavStack)
             (vcs[2] as? UIHostingController<AnyView>)?.rootView = AnyView(calendarNavStack)
         }
     }
@@ -930,20 +956,17 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
         }
     }
 
-    private var tasksNavStack: some View {
-        NavigationStack(path: $tasksPath) {
-            IOSCalendarTasksView(
+    private var classesNavStack: some View {
+        NavigationStack(path: $classesPath) {
+            IOSClassesView(
                 store: store,
-                mode: .allTasks,
-                zoomNamespace: tasksZoomNS,
-                flightCoordinator: flightCoordinator,
-                downsyncWaveCoordinator: downsyncWaveCoordinator,
-                onOpenSettings: { tasksPath.append(.settings) },
-                onOpenQuickAdd: onOpenQuickAdd,
-                onEditTask: onEditTask
+                zoomNamespace: classesZoomNS,
+                onOpenDoc: { id in classesPath.append(.document(id)) },
+                onOpenSettings: { classesPath.append(.settings) },
+                onCreateClass: onCreateClass
             )
             .navigationDestination(for: IOSRoute.self) { route in
-                destinationView(for: route, path: $tasksPath, zoomNS: tasksZoomNS)
+                destinationView(for: route, path: $classesPath, zoomNS: classesZoomNS)
             }
         }
     }
@@ -985,11 +1008,19 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
             Group {
                 if let doc = store.documents.first(where: { $0.id == docId }) {
                     IOSDocumentEditorView(store: store, document: doc)
+                        .onAppear {
+                            store.ensureDailyClassPageIfNeeded(docId: docId)
+                        }
                         .onDisappear {
                             store.pruneEmptyDocumentIfNeeded(docId: docId)
                         }
                 } else {
-                    ContentUnavailableView("Document Not Found", systemImage: "doc.questionmark")
+                    RoweIsometricEmptyStateView(
+                        kind: .documentMissing,
+                        title: "Document not found.",
+                        subtitleHeadline: "It may have been removed.",
+                        isPaused: store.settings.reduceAnimations
+                    )
                 }
             }
             .navigationTransition(.zoom(sourceID: "doc-\(docId)", in: zoomNS))
@@ -1018,8 +1049,8 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
                 switch tab {
                 case .home:
                     if !parent.homePath.isEmpty { parent.homePath.removeAll() }
-                case .tasks:
-                    if !parent.tasksPath.isEmpty { parent.tasksPath.removeAll() }
+                case .classes:
+                    if !parent.classesPath.isEmpty { parent.classesPath.removeAll() }
                 case .calendar:
                     if !parent.calendarPath.isEmpty { parent.calendarPath.removeAll() }
                 }
@@ -1044,21 +1075,14 @@ private struct IOSSharedPlaceholderView: View {
     var body: some View {
         List {
             if store.sharedDocuments.isEmpty {
-                VStack(spacing: 14) {
-                    RoweEmptyStateArtwork(
-                        kind: .sharedSpace,
-                        accent: effectiveAccent,
-                        size: 92
-                    )
-                    Text("No Shared Docs")
-                        .font(.system(size: 18, weight: .semibold, design: .rounded))
-                    Text("Documents shared with your space will appear here.")
-                        .font(.system(size: 14))
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 48)
+                RoweIsometricEmptyStateView(
+                    kind: .sharedSpace,
+                    title: "Nothing shared yet.",
+                    subtitleHeadline: "Collaborations appear here.",
+                    message: "Documents shared with your space will show up here automatically.",
+                    isPaused: store.settings.reduceAnimations
+                )
+                .padding(.vertical, 24)
                 .listRowBackground(Color.clear)
             } else {
                 ForEach(store.sharedDocuments) { item in

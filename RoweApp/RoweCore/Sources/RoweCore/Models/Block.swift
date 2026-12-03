@@ -4,6 +4,7 @@ import Foundation
 public enum BlockKind: String, Codable, CaseIterable, Sendable {
     case text
     case image
+    case audio
     case video
     case url
     case line
@@ -463,6 +464,10 @@ public struct Block: Identifiable, Codable, Hashable, Sendable {
     public var codeLanguage: String
     public var urlString: String?
     public var fileName: String?
+    public var imageBase64: String?
+    public var audioBase64: String?
+    public var audioDurationSeconds: Double?
+    public var audioWaveformSamples: [Double]?
     public var task: TaskMetadata?
     public var tableData: TableData?
     public var collectionData: CollectionData?
@@ -494,6 +499,10 @@ public struct Block: Identifiable, Codable, Hashable, Sendable {
         codeLanguage: String = "swift",
         urlString: String? = nil,
         fileName: String? = nil,
+        imageBase64: String? = nil,
+        audioBase64: String? = nil,
+        audioDurationSeconds: Double? = nil,
+        audioWaveformSamples: [Double]? = nil,
         task: TaskMetadata? = nil,
         tableData: TableData? = nil,
         collectionData: CollectionData? = nil,
@@ -524,6 +533,10 @@ public struct Block: Identifiable, Codable, Hashable, Sendable {
         self.codeLanguage = codeLanguage
         self.urlString = urlString
         self.fileName = fileName
+        self.imageBase64 = imageBase64
+        self.audioBase64 = audioBase64
+        self.audioDurationSeconds = audioDurationSeconds
+        self.audioWaveformSamples = audioWaveformSamples
         self.task = task
         self.tableData = tableData
         self.collectionData = collectionData
@@ -538,6 +551,7 @@ public struct Block: Identifiable, Codable, Hashable, Sendable {
         case indentLevel, alignment, decoration, color, fontOverride
         case isBold, isItalic, isStrikethrough, isInlineCode, isToggleExpanded
         case separatorStyle, codeLanguage, urlString, fileName
+        case imageBase64, audioBase64, audioDurationSeconds, audioWaveformSamples
         case task, tableData, collectionData, subblocks, updatedAt, deletedAt, sortOrder
     }
 
@@ -566,6 +580,10 @@ public struct Block: Identifiable, Codable, Hashable, Sendable {
         codeLanguage = try c.decodeIfPresent(String.self, forKey: .codeLanguage) ?? "swift"
         urlString = try c.decodeIfPresent(String.self, forKey: .urlString)
         fileName = try c.decodeIfPresent(String.self, forKey: .fileName)
+        imageBase64 = try c.decodeIfPresent(String.self, forKey: .imageBase64)
+        audioBase64 = try c.decodeIfPresent(String.self, forKey: .audioBase64)
+        audioDurationSeconds = try c.decodeIfPresent(Double.self, forKey: .audioDurationSeconds)
+        audioWaveformSamples = try c.decodeIfPresent([Double].self, forKey: .audioWaveformSamples)
         task = try c.decodeIfPresent(TaskMetadata.self, forKey: .task)
         tableData = try c.decodeIfPresent(TableData.self, forKey: .tableData)
         collectionData = try c.decodeIfPresent(CollectionData.self, forKey: .collectionData)

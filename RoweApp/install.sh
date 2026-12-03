@@ -101,6 +101,7 @@ swiftc \
     -framework MetalKit \
     -framework QuartzCore \
     -framework UniformTypeIdentifiers \
+    -framework AVFoundation \
     -Xlinker -rpath -Xlinker "@executable_path/../Frameworks" \
     -o "$APP_BUNDLE/Contents/MacOS/$APP_NAME" \
     "${APP_SOURCES[@]}"
@@ -269,6 +270,8 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<'PLIST'
     <string>15.0</string>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Rowe uses the microphone to record voice note blocks inside your documents.</string>
     <key>NSHumanReadableCopyright</key>
     <string>Rowe Personal Workspace</string>
 </dict>

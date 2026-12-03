@@ -1244,16 +1244,37 @@ struct AllDocsView: View {
     }
 
     private var emptyState: some View {
-        VStack(spacing: 12) {
+        let isSearching = !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return VStack {
             Spacer()
-            Image(systemName: isTrashMode ? "trash" : "doc.text")
-                .font(.system(size: 32))
-                .foregroundStyle(.tertiary)
-            Text(isTrashMode ? "Trash is empty" : "No documents yet")
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(.secondary)
-            if !isTrashMode {
-                GlassPillButton("Create Document", systemImage: "plus") {
+            if isSearching {
+                RoweIsometricEmptyStateView(
+                    kind: .searchEmpty,
+                    title: "No matches found.",
+                    subtitleHeadline: "Try a different keyword.",
+                    message: "No documents matched \"\(searchText)\" in \(filterTitle).",
+                    actionTitle: "Clear Filter",
+                    isPaused: store.settings.reduceAnimations
+                ) {
+                    searchText = ""
+                }
+            } else if isTrashMode {
+                RoweIsometricEmptyStateView(
+                    kind: .trashEmpty,
+                    title: "Trash is empty.",
+                    subtitleHeadline: "Nothing to clean up.",
+                    message: "Deleted documents stay here until you restore or remove them.",
+                    isPaused: store.settings.reduceAnimations
+                )
+            } else {
+                RoweIsometricEmptyStateView(
+                    kind: .documents,
+                    title: "No documents yet.",
+                    subtitleHeadline: "Start your first one.",
+                    message: "Create a document to organize notes, tables, and tasks in one place.",
+                    actionTitle: "Create Document",
+                    isPaused: store.settings.reduceAnimations
+                ) {
                     store.createDocument(folderId: folderId)
                 }
             }
