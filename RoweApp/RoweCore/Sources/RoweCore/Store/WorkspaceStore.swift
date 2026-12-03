@@ -589,8 +589,31 @@ public final class WorkspaceStore {
         return doc
     }
 
+    nonisolated private static func blockHasSubstantiveContent(_ block: Block) -> Bool {
+        if block.deletedAt != nil { return false }
+        switch block.kind {
+        case .text:
+            return !block.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || !block.subblocks.isEmpty
+                || block.tableData != nil
+                || block.collectionData != nil
+                || block.imageBase64 != nil
+                || block.audioBase64 != nil
+        case .line:
+            return block.separatorStyle != .pageBreak
+        default:
+            return true
+        }
+    }
+
+    nonisolated private static func isClassDateCaptionBlock(_ block: Block) -> Bool {
+        block.kind == .text && block.textStyle == .caption && block.color == .gray
+    }
+
     /// Automatically appends a Page Break + small date stamp + fresh body block when a Class
-    /// document is opened on a new calendar day.
+    /// document is opened on a new calendar day — ONLY when the latest page actually has content.
+    /// If the latest page is still empty (only an older date stamp / blank lines), it rolls the
+    /// date stamp forward in place instead of inserting an empty page break.
     @discardableResult
     public func ensureDailyClassPageIfNeeded(docId: String, now: Date = Date()) -> Bool {
         guard let idx = documents.firstIndex(where: { $0.id == docId }),
@@ -605,12 +628,40 @@ public final class WorkspaceStore {
 
         let liveBlocks = documents[idx].blocks.filter { $0.deletedAt == nil }
         let lastBreakIdx = liveBlocks.lastIndex(where: { $0.kind == .line && $0.separatorStyle == .pageBreak })
-        let latestPageFirstBlock = lastBreakIdx.map { liveBlocks.index(after: $0) } ?? liveBlocks.startIndex
-        if latestPageFirstBlock < liveBlocks.endIndex,
-           liveBlocks[latestPageFirstBlock].textStyle == .caption,
-           liveBlocks[latestPageFirstBlock].content == todayLabel {
+        let latestPageStart = lastBreakIdx.map { liveBlocks.index(after: $0) } ?? liveBlocks.startIndex
+        let latestPageSlice = Array(liveBlocks[latestPageStart..<liveBlocks.endIndex])
+
+        let leadingDateCaption = latestPageSlice.first.flatMap { Self.isClassDateCaptionBlock($0) ? $0 : nil }
+        if let caption = leadingDateCaption, caption.content == todayLabel {
             documents[idx].lastClassPageDateKey = todayKey
             schedulePersistence()
+            return false
+        }
+
+        let contentBlocks = leadingDateCaption != nil ? Array(latestPageSlice.dropFirst()) : latestPageSlice
+        let latestPageHasContent = contentBlocks.contains(where: Self.blockHasSubstantiveContent)
+
+        if !latestPageHasContent {
+            // No need for an empty page break — refresh the empty page's date caption in place.
+            if let caption = leadingDateCaption,
+               let captionBlockIdx = documents[idx].blocks.firstIndex(where: { $0.id == caption.id }) {
+                documents[idx].blocks[captionBlockIdx].content = todayLabel
+                documents[idx].blocks[captionBlockIdx].updatedAt = now
+                if contentBlocks.isEmpty {
+                    let bodyBlock = Block(documentId: docId, kind: .text, content: "", updatedAt: now)
+                    documents[idx].blocks.append(bodyBlock)
+                    activeBlockId = bodyBlock.id
+                }
+            } else {
+                let dateStamp = Block(documentId: docId, kind: .text, content: todayLabel, textStyle: .caption, color: .gray, updatedAt: now)
+                let bodyBlock = Block(documentId: docId, kind: .text, content: "", updatedAt: now)
+                documents[idx].blocks.append(dateStamp)
+                documents[idx].blocks.append(bodyBlock)
+                activeBlockId = bodyBlock.id
+            }
+            documents[idx].lastClassPageDateKey = todayKey
+            documents[idx].updatedAt = now
+            persistAndReindex(documents[idx])
             return false
         }
 
@@ -618,9 +669,7 @@ public final class WorkspaceStore {
         let dateStamp = Block(documentId: docId, kind: .text, content: todayLabel, textStyle: .caption, color: .gray, updatedAt: now)
         let bodyBlock = Block(documentId: docId, kind: .text, content: "", updatedAt: now)
 
-        if !liveBlocks.isEmpty {
-            documents[idx].blocks.append(pageBreak)
-        }
+        documents[idx].blocks.append(pageBreak)
         documents[idx].blocks.append(dateStamp)
         documents[idx].blocks.append(bodyBlock)
         documents[idx].lastClassPageDateKey = todayKey

@@ -92,6 +92,7 @@ type roweBlock struct {
 	Alignment            string        `json:"alignment"`
 	Decoration           string        `json:"decoration"`
 	Color                string        `json:"color"`
+	SeparatorStyle       string        `json:"separatorStyle,omitempty"`
 	CodeLanguage         string        `json:"codeLanguage,omitempty"`
 	ImageBase64          string        `json:"imageBase64,omitempty"`
 	AudioBase64          string        `json:"audioBase64,omitempty"`
@@ -342,6 +343,16 @@ func (h *MCPHandler) executeToolPolicy(ctx context.Context, p accessPolicy, name
 		return h.toolUpdateDocumentPolicy(ctx, p, rawArgs)
 	case "delete_document":
 		return h.toolDeleteDocumentPolicy(ctx, p, rawArgs)
+	case "list_classes":
+		return h.toolListClassesPolicy(ctx, p, rawArgs)
+	case "create_class":
+		return h.toolCreateClassPolicy(ctx, p, rawArgs)
+	case "update_class":
+		return h.toolUpdateClassPolicy(ctx, p, rawArgs)
+	case "append_class_notes":
+		return h.toolAppendClassNotesPolicy(ctx, p, rawArgs)
+	case "delete_class":
+		return h.toolDeleteClassPolicy(ctx, p, rawArgs)
 	case "list_tasks":
 		return h.toolListTasksPolicy(ctx, p, rawArgs)
 	case "create_task":
@@ -527,9 +538,13 @@ func (h *MCPHandler) toolReadDocumentPolicy(ctx context.Context, p accessPolicy,
 		"updatedAt": doc.UpdatedAt.UTC().Format(time.RFC3339),
 		"markdown":  md,
 	}
+	if classMeta.LastClassPageDateKey != "" {
+		resp["lastClassPageDateKey"] = classMeta.LastClassPageDateKey
+	}
 	if classMeta.ClassCardStyle != nil {
 		resp["courseCode"] = classMeta.ClassCardStyle.CourseCode
 		resp["subtitle"] = classMeta.ClassCardStyle.Subtitle
+		resp["classCardStyle"] = classMeta.ClassCardStyle
 	}
 	b, _ := json.MarshalIndent(resp, "", "  ")
 	return string(b), false
@@ -643,10 +658,12 @@ func (h *MCPHandler) toolCreateDocumentPolicy(ctx context.Context, p accessPolic
 	}
 
 	docID := crypto.NewID()
-	blocks := parseMarkdownToRoweBlocks(docID, args.Markdown)
+	now := time.Now().UTC()
+	var blocks []roweBlock
 	var baseEnvelope string
 	if args.IsClass {
-		todayKey := time.Now().UTC().Format("2006-01-02")
+		todayKey := now.Format("2006-01-02")
+		blocks = buildInitialClassBlocks(docID, now, args.Markdown)
 		metaBytes, _ := json.Marshal(roweClassMeta{
 			IsClassDocument:      true,
 			LastClassPageDateKey: todayKey,
@@ -659,9 +676,10 @@ func (h *MCPHandler) toolCreateDocumentPolicy(ctx context.Context, p accessPolic
 			},
 		})
 		baseEnvelope = string(metaBytes)
+	} else {
+		blocks = parseMarkdownToRoweBlocks(docID, args.Markdown)
 	}
 	payloadStr := encodePayloadWithBlocks(baseEnvelope, marshalBlocksToRaw(blocks), false)
-	now := time.Now().UTC()
 	doc := &model.SyncDocument{
 		ID:          docID,
 		UserID:      p.UserID,
@@ -770,6 +788,542 @@ func (h *MCPHandler) toolDeleteDocumentPolicy(ctx context.Context, p accessPolic
 	}
 	h.publishDocEvent(p.UserID, doc.ID)
 	return fmt.Sprintf(`{"ok":true,"documentId":"%s","trashed":true}`, doc.ID), false
+}
+
+// MARK: - Class Tools
+
+func formatClassDateLabel(t time.Time) string {
+	return t.UTC().Format("Mon, Jan 2, 2006")
+}
+
+func normalizeClassPattern(raw string) string {
+	clean := strings.TrimSpace(raw)
+	for _, p := range supportedClassPatterns {
+		if strings.EqualFold(clean, p) {
+			return p
+		}
+	}
+	return ""
+}
+
+func normalizeClassSurface(raw string) string {
+	clean := strings.TrimSpace(raw)
+	for _, s := range supportedClassSurfaces {
+		if strings.EqualFold(clean, s) {
+			return s
+		}
+	}
+	return ""
+}
+
+func isClassDateCaption(blk roweBlock) bool {
+	return blk.Kind == "text" && blk.TextStyle == "caption" && blk.Color == "Gray"
+}
+
+func blockHasSubstantiveContent(blk roweBlock) bool {
+	if blk.DeletedAt != nil {
+		return false
+	}
+	switch blk.Kind {
+	case "text":
+		return strings.TrimSpace(blk.Content) != ""
+	case "line":
+		return blk.SeparatorStyle != "Page Break"
+	default:
+		return true
+	}
+}
+
+func buildInitialClassBlocks(docID string, now time.Time, markdown string) []roweBlock {
+	dateCaption := roweBlock{
+		ID:         crypto.NewID(),
+		DocumentID: docID,
+		Kind:       "text",
+		Content:    formatClassDateLabel(now),
+		TextStyle:  "caption",
+		ListStyle:  "none",
+		Alignment:  "leading",
+		Decoration: "none",
+		Color:      "Gray",
+		UpdatedAt:  now,
+	}
+	if strings.TrimSpace(markdown) == "" {
+		body := roweBlock{
+			ID:         crypto.NewID(),
+			DocumentID: docID,
+			Kind:       "text",
+			Content:    "",
+			TextStyle:  "body",
+			ListStyle:  "none",
+			Alignment:  "leading",
+			Decoration: "none",
+			Color:      "Default",
+			UpdatedAt:  now,
+		}
+		return []roweBlock{dateCaption, body}
+	}
+	parsed := parseMarkdownToRoweBlocks(docID, markdown)
+	return append([]roweBlock{dateCaption}, parsed...)
+}
+
+func encodePayloadWithClassMeta(existingPayloadJSON string, blocksRaw []json.RawMessage, meta roweClassMeta) string {
+	if blocksRaw == nil {
+		blocksRaw = []json.RawMessage{}
+	}
+	blocksBytes, _ := json.Marshal(blocksRaw)
+	_, env := decodeRawBlockSlice(existingPayloadJSON)
+	if env == nil {
+		env = map[string]json.RawMessage{}
+	}
+	env["blocks"] = json.RawMessage(blocksBytes)
+	if meta.IsClassDocument {
+		env["isClassDocument"] = json.RawMessage(`true`)
+		if meta.LastClassPageDateKey != "" {
+			k, _ := json.Marshal(meta.LastClassPageDateKey)
+			env["lastClassPageDateKey"] = json.RawMessage(k)
+		}
+		if meta.ClassCardStyle != nil {
+			s, _ := json.Marshal(meta.ClassCardStyle)
+			env["classCardStyle"] = json.RawMessage(s)
+		}
+	} else {
+		delete(env, "isClassDocument")
+		delete(env, "lastClassPageDateKey")
+		delete(env, "classCardStyle")
+	}
+	out, _ := json.Marshal(env)
+	return string(out)
+}
+
+func (h *MCPHandler) toolListClassesPolicy(ctx context.Context, p accessPolicy, rawArgs json.RawMessage) (string, bool) {
+	if !p.canReadDocuments() {
+		return "this connection has 'Tasks Only' scope and cannot list classes", true
+	}
+	var args struct {
+		IncludeTrashed bool   `json:"include_trashed"`
+		Query          string `json:"query"`
+	}
+	_ = json.Unmarshal(rawArgs, &args)
+
+	docs, err := h.store.ListDocumentsSince(ctx, p.UserID, time.Time{})
+	if err != nil {
+		return "failed to list classes: " + err.Error(), true
+	}
+	q := strings.ToLower(strings.TrimSpace(args.Query))
+	type classOut struct {
+		ID                   string              `json:"id"`
+		FolderID             string              `json:"folderId,omitempty"`
+		Title                string              `json:"title"`
+		CourseCode           string              `json:"courseCode,omitempty"`
+		Subtitle             string              `json:"subtitle,omitempty"`
+		CardStyle            *roweClassCardStyle `json:"classCardStyle,omitempty"`
+		LastClassPageDateKey string              `json:"lastClassPageDateKey,omitempty"`
+		SessionCount         int                 `json:"sessionCount"`
+		IsLocked             bool                `json:"isLocked"`
+		IsStarred            bool                `json:"isStarred"`
+		IsTrashed            bool                `json:"isTrashed"`
+		UpdatedAt            string              `json:"updatedAt"`
+	}
+	var out []classOut
+	for i := range docs {
+		d := &docs[i]
+		if d.DeletedAt != nil || strings.HasPrefix(d.ID, taskDayDocPrefix) || !p.canAccessDocument(d) {
+			continue
+		}
+		if d.IsTrashed && !args.IncludeTrashed {
+			continue
+		}
+		meta := decodeClassMetadata(d.PayloadJSON)
+		if !meta.IsClassDocument {
+			continue
+		}
+		courseCode, subtitle := "", ""
+		if meta.ClassCardStyle != nil {
+			courseCode = meta.ClassCardStyle.CourseCode
+			subtitle = meta.ClassCardStyle.Subtitle
+		}
+		title := strings.TrimSpace(d.Title)
+		if title == "" {
+			title = "Untitled Class"
+		}
+		if q != "" && !strings.Contains(strings.ToLower(title+" "+courseCode+" "+subtitle), q) {
+			continue
+		}
+		breaks := 0
+		for _, blk := range decodeRoweBlocks(d.PayloadJSON) {
+			if blk.DeletedAt == nil && blk.Kind == "line" && blk.SeparatorStyle == "Page Break" {
+				breaks++
+			}
+		}
+		out = append(out, classOut{
+			ID:                   d.ID,
+			FolderID:             d.FolderID,
+			Title:                title,
+			CourseCode:           courseCode,
+			Subtitle:             subtitle,
+			CardStyle:            meta.ClassCardStyle,
+			LastClassPageDateKey: meta.LastClassPageDateKey,
+			SessionCount:         breaks + 1,
+			IsLocked:             d.IsLocked,
+			IsStarred:            d.IsStarred,
+			IsTrashed:            d.IsTrashed,
+			UpdatedAt:            d.UpdatedAt.UTC().Format(time.RFC3339),
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].UpdatedAt > out[j].UpdatedAt })
+	b, _ := json.MarshalIndent(map[string]any{"count": len(out), "classes": out}, "", "  ")
+	return string(b), false
+}
+
+func (h *MCPHandler) toolCreateClassPolicy(ctx context.Context, p accessPolicy, rawArgs json.RawMessage) (string, bool) {
+	if !p.canWrite() {
+		return "this connection is Read Only and cannot create classes", true
+	}
+	if !p.canReadDocuments() {
+		return "this connection has 'Tasks Only' scope and cannot create classes", true
+	}
+	var args struct {
+		Title          string `json:"title"`
+		CourseCode     string `json:"course_code"`
+		Subtitle       string `json:"subtitle"`
+		Pattern        string `json:"pattern"`
+		Surface        string `json:"surface"`
+		ShowSolidBevel *bool  `json:"show_solid_bevel"`
+		Markdown       string `json:"markdown"`
+		FolderID       string `json:"folder_id"`
+	}
+	if err := json.Unmarshal(rawArgs, &args); err != nil || strings.TrimSpace(args.Title) == "" {
+		return "title is required", true
+	}
+	targetFolder, err := p.defaultTargetFolderID(strings.TrimSpace(args.FolderID))
+	if err != nil {
+		return err.Error(), true
+	}
+
+	pattern := normalizeClassPattern(args.Pattern)
+	if pattern == "" {
+		pattern = "Stacked Pages"
+	}
+	surface := normalizeClassSurface(args.Surface)
+	if surface == "" {
+		surface = "Adaptive"
+	}
+	showBevel := true
+	if args.ShowSolidBevel != nil {
+		showBevel = *args.ShowSolidBevel
+	}
+
+	docID := crypto.NewID()
+	now := time.Now().UTC()
+	todayKey := now.Format("2006-01-02")
+	blocks := buildInitialClassBlocks(docID, now, args.Markdown)
+	meta := roweClassMeta{
+		IsClassDocument:      true,
+		LastClassPageDateKey: todayKey,
+		ClassCardStyle: &roweClassCardStyle{
+			CourseCode:     strings.TrimSpace(args.CourseCode),
+			Subtitle:       strings.TrimSpace(args.Subtitle),
+			Pattern:        pattern,
+			Surface:        surface,
+			ShowSolidBevel: showBevel,
+		},
+	}
+	payloadStr := encodePayloadWithClassMeta("", marshalBlocksToRaw(blocks), meta)
+	doc := &model.SyncDocument{
+		ID:          docID,
+		UserID:      p.UserID,
+		SpaceID:     "default-space",
+		FolderID:    targetFolder,
+		Title:       strings.TrimSpace(args.Title),
+		IsLocked:    false,
+		PayloadJSON: payloadStr,
+		UpdatedAt:   now,
+	}
+	saved, err := h.store.UpsertDocument(ctx, doc)
+	if err != nil {
+		return "failed to create class: " + err.Error(), true
+	}
+	h.publishDocEvent(p.UserID, saved.ID)
+	b, _ := json.MarshalIndent(map[string]any{
+		"ok":                   true,
+		"documentId":           saved.ID,
+		"title":                saved.Title,
+		"isClass":              true,
+		"courseCode":           meta.ClassCardStyle.CourseCode,
+		"subtitle":             meta.ClassCardStyle.Subtitle,
+		"classCardStyle":       meta.ClassCardStyle,
+		"lastClassPageDateKey": todayKey,
+		"blockCount":           len(blocks),
+	}, "", "  ")
+	return string(b), false
+}
+
+func (h *MCPHandler) toolUpdateClassPolicy(ctx context.Context, p accessPolicy, rawArgs json.RawMessage) (string, bool) {
+	if !p.canWrite() {
+		return "this connection is Read Only and cannot update classes", true
+	}
+	if !p.canReadDocuments() {
+		return "this connection has 'Tasks Only' scope and cannot update classes", true
+	}
+	var args struct {
+		DocumentID     string  `json:"document_id"`
+		Title          *string `json:"title"`
+		CourseCode     *string `json:"course_code"`
+		Subtitle       *string `json:"subtitle"`
+		Pattern        *string `json:"pattern"`
+		Surface        *string `json:"surface"`
+		ShowSolidBevel *bool   `json:"show_solid_bevel"`
+		IsClass        *bool   `json:"is_class"`
+		FolderID       *string `json:"folder_id"`
+		IsStarred      *bool   `json:"is_starred"`
+	}
+	if err := json.Unmarshal(rawArgs, &args); err != nil || strings.TrimSpace(args.DocumentID) == "" {
+		return "document_id is required", true
+	}
+	doc, err := h.store.GetDocument(ctx, p.UserID, args.DocumentID)
+	if err != nil {
+		return "class document not found", true
+	}
+	if !p.canAccessDocument(doc) {
+		return "document is outside this connection's scope", true
+	}
+	if doc.IsLocked {
+		return "cannot update PIN-locked class via MCP", true
+	}
+	if args.FolderID != nil {
+		fid := strings.TrimSpace(*args.FolderID)
+		if fid != "" && !p.canAccessFolder(fid) {
+			return "requested folder_id is outside this connection's scope", true
+		}
+		doc.FolderID = fid
+	}
+	if args.Title != nil && strings.TrimSpace(*args.Title) != "" {
+		doc.Title = strings.TrimSpace(*args.Title)
+	}
+	if args.IsStarred != nil {
+		doc.IsStarred = *args.IsStarred
+	}
+
+	meta := decodeClassMetadata(doc.PayloadJSON)
+	if args.IsClass != nil {
+		meta.IsClassDocument = *args.IsClass
+	} else {
+		meta.IsClassDocument = true
+	}
+	if meta.IsClassDocument {
+		if meta.ClassCardStyle == nil {
+			meta.ClassCardStyle = &roweClassCardStyle{
+				Pattern:        "Stacked Pages",
+				Surface:        "Adaptive",
+				ShowSolidBevel: true,
+			}
+		}
+		if args.CourseCode != nil {
+			meta.ClassCardStyle.CourseCode = strings.TrimSpace(*args.CourseCode)
+		}
+		if args.Subtitle != nil {
+			meta.ClassCardStyle.Subtitle = strings.TrimSpace(*args.Subtitle)
+		}
+		if args.Pattern != nil {
+			if norm := normalizeClassPattern(*args.Pattern); norm != "" {
+				meta.ClassCardStyle.Pattern = norm
+			}
+		}
+		if args.Surface != nil {
+			if norm := normalizeClassSurface(*args.Surface); norm != "" {
+				meta.ClassCardStyle.Surface = norm
+			}
+		}
+		if args.ShowSolidBevel != nil {
+			meta.ClassCardStyle.ShowSolidBevel = *args.ShowSolidBevel
+		}
+		if meta.LastClassPageDateKey == "" {
+			meta.LastClassPageDateKey = time.Now().UTC().Format("2006-01-02")
+		}
+	}
+
+	existingRaw, _ := decodeRawBlockSlice(doc.PayloadJSON)
+	doc.PayloadJSON = encodePayloadWithClassMeta(doc.PayloadJSON, existingRaw, meta)
+	doc.UserID = p.UserID
+	doc.UpdatedAt = time.Now().UTC()
+	saved, err := h.store.UpsertDocument(ctx, doc)
+	if err != nil {
+		return "failed to update class: " + err.Error(), true
+	}
+	h.publishDocEvent(p.UserID, saved.ID)
+	b, _ := json.MarshalIndent(map[string]any{
+		"ok":             true,
+		"documentId":     saved.ID,
+		"title":          saved.Title,
+		"isClass":        meta.IsClassDocument,
+		"classCardStyle": meta.ClassCardStyle,
+		"updatedAt":      saved.UpdatedAt.UTC().Format(time.RFC3339),
+	}, "", "  ")
+	return string(b), false
+}
+
+func (h *MCPHandler) toolAppendClassNotesPolicy(ctx context.Context, p accessPolicy, rawArgs json.RawMessage) (string, bool) {
+	if !p.canWrite() {
+		return "this connection is Read Only and cannot update classes", true
+	}
+	if !p.canReadDocuments() {
+		return "this connection has 'Tasks Only' scope and cannot update classes", true
+	}
+	var args struct {
+		DocumentID string `json:"document_id"`
+		Markdown   string `json:"markdown"`
+		Date       string `json:"date"`
+	}
+	if err := json.Unmarshal(rawArgs, &args); err != nil || strings.TrimSpace(args.DocumentID) == "" {
+		return "document_id is required", true
+	}
+	if strings.TrimSpace(args.Markdown) == "" {
+		return "markdown is required", true
+	}
+	doc, err := h.store.GetDocument(ctx, p.UserID, args.DocumentID)
+	if err != nil {
+		return "class document not found", true
+	}
+	if !p.canAccessDocument(doc) {
+		return "document is outside this connection's scope", true
+	}
+	if doc.IsLocked {
+		return "cannot update PIN-locked class via MCP", true
+	}
+
+	dateKey, targetDay := resolveDateKey(args.Date)
+	dateLabel := formatClassDateLabel(targetDay)
+	now := time.Now().UTC()
+
+	meta := decodeClassMetadata(doc.PayloadJSON)
+	meta.IsClassDocument = true
+	if meta.ClassCardStyle == nil {
+		meta.ClassCardStyle = &roweClassCardStyle{
+			Pattern:        "Stacked Pages",
+			Surface:        "Adaptive",
+			ShowSolidBevel: true,
+		}
+	}
+
+	existingRaw, _ := decodeRawBlockSlice(doc.PayloadJSON)
+	existingBlocks := decodeRoweBlocks(doc.PayloadJSON)
+
+	// Locate the latest page slice (after the last Page Break) to decide whether a page break is needed.
+	lastBreakIdx := -1
+	for i, blk := range existingBlocks {
+		if blk.DeletedAt == nil && blk.Kind == "line" && blk.SeparatorStyle == "Page Break" {
+			lastBreakIdx = i
+		}
+	}
+	pageStart := lastBreakIdx + 1
+	leadingCaptionIdx := -1
+	latestPageHasContent := false
+	for i := pageStart; i < len(existingBlocks); i++ {
+		blk := existingBlocks[i]
+		if blk.DeletedAt != nil {
+			continue
+		}
+		if leadingCaptionIdx == -1 && isClassDateCaption(blk) {
+			leadingCaptionIdx = i
+			continue
+		}
+		if blockHasSubstantiveContent(blk) {
+			latestPageHasContent = true
+		}
+	}
+
+	insertedPageBreak := false
+	sameDay := meta.LastClassPageDateKey == dateKey || (leadingCaptionIdx >= 0 && existingBlocks[leadingCaptionIdx].Content == dateLabel)
+	if !sameDay {
+		if latestPageHasContent {
+			// Previous page has real notes -> insert a Page Break + new date stamp.
+			pb := roweBlock{
+				ID:             crypto.NewID(),
+				DocumentID:     doc.ID,
+				Kind:           "line",
+				Content:        "---",
+				TextStyle:      "body",
+				ListStyle:      "none",
+				Alignment:      "leading",
+				Decoration:     "none",
+				Color:          "Default",
+				SeparatorStyle: "Page Break",
+				UpdatedAt:      now,
+			}
+			capBlk := roweBlock{
+				ID:         crypto.NewID(),
+				DocumentID: doc.ID,
+				Kind:       "text",
+				Content:    dateLabel,
+				TextStyle:  "caption",
+				ListStyle:  "none",
+				Alignment:  "leading",
+				Decoration: "none",
+				Color:      "Gray",
+				UpdatedAt:  now,
+			}
+			existingRaw = append(existingRaw, marshalBlockToRaw(pb), marshalBlockToRaw(capBlk))
+			insertedPageBreak = true
+		} else if leadingCaptionIdx >= 0 && leadingCaptionIdx < len(existingRaw) {
+			// Empty latest page with an older date stamp -> roll date stamp forward in place (no empty break).
+			updatedCap := existingBlocks[leadingCaptionIdx]
+			updatedCap.Content = dateLabel
+			updatedCap.UpdatedAt = now
+			if patched, err := mergeBlockPatch(existingRaw[leadingCaptionIdx], updatedCap); err == nil {
+				existingRaw[leadingCaptionIdx] = patched
+			}
+		} else {
+			// Completely empty class -> add date caption without a leading page break.
+			capBlk := roweBlock{
+				ID:         crypto.NewID(),
+				DocumentID: doc.ID,
+				Kind:       "text",
+				Content:    dateLabel,
+				TextStyle:  "caption",
+				ListStyle:  "none",
+				Alignment:  "leading",
+				Decoration: "none",
+				Color:      "Gray",
+				UpdatedAt:  now,
+			}
+			existingRaw = append(existingRaw, marshalBlockToRaw(capBlk))
+		}
+	}
+
+	// Trim any trailing empty plain body block so appended notes sit cleanly under the date caption.
+	if !insertedPageBreak && len(existingBlocks) > 0 && len(existingRaw) == len(existingBlocks) {
+		last := existingBlocks[len(existingBlocks)-1]
+		if last.DeletedAt == nil && last.Kind == "text" && last.TextStyle == "body" && last.ListStyle == "none" && strings.TrimSpace(last.Content) == "" {
+			existingRaw = existingRaw[:len(existingRaw)-1]
+		}
+	}
+
+	newBlocks := parseMarkdownToRoweBlocks(doc.ID, args.Markdown)
+	existingRaw = append(existingRaw, marshalBlocksToRaw(newBlocks)...)
+	meta.LastClassPageDateKey = dateKey
+
+	doc.PayloadJSON = encodePayloadWithClassMeta(doc.PayloadJSON, existingRaw, meta)
+	doc.UserID = p.UserID
+	doc.UpdatedAt = now
+	saved, err := h.store.UpsertDocument(ctx, doc)
+	if err != nil {
+		return "failed to append class notes: " + err.Error(), true
+	}
+	h.publishDocEvent(p.UserID, saved.ID)
+	b, _ := json.MarshalIndent(map[string]any{
+		"ok":                true,
+		"documentId":        saved.ID,
+		"title":             saved.Title,
+		"date":              dateKey,
+		"insertedPageBreak": insertedPageBreak,
+		"appendedBlocks":    len(newBlocks),
+		"updatedAt":         saved.UpdatedAt.UTC().Format(time.RFC3339),
+	}, "", "  ")
+	return string(b), false
+}
+
+func (h *MCPHandler) toolDeleteClassPolicy(ctx context.Context, p accessPolicy, rawArgs json.RawMessage) (string, bool) {
+	return h.toolDeleteDocumentPolicy(ctx, p, rawArgs)
 }
 
 // MARK: - Task Tools

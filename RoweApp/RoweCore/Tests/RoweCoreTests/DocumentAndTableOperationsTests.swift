@@ -139,35 +139,57 @@ struct DocumentAndTableOperationsTests {
         #expect(col.rows.map(\.id) == ["r1"])
     }
 
-    @Test("Class documents auto-append a page break and dated caption on each new calendar day")
+    @Test("Class documents only auto-append a page break on a new day when the latest page has content")
     @MainActor
     func testClassDocumentDailyAutoPageBreak() {
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("rowe-class-\(UUID().uuidString)")
         let store = WorkspaceStore(directoryURL: tempDir)
 
+        let day1 = Date()
+        let day2 = Calendar.current.date(byAdding: .day, value: 1, to: day1)!
+        let day3 = Calendar.current.date(byAdding: .day, value: 2, to: day1)!
+        let day4 = Calendar.current.date(byAdding: .day, value: 3, to: day1)!
+
         let style = ClassCardStyle(courseCode: "CS 401", subtitle: "Distributed Systems", pattern: .stackedSheets, surface: .inverted)
-        let cls = store.createClassDocument(title: "Distributed Systems", cardStyle: style, openImmediately: false)
+        let cls = store.createClassDocument(title: "Distributed Systems", cardStyle: style, openImmediately: false, now: day1)
         #expect(cls.isClassDocument == true)
         #expect(cls.classCardStyle?.courseCode == "CS 401")
         #expect(store.classDocuments.contains(where: { $0.id == cls.id }))
 
+        // Same day: no break
         let initialCount = store.documents.first(where: { $0.id == cls.id })?.blocks.count ?? 0
-        let sameDayAdded = store.ensureDailyClassPageIfNeeded(docId: cls.id, now: Date())
-        #expect(sameDayAdded == false)
-        let afterSameDayCount = store.documents.first(where: { $0.id == cls.id })?.blocks.count ?? 0
-        #expect(afterSameDayCount == initialCount)
+        #expect(store.ensureDailyClassPageIfNeeded(docId: cls.id, now: day1) == false)
 
-        let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: Date())!
-        let nextDayAdded = store.ensureDailyClassPageIfNeeded(docId: cls.id, now: tomorrow)
-        #expect(nextDayAdded == true)
-        let updatedBlocks = store.documents.first(where: { $0.id == cls.id })?.blocks ?? []
-        #expect(updatedBlocks.count == initialCount + 3)
-        #expect(updatedBlocks[initialCount].kind == BlockKind.line)
-        #expect(updatedBlocks[initialCount].separatorStyle == SeparatorStyle.pageBreak)
-        #expect(updatedBlocks[initialCount + 1].textStyle == BlockTextStyle.caption)
-        #expect(!updatedBlocks[initialCount + 1].content.isEmpty)
+        // Day 2 with EMPTY Day 1 page: NO empty page break, just roll date caption forward to Day 2
+        #expect(store.ensureDailyClassPageIfNeeded(docId: cls.id, now: day2) == false)
+        let afterEmptyDay2 = store.documents.first(where: { $0.id == cls.id })?.blocks ?? []
+        #expect(afterEmptyDay2.count == initialCount)
+        #expect(afterEmptyDay2.first?.content == WorkspaceStore.classPageDateLabel(for: day2))
+        #expect(!afterEmptyDay2.contains(where: { $0.kind == .line && $0.separatorStyle == .pageBreak }))
 
-        #expect(store.ensureDailyClassPageIfNeeded(docId: cls.id, now: tomorrow) == false)
+        // Write lecture notes on Day 2
+        if let bodyId = afterEmptyDay2.last?.id {
+            store.updateBlock(in: cls.id, blockId: bodyId) { $0.content = "Raft consensus leader election notes" }
+        }
+
+        // Day 3 after writing notes on Day 2: DOES insert a page break + Day 3 date stamp + fresh body block
+        let beforeDay3Count = store.documents.first(where: { $0.id == cls.id })?.blocks.count ?? 0
+        #expect(store.ensureDailyClassPageIfNeeded(docId: cls.id, now: day3) == true)
+        let afterDay3 = store.documents.first(where: { $0.id == cls.id })?.blocks ?? []
+        #expect(afterDay3.count == beforeDay3Count + 3)
+        #expect(afterDay3[beforeDay3Count].kind == BlockKind.line)
+        #expect(afterDay3[beforeDay3Count].separatorStyle == SeparatorStyle.pageBreak)
+        #expect(afterDay3[beforeDay3Count + 1].textStyle == BlockTextStyle.caption)
+        #expect(afterDay3[beforeDay3Count + 1].content == WorkspaceStore.classPageDateLabel(for: day3))
+
+        // Re-opening on Day 3: idempotent
+        #expect(store.ensureDailyClassPageIfNeeded(docId: cls.id, now: day3) == false)
+
+        // Day 4 with EMPTY Day 3 page: NO second empty page break, just updates Day 3's empty caption to Day 4
+        #expect(store.ensureDailyClassPageIfNeeded(docId: cls.id, now: day4) == false)
+        let afterEmptyDay4 = store.documents.first(where: { $0.id == cls.id })?.blocks ?? []
+        #expect(afterEmptyDay4.count == afterDay3.count)
+        #expect(afterEmptyDay4[beforeDay3Count + 1].content == WorkspaceStore.classPageDateLabel(for: day4))
     }
 
     @Test("Image and Voice blocks persist media payloads cleanly through JSON round-trip")

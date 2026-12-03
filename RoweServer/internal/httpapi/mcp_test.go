@@ -420,3 +420,124 @@ func TestServerBackedConnectionsScopesTokensAndREST(t *testing.T) {
 		t.Fatalf("expected 200 for GET /tasks, got %d: %s", tasksOK.Code, tasksOK.Body.String())
 	}
 }
+
+func TestMCPClassCreateManageAndSmartPageBreaks(t *testing.T) {
+	handler, cleanup := newTestServer(t)
+	defer cleanup()
+
+	reqJSON := func(method, targetURL, bearer string, body any) *httptest.ResponseRecorder {
+		var raw []byte
+		if body != nil {
+			raw, _ = json.Marshal(body)
+		}
+		req := httptest.NewRequest(method, targetURL, bytes.NewReader(raw))
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	reg := reqJSON(http.MethodPost, "https://rowe.example.test/api/v1/auth/register", "", map[string]any{
+		"email": "classmcp@example.com", "password": "password123", "displayName": "Class User",
+	})
+	var auth map[string]any
+	_ = json.Unmarshal(reg.Body.Bytes(), &auth)
+	jwt, _ := auth["accessToken"].(string)
+
+	callTool := func(id int, name string, args map[string]any) map[string]any {
+		res := reqJSON(http.MethodPost, "https://rowe.example.test/mcp", jwt, map[string]any{
+			"jsonrpc": "2.0", "id": id, "method": "tools/call",
+			"params": map[string]any{"name": name, "arguments": args},
+		})
+		if res.Code != http.StatusOK {
+			t.Fatalf("tool %s expected 200, got %d: %s", name, res.Code, res.Body.String())
+		}
+		var env map[string]any
+		_ = json.Unmarshal(res.Body.Bytes(), &env)
+		txt := env["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+		var out map[string]any
+		if err := json.Unmarshal([]byte(txt), &out); err != nil {
+			t.Fatalf("tool %s returned non-JSON text %q", name, txt)
+		}
+		return out
+	}
+
+	// 1. Create an empty Class via MCP
+	created := callTool(1, "create_class", map[string]any{
+		"title":            "Operating Systems",
+		"course_code":      "CS 320",
+		"subtitle":         "Tue/Thu 2:00 PM",
+		"pattern":          "Isometric Grid",
+		"surface":          "Noir Ink",
+		"show_solid_bevel": false,
+	})
+	docID, _ := created["documentId"].(string)
+	if docID == "" || created["isClass"] != true {
+		t.Fatalf("expected created class, got %+v", created)
+	}
+
+	// 2. List classes -> should return CS 320 with 1 session
+	listed := callTool(2, "list_classes", map[string]any{"query": "CS 320"})
+	if int(listed["count"].(float64)) != 1 {
+		t.Fatalf("expected 1 class matching CS 320, got %+v", listed)
+	}
+
+	// 3. Update class metadata & card style
+	updated := callTool(3, "update_class", map[string]any{
+		"document_id": docID,
+		"subtitle":    "Tue/Thu 2:00 PM · Hall B",
+		"pattern":     "Focus Rings",
+	})
+	styleMap := updated["classCardStyle"].(map[string]any)
+	if styleMap["pattern"] != "Focus Rings" || styleMap["subtitle"] != "Tue/Thu 2:00 PM · Hall B" {
+		t.Fatalf("update_class did not persist style updates: %+v", updated)
+	}
+
+	// 4. Append notes on a DIFFERENT day to an EMPTY class -> must NOT insert an empty page break!
+	appendEmpty := callTool(4, "append_class_notes", map[string]any{
+		"document_id": docID,
+		"date":        "2026-12-04",
+		"markdown":    "## Virtual Memory\n- Page tables and TLB shootdowns",
+	})
+	if appendEmpty["insertedPageBreak"] != false {
+		t.Fatalf("expected NO page break when previous page was empty, got %+v", appendEmpty)
+	}
+
+	// 5. Append notes on the SAME day -> no page break
+	appendSameDay := callTool(5, "append_class_notes", map[string]any{
+		"document_id": docID,
+		"date":        "2026-12-04",
+		"markdown":    "- Multi-level radix page tables",
+	})
+	if appendSameDay["insertedPageBreak"] != false {
+		t.Fatalf("expected NO page break on same day, got %+v", appendSameDay)
+	}
+
+	// 6. Append notes on the NEXT day (previous page now has real content) -> MUST insert Page Break!
+	appendNextDay := callTool(6, "append_class_notes", map[string]any{
+		"document_id": docID,
+		"date":        "2026-12-05",
+		"markdown":    "## Scheduling\n- CFS red-black tree",
+	})
+	if appendNextDay["insertedPageBreak"] != true {
+		t.Fatalf("expected Page Break when previous page has content, got %+v", appendNextDay)
+	}
+
+	// Verify sessionCount is now 2
+	listedAfter := callTool(7, "list_classes", map[string]any{})
+	firstClass := listedAfter["classes"].([]any)[0].(map[string]any)
+	if int(firstClass["sessionCount"].(float64)) != 2 {
+		t.Fatalf("expected sessionCount=2 after 1 real page break, got %+v", firstClass)
+	}
+
+	// 7. Trash class via delete_class
+	deleted := callTool(8, "delete_class", map[string]any{"document_id": docID})
+	if deleted["trashed"] != true {
+		t.Fatalf("expected trashed=true, got %+v", deleted)
+	}
+}

@@ -23,6 +23,21 @@ var supportedRepeatFrequencies = []string{
 	"Yearly",
 }
 
+var supportedClassPatterns = []string{
+	"Stacked Pages",
+	"Isometric Grid",
+	"Focus Rings",
+	"Signal Nodes",
+	"Drafting Lines",
+	"Blueprint Dots",
+}
+
+var supportedClassSurfaces = []string{
+	"Adaptive",
+	"Paper Ink",
+	"Noir Ink",
+}
+
 type mcpToolSpec struct {
 	Name          string
 	Title         string
@@ -165,6 +180,103 @@ func allMCPToolSpecs() []mcpToolSpec {
 				"required": []string{"document_id"},
 				"properties": map[string]any{
 					"document_id": map[string]any{"type": "string", "description": "ID of the document to move to Trash."},
+				},
+			},
+		},
+		{
+			Name:         "list_classes",
+			Title:        "List Classes",
+			Description:  "List all accessible Class notebooks with course code, subtitle, card styling, and session count.",
+			Category:     "classes",
+			ReadOnly:     true,
+			Idempotent:   true,
+			RequiresDocs: true,
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"query":           map[string]any{"type": "string", "description": "Optional case-insensitive filter on title, course code, or subtitle."},
+					"include_trashed": map[string]any{"type": "boolean", "description": "Include trashed classes (default false)."},
+				},
+			},
+		},
+		{
+			Name:          "create_class",
+			Title:         "Create Class",
+			Description:   "Create a new Class notebook with course code, subtitle, isometric card style, and optional initial lecture notes (with today's date stamp). Syncs live to macOS and iOS Classes tab.",
+			Category:      "classes",
+			RequiresDocs:  true,
+			RequiresWrite: true,
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"title"},
+				"properties": map[string]any{
+					"title":            map[string]any{"type": "string", "description": "Class name (e.g. Distributed Systems)."},
+					"course_code":      map[string]any{"type": "string", "description": "Optional course code (e.g. CS 401)."},
+					"subtitle":         map[string]any{"type": "string", "description": "Optional schedule, professor, or room subtitle."},
+					"pattern":          map[string]any{"type": "string", "enum": supportedClassPatterns, "description": "Isometric card pattern (default 'Stacked Pages')."},
+					"surface":          map[string]any{"type": "string", "enum": supportedClassSurfaces, "description": "Card surface theme (default 'Adaptive')."},
+					"show_solid_bevel": map[string]any{"type": "boolean", "description": "Show 3D bottom shadow edge on the class card (default true)."},
+					"markdown":         map[string]any{"type": "string", "description": "Optional initial lecture notes in Markdown."},
+					"folder_id":        map[string]any{"type": "string", "description": "Optional folder ID."},
+				},
+			},
+		},
+		{
+			Name:          "update_class",
+			Title:         "Update Class",
+			Description:   "Update a Class notebook's title, course code, subtitle, card pattern/surface/bevel, folder, or convert a regular document to/from a Class.",
+			Category:      "classes",
+			Idempotent:    true,
+			RequiresDocs:  true,
+			RequiresWrite: true,
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"document_id"},
+				"properties": map[string]any{
+					"document_id":      map[string]any{"type": "string", "description": "Class (or document) ID to update."},
+					"title":            map[string]any{"type": "string", "description": "Optional new class title."},
+					"course_code":      map[string]any{"type": "string", "description": "Optional course code (pass empty string to clear)."},
+					"subtitle":         map[string]any{"type": "string", "description": "Optional subtitle (pass empty string to clear)."},
+					"pattern":          map[string]any{"type": "string", "enum": supportedClassPatterns, "description": "Optional isometric card pattern."},
+					"surface":          map[string]any{"type": "string", "enum": supportedClassSurfaces, "description": "Optional card surface theme."},
+					"show_solid_bevel": map[string]any{"type": "boolean", "description": "Optional 3D bottom shadow edge toggle."},
+					"is_class":         map[string]any{"type": "boolean", "description": "Set true to convert a regular document into a Class, or false to revert to a regular document."},
+					"folder_id":        map[string]any{"type": "string", "description": "Optional target folder ID."},
+					"is_starred":       map[string]any{"type": "boolean", "description": "Optional starred toggle."},
+				},
+			},
+		},
+		{
+			Name:          "append_class_notes",
+			Title:         "Append Class Notes",
+			Description:   "Append lecture notes (Markdown) to a Class notebook. Automatically inserts a Page Break + date header when starting a new day ONLY if the previous page already has content (never inserts empty page breaks).",
+			Category:      "classes",
+			RequiresDocs:  true,
+			RequiresWrite: true,
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"document_id", "markdown"},
+				"properties": map[string]any{
+					"document_id": map[string]any{"type": "string", "description": "Class document ID."},
+					"markdown":    map[string]any{"type": "string", "description": "Lecture notes in Markdown to append."},
+					"date":        map[string]any{"type": "string", "description": "Optional session date YYYY-MM-DD, 'today', or 'yesterday' (default today)."},
+				},
+			},
+		},
+		{
+			Name:          "delete_class",
+			Title:         "Trash Class",
+			Description:   "Move a Class notebook to Trash (reversible in app).",
+			Category:      "classes",
+			Destructive:   true,
+			Idempotent:    true,
+			RequiresDocs:  true,
+			RequiresWrite: true,
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"document_id"},
+				"properties": map[string]any{
+					"document_id": map[string]any{"type": "string", "description": "Class document ID to move to Trash."},
 				},
 			},
 		},
@@ -354,7 +466,7 @@ func (h *MCPHandler) buildDynamicAgentGuide(ctx context.Context, p accessPolicy)
 
 	b.WriteString("## 3. Rowe Content & Task Conventions\n")
 	b.WriteString("- **Markdown & Media Blocks**: `# Title`, `## Subtitle`, `### Heading`, `- [ ] Pending Task`, `- [x] Done Task`, `- Bullet`, `> Focus Callout`, `---` Divider, fenced ```` ```lang ```` code blocks, Photos (`![caption](rowe://image/<id>)`), and Voice Notes (`[Voice Note: title (MM:SS)](rowe://audio/<id>)`).\n")
-	b.WriteString("- **Classes**: Class notebooks are regular documents with `isClass: true`, `courseCode`, `subtitle`, and automatic daily page breaks. Filter with `list_documents(classes_only: true)` or create with `create_document(is_class: true, course_code: ...)` .\n")
+	b.WriteString("- **Classes**: Use `list_classes`, `create_class`, `update_class`, `append_class_notes`, and `delete_class` to create and manage Class notebooks (including `course_code`, `subtitle`, and card styling). Daily page breaks are only inserted when the previous page already has content — never empty breaks.\n")
 	b.WriteString("- **Style/Theme Preservation**: `update_document` updates blocks while keeping the document's existing theme, paper color, font family, and backdrop intact.\n")
 	b.WriteString("- **Repeating Tasks**: Supported `repeat_frequency` values are `" + strings.Join(supportedRepeatFrequencies, "`, `") + "`. Setting `state: \"completed\"` keeps the completed row on its day and automatically creates the next pending occurrence.\n")
 	b.WriteString("- **Workflow**: Prefer `search_documents` or `list_documents` / `list_tasks(date: \"today\")` first rather than modifying docs blindly.\n")
@@ -378,7 +490,7 @@ func (h *MCPHandler) buildWorkspaceOverviewJSON(ctx context.Context, p accessPol
 	}
 
 	todayKey := time.Now().UTC().Format("2006-01-02")
-	docCount, lockedCount, pendingTasksTotal, todayPending := 0, 0, 0, 0
+	docCount, classCount, lockedCount, pendingTasksTotal, todayPending := 0, 0, 0, 0, 0
 	for i := range docs {
 		d := &docs[i]
 		if d.DeletedAt != nil || d.IsTrashed {
@@ -406,6 +518,9 @@ func (h *MCPHandler) buildWorkspaceOverviewJSON(ctx context.Context, p accessPol
 		}
 		if p.canAccessDocument(d) {
 			docCount++
+			if decodeClassMetadata(d.PayloadJSON).IsClassDocument {
+				classCount++
+			}
 			if d.IsLocked {
 				lockedCount++
 			}
@@ -417,6 +532,7 @@ func (h *MCPHandler) buildWorkspaceOverviewJSON(ctx context.Context, p accessPol
 		"permission":          permLabelForPolicy(p),
 		"documentScope":       p.DocumentScope,
 		"accessibleDocs":      docCount,
+		"accessibleClasses":   classCount,
 		"lockedDocsSkipped":   lockedCount,
 		"accessibleFolders":   accessibleFolders,
 		"pendingTasksTotal":   pendingTasksTotal,
