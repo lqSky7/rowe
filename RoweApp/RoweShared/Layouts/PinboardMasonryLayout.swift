@@ -1,8 +1,20 @@
+import CoreGraphics
+import Foundation
+import ImageIO
 import SwiftUI
 
-// MARK: - Staggered Masonry Layout (Pure SwiftUI Layout Protocol for Gapless Spring Reflow)
+// MARK: - Staggered Masonry Layout (Cached Single-Pass 120Hz SwiftUI Layout)
 
 public struct PinboardMasonryLayout: Layout {
+    public struct MasonryCache {
+        var cachedWidth: CGFloat = -1
+        var cachedColumns: Int = 0
+        var cachedSpacing: CGFloat = 0
+        var cachedCount: Int = -1
+        var frames: [CGRect] = []
+        var totalHeight: CGFloat = 0
+    }
+
     public var columns: Int
     public var spacing: CGFloat
 
@@ -11,46 +23,175 @@ public struct PinboardMasonryLayout: Layout {
         self.spacing = spacing
     }
 
-    public func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let totalWidth = proposal.width ?? 360
-        let colCount = max(1, columns)
-        let colWidth = max(40, (totalWidth - spacing * CGFloat(colCount - 1)) / CGFloat(colCount))
-        var colHeights = Array(repeating: CGFloat(0), count: colCount)
-
-        for subview in subviews {
-            let shortestIdx = colHeights.enumerated().min(by: { $0.element < $1.element })?.offset ?? 0
-            let fitted = subview.sizeThatFits(ProposedViewSize(width: colWidth, height: nil))
-            if colHeights[shortestIdx] > 0 {
-                colHeights[shortestIdx] += spacing
-            }
-            colHeights[shortestIdx] += fitted.height
-        }
-        let maxHeight = colHeights.max() ?? 0
-        return CGSize(width: totalWidth, height: maxHeight)
+    public func makeCache(subviews: Subviews) -> MasonryCache {
+        MasonryCache()
     }
 
-    public func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    public func updateCache(_ cache: inout MasonryCache, subviews: Subviews) {
+        cache.cachedWidth = -1
+    }
+
+    private func computeIfNeeded(totalWidth: CGFloat, subviews: Subviews, cache: inout MasonryCache) {
         let colCount = max(1, columns)
-        let colWidth = max(40, (bounds.width - spacing * CGFloat(colCount - 1)) / CGFloat(colCount))
+        if abs(cache.cachedWidth - totalWidth) < 0.5,
+           cache.cachedColumns == colCount,
+           abs(cache.cachedSpacing - spacing) < 0.1,
+           cache.cachedCount == subviews.count,
+           cache.frames.count == subviews.count {
+            return
+        }
+
+        let colWidth = max(40, (totalWidth - spacing * CGFloat(colCount - 1)) / CGFloat(colCount))
         var colHeights = Array(repeating: CGFloat(0), count: colCount)
+        var frames: [CGRect] = []
+        frames.reserveCapacity(subviews.count)
 
         for subview in subviews {
-            let shortestIdx = colHeights.enumerated().min(by: { $0.element < $1.element })?.offset ?? 0
+            var shortestIdx = 0
+            var shortestH = colHeights[0]
+            for idx in 1..<colCount where colHeights[idx] < shortestH - 0.5 {
+                shortestH = colHeights[idx]
+                shortestIdx = idx
+            }
             let fitted = subview.sizeThatFits(ProposedViewSize(width: colWidth, height: nil))
-            let yOffset = colHeights[shortestIdx] > 0 ? colHeights[shortestIdx] + spacing : 0
-            let x = bounds.minX + CGFloat(shortestIdx) * (colWidth + spacing)
-            let y = bounds.minY + yOffset
+            let yOffset = shortestH > 0 ? shortestH + spacing : 0
+            let x = CGFloat(shortestIdx) * (colWidth + spacing)
+            let rect = CGRect(x: x, y: yOffset, width: colWidth, height: max(1, fitted.height))
+            frames.append(rect)
+            colHeights[shortestIdx] = yOffset + rect.height
+        }
+
+        cache.cachedWidth = totalWidth
+        cache.cachedColumns = colCount
+        cache.cachedSpacing = spacing
+        cache.cachedCount = subviews.count
+        cache.frames = frames
+        cache.totalHeight = colHeights.max() ?? 0
+    }
+
+    public func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout MasonryCache) -> CGSize {
+        let totalWidth = max(80, proposal.width ?? 360)
+        computeIfNeeded(totalWidth: totalWidth, subviews: subviews, cache: &cache)
+        return CGSize(width: totalWidth, height: cache.totalHeight)
+    }
+
+    public func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout MasonryCache) {
+        computeIfNeeded(totalWidth: max(80, bounds.width), subviews: subviews, cache: &cache)
+        for (idx, subview) in subviews.enumerated() where idx < cache.frames.count {
+            let local = cache.frames[idx]
             subview.place(
-                at: CGPoint(x: x, y: y),
+                at: CGPoint(x: bounds.minX + local.minX, y: bounds.minY + local.minY),
                 anchor: .topLeading,
-                proposal: ProposedViewSize(width: colWidth, height: fitted.height)
+                proposal: ProposedViewSize(width: local.width, height: local.height)
             )
-            colHeights[shortestIdx] = yOffset + fitted.height
         }
     }
 }
 
-// MARK: - Coupled VectorArithmetic Lens Metrics for Liquid Glass Bubble Physics
+// MARK: - Zero-Hitch Off-Main-Thread Decoded Bitmap Cache (120Hz Scroll Ready)
+
+public final class PinDecodedImageCache: @unchecked Sendable {
+    public static let shared = PinDecodedImageCache()
+
+    private final class CGImageBox {
+        let cgImage: CGImage
+        init(_ cgImage: CGImage) { self.cgImage = cgImage }
+    }
+
+    private let cache: NSCache<NSString, CGImageBox> = {
+        let c = NSCache<NSString, CGImageBox>()
+        c.countLimit = 220
+        c.totalCostLimit = 96 * 1024 * 1024
+        return c
+    }()
+
+    private init() {}
+
+    public func cachedCGImage(id: String, maxPixel: Int = 960) -> CGImage? {
+        let key = "\(id)-\(maxPixel)" as NSString
+        return cache.object(forKey: key)?.cgImage
+    }
+
+    public func store(_ cgImage: CGImage, id: String, maxPixel: Int = 960) {
+        let key = "\(id)-\(maxPixel)" as NSString
+        let cost = cgImage.bytesPerRow * cgImage.height
+        cache.setObject(CGImageBox(cgImage), forKey: key, cost: max(1024, cost))
+    }
+
+    public func decodeIfNeeded(id: String, base64: String, maxPixel: Int = 960) async -> CGImage? {
+        if let hit = cachedCGImage(id: id, maxPixel: maxPixel) {
+            return hit
+        }
+        let decoded: CGImage? = await Task.detached(priority: .userInitiated) {
+            guard let data = Data(base64Encoded: base64) else { return nil }
+            let srcOpts: [CFString: Any] = [kCGImageSourceShouldCache: false]
+            guard let src = CGImageSourceCreateWithData(data as CFData, srcOpts as CFDictionary) else { return nil }
+            let thumbOpts: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: true,
+                kCGImageSourceThumbnailMaxPixelSize: max(128, maxPixel)
+            ]
+            return CGImageSourceCreateThumbnailAtIndex(src, 0, thumbOpts as CFDictionary)
+        }.value
+
+        if let decoded {
+            store(decoded, id: id, maxPixel: maxPixel)
+        }
+        return decoded
+    }
+}
+
+/// Pure SwiftUI `Image(decorative:)` view backed by `PinDecodedImageCache`.
+/// Safe inside Metal `.layerEffect` (zero UIKit/AppKit `UIViewRepresentable` wrappers) and zero main-thread JPEG decode!
+public struct PinCachedCGImageView: View {
+    public let attachmentId: String
+    public let base64: String
+    public let dominantHex: String?
+    public var maxPixel: Int = 960
+    public var contentMode: ContentMode = .fill
+
+    @State private var cgImage: CGImage?
+
+    public init(
+        attachmentId: String,
+        base64: String,
+        dominantHex: String? = nil,
+        maxPixel: Int = 960,
+        contentMode: ContentMode = .fill
+    ) {
+        self.attachmentId = attachmentId
+        self.base64 = base64
+        self.dominantHex = dominantHex
+        self.maxPixel = maxPixel
+        self.contentMode = contentMode
+        self._cgImage = State(initialValue: PinDecodedImageCache.shared.cachedCGImage(id: attachmentId, maxPixel: maxPixel))
+    }
+
+    public var body: some View {
+        ZStack {
+            if let cgImage {
+                Image(decorative: cgImage, scale: 1.0, orientation: .up)
+                    .resizable()
+                    .aspectRatio(contentMode: contentMode)
+            } else {
+                Rectangle()
+                    .fill(Color.primary.opacity(0.07))
+            }
+        }
+        .task(id: attachmentId) {
+            if cgImage == nil {
+                cgImage = await PinDecodedImageCache.shared.decodeIfNeeded(
+                    id: attachmentId,
+                    base64: base64,
+                    maxPixel: maxPixel
+                )
+            }
+        }
+    }
+}
+
+// MARK: - Coupled VectorArithmetic Lens Metrics & Empirical SpringBoard Physics
 
 /// Packs all 8 optical & geometric bubble parameters into a single `SIMD8<Double>`
 /// so SwiftUI's `.interpolatingSpring` drives position, size, corner radius, optical
@@ -65,8 +206,8 @@ public struct PinBubbleLensMetrics: Equatable, VectorArithmetic, Sendable {
         halfW: Double = 25,
         halfH: Double = 25,
         cornerRadius: Double = 25,
-        power: Double = 0.52,
-        dispersion: Double = 0.38,
+        power: Double = 0.56,
+        dispersion: Double = 0.40,
         backdropBlur: Double = 0
     ) {
         self.values = SIMD8<Double>(x, y, halfW, halfH, cornerRadius, power, dispersion, backdropBlur)
@@ -80,10 +221,10 @@ public struct PinBubbleLensMetrics: Equatable, VectorArithmetic, Sendable {
     public var y: CGFloat { CGFloat(values[1]) }
     public var halfW: CGFloat { CGFloat(max(8, values[2])) }
     public var halfH: CGFloat { CGFloat(max(8, values[3])) }
-    public var cornerRadius: CGFloat { CGFloat(max(4, min(values[4], min(values[2], values[3])))) }
-    public var power: Double { values[5] }
-    public var dispersion: Double { values[6] }
-    public var backdropBlur: CGFloat { CGFloat(max(0, values[7])) }
+    public var cornerRadius: CGFloat { CGFloat(max(4, min(values[4], min(max(8, values[2]), max(8, values[3]))))) }
+    public var power: Double { min(max(values[5], 0), 1.35) }
+    public var dispersion: Double { min(max(values[6], 0), 1.35) }
+    public var backdropBlur: CGFloat { CGFloat(min(max(0, values[7]), 16)) }
 
     public var width: CGFloat { halfW * 2 }
     public var height: CGFloat { halfH * 2 }
@@ -112,39 +253,181 @@ public struct PinBubbleLensMetrics: Equatable, VectorArithmetic, Sendable {
     public static func - (lhs: PinBubbleLensMetrics, rhs: PinBubbleLensMetrics) -> PinBubbleLensMetrics {
         PinBubbleLensMetrics(values: lhs.values - rhs.values)
     }
+}
 
-    /// Computes viscoelastic necking during upward drag: the faster the swipe, the narrower
-    /// the bubble pinches horizontally while subtly stretching along the pull vector.
-    public static func viscoelasticDrag(
+public enum PinSpringBoardPhysics {
+    /// Apple WWDC "Designing Fluid Interfaces" UIScrollView deceleration rate for crisp gesture projection.
+    public static let springBoardDecelerationRate: CGFloat = 0.990
+
+    /// Exponential moving average filter for 120Hz ProMotion digitizer velocity samples so stretch never jitters.
+    public static func smoothVelocity(instantaneous: CGSize, previous: CGSize, alpha: CGFloat = 0.62) -> CGSize {
+        if previous == .zero { return instantaneous }
+        return CGSize(
+            width: alpha * instantaneous.width + (1.0 - alpha) * previous.width,
+            height: alpha * instantaneous.height + (1.0 - alpha) * previous.height
+        )
+    }
+
+    /// Projects resting coordinate under fluid momentum: `x + (v / 1000) * d / (1 - d)`.
+    public static func project(value: CGFloat, velocity: CGFloat, decelerationRate: CGFloat = springBoardDecelerationRate) -> CGFloat {
+        let factor = decelerationRate / max(0.0001, 1.0 - decelerationRate)
+        return value + (velocity / 1000.0) * factor
+    }
+
+    /// Determines whether an upward pull from the resting bubble commits to opening the Pin Composer.
+    public static func shouldCommitOpen(
+        startY: CGFloat,
+        currentY: CGFloat,
+        targetY: CGFloat,
+        velocityY: CGFloat
+    ) -> Bool {
+        let travel = max(80.0, startY - targetY)
+        let progress = (startY - currentY) / travel
+        let projectedY = project(value: currentY, velocity: velocityY)
+        return progress > 0.36 || (progress > 0.09 && projectedY < targetY + travel * 0.28)
+    }
+
+    /// Determines whether an upward swipe on the open Pin Composer commits to launching the Pin onto the board.
+    public static func shouldCommitLaunch(
+        translationY: CGFloat,
+        velocityY: CGFloat
+    ) -> Bool {
+        let projectedDeltaY = project(value: translationY, velocity: velocityY)
+        return translationY < -48 || projectedDeltaY < -145
+    }
+
+    /// Derives an empirically exact 2nd-order damped harmonic oscillator `.interpolatingSpring`
+    /// seeded with the finger's true remaining-distance velocity `v0 = v_along / remainingDistance`.
+    /// Every swipe speed produces a distinct, deterministic SpringBoard trajectory and settle bounce!
+    public static func velocityCoupledSpring(
+        from currentPoint: CGPoint,
+        to targetPoint: CGPoint,
+        velocity: CGSize,
+        reduceMotion: Bool
+    ) -> (animation: Animation, speedNorm: Double) {
+        if reduceMotion {
+            return (.easeInOut(duration: 0.16), 0.35)
+        }
+        let dx = Double(targetPoint.x - currentPoint.x)
+        let dy = Double(targetPoint.y - currentPoint.y)
+        let dist = max(32.0, hypot(dx, dy))
+
+        let ux = dx / dist
+        let uy = dy / dist
+        let alongSpeed = max(0.0, Double(velocity.width) * ux + Double(velocity.height) * uy)
+        let totalSpeed = hypot(Double(velocity.width), Double(velocity.height))
+        let speedNorm = min(max(totalSpeed / 2200.0, 0.0), 1.0)
+
+        // Exact unit-space initialVelocity expected by SwiftUI's interpolatingSpring
+        let v0 = min(max(alongSpeed / dist, 0.12), 5.0)
+
+        // Slow placement -> calm near-critically-damped settle (zeta = 0.85, Tr = 0.38s).
+        // Fast flick -> lively SpringBoard expansion bounce (zeta = 0.66, Tr = 0.29s).
+        let response = 0.38 - 0.09 * speedNorm
+        let dampingFraction = 0.85 - 0.19 * speedNorm
+        let omega = (2.0 * .pi) / response
+        let stiffness = omega * omega
+        let damping = 2.0 * dampingFraction * omega
+
+        let spring = Animation.interpolatingSpring(
+            mass: 1.0,
+            stiffness: stiffness,
+            damping: damping,
+            initialVelocity: v0
+        )
+        return (spring, speedNorm)
+    }
+
+    /// Phase A: Upward swipe from resting bubble -> viscoelastic necking ("becomes smaller as stretched by finger speed").
+    public static func viscoelasticDragFromResting(
         startCenter: CGPoint,
         targetCenter: CGPoint,
         fingerLocation: CGPoint,
-        velocity: CGSize,
+        smoothedVelocity: CGSize,
         baseRadius: Double = 25.0
     ) -> PinBubbleLensMetrics {
-        let travel = max(80.0, Double(startCenter.y - targetCenter.y))
-        let p = min(max(Double(startCenter.y - fingerLocation.y) / travel, 0.0), 1.15)
-        let speed = hypot(Double(velocity.width), Double(velocity.height))
-        let speedNorm = min(max(speed / 2200.0, 0.0), 1.0)
-        let pinch = sin(min(p / 0.88, 1.0) * .pi)
-        let targetPinchW = 19.0 + (12.5 - 19.0) * speedNorm
-        let halfW = baseRadius + (targetPinchW - baseRadius) * pinch
-        let halfH = halfW * (1.0 + 0.30 * speedNorm * pinch)
+        let travel = max(90.0, Double(startCenter.y - targetCenter.y))
+        let rawP = Double(startCenter.y - fingerLocation.y) / travel
+        let p = min(max(rawP, -0.08), 1.15)
+        let posP = min(max(p, 0.0), 1.0)
 
-        let pullX = Double(startCenter.x) + (Double(targetCenter.x) - Double(startCenter.x)) * min(p, 1.0) * 0.42
-        let clampedX = pullX + (Double(fingerLocation.x) - Double(startCenter.x)) * 0.38
-        let blurT = min(max((p - 0.05) / 0.60, 0.0), 1.0)
+        let speed = hypot(Double(smoothedVelocity.width), Double(smoothedVelocity.height))
+        let speedNorm = min(max(speed / 2100.0, 0.0), 1.0)
+
+        // Bell-shaped viscoelastic necking curve peaking mid-pull and beginning to bloom near the center!
+        let pinch = sin(min(posP / 0.92, 1.0) * .pi)
+        let minHalfW = 19.0 - 7.5 * speedNorm // Slow drag -> 19pt halfW (38pt); Fast whip -> 11.5pt halfW (23pt)!
+        let halfW = baseRadius + (minHalfW - baseRadius) * pinch
+        // Volume-conserving vertical elongation proportional to finger speed
+        let stretchFactor = 1.0 + (0.14 + 0.34 * speedNorm) * pinch
+        let halfH = max(14.0, halfW * stretchFactor)
+
+        // Gently pull horizontally from bottom-right toward screen center as the bubble rises
+        let centerPull = posP * posP * (3.0 - 2.0 * posP)
+        let guidedX = Double(startCenter.x) + (Double(targetCenter.x) - Double(startCenter.x)) * (0.68 * centerPull)
+        let lateralFollow = (Double(fingerLocation.x) - Double(startCenter.x)) * (0.44 * (1.0 - 0.45 * centerPull))
+        let currentX = guidedX + lateralFollow
+        let currentY = Double(fingerLocation.y)
+
+        let blurT = min(max((posP - 0.04) / 0.68, 0.0), 1.0)
         let smoothBlur = blurT * blurT * (3.0 - 2.0 * blurT)
 
         return PinBubbleLensMetrics(
-            x: clampedX,
-            y: Double(fingerLocation.y),
+            x: currentX,
+            y: currentY,
             halfW: halfW,
             halfH: halfH,
             cornerRadius: min(halfW, halfH),
-            power: 0.56 + 0.34 * min(p, 1.0),
-            dispersion: 0.42 + 0.48 * speedNorm * pinch,
-            backdropBlur: 7.5 * smoothBlur
+            power: 0.62 + 0.34 * posP,
+            dispersion: 0.44 + 0.46 * speedNorm * pinch,
+            backdropBlur: 6.5 * smoothBlur
         )
+    }
+
+    /// Phase D: Upward swipe on the open Pin Composer -> stretches & condenses the composer bubble toward launch!
+    public static func viscoelasticLaunchDrag(
+        composerMetrics: PinBubbleLensMetrics,
+        translation: CGSize,
+        smoothedVelocity: CGSize
+    ) -> PinBubbleLensMetrics {
+        let upDist = max(0.0, Double(-translation.height))
+        let downDist = max(0.0, Double(translation.height))
+        let speed = hypot(Double(smoothedVelocity.width), Double(smoothedVelocity.height))
+        let speedNorm = min(max(speed / 2100.0, 0.0), 1.0)
+
+        if upDist > 0 {
+            let t = min(upDist / 180.0, 1.0)
+            let smoothT = t * (2.0 - t)
+            // Condenses width faster when swiped rapidly while stretching slightly vertically
+            let targetHalfW = 46.0 - 12.0 * speedNorm
+            let targetHalfH = 54.0 + 10.0 * speedNorm
+            let curHalfW = Double(composerMetrics.halfW) + (targetHalfW - Double(composerMetrics.halfW)) * (smoothT * 0.78)
+            let curHalfH = Double(composerMetrics.halfH) + (targetHalfH - Double(composerMetrics.halfH)) * (smoothT * 0.72)
+            let curRadius = Double(composerMetrics.cornerRadius) + (min(curHalfW, curHalfH) - Double(composerMetrics.cornerRadius)) * smoothT
+            return PinBubbleLensMetrics(
+                x: Double(composerMetrics.x) + Double(translation.width) * 0.36,
+                y: Double(composerMetrics.y) + Double(translation.height) * 0.86,
+                halfW: curHalfW,
+                halfH: curHalfH,
+                cornerRadius: curRadius,
+                power: 0.74 + 0.24 * smoothT,
+                dispersion: 0.48 + 0.38 * (smoothT * (0.5 + 0.5 * speedNorm)),
+                backdropBlur: Double(composerMetrics.backdropBlur) * (1.0 - 0.65 * smoothT)
+            )
+        } else {
+            // Downward tug toward resting dismiss
+            let t = min(downDist / 200.0, 1.0)
+            let shrink = 1.0 - 0.28 * t
+            return PinBubbleLensMetrics(
+                x: Double(composerMetrics.x) + Double(translation.width) * 0.24,
+                y: Double(composerMetrics.y) + Double(translation.height) * 0.82,
+                halfW: Double(composerMetrics.halfW) * shrink,
+                halfH: Double(composerMetrics.halfH) * shrink,
+                cornerRadius: Double(composerMetrics.cornerRadius),
+                power: composerMetrics.power,
+                dispersion: composerMetrics.dispersion,
+                backdropBlur: Double(composerMetrics.backdropBlur) * (1.0 - 0.80 * t)
+            )
+        }
     }
 }

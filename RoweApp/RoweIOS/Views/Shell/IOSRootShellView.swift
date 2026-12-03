@@ -417,7 +417,7 @@ struct IOSRootShellView: View {
                     showNewClassSheet = true
                 },
                 onOpenPinComposer: {
-                    openPinComposer(velocityNorm: 0.45)
+                    openPinComposerFromTap(screenSize: UIScreen.main.bounds.size)
                 },
                 onEditTask: { item in
                     composerDragOffsetY = 0
@@ -788,76 +788,204 @@ struct IOSRootShellView: View {
         }
     }
 
-    private func openPinComposer(velocityNorm: Double) {
-        IOSHaptics.shared.playPinComposerPop(speedNorm: velocityNorm)
-        let anim: Animation = store.settings.reduceAnimations
-            ? .easeInOut(duration: 0.16)
-            : .interpolatingSpring(mass: 1.0, stiffness: 250, damping: 24, initialVelocity: velocityNorm * 6.0)
-        withAnimation(anim) {
+    private func openPinComposerFromTap(screenSize: CGSize) {
+        pinBubbleCoordinator.snapshotSourceView = flightCoordinator.snapshotSourceView
+        pinBubbleCoordinator.captureBackdropIfNeeded()
+        let startCenter = pinBubbleCoordinator.restingOrbCenter == .zero
+            ? CGPoint(x: screenSize.width - 43, y: screenSize.height - 52)
+            : pinBubbleCoordinator.restingOrbCenter
+        var noAnim = Transaction()
+        noAnim.disablesAnimations = true
+        withTransaction(noAnim) {
+            pinBubbleCoordinator.animatedMetrics = PinBubbleLensMetrics(
+                x: Double(startCenter.x),
+                y: Double(startCenter.y),
+                halfW: 25,
+                halfH: 25,
+                cornerRadius: 25,
+                power: 0.56,
+                dispersion: 0.40,
+                backdropBlur: 0
+            )
+            pinBubbleCoordinator.mode = .draggingUp
+        }
+
+        let targetCenter = CGPoint(x: screenSize.width * 0.5, y: screenSize.height * 0.46)
+        let targetW = min(366, max(288, screenSize.width - 28))
+        let targetMetrics = PinBubbleLensMetrics(
+            x: Double(targetCenter.x),
+            y: Double(targetCenter.y),
+            halfW: Double(targetW * 0.5),
+            halfH: 64,
+            cornerRadius: 34,
+            power: 0.72,
+            dispersion: 0.46,
+            backdropBlur: 6.5
+        )
+        let (spring, speedNorm) = PinSpringBoardPhysics.velocityCoupledSpring(
+            from: startCenter,
+            to: targetCenter,
+            velocity: CGSize(width: 0, height: -920),
+            reduceMotion: store.settings.reduceAnimations
+        )
+        IOSHaptics.shared.playPinComposerPop(speedNorm: speedNorm)
+        withAnimation(spring) {
             pinBubbleCoordinator.mode = .composing
+            pinBubbleCoordinator.animatedMetrics = targetMetrics
         }
     }
 
     @ViewBuilder
     private func pinRestingOrbButton(buttonSize: CGFloat, geoSize: CGSize, collapsedBottom: CGFloat) -> some View {
-        let orbCenter = CGPoint(
+        let fallbackCenter = CGPoint(
             x: geoSize.width - 18 - buttonSize / 2,
             y: geoSize.height - collapsedBottom - buttonSize / 2
         )
-        Image(systemName: "pin.fill")
-            .font(.system(size: 19, weight: .semibold))
-            .foregroundStyle(.primary)
-            .frame(width: buttonSize, height: buttonSize)
+        if !pinBubbleCoordinator.isOverlayActive {
+            ZStack {
+                Color.clear
+                Image(systemName: "pin.fill")
+                    .font(.system(size: 18.5, weight: .semibold))
+                    .foregroundStyle(.primary)
+            }
+            .frame(width: buttonSize, height: buttonSize, alignment: .center)
             .contentShape(Circle())
             .roweIOSGlass(in: Circle(), interactive: true)
-            .opacity(pinBubbleCoordinator.isOverlayActive ? 0 : 1)
-            .scaleEffect(pinBubbleCoordinator.isOverlayActive ? 0.72 : 1)
-            .animation(.spring(response: 0.28, dampingFraction: 0.82), value: pinBubbleCoordinator.isOverlayActive)
+            .onGeometryChange(for: CGRect.self) { proxy in
+                proxy.frame(in: .global)
+            } action: { rect in
+                if rect.width >= 36 {
+                    pinBubbleCoordinator.restingOrbCenter = CGPoint(x: rect.midX, y: rect.midY)
+                }
+            }
             .padding(.trailing, 18)
             .padding(.bottom, collapsedBottom)
             .onAppear {
-                pinBubbleCoordinator.restingOrbCenter = orbCenter
+                if pinBubbleCoordinator.restingOrbCenter == .zero {
+                    pinBubbleCoordinator.restingOrbCenter = fallbackCenter
+                }
+                pinBubbleCoordinator.snapshotSourceView = flightCoordinator.snapshotSourceView
             }
             .onTapGesture {
-                pinBubbleCoordinator.restingOrbCenter = orbCenter
-                openPinComposer(velocityNorm: 0.45)
+                openPinComposerFromTap(screenSize: geoSize)
             }
             .gesture(
-                DragGesture(minimumDistance: 6, coordinateSpace: .global)
+                DragGesture(minimumDistance: 5, coordinateSpace: .global)
                     .onChanged { value in
-                        pinBubbleCoordinator.restingOrbCenter = orbCenter
+                        let startCenter = pinBubbleCoordinator.restingOrbCenter == .zero ? fallbackCenter : pinBubbleCoordinator.restingOrbCenter
                         if pinBubbleCoordinator.mode == .resting {
+                            pinBubbleCoordinator.snapshotSourceView = flightCoordinator.snapshotSourceView
+                            pinBubbleCoordinator.captureBackdropIfNeeded()
                             IOSHaptics.shared.playPinTouchDown()
                             pinBubbleCoordinator.didCrossStretchThreshold = false
-                            pinBubbleCoordinator.mode = .draggingUp
+                            pinBubbleCoordinator.smoothedFingerVelocity = value.velocity
+                            var noAnim = Transaction()
+                            noAnim.disablesAnimations = true
+                            withTransaction(noAnim) {
+                                pinBubbleCoordinator.animatedMetrics = PinBubbleLensMetrics(
+                                    x: Double(startCenter.x),
+                                    y: Double(startCenter.y),
+                                    halfW: Double(buttonSize * 0.5),
+                                    halfH: Double(buttonSize * 0.5),
+                                    cornerRadius: Double(buttonSize * 0.5)
+                                )
+                                pinBubbleCoordinator.mode = .draggingUp
+                            }
                         }
-                        let target = CGPoint(x: geoSize.width / 2, y: geoSize.height * 0.56)
-                        pinBubbleCoordinator.lensMetrics = PinBubbleLensMetrics.viscoelasticDrag(
-                            startCenter: orbCenter,
-                            targetCenter: target,
-                            fingerLocation: value.location,
-                            velocity: value.velocity,
-                            baseRadius: Double(buttonSize / 2)
+
+                        let smoothed = PinSpringBoardPhysics.smoothVelocity(
+                            instantaneous: value.velocity,
+                            previous: pinBubbleCoordinator.smoothedFingerVelocity
                         )
-                        if !pinBubbleCoordinator.didCrossStretchThreshold && value.translation.height < -44 {
+                        pinBubbleCoordinator.smoothedFingerVelocity = smoothed
+
+                        let targetCenter = CGPoint(x: geoSize.width * 0.5, y: geoSize.height * 0.46)
+                        let dragMetrics = PinSpringBoardPhysics.viscoelasticDragFromResting(
+                            startCenter: startCenter,
+                            targetCenter: targetCenter,
+                            fingerLocation: value.location,
+                            smoothedVelocity: smoothed,
+                            baseRadius: Double(buttonSize * 0.5)
+                        )
+                        withAnimation(.interactiveSpring(response: 0.11, dampingFraction: 0.88)) {
+                            pinBubbleCoordinator.animatedMetrics = dragMetrics
+                        }
+
+                        if !pinBubbleCoordinator.didCrossStretchThreshold && value.translation.height < -42 {
                             pinBubbleCoordinator.didCrossStretchThreshold = true
                             IOSHaptics.shared.playPinStretchThreshold()
                         }
                     }
                     .onEnded { value in
-                        let dy = value.translation.height
-                        let vy = value.velocity.height
-                        if dy < -48 || vy < -460 {
-                            let speedNorm = min(max(Double(abs(vy)) / 1800.0, 0.25), 1.0)
-                            openPinComposer(velocityNorm: speedNorm)
+                        let startCenter = pinBubbleCoordinator.restingOrbCenter == .zero ? fallbackCenter : pinBubbleCoordinator.restingOrbCenter
+                        let smoothed = PinSpringBoardPhysics.smoothVelocity(
+                            instantaneous: value.velocity,
+                            previous: pinBubbleCoordinator.smoothedFingerVelocity
+                        )
+                        pinBubbleCoordinator.smoothedFingerVelocity = .zero
+                        let targetCenter = CGPoint(x: geoSize.width * 0.5, y: geoSize.height * 0.46)
+
+                        if PinSpringBoardPhysics.shouldCommitOpen(
+                            startY: startCenter.y,
+                            currentY: value.location.y,
+                            targetY: targetCenter.y,
+                            velocityY: smoothed.height
+                        ) {
+                            let cardW = min(366, max(288, geoSize.width - 28))
+                            let openTarget = PinBubbleLensMetrics(
+                                x: Double(targetCenter.x),
+                                y: Double(targetCenter.y),
+                                halfW: Double(cardW * 0.5),
+                                halfH: 64,
+                                cornerRadius: 34,
+                                power: 0.72,
+                                dispersion: 0.46,
+                                backdropBlur: 6.5
+                            )
+                            let (spring, speedNorm) = PinSpringBoardPhysics.velocityCoupledSpring(
+                                from: pinBubbleCoordinator.animatedMetrics.center,
+                                to: targetCenter,
+                                velocity: smoothed,
+                                reduceMotion: store.settings.reduceAnimations
+                            )
+                            IOSHaptics.shared.playPinComposerPop(speedNorm: speedNorm)
+                            withAnimation(spring) {
+                                pinBubbleCoordinator.mode = .composing
+                                pinBubbleCoordinator.animatedMetrics = openTarget
+                            }
                         } else {
                             IOSHaptics.shared.playPinRebound()
-                            withAnimation(.spring(response: 0.32, dampingFraction: 0.80)) {
-                                pinBubbleCoordinator.mode = .resting
+                            let restMetrics = PinBubbleLensMetrics(
+                                x: Double(startCenter.x),
+                                y: Double(startCenter.y),
+                                halfW: Double(buttonSize * 0.5),
+                                halfH: Double(buttonSize * 0.5),
+                                cornerRadius: Double(buttonSize * 0.5),
+                                power: 0.56,
+                                dispersion: 0.40,
+                                backdropBlur: 0
+                            )
+                            let (spring, _) = PinSpringBoardPhysics.velocityCoupledSpring(
+                                from: pinBubbleCoordinator.animatedMetrics.center,
+                                to: startCenter,
+                                velocity: smoothed,
+                                reduceMotion: store.settings.reduceAnimations
+                            )
+                            withAnimation(spring) {
+                                pinBubbleCoordinator.animatedMetrics = restMetrics
+                            }
+                            pinBubbleCoordinator.scheduleLaunchCompletion(after: store.settings.reduceAnimations ? 0.14 : 0.28) {
+                                var noAnim = Transaction()
+                                noAnim.disablesAnimations = true
+                                withTransaction(noAnim) {
+                                    pinBubbleCoordinator.backdropSnapshot = nil
+                                    pinBubbleCoordinator.mode = .resting
+                                }
                             }
                         }
                     }
             )
+        }
     }
 
     private func handleShellAppear() {

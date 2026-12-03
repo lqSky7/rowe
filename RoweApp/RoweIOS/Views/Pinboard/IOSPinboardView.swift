@@ -27,8 +27,16 @@ struct IOSPinboardView: View {
     @State private var recentlyDeletedPinId: String? = nil
     @State private var exportShareText: String? = nil
 
+    private var isDark: Bool { colorScheme == .dark }
+
     private var resolvedAccent: Color {
-        Color(hex: store.settings.accentColor.resolvedHex(isDark: colorScheme == .dark))
+        Color(hex: store.settings.accentColor.resolvedHex(isDark: isDark))
+    }
+
+    private var onAccentForeground: Color {
+        store.settings.accentColor.prefersDarkForeground(isDark: isDark)
+            ? Color(hex: "#111317")
+            : .white
     }
 
     private var allPins: [RoweDocument] {
@@ -75,6 +83,19 @@ struct IOSPinboardView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     filterBar
+                        .onGeometryChange(for: CGRect.self) { proxy in
+                            proxy.frame(in: .global)
+                        } action: { barRect in
+                            if pins.isEmpty && barRect.width > 120 {
+                                let colW = max(120, (barRect.width - 28 - 12) * 0.5)
+                                bubbleCoordinator.topLeftSlotRect = CGRect(
+                                    x: barRect.minX + 14,
+                                    y: max(156, barRect.maxY + 14),
+                                    width: colW,
+                                    height: 150
+                                )
+                            }
+                        }
 
                     if pins.isEmpty {
                         emptyStateView(isFiltered: isFiltered)
@@ -103,21 +124,26 @@ struct IOSPinboardView: View {
                                             }
                                         }
                                     )
+                                    .opacity(bubbleCoordinator.inFlightPinId == doc.id ? 0 : 1)
                                 }
                             }
                         }
                         .padding(.horizontal, 14)
                         .animation(
-                            store.settings.reduceAnimations ? .easeInOut(duration: 0.14) : .spring(response: 0.38, dampingFraction: 0.84),
+                            store.settings.reduceAnimations ? .easeInOut(duration: 0.14) : .spring(response: 0.36, dampingFraction: 0.84),
                             value: pins.map(\.id)
                         )
                         .onGeometryChange(for: CGRect.self) { proxy in
                             proxy.frame(in: .global)
                         } action: { rect in
                             if rect.width > 120 {
-                                bubbleCoordinator.topLeftSlotCenter = CGPoint(
-                                    x: rect.minX + rect.width * 0.25,
-                                    y: max(180, rect.minY + 72)
+                                let innerW = rect.width - 28
+                                let colW = max(120, (innerW - 12) * 0.5)
+                                bubbleCoordinator.topLeftSlotRect = CGRect(
+                                    x: rect.minX + 14,
+                                    y: max(150, rect.minY),
+                                    width: colW,
+                                    height: 150
                                 )
                             }
                         }
@@ -169,6 +195,10 @@ struct IOSPinboardView: View {
                 }
             }
         }
+        .task {
+            // Proactively ensure Camera & Photo Library permissions beforehand!
+            await PinMediaPermissionManager.shared.prefetchPermissionsIfNeeded()
+        }
         .sheet(isPresented: Binding(
             get: { activeDetailPinId != nil },
             set: { if !$0 { activeDetailPinId = nil } }
@@ -179,6 +209,7 @@ struct IOSPinboardView: View {
                     store: store,
                     doc: doc,
                     resolvedAccent: resolvedAccent,
+                    onAccentForeground: onAccentForeground,
                     onOpenConvertedDoc: { newDocId in
                         activeDetailPinId = nil
                         onOpenDoc(newDocId)
@@ -188,9 +219,10 @@ struct IOSPinboardView: View {
                         showUndoToast(for: id)
                     }
                 )
-                .presentationDetents([.large])
+                .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(28)
+                .presentationBackground(.ultraThinMaterial)
             }
         }
         .sheet(isPresented: Binding(
@@ -218,18 +250,11 @@ struct IOSPinboardView: View {
                         let isActive = selectedFilter == kind
                         Button {
                             IOSHaptics.shared.toggle()
-                            withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
                                 selectedFilter = kind
                             }
                         } label: {
-                            Text(kind.rawValue)
-                                .font(.system(size: 13.5, weight: isActive ? .semibold : .medium))
-                                .foregroundStyle(isActive ? .white : .primary)
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 7)
-                                .background(
-                                    Capsule().fill(isActive ? resolvedAccent : Color.primary.opacity(0.07))
-                                )
+                            filterPillLabel(title: kind.rawValue, isActive: isActive)
                         }
                         .buttonStyle(RowePressScaleStyle())
                     }
@@ -244,18 +269,11 @@ struct IOSPinboardView: View {
                             let isActive = selectedTag == entry.tag
                             Button {
                                 IOSHaptics.shared.toggle()
-                                withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
+                                withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
                                     selectedTag = isActive ? nil : entry.tag
                                 }
                             } label: {
-                                Text("#\(entry.tag)")
-                                    .font(.system(size: 12, weight: isActive ? .semibold : .medium))
-                                    .foregroundStyle(isActive ? resolvedAccent : .secondary)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
-                                    .background(
-                                        Capsule().fill(isActive ? resolvedAccent.opacity(0.16) : Color.primary.opacity(0.05))
-                                    )
+                                tagPillLabel(tag: entry.tag, isActive: isActive)
                             }
                             .buttonStyle(RowePressScaleStyle())
                         }
@@ -263,6 +281,48 @@ struct IOSPinboardView: View {
                     .padding(.horizontal, 14)
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func filterPillLabel(title: String, isActive: Bool) -> some View {
+        if isActive {
+            Text(title)
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(onAccentForeground)
+                .padding(.horizontal, 15)
+                .padding(.vertical, 7.5)
+                .background(Capsule().fill(resolvedAccent))
+                .contentShape(Capsule())
+        } else {
+            Text(title)
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 15)
+                .padding(.vertical, 7.5)
+                .contentShape(Capsule())
+                .roweIOSGlassCapsule(interactive: true)
+        }
+    }
+
+    @ViewBuilder
+    private func tagPillLabel(tag: String, isActive: Bool) -> some View {
+        if isActive {
+            Text("#\(tag)")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(onAccentForeground)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 5.5)
+                .background(Capsule().fill(resolvedAccent))
+                .contentShape(Capsule())
+        } else {
+            Text("#\(tag)")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 5.5)
+                .contentShape(Capsule())
+                .roweIOSGlassCapsule(interactive: true)
         }
     }
 
@@ -328,7 +388,7 @@ struct IOSPinboardView: View {
     }
 }
 
-// MARK: - Masonry Card View
+// MARK: - Masonry Card View (Zero Main-Thread Image Decode)
 
 private struct IOSPinMasonryCard: View {
     @Environment(\.colorScheme) private var colorScheme
@@ -344,19 +404,20 @@ private struct IOSPinMasonryCard: View {
         VStack(alignment: .leading, spacing: 0) {
             if let first = pin.attachments.first {
                 mediaPreview(first: first, totalCount: pin.attachments.count)
-            } else if let previewB64 = pin.link?.previewImageBase64,
-                      let data = Data(base64Encoded: previewB64),
-                      let uiImg = UIImage(data: data) {
-                Image(uiImage: uiImg)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(maxHeight: 130)
-                    .clipped()
+            } else if let previewB64 = pin.link?.previewImageBase64 {
+                PinCachedCGImageView(
+                    attachmentId: "link-\(doc.id)",
+                    base64: previewB64,
+                    maxPixel: 640,
+                    contentMode: .fill
+                )
+                .frame(maxHeight: 132)
+                .clipped()
             }
 
             if hasCardBodyText {
                 cardBody
-                    .padding(11)
+                    .padding(12)
             }
         }
         .background(cardSurface)
@@ -364,7 +425,7 @@ private struct IOSPinMasonryCard: View {
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .stroke(
-                    isHighlighted ? resolvedAccent : Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.08),
+                    isHighlighted ? resolvedAccent : Color.primary.opacity(colorScheme == .dark ? 0.13 : 0.08),
                     lineWidth: isHighlighted ? 2.0 : 0.8
                 )
         )
@@ -408,11 +469,13 @@ private struct IOSPinMasonryCard: View {
             Color(hex: first.dominantHex ?? (colorScheme == .dark ? "#222326" : "#EAEAE6"))
                 .aspectRatio(CGFloat(first.aspectRatio), contentMode: .fit)
                 .overlay {
-                    if let data = Data(base64Encoded: first.imageBase64), let uiImg = UIImage(data: data) {
-                        Image(uiImage: uiImg)
-                            .resizable()
-                            .scaledToFill()
-                    }
+                    PinCachedCGImageView(
+                        attachmentId: first.id,
+                        base64: first.imageBase64,
+                        dominantHex: first.dominantHex,
+                        maxPixel: 720,
+                        contentMode: .fill
+                    )
                 }
                 .clipped()
 
@@ -433,7 +496,10 @@ private struct IOSPinMasonryCard: View {
     }
 
     private var cardBody: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let trimmed = pin.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isShortQuote = pin.kind == .text && trimmed.count > 0 && trimmed.count <= 72
+
+        return VStack(alignment: .leading, spacing: 7) {
             if let link = pin.link {
                 HStack(spacing: 4) {
                     Image(systemName: "link")
@@ -452,10 +518,13 @@ private struct IOSPinMasonryCard: View {
                 }
             }
 
-            let trimmed = pin.text.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
                 Text(trimmed)
-                    .font(.system(size: pin.kind == .text ? 15 : 13.5, weight: pin.kind == .text ? .medium : .regular))
+                    .font(.system(
+                        size: isShortQuote ? 17.5 : (pin.kind == .text ? 15 : 13.5),
+                        weight: isShortQuote ? .semibold : (pin.kind == .text ? .medium : .regular),
+                        design: isShortQuote ? .serif : .default
+                    ))
                     .foregroundStyle(.primary)
                     .lineLimit(pin.kind == .text ? 8 : 3)
             }
@@ -466,9 +535,9 @@ private struct IOSPinMasonryCard: View {
                         Text("#\(tag)")
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(.secondary)
-                            .padding(.horizontal, 6)
+                            .padding(.horizontal, 6.5)
                             .padding(.vertical, 2.5)
-                            .background(Capsule().fill(Color.primary.opacity(0.06)))
+                            .background(Capsule().fill(Color.primary.opacity(0.07)))
                             .lineLimit(1)
                     }
                 }
@@ -481,13 +550,14 @@ private struct IOSPinMasonryCard: View {
     }
 }
 
-// MARK: - Pin Detail Sheet
+// MARK: - Pin Detail Sheet (Liquid Glass + Cached Images)
 
 private struct IOSPinDetailSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Bindable var store: WorkspaceStore
     let doc: RoweDocument
     let resolvedAccent: Color
+    let onAccentForeground: Color
     let onOpenConvertedDoc: (String) -> Void
     let onDeleted: () -> Void
 
@@ -511,16 +581,16 @@ private struct IOSPinDetailSheet: View {
                             linkSection(link)
                         }
 
-                        VStack(alignment: .leading, spacing: 6) {
+                        VStack(alignment: .leading, spacing: 8) {
                             Text("Note")
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(.system(size: 11.5, weight: .semibold))
                                 .foregroundStyle(.secondary)
                                 .textCase(.uppercase)
                             TextField("Add a caption or note…", text: $noteDraft, axis: .vertical)
                                 .font(.system(size: 16))
-                                .lineLimit(1...10)
-                                .padding(12)
-                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.05)))
+                                .lineLimit(2...10)
+                                .padding(13)
+                                .roweIOSGlassRoundedRect(radius: 16, interactive: true)
                                 .onChange(of: noteDraft) { _, updated in
                                     store.updatePin(id: doc.id) { $0.text = updated }
                                 }
@@ -535,7 +605,7 @@ private struct IOSPinDetailSheet: View {
                     .padding(18)
                 }
             }
-            .navigationTitle("Pin Details")
+            .navigationTitle(livePin?.kind == .media ? "Photo Pin" : (livePin?.kind == .link ? "Link Pin" : "Note Pin"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -568,16 +638,18 @@ private struct IOSPinDetailSheet: View {
     private func photoCarousel(_ attachments: [PinMediaAttachment]) -> some View {
         TabView {
             ForEach(attachments) { att in
-                if let data = Data(base64Encoded: att.imageBase64), let uiImg = UIImage(data: data) {
-                    Image(uiImage: uiImg)
-                        .resizable()
-                        .scaledToFit()
-                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                }
+                PinCachedCGImageView(
+                    attachmentId: att.id,
+                    base64: att.imageBase64,
+                    dominantHex: att.dominantHex,
+                    maxPixel: 1280,
+                    contentMode: .fit
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             }
         }
         .tabViewStyle(.page(indexDisplayMode: attachments.count > 1 ? .always : .never))
-        .frame(height: 300)
+        .frame(height: 310)
     }
 
     private func linkSection(_ link: PinLinkMetadata) -> some View {
@@ -601,13 +673,13 @@ private struct IOSPinDetailSheet: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.05)))
+        .roweIOSGlassRoundedRect(radius: 16, interactive: false)
     }
 
     private func tagsSection(_ pin: PinMetadata) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Tags")
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: 11.5, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .textCase(.uppercase)
 
@@ -626,9 +698,9 @@ private struct IOSPinDetailSheet: View {
                             }
                         }
                         .foregroundStyle(.primary)
-                        .padding(.horizontal, 10)
+                        .padding(.horizontal, 11)
                         .padding(.vertical, 6)
-                        .background(Capsule().fill(Color.primary.opacity(0.08)))
+                        .roweIOSGlassCapsule(interactive: true)
                     }
                 }
             }
@@ -639,14 +711,20 @@ private struct IOSPinDetailSheet: View {
                     .autocorrectionDisabled()
                     .submitLabel(.done)
                     .onSubmit(commitNewTag)
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, 13)
                     .padding(.vertical, 9)
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.05)))
+                    .roweIOSGlassRoundedRect(radius: 14, interactive: true)
 
-                Button("Add", action: commitNewTag)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(resolvedAccent)
-                    .disabled(newTagDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button(action: commitNewTag) {
+                    Text("Add")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(onAccentForeground)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
+                        .background(Capsule().fill(resolvedAccent))
+                }
+                .buttonStyle(RowePressScaleStyle())
+                .disabled(newTagDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
     }
@@ -655,7 +733,7 @@ private struct IOSPinDetailSheet: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("Detected Image Text (OCR)")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .textCase(.uppercase)
                 Spacer()
@@ -670,9 +748,9 @@ private struct IOSPinDetailSheet: View {
                 .font(.system(size: 13.5))
                 .foregroundStyle(.secondary)
                 .textSelection(.enabled)
-                .padding(12)
+                .padding(13)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.04)))
+                .roweIOSGlassRoundedRect(radius: 16, interactive: false)
         }
     }
 

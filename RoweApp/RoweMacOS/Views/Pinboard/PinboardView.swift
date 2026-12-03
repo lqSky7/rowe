@@ -24,6 +24,18 @@ struct PinboardView: View {
     @State private var isDropTargeted: Bool = false
     @State private var keyMonitor: Any? = nil
 
+    private var isDark: Bool { colorScheme == .dark }
+
+    private var resolvedAccent: Color {
+        Color(hex: store.settings.accentColor.resolvedHex(isDark: isDark))
+    }
+
+    private var onAccentForeground: Color {
+        store.settings.accentColor.prefersDarkForeground(isDark: isDark)
+            ? Color(hex: "#111317")
+            : .white
+    }
+
     private var allPins: [RoweDocument] {
         store.allPins()
     }
@@ -66,7 +78,10 @@ struct PinboardView: View {
 
         GeometryReader { geo in
             let cols = adaptiveColumns(for: geo.size.width)
-            ZStack(alignment: .bottom) {
+            let colWidth = max(160, (geo.size.width - 48 - CGFloat(cols - 1) * 14) / CGFloat(cols))
+
+            ZStack {
+                // Main Pinboard Canvas (softly blurs when the Liquid Glass Pin Composer rises, keeping content readable!)
                 VStack(spacing: 0) {
                     headerBar
                     filterStrip
@@ -84,9 +99,12 @@ struct PinboardView: View {
                                             doc: doc,
                                             pin: pin,
                                             isHighlighted: store.highlightedPinId == doc.id,
+                                            resolvedAccent: resolvedAccent,
                                             onTap: {
                                                 HapticsManager.shared.tap()
-                                                activeDetailPinId = doc.id
+                                                withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                                                    activeDetailPinId = doc.id
+                                                }
                                             },
                                             onConvertToDoc: {
                                                 _ = store.convertPinToDocument(pinId: doc.id, openImmediately: true)
@@ -96,6 +114,7 @@ struct PinboardView: View {
                                                 store.deletePin(id: doc.id)
                                             }
                                         )
+                                        .opacity(bubbleCoordinator.inFlightPinId == doc.id ? 0 : 1)
                                     }
                                 }
                             }
@@ -109,14 +128,43 @@ struct PinboardView: View {
                         }
                     }
                 }
+                .blur(radius: bubbleCoordinator.animatedMetrics.backdropBlur)
+                .onAppear {
+                    bubbleCoordinator.topLeftSlotRect = CGRect(x: 24, y: 112, width: colWidth, height: 140)
+                }
+                .onChange(of: geo.size.width) { _, _ in
+                    bubbleCoordinator.topLeftSlotRect = CGRect(x: 24, y: 112, width: colWidth, height: 140)
+                }
 
+                // Bottom-Center Resting Liquid Glass Bubble & SpringBoard Composer
                 MacPinComposerOverlay(store: store, coordinator: bubbleCoordinator)
+
+                // Sleek Content-Hugging Liquid Glass Pin Detail Modal (Replaces AppKit .sheet!)
+                if let id = activeDetailPinId,
+                   let doc = store.documents.first(where: { $0.id == id && $0.isPinboardItem }) {
+                    Color.black.opacity(isDark ? 0.34 : 0.18)
+                        .ignoresSafeArea()
+                        .onTapGesture {
+                            closeDetailModal()
+                        }
+                        .transition(.opacity)
+
+                    MacPinDetailModal(
+                        store: store,
+                        doc: doc,
+                        resolvedAccent: resolvedAccent,
+                        onAccentForeground: onAccentForeground,
+                        onClose: closeDetailModal
+                    )
+                    .padding(28)
+                    .transition(.roweConvergeUnblur)
+                }
             }
             .overlay {
                 if isDropTargeted {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 2.5, dash: [8, 6]))
-                        .background(Color.accentColor.opacity(0.06))
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .strokeBorder(resolvedAccent, style: StrokeStyle(lineWidth: 2.5, dash: [8, 6]))
+                        .background(resolvedAccent.opacity(0.06))
                         .padding(12)
                         .allowsHitTesting(false)
                 }
@@ -126,21 +174,12 @@ struct PinboardView: View {
                 return true
             }
         }
-        .sheet(isPresented: Binding(
-            get: { activeDetailPinId != nil },
-            set: { if !$0 { activeDetailPinId = nil } }
-        )) {
-            if let id = activeDetailPinId,
-               let doc = store.documents.first(where: { $0.id == id && $0.isPinboardItem }) {
-                MacPinDetailSheet(store: store, doc: doc) {
-                    activeDetailPinId = nil
-                }
-            }
-        }
         .onAppear {
             installBoardKeyMonitor()
             if let highlight = store.highlightedPinId {
-                activeDetailPinId = highlight
+                withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                    activeDetailPinId = highlight
+                }
                 store.highlightedPinId = nil
             }
         }
@@ -149,9 +188,17 @@ struct PinboardView: View {
         }
         .onChange(of: store.highlightedPinId) { _, newId in
             if let newId {
-                activeDetailPinId = newId
+                withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                    activeDetailPinId = newId
+                }
                 store.highlightedPinId = nil
             }
+        }
+    }
+
+    private func closeDetailModal() {
+        withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+            activeDetailPinId = nil
         }
     }
 
@@ -170,12 +217,12 @@ struct PinboardView: View {
 
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 12))
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.secondary)
                 TextField("Search pins, #tags, or OCR…", text: $searchText)
                     .textFieldStyle(.plain)
                     .font(.system(size: 13))
-                    .frame(width: 210)
+                    .frame(width: 214)
                 if !searchText.isEmpty {
                     Button {
                         searchText = ""
@@ -187,9 +234,9 @@ struct PinboardView: View {
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(Capsule().fill(Color.primary.opacity(0.06)))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .roweGlassCapsule(interactive: true)
 
             Menu {
                 Button("Export as Markdown…") { exportPinboard(format: "md") }
@@ -198,10 +245,12 @@ struct PinboardView: View {
             } label: {
                 Image(systemName: "square.and.arrow.up")
                     .font(.system(size: 13, weight: .medium))
-                    .frame(width: 30, height: 30)
+                    .frame(width: 34, height: 32)
+                    .contentShape(Circle())
             }
             .menuStyle(.borderlessButton)
-            .frame(width: 32)
+            .frame(width: 34, height: 32)
+            .roweGlass(in: Circle(), interactive: true)
             .help("Export Pinboard")
         }
         .padding(.horizontal, 24)
@@ -210,41 +259,44 @@ struct PinboardView: View {
     }
 
     private var filterStrip: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 6) {
-                ForEach(MacPinMediaFilter.allCases) { kind in
-                    let isActive = selectedFilter == kind
-                    Button {
-                        HapticsManager.shared.toggle()
-                        selectedFilter = kind
-                    } label: {
-                        Text(kind.rawValue)
-                            .font(.system(size: 12.5, weight: isActive ? .semibold : .medium))
-                            .foregroundStyle(isActive ? .white : .primary)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 5)
-                            .background(Capsule().fill(isActive ? Color.accentColor : Color.primary.opacity(0.06)))
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
+        HStack(spacing: 12) {
+            LiquidGlassSegmentedControl(
+                items: MacPinMediaFilter.allCases,
+                selection: $selectedFilter,
+                height: 32,
+                title: \.rawValue
+            )
+            .frame(width: 276, height: 32)
 
             if !topTags.isEmpty {
-                Divider().frame(height: 16).opacity(0.35)
+                Divider().frame(height: 16).opacity(0.30)
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(topTags, id: \.tag) { entry in
                             let isActive = selectedTag == entry.tag
                             Button {
                                 HapticsManager.shared.toggle()
-                                selectedTag = isActive ? nil : entry.tag
+                                withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                                    selectedTag = isActive ? nil : entry.tag
+                                }
                             } label: {
-                                Text("#\(entry.tag)")
-                                    .font(.system(size: 11.5, weight: isActive ? .semibold : .medium))
-                                    .foregroundStyle(isActive ? Color.accentColor : .secondary)
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 4)
-                                    .background(Capsule().fill(isActive ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.05)))
+                                if isActive {
+                                    Text("#\(entry.tag)")
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .foregroundStyle(onAccentForeground)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(Capsule().fill(resolvedAccent))
+                                        .contentShape(Capsule())
+                                } else {
+                                    Text("#\(entry.tag)")
+                                        .font(.system(size: 11.5, weight: .medium))
+                                        .foregroundStyle(.secondary)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .contentShape(Capsule())
+                                        .roweGlassCapsule(interactive: true)
+                                }
                             }
                             .buttonStyle(.plain)
                         }
@@ -255,7 +307,7 @@ struct PinboardView: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 24)
-        .padding(.bottom, 8)
+        .padding(.bottom, 10)
     }
 
     @ViewBuilder
@@ -277,12 +329,12 @@ struct PinboardView: View {
             RoweIsometricEmptyStateView(
                 kind: .pinboardEmpty,
                 title: "Your Pinboard is clear.",
-                subtitleHeadline: "Drop images, paste (⌘V), or open the bubble.",
+                subtitleHeadline: "Drop images, paste (⌘V), or swipe up the bubble.",
                 message: "Everything auto-tags on device with Apple Intelligence and indexes photo text via Vision OCR.",
                 actionTitle: "Create First Pin",
                 isPaused: store.settings.reduceAnimations
             ) {
-                bubbleCoordinator.open()
+                bubbleCoordinator.open(reduceMotion: store.settings.reduceAnimations)
             }
         }
     }
@@ -340,13 +392,16 @@ struct PinboardView: View {
     private func installBoardKeyMonitor() {
         removeBoardKeyMonitor()
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            if event.keyCode == 53 && activeDetailPinId != nil {
+                closeDetailModal()
+                return nil
+            }
             let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
             let key = event.charactersIgnoringModifiers?.lowercased()
-            // Avoid stealing shortcuts while typing inside a TextField/TextEditor unless composer is closed.
             let isTypingInField = (NSApp.keyWindow?.firstResponder as? NSTextView) != nil
 
             if mods == .command && key == "n" && !bubbleCoordinator.isExpanded && activeDetailPinId == nil {
-                bubbleCoordinator.open()
+                bubbleCoordinator.open(reduceMotion: store.settings.reduceAnimations)
                 return nil
             }
             if mods == .command && key == "v" && !isTypingInField && activeDetailPinId == nil {
@@ -390,13 +445,14 @@ struct PinboardView: View {
     }
 }
 
-// MARK: - macOS Masonry Card
+// MARK: - macOS Masonry Card (Zero Main-Thread Image Decode)
 
 private struct MacPinMasonryCard: View {
     @Environment(\.colorScheme) private var colorScheme
     let doc: RoweDocument
     let pin: PinMetadata
     let isHighlighted: Bool
+    let resolvedAccent: Color
     let onTap: () -> Void
     let onConvertToDoc: () -> Void
     let onDelete: () -> Void
@@ -404,17 +460,22 @@ private struct MacPinMasonryCard: View {
     @State private var isHovered: Bool = false
 
     var body: some View {
+        let trimmed = pin.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isShortQuote = pin.kind == .text && trimmed.count > 0 && trimmed.count <= 72
+
         VStack(alignment: .leading, spacing: 0) {
             if let first = pin.attachments.first {
                 ZStack(alignment: .topTrailing) {
                     Color(hex: first.dominantHex ?? (colorScheme == .dark ? "#222326" : "#EAEAE6"))
                         .aspectRatio(CGFloat(first.aspectRatio), contentMode: .fit)
                         .overlay {
-                            if let data = Data(base64Encoded: first.imageBase64), let nsImg = NSImage(data: data) {
-                                Image(nsImage: nsImg)
-                                    .resizable()
-                                    .scaledToFill()
-                            }
+                            PinCachedCGImageView(
+                                attachmentId: first.id,
+                                base64: first.imageBase64,
+                                dominantHex: first.dominantHex,
+                                maxPixel: 720,
+                                contentMode: .fill
+                            )
                         }
                         .clipped()
 
@@ -435,12 +496,12 @@ private struct MacPinMasonryCard: View {
             }
 
             if hasBodyContent {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 7) {
                     if let link = pin.link {
                         HStack(spacing: 4) {
                             Image(systemName: "link")
                                 .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(Color.accentColor)
+                                .foregroundStyle(resolvedAccent)
                             Text(link.domain)
                                 .font(.system(size: 11, weight: .semibold))
                                 .foregroundStyle(.secondary)
@@ -453,10 +514,13 @@ private struct MacPinMasonryCard: View {
                         }
                     }
 
-                    let trimmed = pin.text.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !trimmed.isEmpty {
                         Text(trimmed)
-                            .font(.system(size: pin.kind == .text ? 14 : 12.5, weight: pin.kind == .text ? .medium : .regular))
+                            .font(.system(
+                                size: isShortQuote ? 16.5 : (pin.kind == .text ? 14 : 12.5),
+                                weight: isShortQuote ? .semibold : (pin.kind == .text ? .medium : .regular),
+                                design: isShortQuote ? .serif : .default
+                            ))
                             .lineLimit(pin.kind == .text ? 9 : 3)
                     }
 
@@ -466,8 +530,8 @@ private struct MacPinMasonryCard: View {
                                 Text("#\(tag)")
                                     .font(.system(size: 10.5, weight: .medium))
                                     .foregroundStyle(.secondary)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
+                                    .padding(.horizontal, 6.5)
+                                    .padding(.vertical, 2.5)
                                     .background(Capsule().fill(Color.primary.opacity(0.06)))
                                     .lineLimit(1)
                             }
@@ -478,23 +542,23 @@ private struct MacPinMasonryCard: View {
                             .foregroundStyle(.tertiary)
                     }
                 }
-                .padding(11)
+                .padding(12)
             }
         }
-        .background(Color(nsColor: .controlBackgroundColor).opacity(colorScheme == .dark ? 0.72 : 0.96))
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(Color(nsColor: .controlBackgroundColor).opacity(colorScheme == .dark ? 0.76 : 0.96))
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .stroke(
-                    isHighlighted ? Color.accentColor : Color.primary.opacity(isHovered ? 0.18 : 0.09),
+                    isHighlighted ? resolvedAccent : Color.primary.opacity(isHovered ? 0.20 : 0.09),
                     lineWidth: isHighlighted ? 2.0 : 0.9
                 )
         )
-        .shadow(color: .black.opacity(isHovered ? 0.14 : 0.06), radius: isHovered ? 12 : 6, y: isHovered ? 5 : 2)
+        .shadow(color: .black.opacity(isHovered ? 0.16 : 0.06), radius: isHovered ? 14 : 6, y: isHovered ? 5 : 2)
         .scaleEffect(isHovered ? 1.01 : 1.0)
         .animation(.easeOut(duration: 0.14), value: isHovered)
         .onHover { isHovered = $0 }
-        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .onTapGesture(perform: onTap)
         .contextMenu {
             if let urlStr = pin.link?.urlString, let url = URL(string: urlStr) {
@@ -520,160 +584,344 @@ private struct MacPinMasonryCard: View {
     }
 }
 
-// MARK: - macOS Pin Detail Sheet
+// MARK: - Redesigned Content-Hugging Liquid Glass Pin Detail Modal (Zero Dead Space!)
 
-private struct MacPinDetailSheet: View {
+private struct MacPinDetailModal: View {
+    @Environment(\.colorScheme) private var colorScheme
     @Bindable var store: WorkspaceStore
     let doc: RoweDocument
+    let resolvedAccent: Color
+    let onAccentForeground: Color
     let onClose: () -> Void
 
     @State private var noteDraft: String = ""
     @State private var newTagDraft: String = ""
+    @State private var currentPhotoIndex: Int = 0
+    @State private var isTrashHovered: Bool = false
 
     private var livePin: PinMetadata? {
         store.documents.first(where: { $0.id == doc.id })?.pinMetadata
     }
 
+    private var kindLabel: (icon: String, title: String) {
+        switch livePin?.kind ?? .text {
+        case .media: return ("photo.on.rectangle.angled", "Photo Pin")
+        case .link: return ("link", "Link Pin")
+        case .text: return ("quote.opening", "Note Pin")
+        }
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text("Pin Details")
-                    .font(.system(size: 16, weight: .semibold))
-                Spacer()
-                Button("Convert to Document") {
+        let hasPhotos = !(livePin?.attachments.isEmpty ?? true)
+        let hasLongOCR = (livePin?.extractedOCRText?.count ?? 0) > 220
+
+        VStack(alignment: .leading, spacing: 16) {
+            // Sleek Liquid Glass Header
+            HStack(spacing: 10) {
+                HStack(spacing: 6) {
+                    Image(systemName: kindLabel.icon)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(resolvedAccent)
+                    Text(kindLabel.title)
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(.primary)
+                    if let created = livePin?.createdAt {
+                        Text("· \(created.formatted(date: .abbreviated, time: .shortened))")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                Spacer(minLength: 12)
+
+                // Convert to Document Glass Pill (>= 34x30pt hit target)
+                Button {
+                    HapticsManager.shared.tap()
                     _ = store.convertPinToDocument(pinId: doc.id, openImmediately: true)
                     onClose()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "doc.text")
+                            .font(.system(size: 11.5, weight: .semibold))
+                        Text("Open as Doc")
+                            .font(.system(size: 12, weight: .semibold))
+                    }
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 11)
+                    .frame(height: 30)
+                    .contentShape(Capsule())
                 }
-                Button("Delete", role: .destructive) {
+                .buttonStyle(.plain)
+                .roweGlassCapsule(interactive: true)
+                .help("Convert Pin into a Rowe Document")
+
+                // Delete Glass Circle (>= 34x30pt hit target)
+                Button {
+                    HapticsManager.shared.destructive()
                     store.deletePin(id: doc.id)
                     onClose()
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(isTrashHovered ? Color.red : .secondary)
+                        .frame(width: 34, height: 30)
+                        .contentShape(Capsule())
                 }
-                Button("Done", action: onClose)
-                    .keyboardShortcut(.escape, modifiers: [])
+                .buttonStyle(.plain)
+                .roweGlassCapsule(interactive: true)
+                .onHover { isTrashHovered = $0 }
+                .help("Delete Pin")
+
+                // Close Glass Circle (Esc)
+                Button {
+                    HapticsManager.shared.tap()
+                    onClose()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 34, height: 30)
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .roweGlassCapsule(interactive: true)
+                .keyboardShortcut(.escape, modifiers: [])
+                .help("Close (Esc)")
             }
-            .padding(16)
 
-            Divider().opacity(0.3)
-
-            ScrollView {
-                if let pin = livePin {
-                    VStack(alignment: .leading, spacing: 16) {
-                        if !pin.attachments.isEmpty {
-                            ScrollView(.horizontal, showsIndicators: true) {
-                                HStack(spacing: 12) {
-                                    ForEach(pin.attachments) { att in
-                                        if let data = Data(base64Encoded: att.imageBase64), let nsImg = NSImage(data: data) {
-                                            Image(nsImage: nsImg)
-                                                .resizable()
-                                                .scaledToFit()
-                                                .frame(maxHeight: 280)
-                                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        if let link = pin.link {
-                            VStack(alignment: .leading, spacing: 4) {
-                                if let title = link.title, !title.isEmpty {
-                                    Text(title).font(.system(size: 15, weight: .semibold))
-                                }
-                                if let summary = link.summary, !summary.isEmpty {
-                                    Text(summary).font(.system(size: 13)).foregroundStyle(.secondary)
-                                }
-                                if let url = URL(string: link.urlString) {
-                                    Button(link.urlString) { NSWorkspace.shared.open(url) }
-                                        .buttonStyle(.link)
-                                        .font(.system(size: 12.5))
-                                }
-                            }
-                            .padding(12)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.05)))
-                        }
-
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("NOTE")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                            TextEditor(text: $noteDraft)
-                                .font(.system(size: 14))
-                                .frame(minHeight: 72, maxHeight: 160)
-                                .padding(8)
-                                .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.05)))
-                                .onChange(of: noteDraft) { _, updated in
-                                    store.updatePin(id: doc.id) { $0.text = updated }
-                                }
-                        }
-
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("TAGS")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                            HStack(spacing: 6) {
-                                ForEach(pin.effectiveTags, id: \.self) { tag in
-                                    HStack(spacing: 4) {
-                                        Text("#\(tag)")
-                                            .font(.system(size: 12, weight: .medium))
-                                        Button {
-                                            store.removePinTag(id: doc.id, tag: tag)
-                                        } label: {
-                                            Image(systemName: "xmark")
-                                                .font(.system(size: 9, weight: .bold))
-                                        }
-                                        .buttonStyle(.plain)
-                                    }
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 4)
-                                    .background(Capsule().fill(Color.primary.opacity(0.08)))
-                                }
-                            }
-                            HStack(spacing: 8) {
-                                TextField("Add tag…", text: $newTagDraft)
-                                    .textFieldStyle(.roundedBorder)
-                                    .frame(width: 200)
-                                    .onSubmit(commitTag)
-                                Button("Add", action: commitTag)
-                            }
-                        }
-
-                        if let ocr = pin.extractedOCRText, !ocr.isEmpty {
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack {
-                                    Text("DETECTED IMAGE TEXT (OCR)")
-                                        .font(.system(size: 11, weight: .semibold))
-                                        .foregroundStyle(.secondary)
-                                    Spacer()
-                                    Button("Copy OCR") {
-                                        NSPasteboard.general.clearContents()
-                                        NSPasteboard.general.setString(ocr, forType: .string)
-                                    }
-                                    .font(.system(size: 12))
-                                }
-                                Text(ocr)
-                                    .font(.system(size: 12.5))
-                                    .foregroundStyle(.secondary)
-                                    .textSelection(.enabled)
-                                    .padding(10)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.04)))
-                            }
-                        }
+            if let pin = livePin {
+                if hasPhotos || hasLongOCR {
+                    ScrollView {
+                        detailBody(pin: pin)
                     }
-                    .padding(18)
+                    .frame(maxHeight: 520)
+                } else {
+                    detailBody(pin: pin)
                 }
             }
         }
-        .frame(width: 560, height: 540)
+        .padding(20)
+        .frame(width: hasPhotos ? 560 : 488)
+        .fixedSize(horizontal: false, vertical: !hasPhotos && !hasLongOCR)
+        .roweGlassRoundedRect(radius: 24, interactive: false)
+        .shadow(color: .black.opacity(colorScheme == .dark ? 0.48 : 0.18), radius: 30, y: 12)
         .onAppear {
             noteDraft = livePin?.text ?? ""
+            currentPhotoIndex = 0
+        }
+    }
+
+    @ViewBuilder
+    private func detailBody(pin: PinMetadata) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            // 1. Hero Photo Stage (only when media attachments exist)
+            if !pin.attachments.isEmpty {
+                let safeIndex = min(max(0, currentPhotoIndex), pin.attachments.count - 1)
+                let currentAtt = pin.attachments[safeIndex]
+                ZStack {
+                    PinCachedCGImageView(
+                        attachmentId: currentAtt.id,
+                        base64: currentAtt.imageBase64,
+                        dominantHex: currentAtt.dominantHex,
+                        maxPixel: 1280,
+                        contentMode: .fit
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: 330)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+
+                    if pin.attachments.count > 1 {
+                        HStack {
+                            Button {
+                                HapticsManager.shared.tap()
+                                currentPhotoIndex = (safeIndex - 1 + pin.attachments.count) % pin.attachments.count
+                            } label: {
+                                Image(systemName: "chevron.left")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .frame(width: 34, height: 34)
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .roweGlass(in: Circle(), interactive: true)
+
+                            Spacer()
+
+                            Button {
+                                HapticsManager.shared.tap()
+                                currentPhotoIndex = (safeIndex + 1) % pin.attachments.count
+                            } label: {
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .frame(width: 34, height: 34)
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .roweGlass(in: Circle(), interactive: true)
+                        }
+                        .padding(.horizontal, 10)
+
+                        VStack {
+                            Spacer()
+                            Text("\(safeIndex + 1) / \(pin.attachments.count)")
+                                .font(.system(size: 11, weight: .semibold))
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 3.5)
+                                .roweGlassCapsule(interactive: false)
+                                .padding(.bottom, 8)
+                        }
+                    }
+                }
+            }
+
+            // 2. Rich Link Card (only when URL metadata exists)
+            if let link = pin.link {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if let title = link.title, !title.isEmpty {
+                            Text(title)
+                                .font(.system(size: 14.5, weight: .semibold))
+                                .lineLimit(2)
+                        }
+                        if let summary = link.summary, !summary.isEmpty {
+                            Text(summary)
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                        }
+                        Text(link.domain)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(resolvedAccent)
+                    }
+                    Spacer()
+                    if let url = URL(string: link.urlString) {
+                        Button {
+                            NSWorkspace.shared.open(url)
+                        } label: {
+                            Image(systemName: "arrow.up.right")
+                                .font(.system(size: 12.5, weight: .bold))
+                                .frame(width: 34, height: 32)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .roweGlass(in: Circle(), interactive: true)
+                    }
+                }
+                .padding(13)
+                .roweGlassRoundedRect(radius: 15, interactive: false)
+            }
+
+            // 3. Auto-Growing Editorial Note Well (Zero Ugly Fixed Black Box!)
+            TextField("Write a note or caption…", text: $noteDraft, axis: .vertical)
+                .textFieldStyle(.plain)
+                .font(.system(size: 15, weight: .regular))
+                .lineLimit(2...10)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .roweGlassRoundedRect(radius: 15, interactive: true)
+                .onChange(of: noteDraft) { _, updated in
+                    store.updatePin(id: doc.id) { $0.text = updated }
+                }
+
+            // 4. Compact Liquid Glass Tag Bar + Inline Add Input
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(spacing: 6) {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(pin.effectiveTags, id: \.self) { tag in
+                                HStack(spacing: 5) {
+                                    Text("#\(tag)")
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundStyle(.primary)
+                                    Button {
+                                        HapticsManager.shared.tap()
+                                        store.removePinTag(id: doc.id, tag: tag)
+                                    } label: {
+                                        Image(systemName: "xmark")
+                                            .font(.system(size: 9, weight: .bold))
+                                            .foregroundStyle(.secondary)
+                                            .frame(width: 16, height: 16)
+                                            .contentShape(Circle())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                                .padding(.leading, 10)
+                                .padding(.trailing, 6)
+                                .padding(.vertical, 5)
+                                .roweGlassCapsule(interactive: true)
+                            }
+                        }
+                    }
+
+                    Spacer(minLength: 4)
+
+                    HStack(spacing: 6) {
+                        TextField("+ tag", text: $newTagDraft)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12))
+                            .frame(width: 96)
+                            .onSubmit(commitTag)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5.5)
+                            .roweGlassCapsule(interactive: true)
+
+                        if !newTagDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Button(action: commitTag) {
+                                Text("Add")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(onAccentForeground)
+                                    .padding(.horizontal, 11)
+                                    .frame(height: 27)
+                                    .background(Capsule().fill(resolvedAccent))
+                                    .contentShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+
+            // 5. Vision OCR Excerpt (only when image text was recognized)
+            if let ocr = pin.extractedOCRText, !ocr.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("Detected Image Text")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .textCase(.uppercase)
+                        Spacer()
+                        Button {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(ocr, forType: .string)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "doc.on.doc")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                Text("Copy")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                            }
+                            .foregroundStyle(resolvedAccent)
+                            .padding(.horizontal, 9)
+                            .frame(height: 26)
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .roweGlassCapsule(interactive: true)
+                    }
+                    Text(ocr)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .roweGlassRoundedRect(radius: 14, interactive: false)
+                }
+            }
         }
     }
 
     private func commitTag() {
         let cleaned = newTagDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { return }
+        HapticsManager.shared.tap()
         store.addPinTag(id: doc.id, tag: cleaned)
         newTagDraft = ""
     }

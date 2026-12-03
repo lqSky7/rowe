@@ -2,13 +2,14 @@ import SwiftUI
 import UIKit
 import RoweCore
 
-// MARK: - Pin Bubble Coordinator
+// MARK: - Pin Bubble State & Coordinator
 
 enum IOSPinBubbleMode: Equatable {
     case resting
     case draggingUp
     case composing
     case pickingMedia
+    case draggingToLaunch
     case launching
 }
 
@@ -18,11 +19,18 @@ final class IOSPinBubbleCoordinator {
     var mode: IOSPinBubbleMode = .resting
     var draftText: String = ""
     var draftAttachments: [PinMediaAttachment] = []
-    var lensMetrics: PinBubbleLensMetrics = PinBubbleLensMetrics()
+    var animatedMetrics: PinBubbleLensMetrics = PinBubbleLensMetrics()
     var sloshVelocity: Double = 0
+    var smoothedFingerVelocity: CGSize = .zero
     var restingOrbCenter: CGPoint = .zero
-    var topLeftSlotCenter: CGPoint = CGPoint(x: 110, y: 240)
+    var topLeftSlotRect: CGRect = CGRect(x: 14, y: 186, width: 175, height: 150)
+    var inFlightPinId: String? = nil
     var didCrossStretchThreshold: Bool = false
+    var isArmedForLaunch: Bool = false
+    var backdropSnapshot: UIImage? = nil
+
+    @ObservationIgnored weak var snapshotSourceView: UIView?
+    @ObservationIgnored private var launchFinishTask: Task<Void, Never>?
 
     var isOverlayActive: Bool {
         mode != .resting
@@ -32,51 +40,97 @@ final class IOSPinBubbleCoordinator {
         !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !draftAttachments.isEmpty
     }
 
+    var detectedLinkDomain: String? {
+        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return nil }
+        let ns = draftText as NSString
+        let matches = detector.matches(in: draftText, options: [], range: NSRange(location: 0, length: ns.length))
+        guard let url = matches.first?.url,
+              let scheme = url.scheme?.lowercased(),
+              (scheme == "http" || scheme == "https"),
+              let host = url.host else { return nil }
+        return host.replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression)
+    }
+
+    func captureBackdropIfNeeded() {
+        guard let view = snapshotSourceView, view.bounds.width > 20, view.bounds.height > 20 else { return }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = min(UIScreen.main.scale, 2.0)
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(bounds: view.bounds, format: format)
+        backdropSnapshot = renderer.image { _ in
+            view.drawHierarchy(in: view.bounds, afterScreenUpdates: false)
+        }
+    }
+
+    func cancelTasks() {
+        launchFinishTask?.cancel()
+        launchFinishTask = nil
+    }
+
+    func scheduleLaunchCompletion(after seconds: TimeInterval, action: @escaping @MainActor () -> Void) {
+        launchFinishTask?.cancel()
+        launchFinishTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(max(0.08, seconds) * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            action()
+        }
+    }
+
     func resetDraft() {
         draftText = ""
         draftAttachments = []
         sloshVelocity = 0
+        smoothedFingerVelocity = .zero
         didCrossStretchThreshold = false
+        isArmedForLaunch = false
     }
 }
 
-// MARK: - Custom UITextView Supporting Image + URL + Text Paste
+// MARK: - Invisible UIKit Input Layer (Seated OUTSIDE .layerEffect -> Guaranteed Zero Yellow Shader Warning!)
 
-private struct PinPasteTextView: UIViewRepresentable {
+private struct PinTransparentTextInputView: UIViewRepresentable {
     @Binding var text: String
     @Binding var measuredHeight: CGFloat
     var isFocused: Bool
+    var caretColor: UIColor
     var onPasteImage: (UIImage) -> Void
+    var onFocusChanged: (Bool) -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
     }
 
-    func makeUIView(context: Context) -> ImagePasteUITextView {
-        let tv = ImagePasteUITextView()
+    func makeUIView(context: Context) -> InvisiblePasteUITextView {
+        let tv = InvisiblePasteUITextView()
         tv.delegate = context.coordinator
         tv.onPasteImage = onPasteImage
         tv.backgroundColor = .clear
+        tv.isOpaque = false
         tv.font = UIFont.systemFont(ofSize: 16.5, weight: .regular)
-        tv.textColor = .label
-        tv.tintColor = .tintColor
+        // Invisible glyphs so ONLY our pure-SwiftUI refracted Text layer underneath renders pixels,
+        // while keeping native iOS caret, selection handles, autocorrect, and clipboard image paste!
+        tv.textColor = .clear
+        tv.tintColor = caretColor
         tv.isScrollEnabled = false
-        tv.textContainerInset = UIEdgeInsets(top: 10, left: 6, bottom: 10, right: 6)
+        tv.textContainerInset = UIEdgeInsets(top: 8, left: 4, bottom: 8, right: 4)
         tv.textContainer.lineFragmentPadding = 0
         tv.autocorrectionType = .yes
         tv.returnKeyType = .default
         return tv
     }
 
-    func updateUIView(_ uiView: ImagePasteUITextView, context: Context) {
+    func updateUIView(_ uiView: InvisiblePasteUITextView, context: Context) {
         context.coordinator.parent = self
         uiView.onPasteImage = onPasteImage
+        uiView.tintColor = caretColor
         if uiView.text != text {
             uiView.text = text
         }
         if isFocused && !uiView.isFirstResponder {
             DispatchQueue.main.async {
-                uiView.becomeFirstResponder()
+                if !uiView.isFirstResponder {
+                    uiView.becomeFirstResponder()
+                }
             }
         } else if !isFocused && uiView.isFirstResponder {
             uiView.resignFirstResponder()
@@ -84,12 +138,12 @@ private struct PinPasteTextView: UIViewRepresentable {
         recalcHeight(uiView)
     }
 
-    private func recalcHeight(_ tv: UITextView) {
+    fileprivate func recalcHeight(_ tv: UITextView) {
         let width = max(180, tv.bounds.width)
         let fit = tv.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
-        let clamped = min(max(46, fit.height), 160)
-        tv.isScrollEnabled = fit.height > 160
-        if abs(clamped - measuredHeight) > 1.5 {
+        let clamped = min(max(42, fit.height), 164)
+        tv.isScrollEnabled = fit.height > 164
+        if abs(clamped - measuredHeight) > 1.0 {
             DispatchQueue.main.async {
                 measuredHeight = clamped
             }
@@ -97,8 +151,16 @@ private struct PinPasteTextView: UIViewRepresentable {
     }
 
     final class Coordinator: NSObject, UITextViewDelegate {
-        var parent: PinPasteTextView
-        init(parent: PinPasteTextView) { self.parent = parent }
+        var parent: PinTransparentTextInputView
+        init(parent: PinTransparentTextInputView) { self.parent = parent }
+
+        func textViewDidBeginEditing(_ textView: UITextView) {
+            parent.onFocusChanged(true)
+        }
+
+        func textViewDidEndEditing(_ textView: UITextView) {
+            parent.onFocusChanged(false)
+        }
 
         func textViewDidChange(_ textView: UITextView) {
             parent.text = textView.text ?? ""
@@ -106,7 +168,7 @@ private struct PinPasteTextView: UIViewRepresentable {
         }
     }
 
-    final class ImagePasteUITextView: UITextView {
+    final class InvisiblePasteUITextView: UITextView {
         var onPasteImage: ((UIImage) -> Void)?
 
         override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
@@ -126,353 +188,744 @@ private struct PinPasteTextView: UIViewRepresentable {
     }
 }
 
+// MARK: - Animatable Optical Liquid Glass Backdrop + Rim Scene (Modeled on lnreader-ios RefractingOnboardingLens)
+
+private struct PinRefractingBackdropCanvas: View, Animatable {
+    var metrics: PinBubbleLensMetrics
+    let screenSize: CGSize
+    let backdropSnapshot: UIImage?
+    let accentColor: Color
+    let isDark: Bool
+    let reduceTransparency: Bool
+
+    nonisolated var animatableData: PinBubbleLensMetrics {
+        get { metrics }
+        set { metrics = newValue }
+    }
+
+    var body: some View {
+        let w = max(16, metrics.width)
+        let h = max(16, metrics.height)
+        let r = metrics.cornerRadius
+        let blurAmt = metrics.backdropBlur
+        let veilOpacity = min(0.22, Double(blurAmt) / 28.0)
+
+        ZStack {
+            // 1. Softly blurred readable Pinboard backdrop
+            if let snap = backdropSnapshot {
+                Image(uiImage: snap)
+                    .resizable()
+                    .frame(width: screenSize.width, height: screenSize.height)
+                    .blur(radius: blurAmt, opaque: true)
+                    .overlay(Color.black.opacity(isDark ? veilOpacity : veilOpacity * 0.55))
+            } else {
+                Color.black.opacity(veilOpacity)
+            }
+
+            // 2. Soft ambient under-shadow beneath the floating glass bubble
+            RoundedRectangle(cornerRadius: r, style: .continuous)
+                .fill(Color.black.opacity(isDark ? 0.36 : 0.14))
+                .frame(width: w * 0.94, height: h * 0.94)
+                .blur(radius: 18)
+                .position(x: metrics.x, y: metrics.y + 10)
+
+            // 3. True Metal optical lens (`pinBackdropLens`) refracting the blurred Pinboard + subtle bottom accent caustic
+            if !reduceTransparency, let snap = backdropSnapshot, metrics.power > 0.02 {
+                ZStack {
+                    Image(uiImage: snap)
+                        .resizable()
+                        .frame(width: screenSize.width, height: screenSize.height)
+                        .blur(radius: max(1.5, blurAmt * 0.55), opaque: true)
+
+                    // Subtle app-accent caustic beneath the lower (+y) rim so barrel refraction bends it into the glass edge
+                    Ellipse()
+                        .fill(
+                            RadialGradient(
+                                colors: [
+                                    accentColor.opacity(0.26),
+                                    accentColor.opacity(0.08),
+                                    accentColor.opacity(0.0)
+                                ],
+                                center: .center,
+                                startRadius: 2,
+                                endRadius: max(16, metrics.halfW * 0.85)
+                            )
+                        )
+                        .frame(width: w * 0.86, height: max(20, h * 0.42))
+                        .blur(radius: 8)
+                        .position(x: metrics.x, y: metrics.y + metrics.halfH * 0.62)
+                }
+                .frame(width: screenSize.width, height: screenSize.height)
+                .compositingGroup()
+                .layerEffect(
+                    ShaderLibrary.pinBackdropLens(
+                        .float2(Float(metrics.x), Float(metrics.y)),
+                        .float2(Float(metrics.halfW), Float(metrics.halfH)),
+                        .float(Float(r)),
+                        .float(Float(metrics.power)),
+                        .float(Float(metrics.dispersion)),
+                        .float(isDark ? 1.0 : 0.0)
+                    ),
+                    maxSampleOffset: CGSize(width: 96, height: 96)
+                )
+            } else {
+                RoundedRectangle(cornerRadius: r, style: .continuous)
+                    .fill(.ultraThinMaterial)
+                    .frame(width: w, height: h)
+                    .position(x: metrics.x, y: metrics.y)
+            }
+
+            // 4. Crisp optical specular glass rim
+            RoundedRectangle(cornerRadius: r, style: .continuous)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [
+                            .white.opacity(isDark ? 0.62 : 0.85),
+                            .white.opacity(isDark ? 0.10 : 0.24),
+                            accentColor.opacity(0.22),
+                            .white.opacity(isDark ? 0.26 : 0.45)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 1.0
+                )
+                .frame(width: w, height: h)
+                .position(x: metrics.x, y: metrics.y)
+        }
+        .frame(width: screenSize.width, height: screenSize.height)
+        .allowsHitTesting(false)
+    }
+}
+
+// MARK: - Animatable Interior Container Tracking Exact Bubble Frame
+
+private struct PinAnimatableBubbleFrame<Content: View>: View, Animatable {
+    var metrics: PinBubbleLensMetrics
+    let content: (CGSize, CGFloat) -> Content
+
+    nonisolated var animatableData: PinBubbleLensMetrics {
+        get { metrics }
+        set { metrics = newValue }
+    }
+
+    var body: some View {
+        let w = max(24, metrics.width)
+        let h = max(24, metrics.height)
+        let r = metrics.cornerRadius
+        content(CGSize(width: w, height: h), r)
+            .frame(width: w, height: h)
+            .clipShape(RoundedRectangle(cornerRadius: r, style: .continuous))
+            .position(x: metrics.x, y: metrics.y)
+    }
+}
+
 // MARK: - Morphing Liquid Glass Pin Composer Overlay
 
 struct IOSPinComposerOverlay: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Bindable var store: WorkspaceStore
     @Bindable var coordinator: IOSPinBubbleCoordinator
     let keyboardHeight: CGFloat
     let resolvedAccent: Color
 
-    @State private var measuredTextHeight: CGFloat = 48
-    @State private var composerDragOffset: CGSize = .zero
+    @State private var measuredTextHeight: CGFloat = 44
     @State private var isTextFocused: Bool = false
 
+    private var isDark: Bool { colorScheme == .dark }
     private var reduceMotion: Bool { store.settings.reduceAnimations }
+
+    private var onAccentForeground: Color {
+        store.settings.accentColor.prefersDarkForeground(isDark: isDark)
+            ? Color(hex: "#111317")
+            : .white
+    }
 
     var body: some View {
         GeometryReader { geo in
             ZStack {
                 if coordinator.isOverlayActive {
-                    scrimLayer
-                    bubbleLayer(in: geo.size)
+                    // Tap outside scrim (dismisses cleanly if empty or armed; dismisses keyboard first if typing)
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            handleBackdropTap(in: geo.size)
+                        }
+
+                    PinRefractingBackdropCanvas(
+                        metrics: coordinator.animatedMetrics,
+                        screenSize: geo.size,
+                        backdropSnapshot: coordinator.backdropSnapshot,
+                        accentColor: resolvedAccent,
+                        isDark: isDark,
+                        reduceTransparency: reduceTransparency
+                    )
+
+                    PinAnimatableBubbleFrame(metrics: coordinator.animatedMetrics) { bubbleSize, radius in
+                        bubbleInteriorContent(bubbleSize: bubbleSize, cornerRadius: radius, screenSize: geo.size)
+                    }
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height)
+            .onChange(of: coordinator.mode) { oldMode, newMode in
+                syncAnimatedMetricsForModeTransition(from: oldMode, to: newMode, screenSize: geo.size)
+            }
+            .onChange(of: measuredTextHeight) { _, _ in
+                if coordinator.mode == .composing {
+                    withAnimation(.spring(response: 0.30, dampingFraction: 0.82)) {
+                        coordinator.animatedMetrics = composerMetrics(for: geo.size)
+                    }
+                }
+            }
+            .onChange(of: coordinator.draftAttachments.count) { _, _ in
+                if coordinator.mode == .composing {
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.80)) {
+                        coordinator.animatedMetrics = composerMetrics(for: geo.size)
+                    }
+                }
+            }
+            .onChange(of: keyboardHeight) { _, _ in
+                if coordinator.mode == .composing {
+                    withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
+                        coordinator.animatedMetrics = composerMetrics(for: geo.size)
+                    }
+                }
+            }
         }
         .ignoresSafeArea()
-        .onChange(of: coordinator.mode) { _, newMode in
-            isTextFocused = (newMode == .composing)
-        }
     }
 
-    private var scrimLayer: some View {
-        let opacity: Double = {
-            switch coordinator.mode {
-            case .resting: return 0
-            case .draggingUp: return min(0.24, Double(coordinator.lensMetrics.backdropBlur) / 30.0)
-            case .composing, .pickingMedia: return 0.24
-            case .launching: return 0.08
-            }
-        }()
-        return Color.black.opacity(opacity)
-            .ignoresSafeArea()
-            .contentShape(Rectangle())
-            .onTapGesture {
-                if coordinator.mode == .composing || coordinator.mode == .pickingMedia {
-                    tuckBackToResting()
-                }
-            }
-            .animation(.easeInOut(duration: 0.2), value: coordinator.mode)
-    }
+    // MARK: - Interior Content (100% Pure SwiftUI Inside Meniscus Shader + Invisible Input Above)
 
     @ViewBuilder
-    private func bubbleLayer(in screenSize: CGSize) -> some View {
-        let metrics = targetMetrics(for: screenSize)
-        let currentW = max(50, metrics.width)
-        let currentH = max(50, metrics.height)
-        let radius = metrics.cornerRadius
-
-        ZStack {
-            if coordinator.mode == .pickingMedia {
-                IOSPinMediaCameraBubble(
-                    attachments: $coordinator.draftAttachments,
-                    onDone: {
-                        withAnimation(springCurve(velocity: 0)) {
-                            coordinator.mode = .composing
-                        }
-                    }
-                )
-            } else if coordinator.mode == .composing || coordinator.mode == .launching {
-                composerInterior
-                    .opacity(coordinator.mode == .launching ? 0.35 : 1.0)
-            } else {
+    private func bubbleInteriorContent(bubbleSize: CGSize, cornerRadius: CGFloat, screenSize: CGSize) -> some View {
+        switch coordinator.mode {
+        case .resting, .draggingUp:
+            ZStack {
                 Image(systemName: "pin.fill")
-                    .font(.system(size: 19, weight: .semibold))
+                    .font(.system(size: min(19, bubbleSize.width * 0.38), weight: .semibold))
                     .foregroundStyle(.primary)
             }
-        }
-        .frame(width: currentW, height: currentH)
-        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-        .modifier(PinInteriorMeniscusModifier(
-            size: CGSize(width: currentW, height: currentH),
-            cornerRadius: radius,
-            intensity: (coordinator.mode == .composing || coordinator.mode == .pickingMedia) && !reduceMotion ? 0.38 : 0.0,
-            sloshVelocity: coordinator.sloshVelocity
-        ))
-        .roweIOSGlassRoundedRect(radius: radius, interactive: false)
-        .shadow(color: .black.opacity(colorScheme == .dark ? 0.42 : 0.16), radius: 22, y: 10)
-        .position(
-            x: metrics.x + composerDragOffset.width * 0.22,
-            y: metrics.y + composerDragOffset.height
-        )
-        .highPriorityGesture(composerSwipeGesture(screenSize: screenSize))
-    }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-    private var composerInterior: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if !coordinator.draftAttachments.isEmpty {
-                attachmentStrip
-            }
-
-            ZStack(alignment: .topLeading) {
-                if coordinator.draftText.isEmpty && coordinator.draftAttachments.isEmpty {
-                    Text("Pin a thought, link, or photo…")
-                        .font(.system(size: 16.5))
-                        .foregroundStyle(.secondary.opacity(0.75))
-                        .padding(.top, 10)
-                        .padding(.leading, 6)
-                        .allowsHitTesting(false)
-                }
-                PinPasteTextView(
-                    text: $coordinator.draftText,
-                    measuredHeight: $measuredTextHeight,
-                    isFocused: isTextFocused,
-                    onPasteImage: { pasted in
-                        if let att = PinImageEncoder.makeAttachment(from: pasted) {
-                            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                                coordinator.draftAttachments.append(att)
-                            }
-                            IOSHaptics.shared.playPinTickArmed()
-                        }
-                    }
-                )
-                .frame(height: measuredTextHeight)
-            }
-
-            // Strictly minimal chrome: ONLY Photos icon in the bottom-trailing corner,
-            // joined by the ✓ badge once text or media is ready.
-            HStack(spacing: 10) {
-                Spacer()
-
-                Button {
-                    IOSHaptics.shared.tap()
+        case .pickingMedia:
+            IOSPinMediaCameraBubble(
+                attachments: $coordinator.draftAttachments,
+                resolvedAccent: resolvedAccent,
+                onAccentForeground: onAccentForeground,
+                cornerRadius: cornerRadius,
+                meniscusIntensity: reduceMotion ? 0 : 0.44,
+                sloshVelocity: coordinator.sloshVelocity,
+                onDone: {
+                    coordinator.isArmedForLaunch = coordinator.hasReadyContent
+                    isTextFocused = false
                     IOSKeyboard.dismiss()
-                    withAnimation(springCurve(velocity: 0)) {
-                        coordinator.mode = .pickingMedia
+                    let target = composerMetrics(for: screenSize)
+                    let (spring, _) = PinSpringBoardPhysics.velocityCoupledSpring(
+                        from: coordinator.animatedMetrics.center,
+                        to: target.center,
+                        velocity: CGSize(width: 0, height: 240),
+                        reduceMotion: reduceMotion
+                    )
+                    withAnimation(spring) {
+                        coordinator.mode = .composing
+                        coordinator.animatedMetrics = target
                     }
-                } label: {
-                    Image(systemName: "photo.on.rectangle.angled")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .frame(width: 36, height: 36)
-                        .background(Circle().fill(Color.primary.opacity(0.08)))
                 }
-                .buttonStyle(RowePressScaleStyle())
+            )
 
-                if coordinator.hasReadyContent {
-                    Button {
-                        launchPinOntoBoard(velocityNorm: 0.65)
-                    } label: {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 15, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 36, height: 36)
-                            .background(Circle().fill(resolvedAccent))
+        case .composing, .draggingToLaunch, .launching:
+            ZStack {
+                // LAYER A: Pure SwiftUI visual tree refracted by `pinInteriorMeniscus` (ZERO UIViewRepresentable!)
+                pureSwiftUIComposerVisuals
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 13)
+                    .frame(width: bubbleSize.width, height: bubbleSize.height, alignment: .topLeading)
+                    .compositingGroup()
+                    .modifier(PureSwiftUIMeniscusEffect(
+                        size: bubbleSize,
+                        cornerRadius: cornerRadius,
+                        intensity: reduceMotion ? 0 : (coordinator.mode == .composing ? 0.42 : 0.62),
+                        sloshVelocity: coordinator.sloshVelocity
+                    ))
+
+                // LAYER B: Invisible UIKit text/paste responder + hit targets OUTSIDE `.layerEffect`!
+                if coordinator.mode == .composing {
+                    interactiveComposerControlsOverlay
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 13)
+                        .frame(width: bubbleSize.width, height: bubbleSize.height, alignment: .topLeading)
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .simultaneousGesture(composerLaunchOrDismissGesture(screenSize: screenSize))
+        }
+    }
+
+    private var pureSwiftUIComposerVisuals: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            if !coordinator.draftAttachments.isEmpty {
+                refractedAttachmentStack
+            }
+
+            if let domain = coordinator.detectedLinkDomain {
+                HStack(spacing: 5) {
+                    Image(systemName: "link")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(resolvedAccent)
+                    Text(domain)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(Capsule().fill(Color.primary.opacity(0.08)))
+            }
+
+            // Pure SwiftUI rendered text so every letter visibly bends & disperses through the glass meniscus!
+            ZStack(alignment: .topLeading) {
+                if coordinator.draftText.isEmpty {
+                    Text(coordinator.draftAttachments.isEmpty ? "Pin a thought, link, or photo…" : "Add a note or swipe up to pin…")
+                        .font(.system(size: 16.5, weight: .regular))
+                        .foregroundStyle(.secondary.opacity(0.78))
+                        .padding(.top, 8)
+                        .padding(.horizontal, 4)
+                } else {
+                    Text(coordinator.draftText)
+                        .font(.system(size: 16.5, weight: .regular))
+                        .foregroundStyle(.primary)
+                        .multilineTextAlignment(.leading)
+                        .padding(.top, 8)
+                        .padding(.horizontal, 4)
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                }
+            }
+            .frame(height: coordinator.mode == .launching ? max(28, measuredTextHeight * 0.6) : measuredTextHeight, alignment: .topLeading)
+
+            Spacer(minLength: 0)
+
+            // Bottom-trailing single-icon bar rendered inside the refracting glass layer
+            if coordinator.mode != .launching {
+                HStack(spacing: 10) {
+                    if coordinator.isArmedForLaunch && coordinator.hasReadyContent {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.up")
+                                .font(.system(size: 11, weight: .bold))
+                            Text("Swipe up to pin")
+                                .font(.system(size: 12, weight: .medium))
+                        }
+                        .foregroundStyle(.secondary)
+                        .transition(.opacity)
                     }
-                    .buttonStyle(RowePressScaleStyle())
-                    .transition(.scale(scale: 0.6).combined(with: .opacity))
+
+                    Spacer()
+
+                    // THE ONLY ICON when empty: small Photos icon
+                    ZStack {
+                        Circle()
+                            .fill(Color.primary.opacity(0.09))
+                        Image(systemName: "photo.on.rectangle.angled")
+                            .font(.system(size: 15.5, weight: .semibold))
+                            .foregroundStyle(.primary)
+                    }
+                    .frame(width: 36, height: 36)
+
+                    // Tick (✓) appears once photos/text are entered
+                    if coordinator.hasReadyContent {
+                        ZStack {
+                            Circle()
+                                .fill(resolvedAccent)
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 14.5, weight: .bold))
+                                .foregroundStyle(onAccentForeground)
+                        }
+                        .frame(width: 36, height: 36)
+                        .transition(.scale(scale: 0.65).combined(with: .opacity))
+                    }
                 }
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .animation(.spring(response: 0.24, dampingFraction: 0.78), value: coordinator.hasReadyContent)
+        .animation(.spring(response: 0.26, dampingFraction: 0.80), value: coordinator.hasReadyContent)
+        .animation(.spring(response: 0.26, dampingFraction: 0.80), value: coordinator.isArmedForLaunch)
     }
 
-    private var attachmentStrip: some View {
+    private var refractedAttachmentStack: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(coordinator.draftAttachments) { att in
-                    ZStack(alignment: .topTrailing) {
-                        if let data = Data(base64Encoded: att.imageBase64), let uiImg = UIImage(data: data) {
-                            Image(uiImage: uiImg)
-                                .resizable()
-                                .scaledToFill()
-                                .frame(width: 68, height: 68)
-                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        }
-                        Button {
-                            IOSHaptics.shared.tap()
-                            withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
-                                coordinator.draftAttachments.removeAll { $0.id == att.id }
-                            }
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 9, weight: .bold))
-                                .foregroundStyle(.white)
-                                .frame(width: 18, height: 18)
-                                .background(Circle().fill(.black.opacity(0.65)))
-                        }
-                        .offset(x: 4, y: -4)
-                    }
+                    PinCachedCGImageView(
+                        attachmentId: att.id,
+                        base64: att.imageBase64,
+                        dominantHex: att.dominantHex,
+                        maxPixel: 320,
+                        contentMode: .fill
+                    )
+                    .frame(width: 72, height: 72)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(.white.opacity(0.22), lineWidth: 0.8)
+                    )
                 }
             }
-            .padding(.top, 4)
         }
-        .frame(height: 76)
+        .frame(height: 74)
+        .allowsHitTesting(false)
     }
 
-    private func targetMetrics(for screenSize: CGSize) -> PinBubbleLensMetrics {
-        switch coordinator.mode {
-        case .resting:
-            let center = coordinator.restingOrbCenter == .zero
-                ? CGPoint(x: screenSize.width - 43, y: screenSize.height - 52)
-                : coordinator.restingOrbCenter
-            return PinBubbleLensMetrics(x: center.x, y: center.y, halfW: 25, halfH: 25, cornerRadius: 25)
+    /// Transparent hit-target & keyboard responder layer seated ABOVE `.layerEffect` (zero shader conflict).
+    private var interactiveComposerControlsOverlay: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            if !coordinator.draftAttachments.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(coordinator.draftAttachments) { att in
+                            ZStack(alignment: .topTrailing) {
+                                Color.clear
+                                    .frame(width: 72, height: 72)
+                                Button {
+                                    IOSHaptics.shared.tap()
+                                    withAnimation(.spring(response: 0.26, dampingFraction: 0.82)) {
+                                        coordinator.draftAttachments.removeAll { $0.id == att.id }
+                                    }
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 9.5, weight: .bold))
+                                        .foregroundStyle(.white)
+                                        .frame(width: 22, height: 22)
+                                        .background(Circle().fill(.black.opacity(0.62)))
+                                        .padding(4)
+                                }
+                            }
+                        }
+                    }
+                }
+                .frame(height: 74)
+            }
 
-        case .draggingUp:
-            return coordinator.lensMetrics
+            if coordinator.detectedLinkDomain != nil {
+                Color.clear.frame(height: 24)
+            }
 
-        case .composing:
-            let cardW = min(364, max(280, screenSize.width - 28))
-            let mediaExtra: CGFloat = coordinator.draftAttachments.isEmpty ? 0 : 84
-            let cardH = max(124, measuredTextHeight + mediaExtra + 68)
-            let kbBottom = max(keyboardHeight + 18, 128)
-            let centerY = max(cardH / 2 + 72, screenSize.height - kbBottom - cardH / 2)
-            return PinBubbleLensMetrics(
-                x: screenSize.width / 2,
-                y: centerY,
-                halfW: cardW / 2,
-                halfH: cardH / 2,
-                cornerRadius: 26,
-                power: 0.72,
-                dispersion: 0.45,
-                backdropBlur: 7.5
+            PinTransparentTextInputView(
+                text: $coordinator.draftText,
+                measuredHeight: $measuredTextHeight,
+                isFocused: isTextFocused,
+                caretColor: UIColor(resolvedAccent),
+                onPasteImage: { pasted in
+                    if let att = PinImageEncoder.makeAttachment(from: pasted) {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                            coordinator.draftAttachments.append(att)
+                        }
+                        IOSHaptics.shared.playPinTickArmed()
+                    }
+                },
+                onFocusChanged: { focused in
+                    if focused {
+                        coordinator.isArmedForLaunch = false
+                    }
+                }
             )
+            .frame(height: measuredTextHeight)
 
-        case .pickingMedia:
-            let cardW = min(372, max(296, screenSize.width - 24))
-            let cardH = min(430, max(310, screenSize.height * 0.48))
-            let centerY = screenSize.height * 0.48
-            return PinBubbleLensMetrics(
-                x: screenSize.width / 2,
-                y: centerY,
-                halfW: cardW / 2,
-                halfH: cardH / 2,
-                cornerRadius: 28,
-                power: 0.78,
-                dispersion: 0.50,
-                backdropBlur: 8.0
-            )
+            Spacer(minLength: 0)
 
-        case .launching:
-            let target = coordinator.topLeftSlotCenter
-            return PinBubbleLensMetrics(
-                x: target.x,
-                y: target.y,
-                halfW: 72,
-                halfH: 48,
-                cornerRadius: 18,
-                power: 0.85,
-                dispersion: 0.72,
-                backdropBlur: 0
-            )
+            HStack(spacing: 10) {
+                Spacer()
+
+                // Hit target for the single Photos icon (>= 44x44 touch padding)
+                Button {
+                    IOSHaptics.shared.tap()
+                    isTextFocused = false
+                    IOSKeyboard.dismiss()
+                    let mediaTarget = mediaPickerMetrics(for: UIScreen.main.bounds.size)
+                    let (spring, _) = PinSpringBoardPhysics.velocityCoupledSpring(
+                        from: coordinator.animatedMetrics.center,
+                        to: mediaTarget.center,
+                        velocity: CGSize(width: 0, height: -320),
+                        reduceMotion: reduceMotion
+                    )
+                    withAnimation(spring) {
+                        coordinator.mode = .pickingMedia
+                        coordinator.animatedMetrics = mediaTarget
+                    }
+                } label: {
+                    Color.clear
+                        .frame(width: 44, height: 44)
+                        .contentShape(Circle())
+                }
+                .frame(width: 36, height: 36)
+
+                // Hit target for Tick (✓): arms & centers bubble if keyboard is up, or launches onto board!
+                if coordinator.hasReadyContent {
+                    Button {
+                        if keyboardHeight > 20 && !coordinator.isArmedForLaunch {
+                            IOSHaptics.shared.playPinTickArmed()
+                            isTextFocused = false
+                            coordinator.isArmedForLaunch = true
+                            IOSKeyboard.dismiss()
+                        } else {
+                            launchPinOntoBoard(
+                                fromMetrics: coordinator.animatedMetrics,
+                                releaseVelocity: CGSize(width: 0, height: -950)
+                            )
+                        }
+                    } label: {
+                        Color.clear
+                            .frame(width: 44, height: 44)
+                            .contentShape(Circle())
+                    }
+                    .frame(width: 36, height: 36)
+                }
+            }
         }
     }
 
-    private func composerSwipeGesture(screenSize: CGSize) -> some Gesture {
-        DragGesture(minimumDistance: 12, coordinateSpace: .global)
+    // MARK: - Target Lens Metrics & SpringBoard Gesture Transitions
+
+    func composerMetrics(for screenSize: CGSize) -> PinBubbleLensMetrics {
+        let cardW = min(366, max(288, screenSize.width - 28))
+        let mediaH: CGFloat = coordinator.draftAttachments.isEmpty ? 0 : 83
+        let linkH: CGFloat = coordinator.detectedLinkDomain == nil ? 0 : 32
+        let cardH = min(380, max(128, measuredTextHeight + mediaH + linkH + 68))
+
+        let centerY: CGFloat
+        if keyboardHeight > 20 {
+            let safeTop = max(cardH / 2 + 68, 120)
+            let aboveKB = screenSize.height - keyboardHeight - 16 - cardH / 2
+            centerY = max(safeTop, aboveKB)
+        } else {
+            centerY = screenSize.height * 0.46
+        }
+
+        return PinBubbleLensMetrics(
+            x: Double(screenSize.width * 0.5),
+            y: Double(centerY),
+            halfW: Double(cardW * 0.5),
+            halfH: Double(cardH * 0.5),
+            cornerRadius: 34,
+            power: 0.72,
+            dispersion: 0.46,
+            backdropBlur: 6.5
+        )
+    }
+
+    private func mediaPickerMetrics(for screenSize: CGSize) -> PinBubbleLensMetrics {
+        let cardW = min(382, max(300, screenSize.width - 20))
+        let cardH = min(440, max(324, screenSize.height * 0.50))
+        return PinBubbleLensMetrics(
+            x: Double(screenSize.width * 0.5),
+            y: Double(screenSize.height * 0.47),
+            halfW: Double(cardW * 0.5),
+            halfH: Double(cardH * 0.5),
+            cornerRadius: 36,
+            power: 0.78,
+            dispersion: 0.52,
+            backdropBlur: 7.5
+        )
+    }
+
+    private func restingMetrics(for screenSize: CGSize) -> PinBubbleLensMetrics {
+        let pt = coordinator.restingOrbCenter == .zero
+            ? CGPoint(x: screenSize.width - 43, y: screenSize.height - 52)
+            : coordinator.restingOrbCenter
+        return PinBubbleLensMetrics(
+            x: Double(pt.x),
+            y: Double(pt.y),
+            halfW: 25,
+            halfH: 25,
+            cornerRadius: 25,
+            power: 0.56,
+            dispersion: 0.40,
+            backdropBlur: 0
+        )
+    }
+
+    private func syncAnimatedMetricsForModeTransition(
+        from oldMode: IOSPinBubbleMode,
+        to newMode: IOSPinBubbleMode,
+        screenSize: CGSize
+    ) {
+        if newMode == .composing {
+            if !coordinator.isArmedForLaunch && coordinator.draftAttachments.isEmpty {
+                isTextFocused = true
+            }
+        } else if newMode != .draggingToLaunch {
+            isTextFocused = false
+        }
+    }
+
+    private func composerLaunchOrDismissGesture(screenSize: CGSize) -> some Gesture {
+        DragGesture(minimumDistance: 10, coordinateSpace: .global)
             .onChanged { value in
-                guard coordinator.mode == .composing else { return }
+                guard coordinator.mode == .composing || coordinator.mode == .draggingToLaunch else { return }
                 let dy = value.translation.height
                 let dx = value.translation.width
-                guard abs(dy) > abs(dx) * 0.85 else { return }
-                composerDragOffset = CGSize(width: dx * 0.2, height: dy)
-                coordinator.sloshVelocity = min(max(Double(value.velocity.height) / 1400.0, -1.0), 1.0)
+                guard abs(dy) > abs(dx) * 0.80 || coordinator.mode == .draggingToLaunch else { return }
+
+                if coordinator.mode == .composing {
+                    coordinator.mode = .draggingToLaunch
+                    if keyboardHeight > 20 {
+                        isTextFocused = false
+                        IOSKeyboard.dismiss()
+                    }
+                }
+
+                let smoothed = PinSpringBoardPhysics.smoothVelocity(
+                    instantaneous: value.velocity,
+                    previous: coordinator.smoothedFingerVelocity
+                )
+                coordinator.smoothedFingerVelocity = smoothed
+                coordinator.sloshVelocity = min(max(Double(smoothed.height) / 1500.0, -1.0), 1.0)
+
+                let base = composerMetrics(for: screenSize)
+                withAnimation(.interactiveSpring(response: 0.12, dampingFraction: 0.88)) {
+                    coordinator.animatedMetrics = PinSpringBoardPhysics.viscoelasticLaunchDrag(
+                        composerMetrics: base,
+                        translation: value.translation,
+                        smoothedVelocity: smoothed
+                    )
+                }
             }
             .onEnded { value in
-                guard coordinator.mode == .composing else { return }
+                guard coordinator.mode == .draggingToLaunch else { return }
                 let dy = value.translation.height
-                let vy = value.velocity.height
+                let smoothed = PinSpringBoardPhysics.smoothVelocity(
+                    instantaneous: value.velocity,
+                    previous: coordinator.smoothedFingerVelocity
+                )
+                coordinator.smoothedFingerVelocity = .zero
                 coordinator.sloshVelocity = 0
 
-                if (dy < -52 || vy < -520) && coordinator.hasReadyContent {
-                    let speedNorm = min(max(Double(abs(vy)) / 1800.0, 0.25), 1.0)
-                    composerDragOffset = .zero
-                    launchPinOntoBoard(velocityNorm: speedNorm)
-                } else if dy > 56 || vy > 520 {
-                    composerDragOffset = .zero
-                    tuckBackToResting()
+                if PinSpringBoardPhysics.shouldCommitLaunch(translationY: dy, velocityY: smoothed.height) && coordinator.hasReadyContent {
+                    launchPinOntoBoard(fromMetrics: coordinator.animatedMetrics, releaseVelocity: smoothed)
+                } else if dy > 68 || PinSpringBoardPhysics.project(value: dy, velocity: smoothed.height) > 175 {
+                    tuckBackToResting(screenSize: screenSize, releaseVelocity: smoothed)
                 } else {
-                    withAnimation(.spring(response: 0.30, dampingFraction: 0.78)) {
-                        composerDragOffset = .zero
+                    let target = composerMetrics(for: screenSize)
+                    let (spring, _) = PinSpringBoardPhysics.velocityCoupledSpring(
+                        from: coordinator.animatedMetrics.center,
+                        to: target.center,
+                        velocity: smoothed,
+                        reduceMotion: reduceMotion
+                    )
+                    withAnimation(spring) {
+                        coordinator.mode = .composing
+                        coordinator.animatedMetrics = target
                     }
                 }
             }
     }
 
-    private func launchPinOntoBoard(velocityNorm: Double) {
+    private func handleBackdropTap(in screenSize: CGSize) {
+        if coordinator.mode == .pickingMedia {
+            let target = composerMetrics(for: screenSize)
+            let (spring, _) = PinSpringBoardPhysics.velocityCoupledSpring(
+                from: coordinator.animatedMetrics.center,
+                to: target.center,
+                velocity: .zero,
+                reduceMotion: reduceMotion
+            )
+            withAnimation(spring) {
+                coordinator.mode = .composing
+                coordinator.animatedMetrics = target
+            }
+            return
+        }
+        if keyboardHeight > 20 {
+            isTextFocused = false
+            coordinator.isArmedForLaunch = coordinator.hasReadyContent
+            IOSKeyboard.dismiss()
+            return
+        }
+        if !coordinator.hasReadyContent {
+            tuckBackToResting(screenSize: screenSize, releaseVelocity: .zero)
+        }
+    }
+
+    private func launchPinOntoBoard(fromMetrics: PinBubbleLensMetrics, releaseVelocity: CGSize) {
         let textToSave = coordinator.draftText
         let attachmentsToSave = coordinator.draftAttachments
+        isTextFocused = false
         IOSKeyboard.dismiss()
-        IOSHaptics.shared.playPinSettle(speedNorm: velocityNorm)
 
-        withAnimation(springCurve(velocity: velocityNorm * 6.0)) {
+        // 1. Insert the Pin immediately with `inFlightPinId` hidden so Masonry springs existing cards aside NOW!
+        let created = store.createPin(text: textToSave, attachments: attachmentsToSave)
+        coordinator.inFlightPinId = created.id
+
+        // Estimate target slot dimensions matching the new Pin's natural aspect ratio
+        let slotRect = coordinator.topLeftSlotRect
+        let estHeight: CGFloat = {
+            if let first = attachmentsToSave.first {
+                return min(260, max(108, slotRect.width / CGFloat(first.aspectRatio)))
+            }
+            return min(176, max(92, measuredTextHeight + 48))
+        }()
+        let landingCenter = CGPoint(x: slotRect.midX, y: slotRect.minY + estHeight * 0.5)
+        let landingMetrics = PinBubbleLensMetrics(
+            x: Double(landingCenter.x),
+            y: Double(landingCenter.y),
+            halfW: Double(slotRect.width * 0.5),
+            halfH: Double(estHeight * 0.5),
+            cornerRadius: 18,
+            power: 0.18,
+            dispersion: 0.12,
+            backdropBlur: 0
+        )
+
+        let (spring, speedNorm) = PinSpringBoardPhysics.velocityCoupledSpring(
+            from: fromMetrics.center,
+            to: landingCenter,
+            velocity: releaseVelocity,
+            reduceMotion: reduceMotion
+        )
+        IOSHaptics.shared.playPinSettle(speedNorm: speedNorm)
+
+        withAnimation(spring) {
             coordinator.mode = .launching
+            coordinator.animatedMetrics = landingMetrics
         }
 
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 210_000_000)
-            _ = store.createPin(text: textToSave, attachments: attachmentsToSave)
-            coordinator.resetDraft()
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+        let settleDuration = reduceMotion ? 0.18 : (0.38 - 0.08 * speedNorm)
+        coordinator.scheduleLaunchCompletion(after: settleDuration) {
+            withAnimation(.easeOut(duration: 0.12)) {
+                coordinator.inFlightPinId = nil
+            }
+            var noAnim = Transaction()
+            noAnim.disablesAnimations = true
+            withTransaction(noAnim) {
+                coordinator.resetDraft()
+                coordinator.backdropSnapshot = nil
                 coordinator.mode = .resting
             }
         }
     }
 
-    private func tuckBackToResting() {
+    private func tuckBackToResting(screenSize: CGSize, releaseVelocity: CGSize) {
+        isTextFocused = false
         IOSKeyboard.dismiss()
         IOSHaptics.shared.playPinRebound()
-        withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
-            composerDragOffset = .zero
-            coordinator.mode = .resting
+
+        let rest = restingMetrics(for: screenSize)
+        let (spring, _) = PinSpringBoardPhysics.velocityCoupledSpring(
+            from: coordinator.animatedMetrics.center,
+            to: rest.center,
+            velocity: releaseVelocity,
+            reduceMotion: reduceMotion
+        )
+        withAnimation(spring) {
+            coordinator.animatedMetrics = rest
         }
-        coordinator.resetDraft()
-    }
-
-    private func springCurve(velocity: Double) -> Animation {
-        if reduceMotion {
-            return .easeInOut(duration: 0.16)
-        }
-        return .interpolatingSpring(mass: 1.0, stiffness: 250, damping: 24, initialVelocity: velocity)
-    }
-}
-
-// MARK: - Metal Interior Meniscus Modifier
-
-private struct PinInteriorMeniscusModifier: ViewModifier {
-    let size: CGSize
-    let cornerRadius: CGFloat
-    let intensity: Double
-    let sloshVelocity: Double
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if intensity > 0.01 {
-            content.layerEffect(
-                ShaderLibrary.pinInteriorMeniscus(
-                    .float2(Float(size.width), Float(size.height)),
-                    .float(Float(cornerRadius)),
-                    .float(Float(intensity)),
-                    .float(Float(sloshVelocity))
-                ),
-                maxSampleOffset: CGSize(width: 48, height: 48)
-            )
-        } else {
-            content
+        coordinator.scheduleLaunchCompletion(after: reduceMotion ? 0.16 : 0.30) {
+            var noAnim = Transaction()
+            noAnim.disablesAnimations = true
+            withTransaction(noAnim) {
+                coordinator.resetDraft()
+                coordinator.backdropSnapshot = nil
+                coordinator.mode = .resting
+            }
         }
     }
 }

@@ -98,10 +98,27 @@ public actor PinIntelligenceActor {
             )
         }
 
+        let bannedFillerTags: Set<String> = [
+            "misc", "miscellaneous", "general", "other", "none", "unknown", "untitled", "pin", "item"
+        ]
         let filtered = PinMetadata.normalizeTagList(generatedTags)
+            .filter { !dismissed.contains($0) && !manual.contains($0) && !bannedFillerTags.contains($0) }
+        let finalTags: [String]
+        if filtered.isEmpty {
+            finalTags = generateDeterministicFallbackTags(
+                kind: pin.kind,
+                text: pin.text,
+                ocr: combinedOCR,
+                visionLabels: visionLabels,
+                link: enrichedLink,
+                existingTags: topExisting
+            )
             .filter { !dismissed.contains($0) && !manual.contains($0) }
+        } else {
+            finalTags = filtered
+        }
         return PinEnrichmentResult(
-            autoTags: Array(filtered.prefix(4)),
+            autoTags: Array(finalTags.prefix(4)),
             extractedOCRText: combinedOCR,
             linkMetadata: enrichedLink
         )

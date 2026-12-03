@@ -102,6 +102,8 @@ swiftc \
     -framework QuartzCore \
     -framework UniformTypeIdentifiers \
     -framework AVFoundation \
+    -framework CoreImage \
+    -framework Photos \
     -Xlinker -rpath -Xlinker "@executable_path/../Frameworks" \
     -o "$APP_BUNDLE/Contents/MacOS/$APP_NAME" \
     "${APP_SOURCES[@]}"
@@ -235,6 +237,20 @@ fi
 
 if [[ -d "$SCRIPT_DIR/RoweMacOS/Resources/Shaders" ]]; then
     cp -R "$SCRIPT_DIR/RoweMacOS/Resources/Shaders" "$APP_BUNDLE/Contents/Resources/Shaders"
+    if xcrun -f metal >/dev/null 2>&1; then
+        echo "==> Compiling Metal shaders into default.metallib..."
+        AIR_FILES=()
+        for metal_file in "$SCRIPT_DIR/RoweMacOS/Resources/Shaders"/*.metal; do
+            [[ -f "$metal_file" ]] || continue
+            air_out="$BUILD_DIR/$(basename "$metal_file" .metal).air"
+            if xcrun metal -target "air64-apple-macosx15.0" -isysroot "$SDK" -F "$SDK/System/Library/Frameworks" -c "$metal_file" -o "$air_out"; then
+                AIR_FILES+=("$air_out")
+            fi
+        done
+        if [[ ${#AIR_FILES[@]} -gt 0 ]]; then
+            xcrun metallib "${AIR_FILES[@]}" -o "$APP_BUNDLE/Contents/Resources/default.metallib"
+        fi
+    fi
 fi
 
 cat > "$APP_BUNDLE/Contents/Info.plist" <<'PLIST'
