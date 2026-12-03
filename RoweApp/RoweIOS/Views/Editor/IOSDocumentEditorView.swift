@@ -1713,7 +1713,7 @@ struct IOSDocumentEditorView: View {
         .tint(.primary)
     }
 
-    private func tocLevel(for style: TextStyle) -> Int {
+    private func tocLevel(for style: BlockTextStyle) -> Int {
         switch style {
         case .title, .pageRegular, .pageCard: return 0
         case .subtitle: return 1
