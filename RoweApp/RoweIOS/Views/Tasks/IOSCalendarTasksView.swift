@@ -962,7 +962,7 @@ struct IOSQuickAddTaskCard: View {
     private let allowedRepeats: [RepeatFrequency] = [.daily, .weekly, .monthly]
 
     private func switchMode(to target: IOSQuickAddComposerMode, refocusWhenCompose: Bool = false) {
-        if target != .compose {
+        if target == .deleteConfirm {
             IOSKeyboard.dismiss()
             isFocused = false
         }
@@ -972,31 +972,37 @@ struct IOSQuickAddTaskCard: View {
         }
         if target == .photoPicker {
             Task { await IOSPhotoLibraryPermission.ensureAuthorized() }
-        } else if target == .compose && refocusWhenCompose {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+        } else if target == .compose && refocusWhenCompose && !isFocused {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
                 isFocused = true
             }
         }
     }
 
     var body: some View {
-        Group {
-            switch composerMode {
-            case .compose:
-                composeContent
-                    .transition(.opacity.combined(with: .scale(scale: 0.97)))
-            case .photoPicker:
+        ZStack {
+            composeContent
+                .padding(.horizontal, 18)
+                .padding(.top, 14)
+                .padding(.bottom, 16)
+                .opacity(composerMode == .compose ? 1 : 0)
+                .allowsHitTesting(composerMode == .compose)
+                .accessibilityHidden(composerMode != .compose)
+
+            if composerMode == .photoPicker {
                 inlinePhotoPickerContent
                     .transition(.opacity.combined(with: .scale(scale: 0.97)))
-            case .deleteConfirm:
+            }
+
+            if composerMode == .deleteConfirm {
                 deleteConfirmContent
+                    .padding(.horizontal, 18)
+                    .padding(.top, 14)
+                    .padding(.bottom, 16)
                     .transition(.opacity.combined(with: .scale(scale: 0.97)))
             }
         }
-        .padding(.horizontal, 18)
-        .padding(.top, 14)
-        .padding(.bottom, 16)
-        .clipped()
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
         .animation(reduceMotion ? .easeInOut(duration: 0.16) : .spring(response: 0.34, dampingFraction: 0.84), value: composerMode)
         .modifier(OptionalComposerGlassModifier(enabled: embedGlassBackground))
         .scaleEffect(embedGlassBackground ? max(0.94, 1.0 - max(0, dragOffsetY) / 1800.0) : 1.0)
@@ -1194,71 +1200,55 @@ struct IOSQuickAddTaskCard: View {
         }
     }
 
-    // MARK: - Mode 2: Morphing Inline Photo Picker
+    // MARK: - Mode 2: Edge-to-Edge Inline Photo Picker (Over Keyboard)
 
     private var inlinePhotoPickerContent: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Button {
+        PhotosPicker("", selection: $selectedPhotoItem, matching: .images, photoLibrary: .shared())
+            .photosPickerStyle(.inline)
+            .photosPickerDisabledCapabilities(.collectionNavigation)
+            .photosPickerAccessoryVisibility(.hidden)
+            .frame(maxWidth: .infinity)
+            .frame(height: 256)
+            .overlay(alignment: .topLeading) {
+                taskPhotoOverlayButton(systemImage: "chevron.left") {
                     IOSHaptics.shared.tap()
                     switchMode(to: .compose, refocusWhenCompose: true)
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 28, height: 28)
-                        .background(Circle().fill(Color.primary.opacity(0.08)))
-                        .contentShape(Circle())
                 }
-                .buttonStyle(RowePressScaleStyle())
-
-                Text("Add Photo")
-                    .font(.system(size: 15.5, weight: .semibold))
-                    .foregroundStyle(.primary)
-
-                Spacer()
-
-                Button {
-                    pasteClipboardImage()
-                    if !attachedImagesBase64.isEmpty {
-                        switchMode(to: .compose, refocusWhenCompose: true)
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "doc.on.clipboard")
-                            .font(.system(size: 11.5, weight: .semibold))
-                        Text("Paste")
-                            .font(.system(size: 12.5, weight: .semibold))
-                    }
-                    .foregroundStyle(.primary)
-                    .padding(.horizontal, 10)
-                    .frame(height: 28)
-                    .background(Capsule().fill(Color.primary.opacity(0.08)))
-                }
-                .buttonStyle(RowePressScaleStyle())
-
-                Button {
-                    IOSHaptics.shared.tap()
-                    expandPhotoPicker = true
-                } label: {
-                    Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .frame(width: 28, height: 28)
-                        .background(Circle().fill(Color.primary.opacity(0.08)))
-                        .contentShape(Circle())
-                }
-                .buttonStyle(RowePressScaleStyle())
-                .matchedTransitionSource(id: "task-photo-expand", in: photoExpandNS)
+                .padding(10)
             }
+            .overlay(alignment: .topTrailing) {
+                HStack(spacing: 8) {
+                    taskPhotoOverlayButton(systemImage: "doc.on.clipboard") {
+                        pasteClipboardImage()
+                        if !attachedImagesBase64.isEmpty {
+                            switchMode(to: .compose, refocusWhenCompose: true)
+                        }
+                    }
+                    taskPhotoOverlayButton(systemImage: "arrow.up.left.and.arrow.down.right") {
+                        IOSHaptics.shared.tap()
+                        expandPhotoPicker = true
+                    }
+                    .matchedTransitionSource(id: "task-photo-expand", in: photoExpandNS)
+                }
+                .padding(10)
+            }
+    }
 
-            PhotosPicker("", selection: $selectedPhotoItem, matching: .images, photoLibrary: .shared())
-                .photosPickerStyle(.inline)
-                .photosPickerDisabledCapabilities(.collectionNavigation)
-                .photosPickerAccessoryVisibility(.hidden)
-                .frame(maxWidth: .infinity)
-                .frame(height: 248)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    @ViewBuilder
+    private func taskPhotoOverlayButton(systemImage: String, action: @escaping () -> Void) -> some View {
+        let btn = Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.primary)
+                .frame(width: 32, height: 32)
+                .contentShape(Circle())
+        }
+        if #available(iOS 26.0, *) {
+            btn.buttonStyle(.glass)
+        } else {
+            btn
+                .buttonStyle(.plain)
+                .background(.ultraThinMaterial, in: Circle())
         }
     }
 

@@ -104,11 +104,14 @@ struct IOSPinboardView: View {
                         PinboardMasonryLayout(columns: 2, spacing: 12) {
                             ForEach(pins) { doc in
                                 if let pin = doc.pinMetadata {
+                                    let isInFlight = bubbleCoordinator.inFlightPinId == doc.id
                                     IOSPinMasonryCard(
                                         doc: doc,
                                         pin: pin,
                                         isHighlighted: store.highlightedPinId == doc.id,
                                         resolvedAccent: resolvedAccent,
+                                        reduceMotion: store.settings.reduceAnimations,
+                                        isInFlight: isInFlight,
                                         onTap: {
                                             IOSHaptics.shared.tap()
                                             activeDetailPinId = doc.id
@@ -124,7 +127,8 @@ struct IOSPinboardView: View {
                                             }
                                         }
                                     )
-                                    .opacity(bubbleCoordinator.inFlightPinId == doc.id ? 0 : 1)
+                                    .opacity(isInFlight ? 0 : 1)
+                                    .transition(.roweConvergeUnblur)
                                 }
                             }
                         }
@@ -396,9 +400,37 @@ private struct IOSPinMasonryCard: View {
     let pin: PinMetadata
     let isHighlighted: Bool
     let resolvedAccent: Color
+    let reduceMotion: Bool
+    let isInFlight: Bool
     let onTap: () -> Void
     let onDelete: () -> Void
     let onConvertToDoc: () -> Void
+
+    @State private var hasRevealed: Bool
+
+    init(
+        doc: RoweDocument,
+        pin: PinMetadata,
+        isHighlighted: Bool,
+        resolvedAccent: Color,
+        reduceMotion: Bool,
+        isInFlight: Bool,
+        onTap: @escaping () -> Void,
+        onDelete: @escaping () -> Void,
+        onConvertToDoc: @escaping () -> Void
+    ) {
+        self.doc = doc
+        self.pin = pin
+        self.isHighlighted = isHighlighted
+        self.resolvedAccent = resolvedAccent
+        self.reduceMotion = reduceMotion
+        self.isInFlight = isInFlight
+        self.onTap = onTap
+        self.onDelete = onDelete
+        self.onConvertToDoc = onConvertToDoc
+        let isFresh = !reduceMotion && !isInFlight && Date().timeIntervalSince(pin.createdAt) < 2.0
+        self._hasRevealed = State(initialValue: !isFresh)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -430,8 +462,21 @@ private struct IOSPinMasonryCard: View {
                 )
         )
         .shadow(color: .black.opacity(colorScheme == .dark ? 0.28 : 0.06), radius: 8, y: 3)
+        .opacity(hasRevealed ? 1 : 0)
+        .blur(radius: hasRevealed ? 0 : 12)
+        .scaleEffect(hasRevealed ? 1 : 0.93)
+        .offset(y: hasRevealed ? 0 : 10)
         .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .onTapGesture(perform: onTap)
+        .onAppear {
+            if !hasRevealed {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                    withAnimation(.spring(response: 0.46, dampingFraction: 0.84)) {
+                        hasRevealed = true
+                    }
+                }
+            }
+        }
         .contextMenu {
             if let urlStr = pin.link?.urlString, let url = URL(string: urlStr) {
                 Link(destination: url) {

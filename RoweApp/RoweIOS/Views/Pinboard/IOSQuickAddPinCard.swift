@@ -48,15 +48,16 @@ struct IOSQuickAddPinCard: View {
     }
 
     var body: some View {
-        Group {
-            switch mode {
-            case .compose:
-                composeContent
-                    .padding(.horizontal, 18)
-                    .padding(.top, 14)
-                    .padding(.bottom, 16)
-                    .transition(.opacity.combined(with: .scale(scale: 0.97)))
-            case .photoPicker:
+        ZStack {
+            composeContent
+                .padding(.horizontal, 18)
+                .padding(.top, 14)
+                .padding(.bottom, 16)
+                .opacity(mode == .compose ? 1 : 0)
+                .allowsHitTesting(mode == .compose)
+                .accessibilityHidden(mode != .compose)
+
+            if mode == .photoPicker {
                 edgeToEdgePhotoPickerContent
                     .transition(.opacity.combined(with: .scale(scale: 0.97)))
             }
@@ -289,7 +290,7 @@ struct IOSQuickAddPinCard: View {
         .photosPickerDisabledCapabilities(.collectionNavigation)
         .photosPickerAccessoryVisibility(.hidden)
         .frame(maxWidth: .infinity)
-        .frame(height: 296)
+        .frame(height: 256)
         .overlay(alignment: .topLeading) {
             overlayCircleButton(systemImage: "chevron.left") {
                 IOSHaptics.shared.tap()
@@ -335,17 +336,13 @@ struct IOSQuickAddPinCard: View {
     }
 
     private func switchMode(to target: IOSQuickAddPinMode, refocusWhenCompose: Bool = false) {
-        if target != .compose {
-            IOSKeyboard.dismiss()
-            isFocused = false
-        }
         withAnimation(reduceMotion ? .easeInOut(duration: 0.16) : .spring(response: 0.34, dampingFraction: 0.84)) {
             mode = target
         }
         if target == .photoPicker {
             Task { await IOSPhotoLibraryPermission.ensureAuthorized() }
-        } else if target == .compose && refocusWhenCompose {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+        } else if target == .compose && refocusWhenCompose && !isFocused {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
                 isFocused = true
             }
         }
@@ -369,7 +366,9 @@ struct IOSQuickAddPinCard: View {
 
     private func saveAndClose() {
         guard hasReadyContent else { return }
-        _ = store.createPin(text: text, attachments: attachments)
+        withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+            _ = store.createPin(text: text, attachments: attachments)
+        }
         IOSHaptics.shared.taskComplete()
         IOSKeyboard.dismiss()
         onClose()

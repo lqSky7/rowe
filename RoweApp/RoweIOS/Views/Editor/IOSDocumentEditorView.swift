@@ -33,6 +33,9 @@ struct IOSDocumentEditorView: View {
     @State private var pendingScrollBlockId: String? = nil
     @State private var cachedCustomBackdropImage: UIImage? = nil
     @State private var showPhotoPopover = false
+    @State private var showKeyboardPhotoPicker = false
+    @State private var keyboardSelectedPhotoItem: PhotosPickerItem? = nil
+    @State private var expandKeyboardPhotoPicker = false
     @State private var showVoiceRecorder = false
     @State private var previewImageBase64: String? = nil
     @FocusState private var isTitleFocused: Bool
@@ -157,6 +160,28 @@ struct IOSDocumentEditorView: View {
                 .presentationDetents([.height(240)])
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(28)
+        }
+        .fullScreenCover(isPresented: $expandKeyboardPhotoPicker) {
+            NavigationStack {
+                PhotosPicker("", selection: $keyboardSelectedPhotoItem, matching: .images, photoLibrary: .shared())
+                    .photosPickerStyle(.inline)
+                    .navigationTitle("Photos")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("Done") { expandKeyboardPhotoPicker = false }
+                        }
+                    }
+            }
+        }
+        .onChange(of: keyboardSelectedPhotoItem) { _, newItem in
+            guard let newItem else { return }
+            handlePickedPhotoItem(newItem)
+            keyboardSelectedPhotoItem = nil
+            expandKeyboardPhotoPicker = false
+            withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+                showKeyboardPhotoPicker = false
+            }
         }
         .fullScreenCover(isPresented: Binding(get: { previewImageBase64 != nil }, set: { if !$0 { previewImageBase64 = nil } })) {
             if let b64 = previewImageBase64, let data = Data(base64Encoded: b64), let img = UIImage(data: data) {
@@ -628,7 +653,9 @@ struct IOSDocumentEditorView: View {
                 withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
                     proxy.scrollTo(target, anchor: .center)
                 }
-                focusedBlockId = target
+                if let blk = visibleBlocks.first(where: { $0.id == target }), blk.isEditableTextBlock {
+                    focusedBlockId = target
+                }
                 store.activeBlockId = target
                 pendingScrollBlockId = nil
             }
@@ -710,8 +737,11 @@ struct IOSDocumentEditorView: View {
             },
             IOSSlashCommandItem(id: "image", title: "Photo", icon: "photo", keywords: "image photo picture media") {
                 stripTrailingSlash()
-                IOSKeyboard.dismiss()
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
+                if isKeyboardVisible {
+                    withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+                        showKeyboardPhotoPicker = true
+                    }
+                } else {
                     showPhotoPopover = true
                 }
             },
@@ -929,6 +959,11 @@ struct IOSDocumentEditorView: View {
                         .padding(.horizontal, 12)
                         .padding(.bottom, 8)
                         .transition(.roweConvergeUnblur)
+                } else if showKeyboardPhotoPicker {
+                    docInlinePhotoPickerCard
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 8)
+                        .transition(.roweConvergeUnblur)
                 } else if isKeyboardVisible {
                     keyboardFormattingBar
                         .padding(.horizontal, 12)
@@ -960,9 +995,8 @@ struct IOSDocumentEditorView: View {
 
                     Button {
                         IOSHaptics.shared.tap()
-                        IOSKeyboard.dismiss()
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
-                            showPhotoPopover = true
+                        withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+                            showKeyboardPhotoPicker = true
                         }
                     } label: {
                         Image(systemName: "photo")
@@ -1157,7 +1191,6 @@ struct IOSDocumentEditorView: View {
                     label: {
                         Button {
                             IOSHaptics.shared.tap()
-                            IOSKeyboard.dismiss()
                             showPhotoPopover.toggle()
                         } label: {
                             Image(systemName: "photo")
@@ -1208,6 +1241,59 @@ struct IOSDocumentEditorView: View {
                 .roweIOSGlass(in: Circle(), interactive: true)
                 .matchedTransitionSource(id: "editor-insert", in: editorSheetNS)
             }
+        }
+    }
+
+    private var docInlinePhotoPickerCard: some View {
+        PhotosPicker("", selection: $keyboardSelectedPhotoItem, matching: .images, photoLibrary: .shared())
+            .photosPickerStyle(.inline)
+            .photosPickerDisabledCapabilities(.collectionNavigation)
+            .photosPickerAccessoryVisibility(.hidden)
+            .frame(maxWidth: .infinity)
+            .frame(height: 256)
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay(alignment: .topLeading) {
+                docPhotoOverlayButton(systemImage: "xmark") {
+                    IOSHaptics.shared.tap()
+                    withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+                        showKeyboardPhotoPicker = false
+                    }
+                }
+                .padding(10)
+            }
+            .overlay(alignment: .topTrailing) {
+                docPhotoOverlayButton(systemImage: "arrow.up.left.and.arrow.down.right") {
+                    IOSHaptics.shared.tap()
+                    expandKeyboardPhotoPicker = true
+                }
+                .padding(10)
+            }
+            .roweIOSGlassRoundedRect(radius: 24, interactive: false)
+            .iosDragToDismiss {
+                withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+                    showKeyboardPhotoPicker = false
+                }
+            }
+            .onAppear {
+                Task { await IOSPhotoLibraryPermission.ensureAuthorized() }
+            }
+    }
+
+    @ViewBuilder
+    private func docPhotoOverlayButton(systemImage: String, action: @escaping () -> Void) -> some View {
+        let btn = Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.primary)
+                .frame(width: 32, height: 32)
+                .contentShape(Circle())
+        }
+        if #available(iOS 26.0, *) {
+            btn.buttonStyle(.glass)
+        } else {
+            btn
+                .buttonStyle(.plain)
+                .background(.ultraThinMaterial, in: Circle())
         }
     }
 
