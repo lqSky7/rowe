@@ -93,6 +93,7 @@ struct SidebarTabsSection: View {
         switch dest {
         case .allDocs: "doc.text"
         case .classes: "books.vertical"
+        case .pinboard: "pin"
         case .tasks: "checkmark.circle"
         case .calendar: "calendar"
         case .connections: "cloud"

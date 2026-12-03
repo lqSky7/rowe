@@ -42,6 +42,7 @@ public enum ConnectionAccessMode: String, Codable, CaseIterable, Sendable {
 public enum ConnectionDocumentScope: String, Codable, CaseIterable, Sendable {
     case allDocuments = "All Documents"
     case dailyNotesAndTasks = "Tasks Only"
+    case pinboardOnly = "Pinboard Only"
     case selectedFolders = "Selected Folders"
 
     public init(from decoder: Decoder) throws {

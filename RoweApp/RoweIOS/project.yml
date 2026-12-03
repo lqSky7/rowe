@@ -22,6 +22,7 @@ targets:
       - path: Resources/Shaders/GlassGlow.metal
       - path: Resources/Shaders/TaskBubbleLens.metal
       - path: Resources/Shaders/DownsyncWave.metal
+      - path: Resources/Shaders/PinBubbleShader.metal
       - path: Resources/Assets.xcassets
       - path: Resources/Wallpapers
         buildPhase: resources

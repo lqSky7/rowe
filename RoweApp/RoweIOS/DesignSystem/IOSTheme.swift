@@ -481,6 +481,149 @@ final class IOSHaptics {
         ]
         playPattern(events: events, curves: curves)
     }
+
+    // MARK: - Pinboard Liquid Glass Bubble Haptics
+
+    func playPinTouchDown() {
+        guard isEnabled else { return }
+        guard CHHapticEngine.capabilitiesForHardware().supportsHaptics else {
+            tap()
+            return
+        }
+        let events = [
+            CHHapticEvent(
+                eventType: .hapticTransient,
+                parameters: [
+                    CHHapticEventParameter(parameterID: .hapticIntensity, value: 0.42),
+                    CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.34)
+                ],
+                relativeTime: 0.0
+            )
+        ]
+        playPattern(events: events)
+    }
+
+    func playPinStretchThreshold() {
+        guard isEnabled else { return }
+        guard CHHapticEngine.capabilitiesForHardware().supportsHaptics else {
+            toggle()
+            return
+        }
+        let events = [
+            CHHapticEvent(
+                eventType: .hapticTransient,
+                parameters: [
+                    CHHapticEventParameter(parameterID: .hapticIntensity, value: 0.56),
+                    CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.62)
+                ],
+                relativeTime: 0.0
+            )
+        ]
+        playPattern(events: events)
+    }
+
+    func playPinComposerPop(speedNorm: Double = 0.5) {
+        guard isEnabled else { return }
+        let clamped = Float(min(max(speedNorm, 0.0), 1.0))
+        guard CHHapticEngine.capabilitiesForHardware().supportsHaptics else {
+            snap()
+            return
+        }
+        let events = [
+            CHHapticEvent(
+                eventType: .hapticTransient,
+                parameters: [
+                    CHHapticEventParameter(parameterID: .hapticIntensity, value: 0.52 + 0.34 * clamped),
+                    CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.44 + 0.30 * clamped)
+                ],
+                relativeTime: 0.0
+            ),
+            CHHapticEvent(
+                eventType: .hapticTransient,
+                parameters: [
+                    CHHapticEventParameter(parameterID: .hapticIntensity, value: 0.24 + 0.16 * clamped),
+                    CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.28)
+                ],
+                relativeTime: 0.09
+            )
+        ]
+        playPattern(events: events)
+    }
+
+    func playPinTickArmed() {
+        guard isEnabled else { return }
+        guard CHHapticEngine.capabilitiesForHardware().supportsHaptics else {
+            toggle()
+            return
+        }
+        let events = [
+            CHHapticEvent(
+                eventType: .hapticTransient,
+                parameters: [
+                    CHHapticEventParameter(parameterID: .hapticIntensity, value: 0.48),
+                    CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.78)
+                ],
+                relativeTime: 0.0
+            )
+        ]
+        playPattern(events: events)
+    }
+
+    func playPinSettle(speedNorm: Double = 0.5) {
+        guard isEnabled else { return }
+        let clamped = Float(min(max(speedNorm, 0.0), 1.0))
+        guard CHHapticEngine.capabilitiesForHardware().supportsHaptics else {
+            taskComplete()
+            return
+        }
+        let events = [
+            CHHapticEvent(
+                eventType: .hapticContinuous,
+                parameters: [
+                    CHHapticEventParameter(parameterID: .hapticIntensity, value: 0.14 + 0.10 * clamped),
+                    CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.18)
+                ],
+                relativeTime: 0.0,
+                duration: 0.16
+            ),
+            CHHapticEvent(
+                eventType: .hapticTransient,
+                parameters: [
+                    CHHapticEventParameter(parameterID: .hapticIntensity, value: 0.62 + 0.28 * clamped),
+                    CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.60 + 0.22 * clamped)
+                ],
+                relativeTime: 0.16
+            ),
+            CHHapticEvent(
+                eventType: .hapticTransient,
+                parameters: [
+                    CHHapticEventParameter(parameterID: .hapticIntensity, value: 0.24),
+                    CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.46)
+                ],
+                relativeTime: 0.23
+            )
+        ]
+        playPattern(events: events)
+    }
+
+    func playPinRebound() {
+        guard isEnabled else { return }
+        guard CHHapticEngine.capabilitiesForHardware().supportsHaptics else {
+            tap()
+            return
+        }
+        let events = [
+            CHHapticEvent(
+                eventType: .hapticTransient,
+                parameters: [
+                    CHHapticEventParameter(parameterID: .hapticIntensity, value: 0.32),
+                    CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.24)
+                ],
+                relativeTime: 0.0
+            )
+        ]
+        playPattern(events: events)
+    }
 }
 
 /// Sweeping strikethrough animation matching macOS Rowe.

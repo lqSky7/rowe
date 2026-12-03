@@ -43,15 +43,17 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.31</string>
+	<string>1.0.32</string>
 	<key>CFBundleVersion</key>
-	<string>32</string>
+	<string>33</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>Rowe uses the camera so you can snap photos directly into your Pinboard.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Rowe uses the microphone to record voice note blocks inside your documents.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Rowe uses your photo library to attach images to documents, covers, and tasks.</string>
+	<string>Rowe uses your photo library to attach images to documents, covers, tasks, and your Pinboard.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>NSAppTransportSecurity</key>

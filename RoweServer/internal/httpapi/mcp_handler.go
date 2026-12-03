@@ -16,7 +16,10 @@ import (
 	"rowe-server/internal/store"
 )
 
-const taskDayDocPrefix = "tasks-day-"
+const (
+	taskDayDocPrefix = "tasks-day-"
+	pinDocPrefix     = "pin-"
+)
 
 // MCPHandler implements the Model Context Protocol (MCP 2025-03-26) Streamable HTTP transport
 // directly on RoweServer for both OAuth (/mcp) and account-bound Connection endpoints (/mcp/c/{connKey}).
@@ -79,6 +82,40 @@ type roweClassMeta struct {
 	IsClassDocument      bool                `json:"isClassDocument,omitempty"`
 	LastClassPageDateKey string              `json:"lastClassPageDateKey,omitempty"`
 	ClassCardStyle       *roweClassCardStyle `json:"classCardStyle,omitempty"`
+}
+
+type rowePinAttachment struct {
+	ID          string `json:"id"`
+	ImageBase64 string `json:"imageBase64,omitempty"`
+	Width       int    `json:"width"`
+	Height      int    `json:"height"`
+	DominantHex string `json:"dominantHex,omitempty"`
+}
+
+type rowePinLinkMetadata struct {
+	URLString          string `json:"urlString"`
+	Domain             string `json:"domain"`
+	Title              string `json:"title,omitempty"`
+	Summary            string `json:"summary,omitempty"`
+	PreviewImageBase64 string `json:"previewImageBase64,omitempty"`
+}
+
+type rowePinMetadata struct {
+	Kind              string               `json:"kind"`
+	Text              string               `json:"text"`
+	Attachments       []rowePinAttachment  `json:"attachments"`
+	Link              *rowePinLinkMetadata `json:"link,omitempty"`
+	AutoTags          []string             `json:"autoTags"`
+	ManualTags        []string             `json:"manualTags"`
+	DismissedAutoTags []string             `json:"dismissedAutoTags"`
+	ExtractedOCRText  string               `json:"extractedOCRText,omitempty"`
+	SortOrder         float64              `json:"sortOrder"`
+	CreatedAt         time.Time            `json:"createdAt"`
+}
+
+type rowePinEnvelope struct {
+	IsPinboardItem bool             `json:"isPinboardItem,omitempty"`
+	PinMetadata    *rowePinMetadata `json:"pinMetadata,omitempty"`
 }
 
 type roweBlock struct {
@@ -353,6 +390,16 @@ func (h *MCPHandler) executeToolPolicy(ctx context.Context, p accessPolicy, name
 		return h.toolAppendClassNotesPolicy(ctx, p, rawArgs)
 	case "delete_class":
 		return h.toolDeleteClassPolicy(ctx, p, rawArgs)
+	case "list_pins":
+		return h.toolListPinsPolicy(ctx, p, rawArgs)
+	case "read_pin":
+		return h.toolReadPinPolicy(ctx, p, rawArgs)
+	case "create_pin":
+		return h.toolCreatePinPolicy(ctx, p, rawArgs)
+	case "update_pin":
+		return h.toolUpdatePinPolicy(ctx, p, rawArgs)
+	case "delete_pin":
+		return h.toolDeletePinPolicy(ctx, p, rawArgs)
 	case "list_tasks":
 		return h.toolListTasksPolicy(ctx, p, rawArgs)
 	case "create_task":
@@ -434,7 +481,7 @@ func (h *MCPHandler) toolListDocumentsPolicy(ctx context.Context, p accessPolicy
 	var out []docSummary
 	for i := range docs {
 		d := &docs[i]
-		if d.DeletedAt != nil || strings.HasPrefix(d.ID, taskDayDocPrefix) {
+		if d.DeletedAt != nil || strings.HasPrefix(d.ID, taskDayDocPrefix) || isPinboardDocument(d) {
 			continue
 		}
 		if !p.canAccessDocument(d) {
@@ -1324,6 +1371,474 @@ func (h *MCPHandler) toolAppendClassNotesPolicy(ctx context.Context, p accessPol
 
 func (h *MCPHandler) toolDeleteClassPolicy(ctx context.Context, p accessPolicy, rawArgs json.RawMessage) (string, bool) {
 	return h.toolDeleteDocumentPolicy(ctx, p, rawArgs)
+}
+
+// MARK: - Pinboard Tools
+
+func decodePinMetadata(payloadJSON string) rowePinEnvelope {
+	var env rowePinEnvelope
+	trimmed := strings.TrimSpace(payloadJSON)
+	if strings.HasPrefix(trimmed, "{") {
+		_ = json.Unmarshal([]byte(trimmed), &env)
+	}
+	return env
+}
+
+func isPinboardDocument(d *model.SyncDocument) bool {
+	if d == nil {
+		return false
+	}
+	if strings.HasPrefix(d.ID, pinDocPrefix) {
+		return true
+	}
+	return decodePinMetadata(d.PayloadJSON).IsPinboardItem
+}
+
+func normalizePinTag(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	s = strings.TrimPrefix(s, "#")
+	s = strings.ReplaceAll(s, " ", "-")
+	s = strings.ReplaceAll(s, "_", "-")
+	return strings.Trim(s, "-")
+}
+
+func effectivePinTags(meta *rowePinMetadata) []string {
+	if meta == nil {
+		return nil
+	}
+	dismissed := map[string]bool{}
+	for _, t := range meta.DismissedAutoTags {
+		dismissed[normalizePinTag(t)] = true
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, t := range meta.ManualTags {
+		n := normalizePinTag(t)
+		if n != "" && !seen[n] {
+			seen[n] = true
+			out = append(out, n)
+		}
+	}
+	for _, t := range meta.AutoTags {
+		n := normalizePinTag(t)
+		if n != "" && !dismissed[n] && !seen[n] {
+			seen[n] = true
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+func domainFromURL(rawURL string) string {
+	s := strings.TrimSpace(rawURL)
+	s = strings.TrimPrefix(s, "https://")
+	s = strings.TrimPrefix(s, "http://")
+	if idx := strings.IndexAny(s, "/?#"); idx >= 0 {
+		s = s[:idx]
+	}
+	return strings.TrimPrefix(strings.ToLower(s), "www.")
+}
+
+func encodePinPayload(meta rowePinMetadata) string {
+	env := map[string]any{
+		"blocks":         []any{},
+		"isPinboardItem": true,
+		"pinMetadata":    meta,
+	}
+	b, _ := json.Marshal(env)
+	return string(b)
+}
+
+func (h *MCPHandler) toolListPinsPolicy(ctx context.Context, p accessPolicy, rawArgs json.RawMessage) (string, bool) {
+	if !p.canReadPins() {
+		return "this connection's scope does not include Pinboard", true
+	}
+	var args struct {
+		Tag   string `json:"tag"`
+		Kind  string `json:"kind"`
+		Query string `json:"query"`
+		Limit int    `json:"limit"`
+	}
+	_ = json.Unmarshal(rawArgs, &args)
+	limit := args.Limit
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	tagFilter := normalizePinTag(args.Tag)
+	kindFilter := strings.ToLower(strings.TrimSpace(args.Kind))
+	q := strings.ToLower(strings.TrimSpace(args.Query))
+
+	docs, err := h.store.ListDocumentsSince(ctx, p.UserID, time.Time{})
+	if err != nil {
+		return "failed to list pins: " + err.Error(), true
+	}
+
+	type attSummary struct {
+		ID     string `json:"id"`
+		Width  int    `json:"width"`
+		Height int    `json:"height"`
+	}
+	type linkSummary struct {
+		URL     string `json:"url"`
+		Domain  string `json:"domain"`
+		Title   string `json:"title,omitempty"`
+		Summary string `json:"summary,omitempty"`
+	}
+	type pinOut struct {
+		ID              string       `json:"id"`
+		Title           string       `json:"title"`
+		Kind            string       `json:"kind"`
+		Text            string       `json:"text,omitempty"`
+		Tags            []string     `json:"tags,omitempty"`
+		Link            *linkSummary `json:"link,omitempty"`
+		AttachmentCount int          `json:"attachmentCount"`
+		Attachments     []attSummary `json:"attachments,omitempty"`
+		OCRPreview      string       `json:"ocrPreview,omitempty"`
+		CreatedAt       string       `json:"createdAt"`
+		UpdatedAt       string       `json:"updatedAt"`
+	}
+
+	var out []pinOut
+	for i := range docs {
+		d := &docs[i]
+		if d.DeletedAt != nil || d.IsTrashed || d.IsLocked || !isPinboardDocument(d) {
+			continue
+		}
+		env := decodePinMetadata(d.PayloadJSON)
+		if env.PinMetadata == nil {
+			continue
+		}
+		meta := env.PinMetadata
+		tags := effectivePinTags(meta)
+		if tagFilter != "" {
+			found := false
+			for _, t := range tags {
+				if t == tagFilter {
+					found = true
+					break
+				}
+			}
+			if !found {
+				continue
+			}
+		}
+		if kindFilter != "" && strings.ToLower(meta.Kind) != kindFilter {
+			continue
+		}
+		searchable := strings.ToLower(d.Title + " " + meta.Text + " " + strings.Join(tags, " ") + " " + meta.ExtractedOCRText)
+		if meta.Link != nil {
+			searchable += " " + strings.ToLower(meta.Link.URLString+" "+meta.Link.Domain+" "+meta.Link.Title)
+		}
+		if q != "" && !strings.Contains(searchable, q) {
+			continue
+		}
+		atts := make([]attSummary, 0, len(meta.Attachments))
+		for _, a := range meta.Attachments {
+			atts = append(atts, attSummary{ID: a.ID, Width: a.Width, Height: a.Height})
+		}
+		var linkOut *linkSummary
+		if meta.Link != nil {
+			linkOut = &linkSummary{
+				URL:     meta.Link.URLString,
+				Domain:  meta.Link.Domain,
+				Title:   meta.Link.Title,
+				Summary: meta.Link.Summary,
+			}
+		}
+		ocrPrev := strings.TrimSpace(meta.ExtractedOCRText)
+		if len(ocrPrev) > 220 {
+			ocrPrev = ocrPrev[:220] + "…"
+		}
+		createdStr := d.UpdatedAt.UTC().Format(time.RFC3339)
+		if !meta.CreatedAt.IsZero() {
+			createdStr = meta.CreatedAt.UTC().Format(time.RFC3339)
+		}
+		out = append(out, pinOut{
+			ID:              d.ID,
+			Title:           d.Title,
+			Kind:            meta.Kind,
+			Text:            meta.Text,
+			Tags:            tags,
+			Link:            linkOut,
+			AttachmentCount: len(atts),
+			Attachments:     atts,
+			OCRPreview:      ocrPrev,
+			CreatedAt:       createdStr,
+			UpdatedAt:       d.UpdatedAt.UTC().Format(time.RFC3339),
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt > out[j].CreatedAt })
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	b, _ := json.MarshalIndent(map[string]any{"count": len(out), "pins": out}, "", "  ")
+	return string(b), false
+}
+
+func (h *MCPHandler) toolReadPinPolicy(ctx context.Context, p accessPolicy, rawArgs json.RawMessage) (string, bool) {
+	if !p.canReadPins() {
+		return "this connection's scope does not include Pinboard", true
+	}
+	var args struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rawArgs, &args); err != nil || strings.TrimSpace(args.ID) == "" {
+		return "id is required", true
+	}
+	doc, err := h.store.GetDocument(ctx, p.UserID, strings.TrimSpace(args.ID))
+	if err != nil || doc == nil || !isPinboardDocument(doc) {
+		return "pin not found", true
+	}
+	if doc.IsLocked {
+		return "pin is PIN-locked and cannot be read by MCP", true
+	}
+	env := decodePinMetadata(doc.PayloadJSON)
+	if env.PinMetadata == nil {
+		return "pin metadata unavailable", true
+	}
+	meta := env.PinMetadata
+	tags := effectivePinTags(meta)
+	var md strings.Builder
+	md.WriteString("# " + doc.Title + "\n\n")
+	if meta.Link != nil {
+		label := meta.Link.Title
+		if label == "" {
+			label = meta.Link.Domain
+		}
+		md.WriteString(fmt.Sprintf("[%s](%s)\n\n", label, meta.Link.URLString))
+	}
+	if strings.TrimSpace(meta.Text) != "" {
+		md.WriteString(meta.Text + "\n\n")
+	}
+	for idx, att := range meta.Attachments {
+		md.WriteString(fmt.Sprintf("[Photo %d: %d×%d]\n", idx+1, att.Width, att.Height))
+	}
+	if strings.TrimSpace(meta.ExtractedOCRText) != "" {
+		md.WriteString("\n> OCR: " + strings.TrimSpace(meta.ExtractedOCRText) + "\n")
+	}
+	if len(tags) > 0 {
+		var hashes []string
+		for _, t := range tags {
+			hashes = append(hashes, "#"+t)
+		}
+		md.WriteString("\n" + strings.Join(hashes, " ") + "\n")
+	}
+	b, _ := json.MarshalIndent(map[string]any{
+		"id":              doc.ID,
+		"title":           doc.Title,
+		"kind":            meta.Kind,
+		"tags":            tags,
+		"attachmentCount": len(meta.Attachments),
+		"ocrText":         meta.ExtractedOCRText,
+		"markdown":        strings.TrimSpace(md.String()),
+		"updatedAt":       doc.UpdatedAt.UTC().Format(time.RFC3339),
+	}, "", "  ")
+	return string(b), false
+}
+
+func (h *MCPHandler) toolCreatePinPolicy(ctx context.Context, p accessPolicy, rawArgs json.RawMessage) (string, bool) {
+	if !p.canWrite() {
+		return "this connection is Read Only and cannot create pins", true
+	}
+	if !p.canReadPins() {
+		return "this connection's scope does not include Pinboard", true
+	}
+	var args struct {
+		Text string   `json:"text"`
+		URL  string   `json:"url"`
+		Tags []string `json:"tags"`
+	}
+	_ = json.Unmarshal(rawArgs, &args)
+	text := strings.TrimSpace(args.Text)
+	rawURL := strings.TrimSpace(args.URL)
+	if text == "" && rawURL == "" {
+		return "text or url is required", true
+	}
+
+	kind := "text"
+	var link *rowePinLinkMetadata
+	if rawURL != "" {
+		kind = "link"
+		link = &rowePinLinkMetadata{
+			URLString: rawURL,
+			Domain:    domainFromURL(rawURL),
+		}
+	}
+	var manualTags []string
+	seen := map[string]bool{}
+	for _, t := range args.Tags {
+		n := normalizePinTag(t)
+		if n != "" && !seen[n] {
+			seen[n] = true
+			manualTags = append(manualTags, n)
+		}
+	}
+	if manualTags == nil {
+		manualTags = []string{}
+	}
+	now := time.Now().UTC()
+	pinID := pinDocPrefix + strings.ToLower(crypto.NewID())
+	title := text
+	if title == "" && link != nil {
+		title = link.Domain
+	}
+	if len(title) > 80 {
+		title = title[:80] + "…"
+	}
+	meta := rowePinMetadata{
+		Kind:              kind,
+		Text:              text,
+		Attachments:       []rowePinAttachment{},
+		Link:              link,
+		AutoTags:          []string{},
+		ManualTags:        manualTags,
+		DismissedAutoTags: []string{},
+		SortOrder:         float64(now.UnixNano()) / 1e9,
+		CreatedAt:         now,
+	}
+	doc := &model.SyncDocument{
+		ID:          pinID,
+		UserID:      p.UserID,
+		SpaceID:     "default-space",
+		Title:       title,
+		IsLocked:    false,
+		PayloadJSON: encodePinPayload(meta),
+		UpdatedAt:   now,
+	}
+	saved, err := h.store.UpsertDocument(ctx, doc)
+	if err != nil {
+		return "failed to create pin: " + err.Error(), true
+	}
+	h.publishDocEvent(p.UserID, saved.ID)
+	b, _ := json.MarshalIndent(map[string]any{
+		"ok":        true,
+		"id":        saved.ID,
+		"title":     saved.Title,
+		"kind":      kind,
+		"tags":      manualTags,
+		"updatedAt": saved.UpdatedAt.UTC().Format(time.RFC3339),
+	}, "", "  ")
+	return string(b), false
+}
+
+func (h *MCPHandler) toolUpdatePinPolicy(ctx context.Context, p accessPolicy, rawArgs json.RawMessage) (string, bool) {
+	if !p.canWrite() {
+		return "this connection is Read Only and cannot update pins", true
+	}
+	if !p.canReadPins() {
+		return "this connection's scope does not include Pinboard", true
+	}
+	var args struct {
+		ID         string   `json:"id"`
+		Text       *string  `json:"text"`
+		AddTags    []string `json:"add_tags"`
+		RemoveTags []string `json:"remove_tags"`
+	}
+	if err := json.Unmarshal(rawArgs, &args); err != nil || strings.TrimSpace(args.ID) == "" {
+		return "id is required", true
+	}
+	doc, err := h.store.GetDocument(ctx, p.UserID, strings.TrimSpace(args.ID))
+	if err != nil || doc == nil || !isPinboardDocument(doc) {
+		return "pin not found", true
+	}
+	if doc.IsLocked {
+		return "cannot update PIN-locked pin via MCP", true
+	}
+	env := decodePinMetadata(doc.PayloadJSON)
+	if env.PinMetadata == nil {
+		return "pin metadata unavailable", true
+	}
+	meta := *env.PinMetadata
+	if args.Text != nil {
+		meta.Text = strings.TrimSpace(*args.Text)
+		if meta.Text != "" {
+			doc.Title = meta.Text
+			if len(doc.Title) > 80 {
+				doc.Title = doc.Title[:80] + "…"
+			}
+		}
+	}
+	for _, raw := range args.AddTags {
+		n := normalizePinTag(raw)
+		if n == "" {
+			continue
+		}
+		found := false
+		for _, existing := range meta.ManualTags {
+			if normalizePinTag(existing) == n {
+				found = true
+				break
+			}
+		}
+		if !found {
+			meta.ManualTags = append(meta.ManualTags, n)
+		}
+	}
+	for _, raw := range args.RemoveTags {
+		n := normalizePinTag(raw)
+		if n == "" {
+			continue
+		}
+		var nextManual []string
+		for _, existing := range meta.ManualTags {
+			if normalizePinTag(existing) != n {
+				nextManual = append(nextManual, existing)
+			}
+		}
+		meta.ManualTags = nextManual
+		var nextAuto []string
+		for _, existing := range meta.AutoTags {
+			if normalizePinTag(existing) == n {
+				meta.DismissedAutoTags = append(meta.DismissedAutoTags, n)
+			} else {
+				nextAuto = append(nextAuto, existing)
+			}
+		}
+		meta.AutoTags = nextAuto
+	}
+	doc.PayloadJSON = encodePinPayload(meta)
+	doc.UserID = p.UserID
+	doc.UpdatedAt = time.Now().UTC()
+	saved, err := h.store.UpsertDocument(ctx, doc)
+	if err != nil {
+		return "failed to update pin: " + err.Error(), true
+	}
+	h.publishDocEvent(p.UserID, saved.ID)
+	b, _ := json.MarshalIndent(map[string]any{
+		"ok":        true,
+		"id":        saved.ID,
+		"title":     saved.Title,
+		"tags":      effectivePinTags(&meta),
+		"updatedAt": saved.UpdatedAt.UTC().Format(time.RFC3339),
+	}, "", "  ")
+	return string(b), false
+}
+
+func (h *MCPHandler) toolDeletePinPolicy(ctx context.Context, p accessPolicy, rawArgs json.RawMessage) (string, bool) {
+	if !p.canWrite() {
+		return "this connection is Read Only and cannot delete pins", true
+	}
+	if !p.canReadPins() {
+		return "this connection's scope does not include Pinboard", true
+	}
+	var args struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rawArgs, &args); err != nil || strings.TrimSpace(args.ID) == "" {
+		return "id is required", true
+	}
+	doc, err := h.store.GetDocument(ctx, p.UserID, strings.TrimSpace(args.ID))
+	if err != nil || doc == nil || !isPinboardDocument(doc) {
+		return "pin not found", true
+	}
+	doc.IsTrashed = true
+	doc.UserID = p.UserID
+	doc.UpdatedAt = time.Now().UTC()
+	if _, err := h.store.UpsertDocument(ctx, doc); err != nil {
+		return "failed to trash pin: " + err.Error(), true
+	}
+	h.publishDocEvent(p.UserID, doc.ID)
+	return fmt.Sprintf(`{"ok":true,"id":"%s","trashed":true}`, doc.ID), false
 }
 
 // MARK: - Task Tools

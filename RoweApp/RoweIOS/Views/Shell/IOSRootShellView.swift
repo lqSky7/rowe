@@ -5,12 +5,14 @@ import RoweCore
 enum IOSTab: Int, CaseIterable, Hashable {
     case home = 0
     case classes = 1
-    case calendar = 2
+    case pinboard = 2
+    case calendar = 3
 
     var icon: String {
         switch self {
         case .home: "house.fill"
         case .classes: "books.vertical.fill"
+        case .pinboard: "pin.fill"
         case .calendar: "calendar"
         }
     }
@@ -19,6 +21,7 @@ enum IOSTab: Int, CaseIterable, Hashable {
         switch self {
         case .home: "Home"
         case .classes: "Classes"
+        case .pinboard: "Pinboard"
         case .calendar: "Calendar"
         }
     }
@@ -36,6 +39,7 @@ private enum IOSNavigationPersistence {
     private static let tabKey = "rowe.ios.lastSelectedTab"
     private static let homePathKey = "rowe.ios.lastHomePath"
     private static let classesPathKey = "rowe.ios.lastClassesPath"
+    private static let pinboardPathKey = "rowe.ios.lastPinboardPath"
     private static let calendarPathKey = "rowe.ios.lastCalendarPath"
 
     static func loadTab() -> IOSTab {
@@ -51,6 +55,7 @@ private enum IOSNavigationPersistence {
         let key: String = switch tab {
         case .home: homePathKey
         case .classes: classesPathKey
+        case .pinboard: pinboardPathKey
         case .calendar: calendarPathKey
         }
         guard let data = UserDefaults.standard.data(forKey: key),
@@ -64,6 +69,7 @@ private enum IOSNavigationPersistence {
         let key: String = switch tab {
         case .home: homePathKey
         case .classes: classesPathKey
+        case .pinboard: pinboardPathKey
         case .calendar: calendarPathKey
         }
         if let data = try? JSONEncoder().encode(path) {
@@ -99,6 +105,7 @@ struct IOSRootShellView: View {
     @State private var selectedTab: IOSTab = IOSNavigationPersistence.loadTab()
     @State private var homePath: [IOSRoute] = IOSNavigationPersistence.loadPath(for: .home)
     @State private var classesPath: [IOSRoute] = IOSNavigationPersistence.loadPath(for: .classes)
+    @State private var pinboardPath: [IOSRoute] = IOSNavigationPersistence.loadPath(for: .pinboard)
     @State private var calendarPath: [IOSRoute] = IOSNavigationPersistence.loadPath(for: .calendar)
     @State private var showQuickAddSheet = false
     @State private var showNewClassSheet = false
@@ -116,6 +123,7 @@ struct IOSRootShellView: View {
     @State private var isDismissingSearchBySwipe: Bool = false
     @State private var flightCoordinator = IOSTaskFlightCoordinator()
     @State private var downsyncWaveCoordinator = IOSDownsyncWaveCoordinator()
+    @State private var pinBubbleCoordinator = IOSPinBubbleCoordinator()
     @State private var showOnboarding: Bool = !UserDefaults.standard.bool(forKey: "rowe.hasCompletedOnboarding")
     @Namespace private var composerMorphNS
 
@@ -139,8 +147,13 @@ struct IOSRootShellView: View {
         switch selectedTab {
         case .home: homePath
         case .classes: classesPath
+        case .pinboard: pinboardPath
         case .calendar: calendarPath
         }
+    }
+
+    private var isPinboardRootOpen: Bool {
+        selectedTab == .pinboard && pinboardPath.isEmpty && !showOnboarding
     }
 
     private var isInsideDocument: Bool {
@@ -206,6 +219,7 @@ struct IOSRootShellView: View {
         }
         homePath = sanitize(homePath)
         classesPath = sanitize(classesPath)
+        pinboardPath = sanitize(pinboardPath)
         calendarPath = sanitize(calendarPath)
     }
 
@@ -291,12 +305,16 @@ struct IOSRootShellView: View {
             }
             .onChange(of: selectedTab) { _, tab in
                 IOSNavigationPersistence.saveTab(tab)
+                syncStoreDestination(for: tab)
             }
             .onChange(of: homePath) { _, path in
                 IOSNavigationPersistence.savePath(path, for: .home)
             }
             .onChange(of: classesPath) { _, path in
                 IOSNavigationPersistence.savePath(path, for: .classes)
+            }
+            .onChange(of: pinboardPath) { _, path in
+                IOSNavigationPersistence.savePath(path, for: .pinboard)
             }
             .onChange(of: calendarPath) { _, path in
                 IOSNavigationPersistence.savePath(path, for: .calendar)
@@ -340,7 +358,7 @@ struct IOSRootShellView: View {
         guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
         let screenH = currentWindowScreenHeight()
         let newHeight = max(0, screenH - frame.minY)
-        let isOverlayActive = showQuickAddSheet || store.isQuickOpenPresented || flightCoordinator.activeFlight != nil
+        let isOverlayActive = showQuickAddSheet || store.isQuickOpenPresented || flightCoordinator.activeFlight != nil || pinBubbleCoordinator.isOverlayActive
         guard isOverlayActive else {
             if newHeight <= 0.5 && keyboardHeight > 0 {
                 keyboardHeight = 0
@@ -376,12 +394,14 @@ struct IOSRootShellView: View {
                 selectedTab: $selectedTab,
                 homePath: $homePath,
                 classesPath: $classesPath,
+                pinboardPath: $pinboardPath,
                 calendarPath: $calendarPath,
                 hidesTabBar: shouldHideBottomControls,
                 preferredScheme: preferredScheme,
                 resolvedAccent: resolvedAccent,
                 flightCoordinator: flightCoordinator,
                 downsyncWaveCoordinator: downsyncWaveCoordinator,
+                pinBubbleCoordinator: pinBubbleCoordinator,
                 onOpenQuickAdd: { targetDate in
                     composerDragOffsetY = 0
                     composerDismissOpacity = 1.0
@@ -395,6 +415,9 @@ struct IOSRootShellView: View {
                 onCreateClass: {
                     IOSKeyboard.dismiss()
                     showNewClassSheet = true
+                },
+                onOpenPinComposer: {
+                    openPinComposer(velocityNorm: 0.45)
                 },
                 onEditTask: { item in
                     composerDragOffsetY = 0
@@ -410,6 +433,7 @@ struct IOSRootShellView: View {
                 onReplayOnboarding: {
                     homePath.removeAll()
                     classesPath.removeAll()
+                    pinboardPath.removeAll()
                     calendarPath.removeAll()
                     showOnboarding = true
                 },
@@ -417,7 +441,7 @@ struct IOSRootShellView: View {
                     tabBarPillRect = rect
                     if rect.width > 60 {
                         flightCoordinator.calendarTabCenter = CGPoint(
-                            x: rect.minX + rect.width * (5.0 / 6.0),
+                            x: rect.minX + rect.width * (7.0 / 8.0),
                             y: rect.midY
                         )
                     }
@@ -452,42 +476,46 @@ struct IOSRootShellView: View {
                                 .allowsHitTesting(false)
 
                             if !showQuickAddSheet && !shouldHidePlusOnCurrentHomeRoute {
-                                Button {
-                                    if selectedTab == .calendar {
-                                        IOSHaptics.shared.playComposerMorphHaptic(expanding: true)
-                                        composerDragOffsetY = 0
-                                        composerDismissOpacity = 1.0
-                                        isDismissingComposerBySwipe = false
-                                        editingTaskItem = nil
-                                        quickAddDefaultDate = Calendar.current.startOfDay(for: Date())
-                                        withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
-                                            showQuickAddSheet = true
+                                if isPinboardRootOpen {
+                                    pinRestingOrbButton(buttonSize: buttonSize, geoSize: geo.size, collapsedBottom: collapsedBottom)
+                                } else {
+                                    Button {
+                                        if selectedTab == .calendar {
+                                            IOSHaptics.shared.playComposerMorphHaptic(expanding: true)
+                                            composerDragOffsetY = 0
+                                            composerDismissOpacity = 1.0
+                                            isDismissingComposerBySwipe = false
+                                            editingTaskItem = nil
+                                            quickAddDefaultDate = Calendar.current.startOfDay(for: Date())
+                                            withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
+                                                showQuickAddSheet = true
+                                            }
+                                        } else if selectedTab == .classes {
+                                            IOSHaptics.shared.tap()
+                                            IOSKeyboard.dismiss()
+                                            showNewClassSheet = true
+                                        } else {
+                                            IOSHaptics.shared.tap()
+                                            IOSKeyboard.dismiss()
+                                            let doc = store.createDocument(folderId: activeFolderIdForCreation, openImmediately: false)
+                                            homePath.append(.document(doc.id))
                                         }
-                                    } else if selectedTab == .classes {
-                                        IOSHaptics.shared.tap()
-                                        IOSKeyboard.dismiss()
-                                        showNewClassSheet = true
-                                    } else {
-                                        IOSHaptics.shared.tap()
-                                        IOSKeyboard.dismiss()
-                                        let doc = store.createDocument(folderId: activeFolderIdForCreation, openImmediately: false)
-                                        homePath.append(.document(doc.id))
+                                    } label: {
+                                        Image(systemName: "plus")
+                                            .font(.system(size: 23, weight: .semibold))
+                                            .foregroundStyle(.primary)
+                                            .frame(width: buttonSize, height: buttonSize)
+                                            .contentShape(Circle())
                                     }
-                                } label: {
-                                    Image(systemName: "plus")
-                                        .font(.system(size: 23, weight: .semibold))
-                                        .foregroundStyle(.primary)
-                                        .frame(width: buttonSize, height: buttonSize)
-                                        .contentShape(Circle())
+                                    .buttonStyle(RowePressScaleStyle())
+                                    .roweIOSGlass(in: Circle(), interactive: true)
+                                    .roweIOSGlassMorphID("taskComposerMorph", in: composerMorphNS)
+                                    .opacity(hideDuringFlight ? 0 : 1)
+                                    .scaleEffect(hideDuringFlight ? 0.72 : 1)
+                                    .animation(.spring(response: 0.34, dampingFraction: 0.82), value: hideDuringFlight)
+                                    .padding(.trailing, 18)
+                                    .padding(.bottom, collapsedBottom)
                                 }
-                                .buttonStyle(RowePressScaleStyle())
-                                .roweIOSGlass(in: Circle(), interactive: true)
-                                .roweIOSGlassMorphID("taskComposerMorph", in: composerMorphNS)
-                                .opacity(hideDuringFlight ? 0 : 1)
-                                .scaleEffect(hideDuringFlight ? 0.72 : 1)
-                                .animation(.spring(response: 0.34, dampingFraction: 0.82), value: hideDuringFlight)
-                                .padding(.trailing, 18)
-                                .padding(.bottom, collapsedBottom)
                             }
 
                             if showQuickAddSheet {
@@ -529,6 +557,7 @@ struct IOSRootShellView: View {
                                         switch selectedTab {
                                         case .home: homePath.append(.document(docId))
                                         case .classes: classesPath.append(.document(docId))
+                                        case .pinboard: pinboardPath.append(.document(docId))
                                         case .calendar: calendarPath.append(.document(docId))
                                         }
                                     },
@@ -620,6 +649,16 @@ struct IOSRootShellView: View {
                 liveComposerFrame: liveComposerFrame
             )
 
+            // Morphing Liquid Glass Pinboard Composer Overlay
+            if isPinboardRootOpen || pinBubbleCoordinator.isOverlayActive {
+                IOSPinComposerOverlay(
+                    store: store,
+                    coordinator: pinBubbleCoordinator,
+                    keyboardHeight: keyboardHeight,
+                    resolvedAccent: resolvedAccent
+                )
+            }
+
             // Calendar-page-only full-rainbow sync wave (never shown on Home, Docs, Tasks, or Settings)
             if isCalendarPageOpen {
                 IOSDownsyncWaveOverlay(
@@ -662,8 +701,14 @@ struct IOSRootShellView: View {
                             switch selectedTab {
                             case .home: homePath.append(route)
                             case .classes: classesPath.append(route)
+                            case .pinboard: pinboardPath.append(route)
                             case .calendar: calendarPath.append(route)
                             }
+                        },
+                        onOpenPin: { pinId in
+                            selectedTab = .pinboard
+                            pinboardPath.removeAll()
+                            store.highlightedPinId = pinId
                         }
                     )
                     .scaleEffect(max(0.94, 1.0 - max(0, searchDragOffsetY) / 1800.0))
@@ -734,8 +779,90 @@ struct IOSRootShellView: View {
         )
     }
 
+    private func syncStoreDestination(for tab: IOSTab) {
+        switch tab {
+        case .home: store.navigate(to: .allDocs, recordHistory: false)
+        case .classes: store.navigate(to: .classes, recordHistory: false)
+        case .pinboard: store.navigate(to: .pinboard, recordHistory: false)
+        case .calendar: store.navigate(to: .calendar, recordHistory: false)
+        }
+    }
+
+    private func openPinComposer(velocityNorm: Double) {
+        IOSHaptics.shared.playPinComposerPop(speedNorm: velocityNorm)
+        let anim: Animation = store.settings.reduceAnimations
+            ? .easeInOut(duration: 0.16)
+            : .interpolatingSpring(mass: 1.0, stiffness: 250, damping: 24, initialVelocity: velocityNorm * 6.0)
+        withAnimation(anim) {
+            pinBubbleCoordinator.mode = .composing
+        }
+    }
+
+    @ViewBuilder
+    private func pinRestingOrbButton(buttonSize: CGFloat, geoSize: CGSize, collapsedBottom: CGFloat) -> some View {
+        let orbCenter = CGPoint(
+            x: geoSize.width - 18 - buttonSize / 2,
+            y: geoSize.height - collapsedBottom - buttonSize / 2
+        )
+        Image(systemName: "pin.fill")
+            .font(.system(size: 19, weight: .semibold))
+            .foregroundStyle(.primary)
+            .frame(width: buttonSize, height: buttonSize)
+            .contentShape(Circle())
+            .roweIOSGlass(in: Circle(), interactive: true)
+            .opacity(pinBubbleCoordinator.isOverlayActive ? 0 : 1)
+            .scaleEffect(pinBubbleCoordinator.isOverlayActive ? 0.72 : 1)
+            .animation(.spring(response: 0.28, dampingFraction: 0.82), value: pinBubbleCoordinator.isOverlayActive)
+            .padding(.trailing, 18)
+            .padding(.bottom, collapsedBottom)
+            .onAppear {
+                pinBubbleCoordinator.restingOrbCenter = orbCenter
+            }
+            .onTapGesture {
+                pinBubbleCoordinator.restingOrbCenter = orbCenter
+                openPinComposer(velocityNorm: 0.45)
+            }
+            .gesture(
+                DragGesture(minimumDistance: 6, coordinateSpace: .global)
+                    .onChanged { value in
+                        pinBubbleCoordinator.restingOrbCenter = orbCenter
+                        if pinBubbleCoordinator.mode == .resting {
+                            IOSHaptics.shared.playPinTouchDown()
+                            pinBubbleCoordinator.didCrossStretchThreshold = false
+                            pinBubbleCoordinator.mode = .draggingUp
+                        }
+                        let target = CGPoint(x: geoSize.width / 2, y: geoSize.height * 0.56)
+                        pinBubbleCoordinator.lensMetrics = PinBubbleLensMetrics.viscoelasticDrag(
+                            startCenter: orbCenter,
+                            targetCenter: target,
+                            fingerLocation: value.location,
+                            velocity: value.velocity,
+                            baseRadius: Double(buttonSize / 2)
+                        )
+                        if !pinBubbleCoordinator.didCrossStretchThreshold && value.translation.height < -44 {
+                            pinBubbleCoordinator.didCrossStretchThreshold = true
+                            IOSHaptics.shared.playPinStretchThreshold()
+                        }
+                    }
+                    .onEnded { value in
+                        let dy = value.translation.height
+                        let vy = value.velocity.height
+                        if dy < -48 || vy < -460 {
+                            let speedNorm = min(max(Double(abs(vy)) / 1800.0, 0.25), 1.0)
+                            openPinComposer(velocityNorm: speedNorm)
+                        } else {
+                            IOSHaptics.shared.playPinRebound()
+                            withAnimation(.spring(response: 0.32, dampingFraction: 0.80)) {
+                                pinBubbleCoordinator.mode = .resting
+                            }
+                        }
+                    }
+            )
+    }
+
     private func handleShellAppear() {
         IOSHaptics.shared.isEnabled = store.settings.enableHaptics
+        syncStoreDestination(for: selectedTab)
         if store.hasLoadedFromDisk {
             if !store.settings.hasCompletedOnboarding {
                 showOnboarding = true
@@ -779,8 +906,8 @@ final class CompactTabBarController: UITabBarController {
     override func viewDidLoad() {
         super.viewDidLoad()
         tabBar.itemPositioning = .centered
-        tabBar.itemSpacing = 22
-        tabBar.itemWidth = 60
+        tabBar.itemSpacing = 12
+        tabBar.itemWidth = 52
         #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
             tabBarMinimizeBehavior = .never
@@ -791,8 +918,8 @@ final class CompactTabBarController: UITabBarController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         // Flush leading x=0 so iOS 26's built-in Liquid Glass pill inset aligns crisply (~18pt from left edge)
-        let maxAvailable = max(210, view.bounds.width - 96)
-        let targetWidth = min(max(244, view.bounds.width * 0.64), min(280, maxAvailable))
+        let maxAvailable = max(224, view.bounds.width - 88)
+        let targetWidth = min(max(262, view.bounds.width * 0.72), min(304, maxAvailable))
         let currentFrame = tabBar.frame
         let xPosition: CGFloat = 0
 
@@ -858,20 +985,24 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
     @Binding var selectedTab: IOSTab
     @Binding var homePath: [IOSRoute]
     @Binding var classesPath: [IOSRoute]
+    @Binding var pinboardPath: [IOSRoute]
     @Binding var calendarPath: [IOSRoute]
     let hidesTabBar: Bool
     let preferredScheme: ColorScheme?
     let resolvedAccent: Color
     let flightCoordinator: IOSTaskFlightCoordinator
     let downsyncWaveCoordinator: IOSDownsyncWaveCoordinator
+    let pinBubbleCoordinator: IOSPinBubbleCoordinator
     let onOpenQuickAdd: (Date?) -> Void
     let onCreateClass: () -> Void
+    let onOpenPinComposer: () -> Void
     let onEditTask: (ResolvedTaskItem) -> Void
     let onReplayOnboarding: () -> Void
     let onTabBarFrameChange: (CGRect) -> Void
 
     @Namespace private var homeZoomNS
     @Namespace private var classesZoomNS
+    @Namespace private var pinboardZoomNS
     @Namespace private var calendarZoomNS
 
     private var uiInterfaceStyle: UIUserInterfaceStyle {
@@ -904,9 +1035,10 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
 
         let homeVC = makeTabHostingController(tab: .home, rootView: AnyView(homeNavStack))
         let classesVC = makeTabHostingController(tab: .classes, rootView: AnyView(classesNavStack))
+        let pinboardVC = makeTabHostingController(tab: .pinboard, rootView: AnyView(pinboardNavStack))
         let calVC = makeTabHostingController(tab: .calendar, rootView: AnyView(calendarNavStack))
 
-        controller.viewControllers = [homeVC, classesVC, calVC]
+        controller.viewControllers = [homeVC, classesVC, pinboardVC, calVC]
         controller.selectedIndex = selectedTab.rawValue
         controller.tabBar.tintColor = UIColor(resolvedAccent)
         controller.hidesCompactTabBar = hidesTabBar
@@ -927,10 +1059,11 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
         applyAppearanceStyle(to: uiViewController)
         flightCoordinator.snapshotSourceView = uiViewController.view
 
-        if let vcs = uiViewController.viewControllers, vcs.count == 3 {
+        if let vcs = uiViewController.viewControllers, vcs.count == 4 {
             (vcs[0] as? UIHostingController<AnyView>)?.rootView = AnyView(homeNavStack)
             (vcs[1] as? UIHostingController<AnyView>)?.rootView = AnyView(classesNavStack)
-            (vcs[2] as? UIHostingController<AnyView>)?.rootView = AnyView(calendarNavStack)
+            (vcs[2] as? UIHostingController<AnyView>)?.rootView = AnyView(pinboardNavStack)
+            (vcs[3] as? UIHostingController<AnyView>)?.rootView = AnyView(calendarNavStack)
         }
     }
 
@@ -977,6 +1110,22 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
             )
             .navigationDestination(for: IOSRoute.self) { route in
                 destinationView(for: route, path: $classesPath, zoomNS: classesZoomNS)
+            }
+        }
+    }
+
+    private var pinboardNavStack: some View {
+        NavigationStack(path: $pinboardPath) {
+            IOSPinboardView(
+                store: store,
+                zoomNamespace: pinboardZoomNS,
+                bubbleCoordinator: pinBubbleCoordinator,
+                onOpenDoc: { id in pinboardPath.append(.document(id)) },
+                onOpenSettings: { pinboardPath.append(.settings) },
+                onOpenComposer: onOpenPinComposer
+            )
+            .navigationDestination(for: IOSRoute.self) { route in
+                destinationView(for: route, path: $pinboardPath, zoomNS: pinboardZoomNS)
             }
         }
     }
@@ -1061,6 +1210,8 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
                     if !parent.homePath.isEmpty { parent.homePath.removeAll() }
                 case .classes:
                     if !parent.classesPath.isEmpty { parent.classesPath.removeAll() }
+                case .pinboard:
+                    if !parent.pinboardPath.isEmpty { parent.pinboardPath.removeAll() }
                 case .calendar:
                     if !parent.calendarPath.isEmpty { parent.calendarPath.removeAll() }
                 }
@@ -1136,6 +1287,7 @@ private struct IOSQuickOpenView: View {
     var onDragEnded: (DragGesture.Value) -> Void
     var onPullDownDismiss: () -> Void
     var onNavigateRoute: (IOSRoute, IOSTab?) -> Void
+    var onOpenPin: (String) -> Void
 
     @State private var query: String = ""
     @State private var isResultsScrolledDown: Bool = false
@@ -1341,6 +1493,7 @@ private struct IOSQuickOpenView: View {
         case .document: "doc.text"
         case .block: "text.alignleft"
         case .task: "checkmark.square"
+        case .pin: "pin.fill"
         case .folder: "folder"
         case .tag: "number"
         case .connection: "cloud"
@@ -1399,6 +1552,8 @@ private struct IOSQuickOpenView: View {
                 onNavigateRoute(.document(docId), nil)
             case .task(let docId, _):
                 onNavigateRoute(.document(docId), nil)
+            case .pin(let pinId):
+                onOpenPin(pinId)
             case .folder(let folderId):
                 let name = store.folders.first(where: { $0.id == folderId })?.name ?? "Folder"
                 onNavigateRoute(.allDocs(folderId: folderId, title: name, isTrash: false), .home)

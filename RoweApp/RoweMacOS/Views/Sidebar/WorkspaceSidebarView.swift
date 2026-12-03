@@ -89,6 +89,15 @@ struct WorkspaceSidebarView: View {
                         store.navigate(to: .classes)
                     }
 
+                    sidebarActionRow(
+                        title: "Pinboard",
+                        icon: "pin",
+                        badgeCount: store.allPins().count,
+                        isSelected: store.currentDestination == .pinboard
+                    ) {
+                        store.navigate(to: .pinboard)
+                    }
+
                     sidebarActionRow(title: "Tasks", icon: "checkmark.circle", isSelected: store.currentDestination == .tasks) {
                         store.navigate(to: .tasks)
                     }

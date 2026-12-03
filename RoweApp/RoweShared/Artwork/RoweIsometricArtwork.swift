@@ -30,6 +30,7 @@ public enum RoweIsometricKind: String, CaseIterable, Hashable, Sendable {
     case loading            // 3 stacked isometric diamond plates lifting in a continuous wave
     case globalSearch       // Isometric layered index stack + sweeping search lens & signal beam
     case spaceStats         // Isometric ascending 3-bar analytics pillars on bevelled slab
+    case pinboardEmpty      // Isometric beveled pinboard slab + 2 pinned cards + hovering diamond pushpin
 }
 
 // MARK: - Isometric Projection & Drawing Primitives
@@ -358,6 +359,8 @@ public struct RoweIsometricArtwork: View {
                     drawGlobalSearchScene(in: &ctx, iso: iso, t: elapsed, ink: ink, surface: surface, lw: lineW, thinW: thinW)
                 case .spaceStats:
                     drawSpaceStatsScene(in: &ctx, iso: iso, t: elapsed, ink: ink, surface: surface, lw: lineW, thinW: thinW)
+                case .pinboardEmpty:
+                    drawPinboardEmptyScene(in: &ctx, iso: iso, t: elapsed, ink: ink, surface: surface, lw: lineW, thinW: thinW)
                 }
             }
         }
@@ -1024,6 +1027,50 @@ public struct RoweIsometricArtwork: View {
         iso.drawBurstTicks(in: &ctx, origin: peakPt, anglesDeg: [-135, -90, -45], innerR: 6 * iso.scale, outerR: 13 * iso.scale, progress: burst, ink: ink, lineWidth: thinW)
         iso.drawHollowDiamond(in: &ctx, at: iso.pt(-24, -12, 8 + wave0 * 3), radius: 2.4 * iso.scale, ink: ink, surface: surface, lineWidth: thinW)
         iso.drawIsoPill(in: &ctx, u: 16, v: 24, z: -13, length: 8, alongV: false, thickness: 2.6, ink: ink, surface: surface, lineWidth: thinW)
+    }
+
+    // MARK: - 19. Pinboard Empty (Isometric beveled board slab + 2 pinned monochrome cards + hovering diamond pushpin)
+
+    private func drawPinboardEmptyScene(
+        in ctx: inout GraphicsContext, iso: IsoProjector, t: Double,
+        ink: Color, surface: Color, lw: CGFloat, thinW: CGFloat
+    ) {
+        let phase = (t.truncatingRemainder(dividingBy: 3.4)) / 3.4
+        let hover = CGFloat(smoothCycle(t, period: 3.2))
+        let burst = phase > 0.28 && phase < 0.60 ? CGFloat((phase - 0.28) / 0.32) : 0
+
+        // Beveled isometric pinboard slab
+        iso.drawSlab(in: &ctx, u0: -26, v0: -20, u1: 26, v1: 20, zBottom: -14, zTop: -8, r: 4.8, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: true)
+
+        // Left pinned card (photo frame motif)
+        iso.drawSlab(in: &ctx, u0: -20, v0: -14, u1: -2, v1: 12, zBottom: -7.5, zTop: -3.5, r: 2.8, ink: ink, surface: surface, lineWidth: lw)
+        var mountain = Path()
+        mountain.move(to: iso.pt(-17, 6, -3.5))
+        mountain.addLine(to: iso.pt(-12, -3, -3.5))
+        mountain.addLine(to: iso.pt(-8, 2, -3.5))
+        mountain.addLine(to: iso.pt(-5, -4, -3.5))
+        ctx.stroke(mountain, with: .color(ink.opacity(0.6)), style: StrokeStyle(lineWidth: thinW, lineCap: .round, lineJoin: .round))
+
+        // Right pinned card (editorial note motif)
+        iso.drawSlab(in: &ctx, u0: 3, v0: -12, u1: 20, v1: 14, zBottom: -7.5, zTop: -3.5 + hover * 2.5, r: 2.8, ink: ink, surface: surface, lineWidth: lw)
+        let cardZ = -3.5 + hover * 2.5
+        var lines = Path()
+        lines.move(to: iso.pt(7, -5, cardZ)); lines.addLine(to: iso.pt(16, -5, cardZ))
+        lines.move(to: iso.pt(7, 1, cardZ)); lines.addLine(to: iso.pt(15, 1, cardZ))
+        lines.move(to: iso.pt(7, 7, cardZ)); lines.addLine(to: iso.pt(13, 7, cardZ))
+        ctx.stroke(lines, with: .color(ink.opacity(0.55)), style: StrokeStyle(lineWidth: thinW, lineCap: .round))
+
+        // Hovering isometric diamond pushpin above board
+        let pinZ: CGFloat = 10 + hover * 7.0
+        var stem = Path()
+        stem.move(to: iso.pt(11, -1, pinZ - 2.5))
+        stem.addLine(to: iso.pt(11, -1, cardZ + 1.2))
+        ctx.stroke(stem, with: .color(ink.opacity(0.45)), style: StrokeStyle(lineWidth: thinW, lineCap: .round, dash: [2.2 * iso.scale, 2.2 * iso.scale]))
+
+        let pinPt = iso.pt(11, -1, pinZ)
+        iso.drawHollowDiamond(in: &ctx, at: pinPt, radius: 4.5 * iso.scale, ink: ink, surface: surface, lineWidth: lw)
+        iso.drawBurstTicks(in: &ctx, origin: pinPt, anglesDeg: [-140, -90, -40], innerR: 7 * iso.scale, outerR: 14 * iso.scale, progress: burst, ink: ink, lineWidth: thinW)
+        iso.drawIsoPill(in: &ctx, u: 16, v: 25, z: -12, length: 8, alongV: false, thickness: 2.5, ink: ink, surface: surface, lineWidth: thinW)
     }
 }
 

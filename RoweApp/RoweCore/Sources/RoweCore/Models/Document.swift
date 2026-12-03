@@ -470,6 +470,8 @@ public struct RoweDocument: Identifiable, Codable, Hashable, Sendable {
     public var isClassDocument: Bool
     public var lastClassPageDateKey: String?
     public var classCardStyle: ClassCardStyle?
+    public var isPinboardItem: Bool
+    public var pinMetadata: PinMetadata?
     public var isTrashed: Bool
     public var isLocked: Bool
     public var encryptedPayload: String?
@@ -482,6 +484,8 @@ public struct RoweDocument: Identifiable, Codable, Hashable, Sendable {
 
     /// Deterministic document ID prefix for hidden per-day calendar task documents.
     public static let taskDayDocumentIdPrefix = "tasks-day-"
+    /// Deterministic document ID prefix for Pinboard items.
+    public static let pinboardDocumentIdPrefix = "pin-"
 
     /// Returns true if this document is an internal hidden task container (per-day task doc or legacy Tasks Inbox)
     /// that must not appear in All Docs, Home, Folders, Sidebar, Trash, or Quick Open search.
@@ -508,6 +512,8 @@ public struct RoweDocument: Identifiable, Codable, Hashable, Sendable {
         isClassDocument: Bool = false,
         lastClassPageDateKey: String? = nil,
         classCardStyle: ClassCardStyle? = nil,
+        isPinboardItem: Bool = false,
+        pinMetadata: PinMetadata? = nil,
         isTrashed: Bool = false,
         isLocked: Bool = false,
         encryptedPayload: String? = nil,
@@ -533,6 +539,8 @@ public struct RoweDocument: Identifiable, Codable, Hashable, Sendable {
         self.isClassDocument = isClassDocument
         self.lastClassPageDateKey = lastClassPageDateKey
         self.classCardStyle = classCardStyle
+        self.isPinboardItem = isPinboardItem || id.hasPrefix(Self.pinboardDocumentIdPrefix)
+        self.pinMetadata = pinMetadata
         self.isTrashed = isTrashed
         self.isLocked = isLocked
         self.encryptedPayload = encryptedPayload
@@ -548,6 +556,7 @@ public struct RoweDocument: Identifiable, Codable, Hashable, Sendable {
         case id, spaceId, folderId, title, blocks, style, tags, isStarred, isDailyNote, dailyNoteDateKey
         case isTaskDayDocument, taskDayDateKey
         case isClassDocument, lastClassPageDateKey, classCardStyle
+        case isPinboardItem, pinMetadata
         case isTrashed, isLocked, encryptedPayload, authorName, createdAt, updatedAt, lastViewedAt, publishedURL, sortOrder
     }
 
@@ -570,6 +579,9 @@ public struct RoweDocument: Identifiable, Codable, Hashable, Sendable {
         isClassDocument = try c.decodeIfPresent(Bool.self, forKey: .isClassDocument) ?? false
         lastClassPageDateKey = try c.decodeIfPresent(String.self, forKey: .lastClassPageDateKey)
         classCardStyle = try c.decodeIfPresent(ClassCardStyle.self, forKey: .classCardStyle)
+        let decodedPin = try c.decodeIfPresent(Bool.self, forKey: .isPinboardItem) ?? false
+        isPinboardItem = decodedPin || id.hasPrefix(Self.pinboardDocumentIdPrefix)
+        pinMetadata = try c.decodeIfPresent(PinMetadata.self, forKey: .pinMetadata)
         isTrashed = try c.decodeIfPresent(Bool.self, forKey: .isTrashed) ?? false
         isLocked = try c.decodeIfPresent(Bool.self, forKey: .isLocked) ?? false
         encryptedPayload = try c.decodeIfPresent(String.self, forKey: .encryptedPayload)

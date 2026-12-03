@@ -30,6 +30,7 @@ public enum TaskEditorRequest: Identifiable, Hashable, Sendable {
 public enum WorkspaceDestination: Hashable, Codable, Sendable {
     case allDocs
     case classes
+    case pinboard
     case tasks
     case calendar
     case connections
@@ -134,6 +135,7 @@ public final class WorkspaceStore {
     public var pinPromptRequest: PinPromptRequest?
     public var activeTaskEditor: TaskEditorRequest?
     public var selectedSettingsSectionId: String = "Appearance & Sound"
+    public var highlightedPinId: String? = nil
 
     // Auth & Coalesced Delta Cloud Sync
     public static let defaultServerURL = "https://rowe.traverses.dpdns.org"
@@ -220,6 +222,7 @@ public final class WorkspaceStore {
     private let exportService: ExportServiceActor
     private let backendClient = RoweBackendClient()
     private let formulaEngine = FormulaEngine()
+    private let pinIntelligence = PinIntelligenceActor()
     private var docUndoStacks: [String: UndoCoordinator<EditorUndoSnapshot>] = [:]
     private var formulaTasks: [String: Task<Void, Never>] = [:]
     private var lastTableSnapshotByBlockId: [String: TableData] = [:]
@@ -465,6 +468,7 @@ public final class WorkspaceStore {
         switch destination {
         case .allDocs: return "All Docs"
         case .classes: return "Classes"
+        case .pinboard: return "Pinboard"
         case .tasks: return "Tasks"
         case .calendar: return "Calendar"
         case .connections: return "Connections"
@@ -483,7 +487,7 @@ public final class WorkspaceStore {
     // MARK: - Document CRUD
 
     public func isDocumentEmpty(_ doc: RoweDocument) -> Bool {
-        guard !doc.isLocked, doc.encryptedPayload == nil, !doc.isTrashed, !doc.isClassDocument else { return false }
+        guard !doc.isLocked, doc.encryptedPayload == nil, !doc.isTrashed, !doc.isClassDocument, !doc.isPinboardItem else { return false }
         if !doc.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return false }
         return doc.blocks.allSatisfy { block in
             block.kind == .text &&
@@ -1861,9 +1865,195 @@ public final class WorkspaceStore {
 
     // MARK: - Tasks & Calendar (Per-Day Hidden Documents)
 
-    /// User-visible documents excluding hidden per-day calendar task documents.
+    // MARK: - Pinboard (Per-Pin Hidden Document Envelopes)
+
+    public func allPins() -> [RoweDocument] {
+        documents
+            .filter { $0.isPinboardItem && !$0.isTrashed && $0.pinMetadata != nil }
+            .sorted { lhs, rhs in
+                let lo = lhs.pinMetadata?.sortOrder ?? lhs.createdAt.timeIntervalSince1970
+                let ro = rhs.pinMetadata?.sortOrder ?? rhs.createdAt.timeIntervalSince1970
+                if abs(lo - ro) > 1e-6 { return lo > ro }
+                return lhs.createdAt > rhs.createdAt
+            }
+    }
+
+    public func allPinTags() -> [(tag: String, count: Int)] {
+        var counts: [String: Int] = [:]
+        for doc in allPins() {
+            for tag in doc.pinMetadata?.effectiveTags ?? [] {
+                counts[tag, default: 0] += 1
+            }
+        }
+        return counts
+            .map { (tag: $0.key, count: $0.value) }
+            .sorted { lhs, rhs in
+                if lhs.count != rhs.count { return lhs.count > rhs.count }
+                return lhs.tag < rhs.tag
+            }
+    }
+
+    @discardableResult
+    public func createPin(
+        text: String = "",
+        attachments: [PinMediaAttachment] = [],
+        linkURL: String? = nil,
+        manualTags: [String] = [],
+        now: Date = Date()
+    ) -> RoweDocument {
+        let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedURLString: String? = {
+            if let explicit = linkURL?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
+                return explicit
+            }
+            return PinMetadata.extractFirstURL(from: trimmedText)?.absoluteString
+        }()
+        let linkMeta: PinLinkMetadata? = resolvedURLString.map { PinLinkMetadata(urlString: $0) }
+        let kind: PinContentKind = {
+            if !attachments.isEmpty { return .media }
+            if linkMeta != nil { return .link }
+            return .text
+        }()
+
+        let docId = "\(RoweDocument.pinboardDocumentIdPrefix)\(UUID().uuidString.lowercased())"
+        let maxSort = allPins().compactMap { $0.pinMetadata?.sortOrder }.max() ?? now.timeIntervalSince1970
+        let pinMeta = PinMetadata(
+            kind: kind,
+            text: trimmedText,
+            attachments: attachments,
+            link: linkMeta,
+            autoTags: [],
+            manualTags: PinMetadata.normalizeTagList(manualTags),
+            dismissedAutoTags: [],
+            extractedOCRText: nil,
+            isTaggingInFlight: true,
+            sortOrder: max(now.timeIntervalSince1970, maxSort + 1.0),
+            createdAt: now
+        )
+        let doc = RoweDocument(
+            id: docId,
+            spaceId: space.id,
+            title: pinMeta.displayTitle,
+            blocks: [],
+            isPinboardItem: true,
+            pinMetadata: pinMeta,
+            authorName: space.authorName,
+            createdAt: now,
+            updatedAt: now,
+            lastViewedAt: now
+        )
+        documents.insert(doc, at: 0)
+        persistAndReindex(doc, fastSync: true)
+
+        let existingBoardTags = allPinTags().map(\.tag)
+        let engine = self.pinIntelligence
+        Task { @MainActor [weak self] in
+            let enriched = await engine.enrich(pin: pinMeta, existingBoardTags: existingBoardTags)
+            guard let self, let idx = self.documents.firstIndex(where: { $0.id == docId }),
+                  var current = self.documents[idx].pinMetadata else { return }
+            current.autoTags = enriched.autoTags
+            if let ocr = enriched.extractedOCRText, !ocr.isEmpty {
+                current.extractedOCRText = ocr
+            }
+            if let link = enriched.linkMetadata {
+                current.link = link
+            }
+            current.isTaggingInFlight = false
+            self.documents[idx].pinMetadata = current
+            self.documents[idx].title = current.displayTitle
+            self.documents[idx].updatedAt = Date()
+            self.persistAndReindex(self.documents[idx], fastSync: false)
+        }
+        return doc
+    }
+
+    public func updatePin(id: String, _ mutate: (inout PinMetadata) -> Void) {
+        guard let idx = documents.firstIndex(where: { $0.id == id && $0.isPinboardItem }),
+              var meta = documents[idx].pinMetadata else { return }
+        mutate(&meta)
+        documents[idx].pinMetadata = meta
+        documents[idx].title = meta.displayTitle
+        documents[idx].updatedAt = Date()
+        persistAndReindex(documents[idx], fastSync: true)
+    }
+
+    public func deletePin(id: String) {
+        guard let idx = documents.firstIndex(where: { $0.id == id && $0.isPinboardItem }) else { return }
+        documents[idx].isTrashed = true
+        documents[idx].updatedAt = Date()
+        if highlightedPinId == id { highlightedPinId = nil }
+        persistAndReindex(documents[idx], fastSync: true)
+    }
+
+    public func restorePin(id: String) {
+        guard let idx = documents.firstIndex(where: { $0.id == id && $0.isPinboardItem }) else { return }
+        documents[idx].isTrashed = false
+        documents[idx].updatedAt = Date()
+        persistAndReindex(documents[idx], fastSync: true)
+    }
+
+    public func addPinTag(id: String, tag: String) {
+        let norm = PinMetadata.normalizeTag(tag)
+        guard !norm.isEmpty else { return }
+        updatePin(id: id) { meta in
+            meta.dismissedAutoTags.removeAll { $0 == norm }
+            if !meta.manualTags.contains(norm) {
+                meta.manualTags.append(norm)
+            }
+        }
+    }
+
+    public func removePinTag(id: String, tag: String) {
+        let norm = PinMetadata.normalizeTag(tag)
+        guard !norm.isEmpty else { return }
+        updatePin(id: id) { meta in
+            meta.manualTags.removeAll { $0 == norm }
+            if meta.autoTags.contains(norm) {
+                meta.autoTags.removeAll { $0 == norm }
+                if !meta.dismissedAutoTags.contains(norm) {
+                    meta.dismissedAutoTags.append(norm)
+                }
+            }
+        }
+    }
+
+    @discardableResult
+    public func convertPinToDocument(pinId: String, openImmediately: Bool = true) -> RoweDocument? {
+        guard let pinDoc = documents.first(where: { $0.id == pinId && $0.isPinboardItem }),
+              let pin = pinDoc.pinMetadata else { return nil }
+        let newDocId = UUID().uuidString
+        var blocks: [Block] = []
+        if let link = pin.link {
+            blocks.append(Block(documentId: newDocId, kind: .text, content: link.urlString, textStyle: .caption, color: .gray))
+        }
+        if !pin.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            blocks.append(Block(documentId: newDocId, kind: .text, content: pin.text))
+        }
+        for att in pin.attachments {
+            blocks.append(Block(documentId: newDocId, kind: .image, content: "", imageBase64: att.imageBase64))
+        }
+        if blocks.isEmpty {
+            blocks.append(Block(documentId: newDocId, content: ""))
+        }
+        let created = RoweDocument(
+            id: newDocId,
+            spaceId: space.id,
+            title: pin.displayTitle,
+            blocks: blocks,
+            tags: pin.effectiveTags,
+            authorName: space.authorName
+        )
+        documents.insert(created, at: 0)
+        persistAndReindex(created, fastSync: true)
+        if openImmediately {
+            navigate(to: .document(created.id))
+        }
+        return created
+    }
+
+    /// User-visible documents excluding hidden per-day calendar task documents and Pinboard items.
     public var visibleDocuments: [RoweDocument] {
-        documents.filter { !$0.isHiddenTaskDocument }
+        documents.filter { !$0.isHiddenTaskDocument && !$0.isPinboardItem }
     }
 
     nonisolated public static func taskDayDateKey(for date: Date) -> String {
@@ -2659,6 +2849,18 @@ public final class WorkspaceStore {
         await exportService.exportHTML(document: doc)
     }
 
+    public func exportPinboardMarkdown() async -> String {
+        await exportService.exportPinboardMarkdown(pins: allPins())
+    }
+
+    public func exportPinboardPlainText() async -> String {
+        await exportService.exportPinboardPlainText(pins: allPins())
+    }
+
+    public func exportPinboardHTML() async -> String {
+        await exportService.exportPinboardHTML(pins: allPins())
+    }
+
     public func importMarkdownFile(content: String, filename: String) async {
         let imported = await exportService.importMarkdown(
             content,
@@ -3129,23 +3331,29 @@ public final class WorkspaceStore {
         let isClassDocument: Bool?
         let lastClassPageDateKey: String?
         let classCardStyle: ClassCardStyle?
+        let isPinboardItem: Bool?
+        let pinMetadata: PinMetadata?
 
         init(
             blocks: [Block],
             style: DocumentStyle?,
             isClassDocument: Bool?,
             lastClassPageDateKey: String?,
-            classCardStyle: ClassCardStyle?
+            classCardStyle: ClassCardStyle?,
+            isPinboardItem: Bool? = nil,
+            pinMetadata: PinMetadata? = nil
         ) {
             self.blocks = blocks
             self.style = style
             self.isClassDocument = isClassDocument
             self.lastClassPageDateKey = lastClassPageDateKey
             self.classCardStyle = classCardStyle
+            self.isPinboardItem = isPinboardItem
+            self.pinMetadata = pinMetadata
         }
 
         private enum CodingKeys: String, CodingKey {
-            case blocks, style, isClassDocument, lastClassPageDateKey, classCardStyle
+            case blocks, style, isClassDocument, lastClassPageDateKey, classCardStyle, isPinboardItem, pinMetadata
         }
 
         init(from decoder: Decoder) throws {
@@ -3155,6 +3363,8 @@ public final class WorkspaceStore {
             isClassDocument = try c.decodeIfPresent(Bool.self, forKey: .isClassDocument)
             lastClassPageDateKey = try c.decodeIfPresent(String.self, forKey: .lastClassPageDateKey)
             classCardStyle = try? c.decodeIfPresent(ClassCardStyle.self, forKey: .classCardStyle)
+            isPinboardItem = try c.decodeIfPresent(Bool.self, forKey: .isPinboardItem)
+            pinMetadata = try? c.decodeIfPresent(PinMetadata.self, forKey: .pinMetadata)
         }
     }
 
@@ -3164,7 +3374,7 @@ public final class WorkspaceStore {
             return envelope
         }
         if let legacyBlocks = try? decoder.decode([Block].self, from: raw) {
-            return SyncDocumentPayloadEnvelope(blocks: legacyBlocks, style: nil, isClassDocument: nil, lastClassPageDateKey: nil, classCardStyle: nil)
+            return SyncDocumentPayloadEnvelope(blocks: legacyBlocks, style: nil, isClassDocument: nil, lastClassPageDateKey: nil, classCardStyle: nil, isPinboardItem: nil, pinMetadata: nil)
         }
         return nil
     }
@@ -3185,10 +3395,12 @@ public final class WorkspaceStore {
                 } else {
                     let env = SyncDocumentPayloadEnvelope(
                         blocks: doc.blocks,
-                        style: doc.style,
+                        style: doc.isPinboardItem ? nil : doc.style,
                         isClassDocument: doc.isClassDocument ? true : nil,
                         lastClassPageDateKey: doc.lastClassPageDateKey,
-                        classCardStyle: doc.classCardStyle
+                        classCardStyle: doc.classCardStyle,
+                        isPinboardItem: doc.isPinboardItem ? true : nil,
+                        pinMetadata: doc.pinMetadata
                     )
                     payload = (try? String(data: encoder.encode(env), encoding: .utf8)) ?? "[]"
                 }
@@ -3275,19 +3487,40 @@ public final class WorkspaceStore {
             let dtos = buildSyncDTOs(for: pendingIds, encoder: encoder)
             if !dtos.isEmpty {
                 let deviceId = self.deviceId
-                let pushed = try await withAuthorizedSession { sess in
-                    try await self.backendClient.syncPush(serverURL: sess.serverURL, accessToken: sess.accessToken, documents: dtos, deviceId: deviceId)
-                }
-                // Align local updatedAt with authoritative server timestamps to eliminate client clock skew.
-                for serverDoc in pushed.documents {
-                    if let serverUpdated = serverDoc.updatedAt {
-                        lastServerUpdatedAtByDoc[serverDoc.id] = serverUpdated
-                        if let idx = documents.firstIndex(where: { $0.id == serverDoc.id }) {
-                            documents[idx].updatedAt = serverUpdated
-                        }
+                // Chunk syncPush batches to <= 5.5 MiB so offline multi-photo Pinboard batches never exceed RoweServer's 10 MiB limit.
+                let maxBatchBytes = 5_500_000
+                var batches: [[SyncDocumentDTO]] = []
+                var currentBatch: [SyncDocumentDTO] = []
+                var currentBytes = 0
+                for dto in dtos {
+                    let estBytes = (dto.payloadJson?.utf8.count ?? 0) + (dto.encryptedPayload?.utf8.count ?? 0) + 512
+                    if !currentBatch.isEmpty && currentBytes + estBytes > maxBatchBytes {
+                        batches.append(currentBatch)
+                        currentBatch = [dto]
+                        currentBytes = estBytes
+                    } else {
+                        currentBatch.append(dto)
+                        currentBytes += estBytes
                     }
                 }
-                lastSyncServerTimeMs = max(pulled.serverTime, pushed.serverTime)
+                if !currentBatch.isEmpty { batches.append(currentBatch) }
+
+                var latestServerTime = pulled.serverTime
+                for batch in batches {
+                    let pushed = try await withAuthorizedSession { sess in
+                        try await self.backendClient.syncPush(serverURL: sess.serverURL, accessToken: sess.accessToken, documents: batch, deviceId: deviceId)
+                    }
+                    for serverDoc in pushed.documents {
+                        if let serverUpdated = serverDoc.updatedAt {
+                            lastServerUpdatedAtByDoc[serverDoc.id] = serverUpdated
+                            if let idx = documents.firstIndex(where: { $0.id == serverDoc.id }) {
+                                documents[idx].updatedAt = serverUpdated
+                            }
+                        }
+                    }
+                    latestServerTime = max(latestServerTime, pushed.serverTime)
+                }
+                lastSyncServerTimeMs = max(lastSyncServerTimeMs, latestServerTime)
                 syncPulseDirection = .sent
                 syncPulseId = UUID()
             } else {
@@ -3485,6 +3718,16 @@ public final class WorkspaceStore {
                         documents[idx].isClassDocument = remoteEnv.isClassDocument ?? false
                         documents[idx].lastClassPageDateKey = remoteEnv.lastClassPageDateKey
                         documents[idx].classCardStyle = remoteEnv.classCardStyle
+                        if remoteEnv.isPinboardItem == true || r.id.hasPrefix(RoweDocument.pinboardDocumentIdPrefix) {
+                            documents[idx].isPinboardItem = true
+                            if var remotePin = remoteEnv.pinMetadata {
+                                if let localPin = localDoc.pinMetadata {
+                                    remotePin.manualTags = PinMetadata.normalizeTagList(remotePin.manualTags + localPin.manualTags)
+                                    remotePin.dismissedAutoTags = PinMetadata.normalizeTagList(remotePin.dismissedAutoTags + localPin.dismissedAutoTags)
+                                }
+                                documents[idx].pinMetadata = remotePin
+                            }
+                        }
                     }
                     if r.isLocked {
                         documents[idx].encryptedPayload = r.encryptedPayload
@@ -3513,6 +3756,8 @@ public final class WorkspaceStore {
                     isClassDocument: decodedEnv?.isClassDocument ?? false,
                     lastClassPageDateKey: decodedEnv?.lastClassPageDateKey,
                     classCardStyle: decodedEnv?.classCardStyle,
+                    isPinboardItem: (decodedEnv?.isPinboardItem ?? false) || r.id.hasPrefix(RoweDocument.pinboardDocumentIdPrefix),
+                    pinMetadata: decodedEnv?.pinMetadata,
                     isTrashed: r.isTrashed,
                     isLocked: r.isLocked,
                     encryptedPayload: r.isLocked ? r.encryptedPayload : nil,

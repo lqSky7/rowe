@@ -42,11 +42,12 @@ type mcpToolSpec struct {
 	Name          string
 	Title         string
 	Description   string
-	Category      string // "meta" | "documents" | "folders" | "tasks"
+	Category      string // "meta" | "documents" | "classes" | "pins" | "folders" | "tasks"
 	ReadOnly      bool
 	Destructive   bool
 	Idempotent    bool
 	RequiresDocs  bool
+	RequiresPins  bool
 	RequiresWrite bool
 	InputSchema   map[string]any
 }
@@ -281,6 +282,92 @@ func allMCPToolSpecs() []mcpToolSpec {
 			},
 		},
 		{
+			Name:         "list_pins",
+			Title:        "List Pins",
+			Description:  "List Rowe Pinboard items with tags, links, OCR previews, and photo dimensions (never raw base64 blobs).",
+			Category:     "pins",
+			ReadOnly:     true,
+			Idempotent:   true,
+			RequiresPins: true,
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"tag":   map[string]any{"type": "string", "description": "Optional tag filter (without #)."},
+					"kind":  map[string]any{"type": "string", "enum": []string{"text", "media", "link"}, "description": "Optional kind filter."},
+					"query": map[string]any{"type": "string", "description": "Optional search query matching caption, tags, link, or OCR text."},
+					"limit": map[string]any{"type": "integer", "description": "Max results (default 50, max 100)."},
+				},
+			},
+		},
+		{
+			Name:         "read_pin",
+			Title:        "Read Pin",
+			Description:  "Read full Markdown summary of a Pinboard item including OCR text, link, tags, and photo dimensions.",
+			Category:     "pins",
+			ReadOnly:     true,
+			Idempotent:   true,
+			RequiresPins: true,
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"id"},
+				"properties": map[string]any{
+					"id": map[string]any{"type": "string", "description": "Pin document ID (pin-...)."},
+				},
+			},
+		},
+		{
+			Name:          "create_pin",
+			Title:         "Create Pin",
+			Description:   "Create a new Rowe Pinboard item (text, link, and tags) syncing live via SSE to macOS and iOS Pinboards.",
+			Category:      "pins",
+			RequiresPins:  true,
+			RequiresWrite: true,
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"text": map[string]any{"type": "string", "description": "Pin text, quote, or caption."},
+					"url":  map[string]any{"type": "string", "description": "Optional URL for a Link pin."},
+					"tags": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Optional manual tags."},
+				},
+			},
+		},
+		{
+			Name:          "update_pin",
+			Title:         "Update Pin",
+			Description:   "Update a Pinboard item's text or add/remove tags.",
+			Category:      "pins",
+			Idempotent:    true,
+			RequiresPins:  true,
+			RequiresWrite: true,
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"id"},
+				"properties": map[string]any{
+					"id":          map[string]any{"type": "string", "description": "Pin ID to update."},
+					"text":        map[string]any{"type": "string", "description": "Optional updated text/caption."},
+					"add_tags":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Tags to add."},
+					"remove_tags": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Tags to remove (dismissing auto-tags)."},
+				},
+			},
+		},
+		{
+			Name:          "delete_pin",
+			Title:         "Trash Pin",
+			Description:   "Move a Pinboard item to Trash.",
+			Category:      "pins",
+			Destructive:   true,
+			Idempotent:    true,
+			RequiresPins:  true,
+			RequiresWrite: true,
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"id"},
+				"properties": map[string]any{
+					"id": map[string]any{"type": "string", "description": "Pin ID to trash."},
+				},
+			},
+		},
+		{
 			Name:        "list_tasks",
 			Title:       "List Tasks",
 			Description: "List tasks in Rowe. Filter by date (YYYY-MM-DD, 'today', 'tomorrow') or list all accessible tasks with repeat rules.",
@@ -358,6 +445,12 @@ func mcpToolSpecsForPolicy(p accessPolicy) []mcpToolSpec {
 			continue
 		}
 		if spec.RequiresDocs && !p.canReadDocuments() {
+			continue
+		}
+		if spec.RequiresPins && !p.canReadPins() {
+			continue
+		}
+		if spec.Category == "tasks" && !p.canReadTasks() {
 			continue
 		}
 		filtered = append(filtered, spec)
@@ -490,7 +583,7 @@ func (h *MCPHandler) buildWorkspaceOverviewJSON(ctx context.Context, p accessPol
 	}
 
 	todayKey := time.Now().UTC().Format("2006-01-02")
-	docCount, classCount, lockedCount, pendingTasksTotal, todayPending := 0, 0, 0, 0, 0
+	docCount, classCount, pinCount, lockedCount, pendingTasksTotal, todayPending := 0, 0, 0, 0, 0, 0
 	for i := range docs {
 		d := &docs[i]
 		if d.DeletedAt != nil || d.IsTrashed {
@@ -516,6 +609,12 @@ func (h *MCPHandler) buildWorkspaceOverviewJSON(ctx context.Context, p accessPol
 			}
 			continue
 		}
+		if isPinboardDocument(d) {
+			if p.canReadPins() {
+				pinCount++
+			}
+			continue
+		}
 		if p.canAccessDocument(d) {
 			docCount++
 			if decodeClassMetadata(d.PayloadJSON).IsClassDocument {
@@ -533,6 +632,7 @@ func (h *MCPHandler) buildWorkspaceOverviewJSON(ctx context.Context, p accessPol
 		"documentScope":       p.DocumentScope,
 		"accessibleDocs":      docCount,
 		"accessibleClasses":   classCount,
+		"accessiblePins":      pinCount,
 		"lockedDocsSkipped":   lockedCount,
 		"accessibleFolders":   accessibleFolders,
 		"pendingTasksTotal":   pendingTasksTotal,

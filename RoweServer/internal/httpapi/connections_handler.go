@@ -22,6 +22,7 @@ const (
 
 	scopeAllDocuments    = "All Documents"
 	scopeTasksOnly       = "Tasks Only"
+	scopePinboardOnly    = "Pinboard Only"
 	scopeSelectedFolders = "Selected Folders"
 
 	permReadOnly     = "Read Only"
@@ -70,11 +71,15 @@ func policyFromConnection(c *model.Connection) accessPolicy {
 }
 
 func (p accessPolicy) canReadDocuments() bool {
-	return p.DocumentScope != scopeTasksOnly
+	return p.DocumentScope != scopeTasksOnly && p.DocumentScope != scopePinboardOnly
+}
+
+func (p accessPolicy) canReadPins() bool {
+	return p.DocumentScope == scopeAllDocuments || p.DocumentScope == scopePinboardOnly
 }
 
 func (p accessPolicy) canReadTasks() bool {
-	return true
+	return p.DocumentScope != scopePinboardOnly
 }
 
 func (p accessPolicy) canWrite() bool {
@@ -83,11 +88,14 @@ func (p accessPolicy) canWrite() bool {
 
 func (p accessPolicy) canAccessDocument(d *model.SyncDocument) bool {
 	isTaskDay := strings.HasPrefix(d.ID, taskDayDocPrefix)
+	isPin := strings.HasPrefix(d.ID, pinDocPrefix) || decodePinMetadata(d.PayloadJSON).IsPinboardItem
 	switch p.DocumentScope {
 	case scopeTasksOnly:
 		return isTaskDay
+	case scopePinboardOnly:
+		return isPin
 	case scopeSelectedFolders:
-		if isTaskDay {
+		if isTaskDay || isPin {
 			return false
 		}
 		return d.FolderID != "" && p.SelectedFolderIDs[d.FolderID]
@@ -97,6 +105,9 @@ func (p accessPolicy) canAccessDocument(d *model.SyncDocument) bool {
 }
 
 func (p accessPolicy) canAccessTaskContainer(d *model.SyncDocument) bool {
+	if p.DocumentScope == scopePinboardOnly {
+		return false
+	}
 	isTaskDay := strings.HasPrefix(d.ID, taskDayDocPrefix)
 	switch p.DocumentScope {
 	case scopeSelectedFolders:
@@ -110,7 +121,7 @@ func (p accessPolicy) canAccessTaskContainer(d *model.SyncDocument) bool {
 }
 
 func (p accessPolicy) canAccessFolder(folderID string) bool {
-	if p.DocumentScope == scopeTasksOnly {
+	if p.DocumentScope == scopeTasksOnly || p.DocumentScope == scopePinboardOnly {
 		return false
 	}
 	if p.DocumentScope == scopeSelectedFolders {
@@ -156,6 +167,8 @@ func normalizeDocumentScope(raw string) string {
 	switch strings.TrimSpace(raw) {
 	case scopeTasksOnly, "All Daily Notes and Tasks":
 		return scopeTasksOnly
+	case scopePinboardOnly:
+		return scopePinboardOnly
 	case scopeSelectedFolders:
 		return scopeSelectedFolders
 	default:
@@ -523,17 +536,30 @@ func (h *ConnectionsHandler) ExtManifest(w http.ResponseWriter, r *http.Request)
 			map[string]string{"method": "GET", "path": base + "/documents/{docId}", "description": "Read document Markdown"},
 		)
 	}
-	if policy.canWrite() {
+	if policy.canReadPins() {
 		routes = append(routes,
-			map[string]string{"method": "POST", "path": base + "/tasks", "description": "Create task {title, date?, notes?, repeatFrequency?}"},
-			map[string]string{"method": "PATCH", "path": base + "/tasks/{taskId}", "description": "Update task {title?, state?, scheduleDate?, notes?, repeatFrequency?}"},
-			map[string]string{"method": "DELETE", "path": base + "/tasks/{taskId}", "description": "Delete task"},
+			map[string]string{"method": "GET", "path": base + "/pins", "description": "List Pinboard items (?tag=&kind=&q=&limit=)"},
 		)
+	}
+	if policy.canWrite() {
+		if policy.canReadTasks() {
+			routes = append(routes,
+				map[string]string{"method": "POST", "path": base + "/tasks", "description": "Create task {title, date?, notes?, repeatFrequency?}"},
+				map[string]string{"method": "PATCH", "path": base + "/tasks/{taskId}", "description": "Update task {title?, state?, scheduleDate?, notes?, repeatFrequency?}"},
+				map[string]string{"method": "DELETE", "path": base + "/tasks/{taskId}", "description": "Delete task"},
+			)
+		}
 		if policy.canReadDocuments() {
 			routes = append(routes,
 				map[string]string{"method": "POST", "path": base + "/documents", "description": "Create document {title, markdown?, folderId?}"},
 				map[string]string{"method": "PATCH", "path": base + "/documents/{docId}", "description": "Update document {title?, markdown?, mode?: append|replace}"},
 				map[string]string{"method": "DELETE", "path": base + "/documents/{docId}", "description": "Move document to Trash"},
+			)
+		}
+		if policy.canReadPins() {
+			routes = append(routes,
+				map[string]string{"method": "POST", "path": base + "/pins", "description": "Create Pinboard item {text?, url?, tags?}"},
+				map[string]string{"method": "DELETE", "path": base + "/pins/{pinId}", "description": "Trash Pinboard item"},
 			)
 		}
 	}
@@ -787,13 +813,84 @@ func (h *ConnectionsHandler) ExtDeleteTask(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	if !policy.canWrite() {
-		writeError(w, http.StatusForbidden, "connection is Read Only")
+	if !policy.canWrite() || !policy.canReadTasks() {
+		writeError(w, http.StatusForbidden, "connection does not permit deleting tasks")
 		return
 	}
 	args, _ := json.Marshal(map[string]any{"task_id": r.PathValue("taskId")})
 	mcpH := &MCPHandler{store: h.store, hub: h.hub, cfg: h.cfg}
 	res, isErr := mcpH.toolDeleteTaskPolicy(r.Context(), policy, args)
+	if isErr {
+		writeError(w, http.StatusNotFound, res)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(res))
+}
+
+func (h *ConnectionsHandler) ExtListPins(w http.ResponseWriter, r *http.Request) {
+	policy, ok := h.resolvePolicy(w, r)
+	if !ok {
+		return
+	}
+	if !policy.canReadPins() {
+		writeError(w, http.StatusForbidden, "connection scope does not allow reading Pinboard items")
+		return
+	}
+	args, _ := json.Marshal(map[string]any{
+		"tag":   r.URL.Query().Get("tag"),
+		"kind":  r.URL.Query().Get("kind"),
+		"query": r.URL.Query().Get("q"),
+	})
+	mcpH := &MCPHandler{store: h.store, hub: h.hub, cfg: h.cfg}
+	res, isErr := mcpH.toolListPinsPolicy(r.Context(), policy, args)
+	if isErr {
+		writeError(w, http.StatusBadRequest, res)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(res))
+}
+
+func (h *ConnectionsHandler) ExtCreatePin(w http.ResponseWriter, r *http.Request) {
+	policy, ok := h.resolvePolicy(w, r)
+	if !ok {
+		return
+	}
+	if !policy.canWrite() || !policy.canReadPins() {
+		writeError(w, http.StatusForbidden, "connection does not permit creating Pinboard items")
+		return
+	}
+	var raw map[string]any
+	if !decodeJSON(w, r, &raw) {
+		return
+	}
+	args, _ := json.Marshal(raw)
+	mcpH := &MCPHandler{store: h.store, hub: h.hub, cfg: h.cfg}
+	res, isErr := mcpH.toolCreatePinPolicy(r.Context(), policy, args)
+	if isErr {
+		writeError(w, http.StatusBadRequest, res)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusCreated)
+	_, _ = w.Write([]byte(res))
+}
+
+func (h *ConnectionsHandler) ExtDeletePin(w http.ResponseWriter, r *http.Request) {
+	policy, ok := h.resolvePolicy(w, r)
+	if !ok {
+		return
+	}
+	if !policy.canWrite() || !policy.canReadPins() {
+		writeError(w, http.StatusForbidden, "connection does not permit deleting Pinboard items")
+		return
+	}
+	args, _ := json.Marshal(map[string]any{"id": r.PathValue("pinId")})
+	mcpH := &MCPHandler{store: h.store, hub: h.hub, cfg: h.cfg}
+	res, isErr := mcpH.toolDeletePinPolicy(r.Context(), policy, args)
 	if isErr {
 		writeError(w, http.StatusNotFound, res)
 		return

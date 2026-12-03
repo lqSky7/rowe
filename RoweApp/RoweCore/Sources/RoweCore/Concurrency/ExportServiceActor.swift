@@ -161,6 +161,116 @@ public actor ExportServiceActor {
         """
     }
 
+    // MARK: - Pinboard Export
+
+    public func exportPinboardMarkdown(pins: [RoweDocument]) -> String {
+        var lines: [String] = ["# Rowe Pinboard", ""]
+        for doc in pins where doc.isPinboardItem && !doc.isTrashed {
+            guard let pin = doc.pinMetadata else { continue }
+            lines.append("## \(pin.displayTitle)")
+            if let link = pin.link {
+                lines.append("[\(link.title ?? link.domain)](\(link.urlString))")
+            }
+            let body = pin.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !body.isEmpty {
+                lines.append("")
+                lines.append(body)
+            }
+            for (idx, att) in pin.attachments.enumerated() {
+                lines.append("![Photo \(idx + 1) (\(att.width)x\(att.height))](rowe://pin-image/\(doc.id)/\(att.id))")
+            }
+            let tags = pin.effectiveTags
+            if !tags.isEmpty {
+                lines.append("")
+                lines.append(tags.map { "#\($0)" }.joined(separator: " "))
+            }
+            if let ocr = pin.extractedOCRText?.trimmingCharacters(in: .whitespacesAndNewlines), !ocr.isEmpty {
+                lines.append("")
+                lines.append("> OCR: \(ocr.prefix(300))")
+            }
+            lines.append("")
+            lines.append("---")
+            lines.append("")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    public func exportPinboardPlainText(pins: [RoweDocument]) -> String {
+        var lines: [String] = ["ROWE PINBOARD", ""]
+        for doc in pins where doc.isPinboardItem && !doc.isTrashed {
+            guard let pin = doc.pinMetadata else { continue }
+            lines.append(pin.displayTitle)
+            if let link = pin.link {
+                lines.append("URL: \(link.urlString)")
+            }
+            let body = pin.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !body.isEmpty && body != pin.displayTitle {
+                lines.append(body)
+            }
+            if !pin.attachments.isEmpty {
+                lines.append("[\(pin.attachments.count) photo(s)]")
+            }
+            let tags = pin.effectiveTags
+            if !tags.isEmpty {
+                lines.append("Tags: " + tags.map { "#\($0)" }.joined(separator: " "))
+            }
+            lines.append("---")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    public func exportPinboardHTML(pins: [RoweDocument]) -> String {
+        var cards: [String] = []
+        for doc in pins where doc.isPinboardItem && !doc.isTrashed {
+            guard let pin = doc.pinMetadata else { continue }
+            var parts: [String] = []
+            if let first = pin.attachments.first, !first.imageBase64.isEmpty {
+                parts.append("<img src=\"data:image/jpeg;base64,\(first.imageBase64)\" alt=\"\(escapeHTML(pin.displayTitle))\" />")
+            }
+            if let link = pin.link {
+                let linkTitle = escapeHTML(link.title ?? link.domain)
+                parts.append("<div class=\"link\"><a href=\"\(escapeHTML(link.urlString))\">\(linkTitle)</a><div class=\"domain\">\(escapeHTML(link.domain))</div></div>")
+            }
+            let body = pin.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !body.isEmpty {
+                parts.append("<p>\(escapeHTML(body).replacingOccurrences(of: "\n", with: "<br/>"))</p>")
+            }
+            let tags = pin.effectiveTags
+            if !tags.isEmpty {
+                let chips = tags.map { "<span class=\"tag\">#\(escapeHTML($0))</span>" }.joined()
+                parts.append("<div class=\"tags\">\(chips)</div>")
+            }
+            cards.append("<article class=\"card\">\(parts.joined())</article>")
+        }
+        return """
+        <!doctype html>
+        <html>
+        <head>
+        <meta charset="utf-8" />
+        <title>Rowe Pinboard</title>
+        <style>
+          body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; background: #F5F5F7; color: #161618; margin: 0; padding: 32px; }
+          h1 { font-size: 24px; font-weight: 700; margin: 0 0 24px 0; }
+          .masonry { column-count: 3; column-gap: 16px; }
+          @media (max-width: 900px) { .masonry { column-count: 2; } }
+          @media (max-width: 560px) { .masonry { column-count: 1; } }
+          .card { break-inside: avoid; background: #FFFFFF; border: 1px solid #E5E7EB; border-radius: 16px; margin-bottom: 16px; overflow: hidden; padding: 14px; }
+          .card img { width: 100%; height: auto; border-radius: 10px; display: block; margin-bottom: 10px; }
+          .card p { margin: 0 0 10px 0; font-size: 14px; line-height: 1.5; }
+          .link a { color: #111827; font-weight: 600; text-decoration: none; }
+          .domain { font-size: 12px; color: #6B7280; margin-top: 2px; margin-bottom: 8px; }
+          .tags { display: flex; flex-wrap: wrap; gap: 6px; }
+          .tag { font-size: 11px; color: #4B5563; background: #F3F4F6; padding: 3px 8px; border-radius: 999px; }
+        </style>
+        </head>
+        <body>
+        <h1>Rowe Pinboard</h1>
+        <section class="masonry">\(cards.joined(separator: "\n"))</section>
+        </body>
+        </html>
+        """
+    }
+
     /// Parses Markdown into Rowe blocks (headings, code blocks, horizontal rules,
     /// blockquotes as `focus` decoration, lists, todos, tables, and inline formatting runs).
     public func importMarkdown(_ markdown: String, spaceId: String, folderId: String? = nil, defaultTitle: String = "Imported Document") -> RoweDocument {

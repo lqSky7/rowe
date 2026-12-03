@@ -93,6 +93,9 @@ func NewRouter(st store.Store, cfg config.Config) http.Handler {
 	mux.HandleFunc("POST /api/v1/ext/c/{connKey}/tasks", connH.ExtCreateTask)
 	mux.HandleFunc("PATCH /api/v1/ext/c/{connKey}/tasks/{taskId}", connH.ExtUpdateTask)
 	mux.HandleFunc("DELETE /api/v1/ext/c/{connKey}/tasks/{taskId}", connH.ExtDeleteTask)
+	mux.HandleFunc("GET /api/v1/ext/c/{connKey}/pins", connH.ExtListPins)
+	mux.HandleFunc("POST /api/v1/ext/c/{connKey}/pins", connH.ExtCreatePin)
+	mux.HandleFunc("DELETE /api/v1/ext/c/{connKey}/pins/{pinId}", connH.ExtDeletePin)
 
 	var handler http.Handler = mux
 	handler = globalLimiter.Middleware(handler)

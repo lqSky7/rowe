@@ -14,6 +14,7 @@ public struct SearchOptions: Hashable, Sendable {
 
 public enum GlobalSearchHitKind: Hashable, Sendable {
     case document(documentId: String)
+    case pin(pinDocumentId: String)
     case block(documentId: String, blockId: String)
     case task(documentId: String, blockId: String)
     case folder(folderId: String)
@@ -392,6 +393,9 @@ public actor SearchIndexActor {
                 return false
             case .classes:
                 return rec.isClassDocument
+            case .pinboard:
+                if case .pin = rec.kind { return true }
+                return false
             case .allDocs, .trash:
                 if case .document = rec.kind { return true }
                 if case .folder = rec.kind { return true }
@@ -420,6 +424,7 @@ public actor SearchIndexActor {
         switch rec.kind {
         case .task: return "Task"
         case .document: return "Document"
+        case .pin: return "Pin"
         case .block: return "In Document"
         case .folder: return "Folder"
         case .tag: return "Tag"
@@ -433,6 +438,40 @@ public actor SearchIndexActor {
 
     private func makeDocumentRecords(_ doc: RoweDocument) -> [IndexedRecord] {
         var result: [IndexedRecord] = []
+        if doc.isPinboardItem, let pin = doc.pinMetadata {
+            let tags = pin.effectiveTags
+            let tagPrefix = tags.map { "#\($0)" }.joined(separator: " ")
+            let ocrText = pin.extractedOCRText ?? ""
+            let linkTitle = pin.link?.title ?? ""
+            let linkDomain = pin.link?.domain ?? ""
+            let linkURL = pin.link?.urlString ?? ""
+            let kindKeywords: String = {
+                switch pin.kind {
+                case .media: return "pin pinboard photo image"
+                case .link: return "pin pinboard link bookmark url"
+                case .text: return "pin pinboard note thought"
+                }
+            }()
+            let searchRaw = "\(pin.displayTitle) \(pin.text) \(tags.joined(separator: " ")) \(tagPrefix) \(ocrText) \(linkTitle) \(linkDomain) \(linkURL) \(kindKeywords)"
+            let folded = fold(searchRaw)
+            let snippet = !ocrText.isEmpty ? String(ocrText.prefix(90)) : (pin.link?.urlString ?? (pin.text.count > 90 ? String(pin.text.prefix(90)) : ""))
+            let subtitleParts = [tagPrefix, snippet].filter { !$0.isEmpty }
+            result.append(IndexedRecord(
+                id: "pin:\(doc.id)",
+                kind: .pin(pinDocumentId: doc.id),
+                title: pin.displayTitle,
+                subtitle: subtitleParts.isEmpty ? "Pinboard" : subtitleParts.joined(separator: " · "),
+                foldedSearchText: folded,
+                tokens: Set(tokenize(folded)),
+                ownerDocumentId: doc.id,
+                folderId: nil,
+                tags: Set(tags),
+                isClassDocument: false,
+                isDeepBlockBody: false
+            ))
+            return result
+        }
+
         let docTitle = doc.displayTitle
         let docTags = Set(doc.tags)
 

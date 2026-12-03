@@ -410,6 +410,8 @@ struct CraftWindowShell: View {
             AllDocsView(store: store, filterTitle: "All Docs")
         case .classes:
             ClassesView(store: store)
+        case .pinboard:
+            PinboardView(store: store)
         case .folder(let folderId):
             let name = store.folders.first(where: { $0.id == folderId })?.name ?? "Folder"
             AllDocsView(store: store, filterTitle: name, folderId: folderId)

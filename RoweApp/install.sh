@@ -272,6 +272,10 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<'PLIST'
     <true/>
     <key>NSMicrophoneUsageDescription</key>
     <string>Rowe uses the microphone to record voice note blocks inside your documents.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>Rowe uses the camera to capture photos directly into your Pinboard.</string>
+    <key>NSPhotoLibraryUsageDescription</key>
+    <string>Rowe uses your photo library to attach photos to your Pinboard and documents.</string>
     <key>NSHumanReadableCopyright</key>
     <string>Rowe Personal Workspace</string>
 </dict>
