@@ -785,12 +785,13 @@ struct IOSPinComposerOverlay: View {
         let pt = coordinator.restingOrbCenter == .zero
             ? CGPoint(x: screenSize.width, y: screenSize.height)
             : coordinator.restingOrbCenter
+        let radius = Double(min(102, max(88, screenSize.width * 0.25)))
         return PinBubbleLensMetrics(
             x: Double(pt.x),
             y: Double(pt.y),
-            halfW: 62,
-            halfH: 62,
-            cornerRadius: 62,
+            halfW: radius,
+            halfH: radius,
+            cornerRadius: radius,
             power: 0.72,
             dispersion: 0.48,
             backdropBlur: 0

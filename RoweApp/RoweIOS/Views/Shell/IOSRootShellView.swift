@@ -843,6 +843,10 @@ struct IOSRootShellView: View {
         }
     }
 
+    private func restingPinOrbRadius(for screenSize: CGSize) -> CGFloat {
+        min(102, max(88, screenSize.width * 0.25))
+    }
+
     private func openPinComposerFromTap(screenSize: CGSize) {
         guard store.settings.crazyPinboardComposer else {
             IOSHaptics.shared.playComposerMorphHaptic(expanding: true)
@@ -857,6 +861,7 @@ struct IOSRootShellView: View {
         pinBubbleCoordinator.snapshotSourceView = flightCoordinator.snapshotSourceView
         pinBubbleCoordinator.captureBackdropIfNeeded()
         let cornerCenter = CGPoint(x: screenSize.width, y: screenSize.height)
+        let orbRadius = Double(restingPinOrbRadius(for: screenSize))
         pinBubbleCoordinator.restingOrbCenter = cornerCenter
         var noAnim = Transaction()
         noAnim.disablesAnimations = true
@@ -866,9 +871,9 @@ struct IOSRootShellView: View {
             pinBubbleCoordinator.animatedMetrics = PinBubbleLensMetrics(
                 x: Double(cornerCenter.x),
                 y: Double(cornerCenter.y),
-                halfW: 62,
-                halfH: 62,
-                cornerRadius: 62,
+                halfW: orbRadius,
+                halfH: orbRadius,
+                cornerRadius: orbRadius,
                 power: 0.72,
                 dispersion: 0.48,
                 backdropBlur: 0
@@ -903,11 +908,12 @@ struct IOSRootShellView: View {
 
     @ViewBuilder
     private func pinRestingOrbButton(buttonSize: CGFloat, geoSize: CGSize, collapsedBottom: CGFloat) -> some View {
-        // Bottom-right corner quarter-visible optical Liquid Glass dome (modeled on lnreader-ios onboarding bubble).
-        // Centered at (geoSize.width, geoSize.height) with radius 62pt so ONLY the top-left quarter peeks onto screen.
-        let orbRadius: CGFloat = 62
+        // Large bottom-right corner quarter-circle glass dome without any glow effect.
+        // Centered at (geoSize.width, geoSize.height) so the top-left quarter sits cleanly in the corner.
+        let orbRadius: CGFloat = restingPinOrbRadius(for: geoSize)
         let orbDiameter: CGFloat = orbRadius * 2
         let cornerCenter = CGPoint(x: geoSize.width, y: geoSize.height)
+        let iconOffset: CGFloat = -orbRadius * 0.37
 
         if !pinBubbleCoordinator.isOverlayActive {
             ZStack {
@@ -915,40 +921,16 @@ struct IOSRootShellView: View {
                     .fill(.ultraThinMaterial)
                     .overlay(
                         Circle()
-                            .fill(
-                                RadialGradient(
-                                    colors: [
-                                        .white.opacity(isDarkMode ? 0.24 : 0.62),
-                                        resolvedAccent.opacity(isDarkMode ? 0.20 : 0.14),
-                                        .clear
-                                    ],
-                                    center: UnitPoint(x: 0.28, y: 0.28),
-                                    startRadius: 4,
-                                    endRadius: orbRadius * 0.92
-                                )
-                            )
-                    )
-                    .overlay(
-                        Circle()
                             .strokeBorder(
-                                LinearGradient(
-                                    colors: [
-                                        .white.opacity(isDarkMode ? 0.72 : 0.92),
-                                        resolvedAccent.opacity(0.32),
-                                        .white.opacity(isDarkMode ? 0.18 : 0.35)
-                                    ],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                ),
-                                lineWidth: 1.2
+                                Color.primary.opacity(isDarkMode ? 0.16 : 0.10),
+                                lineWidth: 1.0
                             )
                     )
-                    .shadow(color: .black.opacity(isDarkMode ? 0.42 : 0.16), radius: 14, x: -3, y: -3)
 
                 Image(systemName: "pin.fill")
-                    .font(.system(size: 18, weight: .semibold))
+                    .font(.system(size: 22, weight: .semibold))
                     .foregroundStyle(.primary)
-                    .offset(x: -23, y: -23)
+                    .offset(x: iconOffset, y: iconOffset)
             }
             .frame(width: orbDiameter, height: orbDiameter)
             .contentShape(Circle())

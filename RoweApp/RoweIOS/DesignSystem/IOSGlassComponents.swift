@@ -6,14 +6,29 @@ import RoweCore
 struct IOSLiquidGlassModifier<S: InsettableShape>: ViewModifier {
     let shape: S
     let interactive: Bool
+    var tint: Color? = nil
 
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
-            content
-                .glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+            if let tint {
+                content
+                    .glassEffect(interactive ? .regular.tint(tint).interactive() : .regular.tint(tint), in: shape)
+            } else {
+                content
+                    .glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+            }
         } else {
             content
-                .background(.ultraThinMaterial, in: shape)
+                .background {
+                    if let tint {
+                        ZStack {
+                            shape.fill(.ultraThinMaterial)
+                            shape.fill(tint.opacity(0.32))
+                        }
+                    } else {
+                        shape.fill(.ultraThinMaterial)
+                    }
+                }
                 .overlay(
                     shape.strokeBorder(
                         LinearGradient(
@@ -30,16 +45,16 @@ struct IOSLiquidGlassModifier<S: InsettableShape>: ViewModifier {
 }
 
 extension View {
-    func roweIOSGlass<S: InsettableShape>(in shape: S, interactive: Bool = false) -> some View {
-        modifier(IOSLiquidGlassModifier(shape: shape, interactive: interactive))
+    func roweIOSGlass<S: InsettableShape>(in shape: S, interactive: Bool = false, tint: Color? = nil) -> some View {
+        modifier(IOSLiquidGlassModifier(shape: shape, interactive: interactive, tint: tint))
     }
 
-    func roweIOSGlassCapsule(interactive: Bool = false) -> some View {
-        roweIOSGlass(in: Capsule(), interactive: interactive)
+    func roweIOSGlassCapsule(interactive: Bool = false, tint: Color? = nil) -> some View {
+        roweIOSGlass(in: Capsule(), interactive: interactive, tint: tint)
     }
 
-    func roweIOSGlassRoundedRect(radius: CGFloat = 16, interactive: Bool = false) -> some View {
-        roweIOSGlass(in: RoundedRectangle(cornerRadius: radius, style: .continuous), interactive: interactive)
+    func roweIOSGlassRoundedRect(radius: CGFloat = 16, interactive: Bool = false, tint: Color? = nil) -> some View {
+        roweIOSGlass(in: RoundedRectangle(cornerRadius: radius, style: .continuous), interactive: interactive, tint: tint)
     }
 
     @ViewBuilder

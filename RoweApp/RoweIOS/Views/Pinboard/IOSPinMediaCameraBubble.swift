@@ -379,10 +379,13 @@ struct IOSPinMediaCameraBubble: View {
         ZStack {
             // Native inline PhotosPicker rendered edge-to-edge WITHOUT Metal `.layerEffect`
             // (Metal layerEffect over ScrollView/PhotosPicker causes blank rendering on iOS 26).
+            // `.continuous` updates `pickedItems` immediately as photos are tapped so our
+            // floating Tick button can confirm multi-photo selection cleanly.
             PhotosPicker(
                 "",
                 selection: $pickedItems,
                 maxSelectionCount: 8,
+                selectionBehavior: .continuous,
                 matching: .images,
                 photoLibrary: .shared()
             )
@@ -405,6 +408,7 @@ struct IOSPinMediaCameraBubble: View {
         .overlay(alignment: .topLeading) {
             floatingIconButton(systemImage: "chevron.left") {
                 IOSHaptics.shared.tap()
+                pickedItems = []
                 onDone()
             }
             .padding(10)
@@ -438,24 +442,38 @@ struct IOSPinMediaCameraBubble: View {
             }
             .padding(10)
         }
+        .overlay(alignment: .bottomTrailing) {
+            if !pickedItems.isEmpty && !isImporting {
+                Button {
+                    confirmSelectedPhotos()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 14.5, weight: .bold))
+                        if pickedItems.count > 1 {
+                            Text("\(pickedItems.count)")
+                                .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                                .monospacedDigit()
+                        }
+                    }
+                    .foregroundStyle(onAccentForeground)
+                    .padding(.horizontal, pickedItems.count > 1 ? 14 : 0)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(RowePressScaleStyle())
+                .roweIOSGlassCapsule(interactive: true, tint: resolvedAccent.opacity(0.88))
+                .padding(14)
+                .transition(.scale(scale: 0.72).combined(with: .opacity))
+            }
+        }
+        .animation(.spring(response: 0.26, dampingFraction: 0.80), value: pickedItems.count)
         .onAppear {
             hasClipboardImage = UIPasteboard.general.hasImages
         }
-        .onChange(of: pickedItems) { _, items in
-            guard !items.isEmpty else { return }
-            isImporting = true
-            Task { @MainActor in
-                for item in items {
-                    if let data = try? await item.loadTransferable(type: Data.self),
-                       let uiImg = UIImage(data: data),
-                       let att = PinImageEncoder.makeAttachment(from: uiImg) {
-                        attachments.append(att)
-                    }
-                }
-                pickedItems = []
-                isImporting = false
-                IOSHaptics.shared.playPinTickArmed()
-                onDone()
+        .onChange(of: pickedItems.count) { oldCount, newCount in
+            if newCount != oldCount && newCount > 0 {
+                IOSHaptics.shared.tap()
             }
         }
         .fullScreenCover(isPresented: $showSystemCamera) {
@@ -473,6 +491,25 @@ struct IOSPinMediaCameraBubble: View {
                 }
             )
             .ignoresSafeArea()
+        }
+    }
+
+    private func confirmSelectedPhotos() {
+        let itemsToImport = pickedItems
+        guard !itemsToImport.isEmpty, !isImporting else { return }
+        isImporting = true
+        Task { @MainActor in
+            for item in itemsToImport {
+                if let data = try? await item.loadTransferable(type: Data.self),
+                   let uiImg = UIImage(data: data),
+                   let att = PinImageEncoder.makeAttachment(from: uiImg) {
+                    attachments.append(att)
+                }
+            }
+            pickedItems = []
+            isImporting = false
+            IOSHaptics.shared.playPinTickArmed()
+            onDone()
         }
     }
 

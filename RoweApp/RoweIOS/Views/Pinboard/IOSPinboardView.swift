@@ -1016,20 +1016,6 @@ private struct IOSPinDetailSheet: View {
 
                         Spacer()
 
-                        Button(role: .destructive) {
-                            IOSHaptics.shared.destructive()
-                            store.deletePin(id: doc.id)
-                            onDeleted()
-                        } label: {
-                            Image(systemName: "trash")
-                                .font(.system(size: 14, weight: .medium))
-                                .foregroundStyle(.secondary)
-                                .frame(width: 36, height: 36)
-                                .background(Circle().fill(Color.primary.opacity(isDark ? 0.10 : 0.06)))
-                                .contentShape(Circle())
-                        }
-                        .buttonStyle(RowePressScaleStyle())
-
                         Button {
                             IOSHaptics.shared.tap()
                             dismiss()
@@ -1038,10 +1024,10 @@ private struct IOSPinDetailSheet: View {
                                 .font(.system(size: 13, weight: .bold))
                                 .foregroundStyle(.secondary)
                                 .frame(width: 36, height: 36)
-                                .background(Circle().fill(Color.primary.opacity(isDark ? 0.10 : 0.06)))
                                 .contentShape(Circle())
                         }
                         .buttonStyle(RowePressScaleStyle())
+                        .roweIOSGlass(in: Circle(), interactive: true)
                     }
 
                     // 2. Hero Photo Stage (aspect-hugging height, zero dead space)
@@ -1262,179 +1248,183 @@ private struct IOSPinDetailSheet: View {
 
     private func sculpturalActionDock(_ pin: PinMetadata) -> some View {
         let hasPhotos = !pin.attachments.isEmpty
-        return HStack(spacing: 10) {
-            if hasPhotos {
-                // Left Sculptural Circle: Copy Image
-                Button {
-                    let safeIdx = min(max(0, currentPhotoIndex), pin.attachments.count - 1)
-                    copyImageAttachment(pin.attachments[safeIdx])
-                } label: {
-                    VStack(spacing: 3) {
-                        Image(systemName: imageCopiedFeedback ? "checkmark" : "photo.on.rectangle")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(imageCopiedFeedback ? .green : .primary)
-                        Text(imageCopiedFeedback ? "Copied" : "Image")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(.secondary)
-                    }
-                    .frame(width: 58, height: 58)
-                    .background(Circle().fill(dockTileFill))
-                    .overlay(Circle().strokeBorder(Color.primary.opacity(isDark ? 0.14 : 0.08), lineWidth: 0.7))
-                    .contentShape(Circle())
-                }
-                .buttonStyle(RowePressScaleStyle())
+        let blueGlass = Color(hex: "#2F80ED")
+        let amberGlass = Color(hex: "#E68A2E")
+        let tealGlass = Color(hex: "#1FA89A")
+        let greenGlass = Color(hex: "#27AE60")
+        let redGlass = Color(hex: "#E5484D")
 
-                // Center Sculptural Pill: On-Demand Copy Text (OCR direct to clipboard)
-                Button {
-                    runOnDemandOCRAndCopy(pin: pin)
-                } label: {
-                    HStack(spacing: 7) {
-                        switch ocrState {
-                        case .idle:
-                            Image(systemName: "text.viewfinder")
-                                .font(.system(size: 15, weight: .semibold))
-                            Text("Copy Text")
-                                .font(.system(size: 15, weight: .semibold))
-                        case .scanning:
-                            ProgressView()
-                                .tint(dockPrimaryInk)
-                                .scaleEffect(0.85)
-                            Text("Reading…")
-                                .font(.system(size: 15, weight: .semibold))
-                        case .copied:
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 14, weight: .bold))
-                            Text("Copied Text")
-                                .font(.system(size: 15, weight: .semibold))
-                        case .empty:
-                            Image(systemName: "text.magnifyingglass")
-                                .font(.system(size: 14, weight: .semibold))
-                            Text("No Text Found")
-                                .font(.system(size: 14.5, weight: .semibold))
+        return IOSGlassMorphContainer(spacing: 12) {
+            HStack(spacing: 10) {
+                if hasPhotos {
+                    // Left Sculptural Circle: Copy Image (Blue/Green Interactive Liquid Glass)
+                    let imgTint = imageCopiedFeedback ? greenGlass : blueGlass
+                    Button {
+                        let safeIdx = min(max(0, currentPhotoIndex), pin.attachments.count - 1)
+                        copyImageAttachment(pin.attachments[safeIdx])
+                    } label: {
+                        VStack(spacing: 3) {
+                            Image(systemName: imageCopiedFeedback ? "checkmark" : "photo.on.rectangle")
+                                .font(.system(size: 16, weight: .semibold))
+                            Text(imageCopiedFeedback ? "Copied" : "Image")
+                                .font(.system(size: 10, weight: .semibold))
                         }
+                        .foregroundStyle(.white)
+                        .frame(width: 60, height: 60)
+                        .contentShape(Circle())
                     }
-                    .foregroundStyle(dockPrimaryInk)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 58)
-                    .background(Capsule().fill(dockPrimaryFill))
-                    .shadow(color: .black.opacity(isDark ? 0.22 : 0.08), radius: 10, y: 4)
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(RowePressScaleStyle())
-                .disabled(ocrState == .scanning)
+                    .buttonStyle(RowePressScaleStyle())
+                    .roweIOSGlass(in: Circle(), interactive: true, tint: imgTint.opacity(isDark ? 0.55 : 0.72))
 
-                // Right Sculptural Circle: Open as Doc
-                Button {
-                    IOSHaptics.shared.tap()
-                    if let created = store.convertPinToDocument(pinId: doc.id, openImmediately: false) {
-                        onOpenConvertedDoc(created.id)
+                    // Center Sculptural Pill: On-Demand Copy Text (Accent Interactive Liquid Glass)
+                    let centerTint: Color = switch ocrState {
+                    case .copied: greenGlass
+                    case .empty: amberGlass
+                    default: resolvedAccent
                     }
-                } label: {
-                    VStack(spacing: 3) {
-                        Image(systemName: "doc.text")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(.primary)
-                        Text("Doc")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(.secondary)
-                    }
-                    .frame(width: 58, height: 58)
-                    .background(Circle().fill(dockTileFill))
-                    .overlay(Circle().strokeBorder(Color.primary.opacity(isDark ? 0.14 : 0.08), lineWidth: 0.7))
-                    .contentShape(Circle())
-                }
-                .buttonStyle(RowePressScaleStyle())
-            } else {
-                // Non-photo Pin 3-Node Dock: [Copy] [Open as Doc] [Open Link / Delete]
-                Button {
-                    IOSHaptics.shared.tap()
-                    let payload = noteDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        ? (pin.link?.urlString ?? "")
-                        : noteDraft
-                    if !payload.isEmpty {
-                        UIPasteboard.general.string = payload
-                        withAnimation { noteCopiedFeedback = true }
-                        Task { @MainActor in
-                            try? await Task.sleep(nanoseconds: 1_400_000_000)
-                            withAnimation { noteCopiedFeedback = false }
+                    let centerForeground: Color = (ocrState == .copied || ocrState == .empty) ? .white : onAccentForeground
+                    Button {
+                        runOnDemandOCRAndCopy(pin: pin)
+                    } label: {
+                        HStack(spacing: 7) {
+                            switch ocrState {
+                            case .idle:
+                                Image(systemName: "text.viewfinder")
+                                    .font(.system(size: 15, weight: .semibold))
+                                Text("Copy Text")
+                                    .font(.system(size: 15, weight: .semibold))
+                            case .scanning:
+                                ProgressView()
+                                    .tint(centerForeground)
+                                    .scaleEffect(0.85)
+                                Text("Reading…")
+                                    .font(.system(size: 15, weight: .semibold))
+                            case .copied:
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 14, weight: .bold))
+                                Text("Copied Text")
+                                    .font(.system(size: 15, weight: .semibold))
+                            case .empty:
+                                Image(systemName: "text.magnifyingglass")
+                                    .font(.system(size: 14, weight: .semibold))
+                                Text("No Text Found")
+                                    .font(.system(size: 14.5, weight: .semibold))
+                            }
                         }
+                        .foregroundStyle(centerForeground)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 60)
+                        .contentShape(Capsule())
                     }
-                } label: {
-                    VStack(spacing: 3) {
-                        Image(systemName: noteCopiedFeedback ? "checkmark" : "doc.on.doc")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(noteCopiedFeedback ? .green : .primary)
-                        Text(noteCopiedFeedback ? "Copied" : "Copy")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(.secondary)
-                    }
-                    .frame(width: 58, height: 58)
-                    .background(Circle().fill(dockTileFill))
-                    .overlay(Circle().strokeBorder(Color.primary.opacity(isDark ? 0.14 : 0.08), lineWidth: 0.7))
-                    .contentShape(Circle())
-                }
-                .buttonStyle(RowePressScaleStyle())
+                    .buttonStyle(RowePressScaleStyle())
+                    .roweIOSGlassCapsule(interactive: true, tint: centerTint.opacity(0.85))
+                    .disabled(ocrState == .scanning)
 
-                Button {
-                    IOSHaptics.shared.tap()
-                    if let created = store.convertPinToDocument(pinId: doc.id, openImmediately: false) {
-                        onOpenConvertedDoc(created.id)
-                    }
-                } label: {
-                    HStack(spacing: 7) {
-                        Image(systemName: "doc.text")
-                            .font(.system(size: 15, weight: .semibold))
-                        Text("Open as Doc")
-                            .font(.system(size: 15, weight: .semibold))
-                    }
-                    .foregroundStyle(dockPrimaryInk)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 58)
-                    .background(Capsule().fill(dockPrimaryFill))
-                    .shadow(color: .black.opacity(isDark ? 0.22 : 0.08), radius: 10, y: 4)
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(RowePressScaleStyle())
-
-                if let urlStr = pin.link?.urlString, let url = URL(string: urlStr) {
+                    // Right Sculptural Circle: Open as Doc (Amber Interactive Liquid Glass)
                     Button {
                         IOSHaptics.shared.tap()
-                        openURL(url)
+                        if let created = store.convertPinToDocument(pinId: doc.id, openImmediately: false) {
+                            onOpenConvertedDoc(created.id)
+                        }
                     } label: {
                         VStack(spacing: 3) {
-                            Image(systemName: "safari")
+                            Image(systemName: "doc.text")
                                 .font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(.primary)
-                            Text("Open")
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(.secondary)
+                            Text("Doc")
+                                .font(.system(size: 10, weight: .semibold))
                         }
-                        .frame(width: 58, height: 58)
-                        .background(Circle().fill(dockTileFill))
-                        .overlay(Circle().strokeBorder(Color.primary.opacity(isDark ? 0.14 : 0.08), lineWidth: 0.7))
+                        .foregroundStyle(.white)
+                        .frame(width: 60, height: 60)
                         .contentShape(Circle())
                     }
                     .buttonStyle(RowePressScaleStyle())
+                    .roweIOSGlass(in: Circle(), interactive: true, tint: amberGlass.opacity(isDark ? 0.55 : 0.72))
                 } else {
-                    Button(role: .destructive) {
-                        IOSHaptics.shared.destructive()
-                        store.deletePin(id: doc.id)
-                        onDeleted()
+                    // Non-photo Pin 3-Node Interactive Liquid Glass Dock: [Copy] [Open as Doc] [Open Link / Delete]
+                    let copyTint = noteCopiedFeedback ? greenGlass : blueGlass
+                    Button {
+                        IOSHaptics.shared.tap()
+                        let payload = noteDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            ? (pin.link?.urlString ?? "")
+                            : noteDraft
+                        if !payload.isEmpty {
+                            UIPasteboard.general.string = payload
+                            withAnimation { noteCopiedFeedback = true }
+                            Task { @MainActor in
+                                try? await Task.sleep(nanoseconds: 1_400_000_000)
+                                withAnimation { noteCopiedFeedback = false }
+                            }
+                        }
                     } label: {
                         VStack(spacing: 3) {
-                            Image(systemName: "trash")
+                            Image(systemName: noteCopiedFeedback ? "checkmark" : "doc.on.doc")
                                 .font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(.red)
-                            Text("Delete")
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(.red.opacity(0.85))
+                            Text(noteCopiedFeedback ? "Copied" : "Copy")
+                                .font(.system(size: 10, weight: .semibold))
                         }
-                        .frame(width: 58, height: 58)
-                        .background(Circle().fill(dockTileFill))
-                        .overlay(Circle().strokeBorder(Color.primary.opacity(isDark ? 0.14 : 0.08), lineWidth: 0.7))
+                        .foregroundStyle(.white)
+                        .frame(width: 60, height: 60)
                         .contentShape(Circle())
                     }
                     .buttonStyle(RowePressScaleStyle())
+                    .roweIOSGlass(in: Circle(), interactive: true, tint: copyTint.opacity(isDark ? 0.55 : 0.72))
+
+                    Button {
+                        IOSHaptics.shared.tap()
+                        if let created = store.convertPinToDocument(pinId: doc.id, openImmediately: false) {
+                            onOpenConvertedDoc(created.id)
+                        }
+                    } label: {
+                        HStack(spacing: 7) {
+                            Image(systemName: "doc.text")
+                                .font(.system(size: 15, weight: .semibold))
+                            Text("Open as Doc")
+                                .font(.system(size: 15, weight: .semibold))
+                        }
+                        .foregroundStyle(onAccentForeground)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 60)
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(RowePressScaleStyle())
+                    .roweIOSGlassCapsule(interactive: true, tint: resolvedAccent.opacity(0.85))
+
+                    if let urlStr = pin.link?.urlString, let url = URL(string: urlStr) {
+                        Button {
+                            IOSHaptics.shared.tap()
+                            openURL(url)
+                        } label: {
+                            VStack(spacing: 3) {
+                                Image(systemName: "safari")
+                                    .font(.system(size: 16, weight: .semibold))
+                                Text("Open")
+                                    .font(.system(size: 10, weight: .semibold))
+                            }
+                            .foregroundStyle(.white)
+                            .frame(width: 60, height: 60)
+                            .contentShape(Circle())
+                        }
+                        .buttonStyle(RowePressScaleStyle())
+                        .roweIOSGlass(in: Circle(), interactive: true, tint: tealGlass.opacity(isDark ? 0.55 : 0.72))
+                    } else {
+                        Button(role: .destructive) {
+                            IOSHaptics.shared.destructive()
+                            store.deletePin(id: doc.id)
+                            onDeleted()
+                        } label: {
+                            VStack(spacing: 3) {
+                                Image(systemName: "trash")
+                                    .font(.system(size: 16, weight: .semibold))
+                                Text("Delete")
+                                    .font(.system(size: 10, weight: .semibold))
+                            }
+                            .foregroundStyle(.white)
+                            .frame(width: 60, height: 60)
+                            .contentShape(Circle())
+                        }
+                        .buttonStyle(RowePressScaleStyle())
+                        .roweIOSGlass(in: Circle(), interactive: true, tint: redGlass.opacity(isDark ? 0.58 : 0.76))
+                    }
                 }
             }
         }
