@@ -19,7 +19,7 @@ struct PinboardView: View {
     @State private var selectedFilter: MacPinMediaFilter = .all
     @State private var selectedTag: String? = nil
     @State private var searchText: String = ""
-    @State private var bubbleCoordinator = MacPinBubbleCoordinator()
+    @State private var showNewPinSheet: Bool = false
     @State private var activeDetailPinId: String? = nil
     @State private var isDropTargeted: Bool = false
     @State private var keyMonitor: Any? = nil
@@ -78,7 +78,6 @@ struct PinboardView: View {
 
         GeometryReader { geo in
             let cols = adaptiveColumns(for: geo.size.width)
-            let colWidth = max(160, (geo.size.width - 48 - CGFloat(cols - 1) * 14) / CGFloat(cols))
 
             ZStack {
                 // Main Pinboard Canvas (softly blurs when the Liquid Glass Pin Composer rises, keeping content readable!)
@@ -114,13 +113,12 @@ struct PinboardView: View {
                                                 store.deletePin(id: doc.id)
                                             }
                                         )
-                                        .opacity(bubbleCoordinator.inFlightPinId == doc.id ? 0 : 1)
                                     }
                                 }
                             }
                             .padding(.horizontal, 24)
                             .padding(.top, 14)
-                            .padding(.bottom, 108)
+                            .padding(.bottom, 48)
                             .animation(
                                 store.settings.reduceAnimations ? .easeInOut(duration: 0.14) : .spring(response: 0.36, dampingFraction: 0.84),
                                 value: pins.map(\.id)
@@ -128,16 +126,6 @@ struct PinboardView: View {
                         }
                     }
                 }
-                .blur(radius: bubbleCoordinator.animatedMetrics.backdropBlur)
-                .onAppear {
-                    bubbleCoordinator.topLeftSlotRect = CGRect(x: 24, y: 112, width: colWidth, height: 140)
-                }
-                .onChange(of: geo.size.width) { _, _ in
-                    bubbleCoordinator.topLeftSlotRect = CGRect(x: 24, y: 112, width: colWidth, height: 140)
-                }
-
-                // Bottom-Center Resting Liquid Glass Bubble & SpringBoard Composer
-                MacPinComposerOverlay(store: store, coordinator: bubbleCoordinator)
 
                 // Sleek Content-Hugging Liquid Glass Pin Detail Modal (Replaces AppKit .sheet!)
                 if let id = activeDetailPinId,
@@ -172,6 +160,11 @@ struct PinboardView: View {
             .onDrop(of: [.image, .fileURL, .url, .plainText], isTargeted: $isDropTargeted) { providers in
                 handleBoardDrop(providers)
                 return true
+            }
+        }
+        .sheet(isPresented: $showNewPinSheet) {
+            MacPinComposerSheet(store: store) {
+                showNewPinSheet = false
             }
         }
         .onAppear {
@@ -237,6 +230,18 @@ struct PinboardView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
             .roweGlassCapsule(interactive: true)
+
+            GlassPillButton("Add Images", systemImage: "photo.badge.plus") {
+                let picked = MacPinImageEncoder.pickImagesViaOpenPanel()
+                if !picked.isEmpty {
+                    HapticsManager.shared.boundarySnap()
+                    _ = store.createPin(attachments: picked)
+                }
+            }
+
+            GlassPillButton("New Pin", systemImage: "plus") {
+                showNewPinSheet = true
+            }
 
             Menu {
                 Button("Export as Markdown…") { exportPinboard(format: "md") }
@@ -329,12 +334,12 @@ struct PinboardView: View {
             RoweIsometricEmptyStateView(
                 kind: .pinboardEmpty,
                 title: "Your Pinboard is clear.",
-                subtitleHeadline: "Drop images, paste (⌘V), or swipe up the bubble.",
+                subtitleHeadline: "Drop images, paste (⌘V), or add a pin.",
                 message: "Everything auto-tags on device with Apple Intelligence and indexes photo text via Vision OCR.",
-                actionTitle: "Create First Pin",
+                actionTitle: "New Pin",
                 isPaused: store.settings.reduceAnimations
             ) {
-                bubbleCoordinator.open(reduceMotion: store.settings.reduceAnimations)
+                showNewPinSheet = true
             }
         }
     }
@@ -400,11 +405,11 @@ struct PinboardView: View {
             let key = event.charactersIgnoringModifiers?.lowercased()
             let isTypingInField = (NSApp.keyWindow?.firstResponder as? NSTextView) != nil
 
-            if mods == .command && key == "n" && !bubbleCoordinator.isExpanded && activeDetailPinId == nil {
-                bubbleCoordinator.open(reduceMotion: store.settings.reduceAnimations)
+            if mods == .command && key == "n" && !showNewPinSheet && activeDetailPinId == nil {
+                showNewPinSheet = true
                 return nil
             }
-            if mods == .command && key == "v" && !isTypingInField && activeDetailPinId == nil {
+            if mods == .command && key == "v" && !isTypingInField && !showNewPinSheet && activeDetailPinId == nil {
                 if handleClipboardPaste() {
                     return nil
                 }
@@ -425,21 +430,15 @@ struct PinboardView: View {
         if let imgs = pb.readObjects(forClasses: [NSImage.self], options: nil) as? [NSImage], !imgs.isEmpty {
             let attachments = imgs.compactMap { MacPinImageEncoder.makeAttachment(from: $0) }
             if !attachments.isEmpty {
-                if bubbleCoordinator.isExpanded {
-                    bubbleCoordinator.draftAttachments.append(contentsOf: attachments)
-                } else {
-                    HapticsManager.shared.boundarySnap()
-                    _ = store.createPin(attachments: attachments)
-                }
+                HapticsManager.shared.boundarySnap()
+                _ = store.createPin(attachments: attachments)
                 return true
             }
         }
         if let str = pb.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines), !str.isEmpty {
-            if !bubbleCoordinator.isExpanded {
-                HapticsManager.shared.boundarySnap()
-                _ = store.createPin(text: str)
-                return true
-            }
+            HapticsManager.shared.boundarySnap()
+            _ = store.createPin(text: str)
+            return true
         }
         return false
     }

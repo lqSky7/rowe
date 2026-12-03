@@ -108,6 +108,7 @@ struct IOSRootShellView: View {
     @State private var pinboardPath: [IOSRoute] = IOSNavigationPersistence.loadPath(for: .pinboard)
     @State private var calendarPath: [IOSRoute] = IOSNavigationPersistence.loadPath(for: .calendar)
     @State private var showQuickAddSheet = false
+    @State private var showPinQuickAddSheet = false
     @State private var showNewClassSheet = false
     @State private var quickAddDefaultDate: Date = Calendar.current.startOfDay(for: Date())
     @State private var editingTaskItem: ResolvedTaskItem? = nil
@@ -358,7 +359,7 @@ struct IOSRootShellView: View {
         guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
         let screenH = currentWindowScreenHeight()
         let newHeight = max(0, screenH - frame.minY)
-        let isOverlayActive = showQuickAddSheet || store.isQuickOpenPresented || flightCoordinator.activeFlight != nil || pinBubbleCoordinator.isOverlayActive
+        let isOverlayActive = showQuickAddSheet || showPinQuickAddSheet || store.isQuickOpenPresented || flightCoordinator.activeFlight != nil || pinBubbleCoordinator.isOverlayActive
         guard isOverlayActive else {
             if newHeight <= 0.5 && keyboardHeight > 0 {
                 keyboardHeight = 0
@@ -448,15 +449,15 @@ struct IOSRootShellView: View {
                 }
             )
             .ignoresSafeArea()
-            .accessibilityHidden(showQuickAddSheet || store.isQuickOpenPresented)
+            .accessibilityHidden(showQuickAddSheet || showPinQuickAddSheet || store.isQuickOpenPresented)
 
-            // Smooth scrim behind expanded Task Composer (tapping outside does NOT dismiss; close via swipe-down or X)
-            Color.black.opacity(showQuickAddSheet ? 0.24 * composerDismissOpacity * max(0.25, 1.0 - max(0, composerDragOffsetY) / 280.0) : 0)
+            // Smooth scrim behind expanded Task / Pin Composer (close via swipe-down or X)
+            Color.black.opacity((showQuickAddSheet || showPinQuickAddSheet) ? 0.24 * composerDismissOpacity * max(0.25, 1.0 - max(0, composerDragOffsetY) / 280.0) : 0)
                 .ignoresSafeArea()
-                .allowsHitTesting(showQuickAddSheet)
-                .animation(.easeInOut(duration: 0.18), value: showQuickAddSheet)
+                .allowsHitTesting(showQuickAddSheet || showPinQuickAddSheet)
+                .animation(.easeInOut(duration: 0.18), value: showQuickAddSheet || showPinQuickAddSheet)
 
-            // Native iOS 26 Liquid Glass morph between '+' button and Task Composer inside one shared
+            // Native iOS 26 Liquid Glass morph between '+' button and Task / Pin Composer inside one shared
             // ignoresSafeArea coordinate space so the keyboard never cancels or snaps the morph
             if !shouldHideBottomControls {
                 GeometryReader { geo in
@@ -475,8 +476,8 @@ struct IOSRootShellView: View {
                             Color.clear
                                 .allowsHitTesting(false)
 
-                            if !showQuickAddSheet && !shouldHidePlusOnCurrentHomeRoute {
-                                if isPinboardRootOpen {
+                            if !showQuickAddSheet && !showPinQuickAddSheet && !shouldHidePlusOnCurrentHomeRoute {
+                                if isPinboardRootOpen && store.settings.crazyPinboardComposer {
                                     pinRestingOrbButton(buttonSize: buttonSize, geoSize: geo.size, collapsedBottom: collapsedBottom)
                                 } else {
                                     Button {
@@ -490,6 +491,8 @@ struct IOSRootShellView: View {
                                             withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
                                                 showQuickAddSheet = true
                                             }
+                                        } else if selectedTab == .pinboard {
+                                            openPinComposerFromTap(screenSize: geo.size)
                                         } else if selectedTab == .classes {
                                             IOSHaptics.shared.tap()
                                             IOSKeyboard.dismiss()
@@ -635,6 +638,58 @@ struct IOSRootShellView: View {
                                 .padding(.trailing, 14)
                                 .padding(.bottom, expandedBottom)
                             }
+
+                            if showPinQuickAddSheet {
+                                IOSQuickAddPinCard(store: store, immediateFocus: true) {
+                                    IOSHaptics.shared.playComposerMorphHaptic(expanding: false)
+                                    IOSKeyboard.dismiss()
+                                    withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
+                                        composerDragOffsetY = 0
+                                        composerDismissOpacity = 1.0
+                                        isDismissingComposerBySwipe = false
+                                        showPinQuickAddSheet = false
+                                    }
+                                }
+                                .frame(width: max(260, geo.size.width - 28))
+                                .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                                .roweIOSGlassRoundedRect(radius: 24, interactive: false)
+                                .roweIOSGlassMorphID("taskComposerMorph", in: composerMorphNS)
+                                .scaleEffect(max(0.94, 1.0 - max(0, composerDragOffsetY) / 1800.0))
+                                .offset(y: composerDragOffsetY)
+                                .opacity(composerDismissOpacity)
+                                .highPriorityGesture(
+                                    DragGesture(minimumDistance: 8, coordinateSpace: .global)
+                                        .onChanged { value in
+                                            guard !isDismissingComposerBySwipe else { return }
+                                            let dy = value.translation.height
+                                            let dx = value.translation.width
+                                            guard abs(dy) > abs(dx) * 0.9 || composerDragOffsetY > 0 else { return }
+                                            composerDragOffsetY = dy > 0 ? dy : dy * 0.14
+                                        }
+                                        .onEnded { value in
+                                            guard !isDismissingComposerBySwipe else { return }
+                                            let dy = value.translation.height
+                                            let predicted = value.predictedEndTranslation.height
+                                            if dy > 44 || predicted > 95 {
+                                                isDismissingComposerBySwipe = true
+                                                IOSHaptics.shared.playComposerMorphHaptic(expanding: false)
+                                                IOSKeyboard.dismiss()
+                                                withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                                                    composerDragOffsetY = 0
+                                                    composerDismissOpacity = 1.0
+                                                    showPinQuickAddSheet = false
+                                                }
+                                                isDismissingComposerBySwipe = false
+                                            } else {
+                                                withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
+                                                    composerDragOffsetY = 0
+                                                }
+                                            }
+                                        }
+                                )
+                                .padding(.trailing, 14)
+                                .padding(.bottom, expandedBottom)
+                            }
                         }
                     }
                     .frame(width: geo.size.width, height: geo.size.height)
@@ -649,8 +704,8 @@ struct IOSRootShellView: View {
                 liveComposerFrame: liveComposerFrame
             )
 
-            // Morphing Liquid Glass Pinboard Composer Overlay
-            if isPinboardRootOpen || pinBubbleCoordinator.isOverlayActive {
+            // Experimental Morphing Liquid Glass Pinboard Bubble Overlay
+            if (isPinboardRootOpen && store.settings.crazyPinboardComposer) || pinBubbleCoordinator.isOverlayActive {
                 IOSPinComposerOverlay(
                     store: store,
                     coordinator: pinBubbleCoordinator,
@@ -789,6 +844,16 @@ struct IOSRootShellView: View {
     }
 
     private func openPinComposerFromTap(screenSize: CGSize) {
+        guard store.settings.crazyPinboardComposer else {
+            IOSHaptics.shared.playComposerMorphHaptic(expanding: true)
+            composerDragOffsetY = 0
+            composerDismissOpacity = 1.0
+            isDismissingComposerBySwipe = false
+            withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
+                showPinQuickAddSheet = true
+            }
+            return
+        }
         pinBubbleCoordinator.snapshotSourceView = flightCoordinator.snapshotSourceView
         pinBubbleCoordinator.captureBackdropIfNeeded()
         let startCenter = pinBubbleCoordinator.restingOrbCenter == .zero
