@@ -77,14 +77,6 @@ struct IOSCalendarTasksView: View {
             }
             .iosPullDownToSearch(isPresented: $store.isQuickOpenPresented, reduceMotion: reduceMotion)
             .scrollDismissesKeyboard(.interactively)
-
-            // Clean progressive edge fade on bottom above floating tab bar
-            VStack {
-                Spacer()
-                IOSProgressiveBlurEdge(edge: .bottom, height: 88)
-            }
-            .ignoresSafeArea()
-            .allowsHitTesting(false)
         }
         .navigationTitle(mode == .calendar ? "" : "Tasks")
         .navigationBarTitleDisplayMode(mode == .calendar ? .inline : .large)
@@ -1173,24 +1165,34 @@ struct IOSQuickAddTaskCard: View {
                 .transition(.opacity.combined(with: .scale(scale: 0.96)))
             }
 
-            // 2. Task title with cycling conversational placeholder
-            TextField(promptPlaceholder, text: $text, axis: .vertical)
-                .focused($isFocused)
-                .font(.system(size: 17, weight: .medium))
-                .lineLimit(1...4)
-                .submitLabel(.done)
-                .onSubmit { saveAndClose() }
-                .onGeometryChange(for: CGRect.self) { proxy in
-                    proxy.frame(in: .global)
-                } action: { frame in
-                    textFieldFrame = frame
+            // 2. Task title with cycling conversational placeholder + direct screenshot paste
+            IOSPasteableTaskTextView(
+                text: $text,
+                placeholder: promptPlaceholder,
+                isFocused: Binding(
+                    get: { isFocused },
+                    set: { isFocused = $0 }
+                ),
+                tintColor: UIColor(resolvedAccent),
+                onSubmit: { saveAndClose() },
+                onPasteImage: { pasted in
+                    if let encoded = Self.encodeCompressedBase64(pasted) {
+                        IOSHaptics.shared.tap()
+                        attachedImagesBase64.append(encoded)
+                    }
                 }
-                .onChange(of: text) { oldValue, newValue in
-                    guard !isApplyingHistory, oldValue != newValue else { return }
-                    undoStack.append(oldValue)
-                    if undoStack.count > 40 { undoStack.removeFirst() }
-                    redoStack.removeAll()
-                }
+            )
+            .onGeometryChange(for: CGRect.self) { proxy in
+                proxy.frame(in: .global)
+            } action: { frame in
+                textFieldFrame = frame
+            }
+            .onChange(of: text) { oldValue, newValue in
+                guard !isApplyingHistory, oldValue != newValue else { return }
+                undoStack.append(oldValue)
+                if undoStack.count > 40 { undoStack.removeFirst() }
+                redoStack.removeAll()
+            }
 
             if !attachedImagesBase64.isEmpty {
                 attachedPhotosStrip
@@ -1777,3 +1779,134 @@ private struct RoweIsometricDeleteConfirmArt: View {
         ctx.stroke(p, with: .color(color), style: StrokeStyle(lineWidth: 1.25, lineJoin: .round))
     }
 }
+
+/// Multiline task title editor backed by UITextView so users can paste screenshots directly
+/// via the native iOS Paste action without opening the mini photo picker or triggering extra paste prompts.
+private struct IOSPasteableTaskTextView: UIViewRepresentable {
+    @Binding var text: String
+    let placeholder: String
+    @Binding var isFocused: Bool
+    let tintColor: UIColor
+    let onSubmit: () -> Void
+    let onPasteImage: (UIImage) -> Void
+
+    @State private var measuredHeight: CGFloat = 28
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeUIView(context: Context) -> PasteableTaskUITextView {
+        let tv = PasteableTaskUITextView()
+        tv.delegate = context.coordinator
+        tv.onPasteImage = onPasteImage
+        tv.backgroundColor = .clear
+        tv.font = UIFont.systemFont(ofSize: 17, weight: .medium)
+        tv.textColor = .label
+        tv.tintColor = tintColor
+        tv.textContainerInset = UIEdgeInsets(top: 2, left: 0, bottom: 2, right: 0)
+        tv.textContainer.lineFragmentPadding = 0
+        tv.isScrollEnabled = false
+        tv.returnKeyType = .done
+        tv.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        tv.placeholderLabel.text = placeholder
+        return tv
+    }
+
+    func updateUIView(_ uiView: PasteableTaskUITextView, context: Context) {
+        context.coordinator.parent = self
+        uiView.onPasteImage = onPasteImage
+        uiView.tintColor = tintColor
+        uiView.placeholderLabel.text = placeholder
+        if uiView.text != text {
+            uiView.text = text
+        }
+        uiView.placeholderLabel.isHidden = !text.isEmpty
+        if isFocused && !uiView.isFirstResponder {
+            DispatchQueue.main.async {
+                if !uiView.isFirstResponder {
+                    uiView.becomeFirstResponder()
+                }
+            }
+        } else if !isFocused && uiView.isFirstResponder {
+            uiView.resignFirstResponder()
+        }
+        uiView.invalidateIntrinsicContentSize()
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: PasteableTaskUITextView, context: Context) -> CGSize? {
+        let width = max(180, proposal.width ?? 280)
+        let fit = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+        let maxH: CGFloat = 104
+        uiView.isScrollEnabled = fit.height > maxH
+        return CGSize(width: width, height: min(max(26, fit.height), maxH))
+    }
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var parent: IOSPasteableTaskTextView
+        init(parent: IOSPasteableTaskTextView) { self.parent = parent }
+
+        func textViewDidBeginEditing(_ textView: UITextView) {
+            if !parent.isFocused { parent.isFocused = true }
+        }
+
+        func textViewDidEndEditing(_ textView: UITextView) {
+            if parent.isFocused { parent.isFocused = false }
+        }
+
+        func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+            if text == "\n" {
+                parent.onSubmit()
+                return false
+            }
+            return true
+        }
+
+        func textViewDidChange(_ textView: UITextView) {
+            parent.text = textView.text ?? ""
+            if let pv = textView as? PasteableTaskUITextView {
+                pv.placeholderLabel.isHidden = !(textView.text ?? "").isEmpty
+            }
+            textView.invalidateIntrinsicContentSize()
+        }
+    }
+
+    final class PasteableTaskUITextView: UITextView {
+        var onPasteImage: ((UIImage) -> Void)?
+        let placeholderLabel: UILabel = {
+            let l = UILabel()
+            l.font = UIFont.systemFont(ofSize: 17, weight: .medium)
+            l.textColor = .placeholderText
+            l.numberOfLines = 1
+            return l
+        }()
+
+        override init(frame: CGRect, textContainer: NSTextContainer?) {
+            super.init(frame: frame, textContainer: textContainer)
+            addSubview(placeholderLabel)
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            placeholderLabel.frame = CGRect(x: 0, y: 2, width: bounds.width, height: 22)
+        }
+
+        override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+            if action == #selector(paste(_:)), UIPasteboard.general.hasImages {
+                return true
+            }
+            return super.canPerformAction(action, withSender: sender)
+        }
+
+        override func paste(_ sender: Any?) {
+            if let img = UIPasteboard.general.image {
+                onPasteImage?(img)
+                return
+            }
+            super.paste(sender)
+        }
+    }
+}
+

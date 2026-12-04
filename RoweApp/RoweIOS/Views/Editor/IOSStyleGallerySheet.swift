@@ -64,19 +64,19 @@ struct IOSStyleGallerySheet: View {
     }
 
     static let allDetents: Set<PresentationDetent> = [
-        .height(236), .height(280), .height(392), .height(436), .height(444), .height(452), .height(540), .large
+        .height(276), .height(316), .height(360), .height(428), .height(478), .height(482), .height(492), .height(576), .large
     ]
 
     private func detentHeight(for target: IOSStyleSheetPage) -> CGFloat {
         switch target {
-        case .hub: 436
-        case .textColor: 236
-        case .paper: 236
-        case .font: 280
-        case .separators: 452
+        case .hub: 478
+        case .textColor: 276
+        case .paper: 360
+        case .font: 316
+        case .separators: 492
         case .backdrop:
-            (document.style.customBackdropBase64 != nil || document.style.coverImageName != nil) ? 444 : 392
-        case .styles: 540
+            (document.style.customBackdropBase64 != nil || document.style.coverImageName != nil) ? 482 : 428
+        case .styles: 576
         }
     }
 
@@ -145,7 +145,7 @@ struct IOSStyleGallerySheet: View {
             .clipped()
             .animation(reduceMotion ? .easeInOut(duration: 0.16) : .spring(response: 0.34, dampingFraction: 0.86), value: page)
         }
-        .padding(.top, 14)
+        .padding(.top, 22)
         .photosPicker(isPresented: $showBackdropPhotoPicker, selection: $pickedCoverItem, matching: .images, photoLibrary: .shared())
         .onAppear {
             isSyncingInitialCustomColor = true
@@ -814,14 +814,18 @@ struct IOSStyleGallerySheet: View {
     }
 
     private var paperPickerView: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            subviewHeader("Paper Color", showReset: true) {
+        let previewPaper: Color = document.style.documentColorHex.map(Color.init(hex:)) ?? Color(uiColor: .secondarySystemBackground)
+        let previewInk: Color = document.style.safeTextColorHex.map(Color.init(hex:)) ?? .primary
+
+        return VStack(alignment: .leading, spacing: 14) {
+            subviewHeader("Paper & Pattern", showReset: true) {
                 store.updateDocumentStyle(docId: document.id) {
                     $0.documentColorHex = nil
                     $0.textColorHex = nil
+                    $0.paperPattern = .none
                 }
             }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 5), spacing: 14) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 5), spacing: 12) {
                 ForEach(paperHexes, id: \.self) { hex in
                     let isSelected = document.style.documentColorHex?.uppercased() == hex.uppercased()
                     Button {
@@ -834,13 +838,47 @@ struct IOSStyleGallerySheet: View {
                     } label: {
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
                             .fill(Color(hex: hex))
-                            .frame(height: 46)
+                            .frame(height: 44)
                             .overlay(
                                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                                     .strokeBorder(isSelected ? Color.accentColor : Color.primary.opacity(0.18), lineWidth: isSelected ? 2.5 : 1)
                             )
                     }
                     .buttonStyle(RowePressScaleStyle())
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("PATTERN")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    ForEach(PaperPattern.allCases, id: \.self) { pattern in
+                        let active = document.style.paperPattern == pattern
+                        Button {
+                            IOSHaptics.shared.tap()
+                            store.updateDocumentStyle(docId: document.id) { $0.paperPattern = pattern }
+                        } label: {
+                            VStack(spacing: 5) {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .fill(previewPaper)
+                                    RowePaperPatternOverlay(pattern: pattern, inkColor: previewInk, spacing: 10, opacityBoost: 1.9)
+                                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                }
+                                .frame(height: 42)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .strokeBorder(active ? Color.accentColor : Color.primary.opacity(0.16), lineWidth: active ? 2.2 : 0.9)
+                                )
+                                Text(pattern.rawValue)
+                                    .font(.system(size: 10.5, weight: active ? .semibold : .regular))
+                                    .foregroundStyle(active ? Color.accentColor : .secondary)
+                                    .lineLimit(1)
+                            }
+                        }
+                        .buttonStyle(RowePressScaleStyle())
+                    }
                 }
             }
         }

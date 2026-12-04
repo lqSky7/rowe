@@ -437,21 +437,6 @@ private struct IOSAppearanceSettingsView: View {
                                     .foregroundStyle(.secondary)
                             }
                         }
-                        Divider().opacity(0.25)
-                        Toggle(isOn: Binding(
-                            get: { store.settings.crazyRandomCardPreview },
-                            set: { val in
-                                IOSHaptics.shared.toggle()
-                                store.updateSettings { $0.crazyRandomCardPreview = val }
-                            }
-                        )) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("Crazy Random Card Preview")
-                                Text("Gives every unstyled document card its own colorful fluid-marble preview.")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
                     }
                     .padding(16)
                     .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.primary.opacity(0.07)))

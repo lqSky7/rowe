@@ -65,6 +65,26 @@ extension View {
             self.matchedGeometryEffect(id: id, in: namespace)
         }
     }
+
+    /// Softly fades the leading and trailing edges of horizontally scrolling tag/filter bars.
+    func roweHorizontalEdgeFade(edgeWidth: CGFloat = 16) -> some View {
+        mask(
+            GeometryReader { geo in
+                let w = max(1, geo.size.width)
+                let stop = min(0.18, Double(edgeWidth / w))
+                LinearGradient(
+                    stops: [
+                        .init(color: .clear, location: 0.0),
+                        .init(color: .black, location: stop),
+                        .init(color: .black, location: 1.0 - stop),
+                        .init(color: .clear, location: 1.0)
+                    ],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+            }
+        )
+    }
 }
 
 /// Wraps morphing Liquid Glass siblings in iOS 26's native `GlassEffectContainer` so

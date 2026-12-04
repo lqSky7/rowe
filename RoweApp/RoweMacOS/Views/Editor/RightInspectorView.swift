@@ -388,6 +388,37 @@ struct RightInspectorView: View {
             .overlay(Capsule().strokeBorder(document.style.separatorStyle == .doodle ? Color.accentColor : Color.clear, lineWidth: 1.5))
         }
 
+        inspectorSectionLabel("PAPER PATTERN")
+        HStack(spacing: 6) {
+            ForEach(PaperPattern.allCases, id: \.self) { pattern in
+                let isSelected = document.style.paperPattern == pattern
+                Button {
+                    HapticsManager.shared.tap()
+                    store.updateDocumentStyle(docId: document.id) { $0.paperPattern = pattern }
+                } label: {
+                    VStack(spacing: 3) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(document.style.documentColorHex.map(Color.init(hex:)) ?? Color(nsColor: .textBackgroundColor))
+                            RowePaperPatternOverlay(pattern: pattern, inkColor: .primary, spacing: 9, opacityBoost: 1.8)
+                                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        }
+                        .frame(height: 28)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .strokeBorder(isSelected ? Color.accentColor : Color.primary.opacity(0.14), lineWidth: isSelected ? 1.8 : 0.75)
+                        )
+                        Text(pattern.rawValue)
+                            .font(.system(size: 9.5, weight: isSelected ? .semibold : .regular))
+                            .foregroundStyle(isSelected ? .primary : .secondary)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(RowePressScaleButtonStyle())
+            }
+        }
+
         inspectorSectionLabel("FONT")
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
             ForEach(FontFamily.allCases, id: \.self) { fam in

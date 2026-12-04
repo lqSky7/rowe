@@ -151,7 +151,7 @@ struct DocumentEditorView: View {
                                                         }
                                                     }
 
-                                                    LazyVStack(alignment: .leading, spacing: 4) {
+                                                    LazyVStack(alignment: .leading, spacing: 1.5) {
                                                         ForEach(segment.blocks) { block in
                                                             BlockRowView(
                                                                 store: store,
@@ -207,6 +207,10 @@ struct DocumentEditorView: View {
                                                     if hasCardSurface {
                                                         RoundedRectangle(cornerRadius: 16, style: .continuous)
                                                             .fill(pageBackgroundColor)
+                                                            .overlay(
+                                                                RowePaperPatternOverlay(pattern: document.style.paperPattern, inkColor: pageTextColor)
+                                                                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                                            )
                                                             .overlay(
                                                                 RoundedRectangle(cornerRadius: 16, style: .continuous)
                                                                     .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
@@ -884,7 +888,10 @@ struct DocumentEditorView: View {
         } else {
             switch document.style.backdropKind {
             case .none:
-                pageBackgroundColor
+                ZStack {
+                    pageBackgroundColor
+                    RowePaperPatternOverlay(pattern: document.style.paperPattern, inkColor: pageTextColor)
+                }
             case .solid:
                 Color(hex: document.style.backdropColorsHex.first ?? "#F5F5F7")
             case .gradient, .sketch:

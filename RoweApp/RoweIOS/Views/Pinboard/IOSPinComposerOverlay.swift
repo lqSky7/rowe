@@ -227,8 +227,9 @@ private struct PinRefractingBackdropCanvas: View, Animatable {
         let h = max(16, metrics.height)
         let r = metrics.cornerRadius
         let blurAmt = metrics.backdropBlur
+        let activeExpansion = min(1.0, max(0.0, Double(blurAmt) / 4.0))
         let veilOpacity = min(0.22, Double(blurAmt) / 28.0)
-        let backdropFade = max(0.0, 1.0 - launchProgress * 2.4)
+        let backdropFade = max(0.0, 1.0 - launchProgress * 2.4) * activeExpansion
         let glassFade = max(0.0, 1.0 - launchProgress)
         let cardSolid = min(1.0, max(0.0, launchProgress))
 
@@ -246,36 +247,40 @@ private struct PinRefractingBackdropCanvas: View, Animatable {
                 }
             }
 
-            RoundedRectangle(cornerRadius: r, style: .continuous)
-                .fill(Color.black.opacity(isDark ? (0.36 - 0.08 * cardSolid) : (0.14 - 0.08 * cardSolid)))
-                .frame(width: w * (0.94 + 0.06 * cardSolid), height: h * (0.94 + 0.06 * cardSolid))
-                .blur(radius: 18 - 10 * cardSolid)
-                .position(x: metrics.x, y: metrics.y + (10 - 7 * cardSolid))
+            if activeExpansion > 0.01 || cardSolid > 0.01 {
+                RoundedRectangle(cornerRadius: r, style: .continuous)
+                    .fill(Color.black.opacity((isDark ? (0.36 - 0.08 * cardSolid) : (0.14 - 0.08 * cardSolid)) * max(activeExpansion, cardSolid)))
+                    .frame(width: w * (0.94 + 0.06 * cardSolid), height: h * (0.94 + 0.06 * cardSolid))
+                    .blur(radius: 18 - 10 * cardSolid)
+                    .position(x: metrics.x, y: metrics.y + (10 - 7 * cardSolid))
+            }
 
             if glassFade > 0.01 {
-                if !reduceTransparency, let snap = backdropSnapshot, metrics.power > 0.02 {
+                if !reduceTransparency, let snap = backdropSnapshot, metrics.power > 0.02, activeExpansion > 0.01 {
                     ZStack {
                         Image(uiImage: snap)
                             .resizable()
                             .frame(width: screenSize.width, height: screenSize.height)
                             .blur(radius: max(1.5, blurAmt * 0.55), opaque: true)
 
-                        Ellipse()
-                            .fill(
-                                RadialGradient(
-                                    colors: [
-                                        accentColor.opacity(0.26),
-                                        accentColor.opacity(0.08),
-                                        accentColor.opacity(0.0)
-                                    ],
-                                    center: .center,
-                                    startRadius: 2,
-                                    endRadius: max(16, metrics.halfW * 0.85)
+                        if activeExpansion > 0.15 {
+                            Ellipse()
+                                .fill(
+                                    RadialGradient(
+                                        colors: [
+                                            accentColor.opacity(0.22 * activeExpansion),
+                                            accentColor.opacity(0.06 * activeExpansion),
+                                            accentColor.opacity(0.0)
+                                        ],
+                                        center: .center,
+                                        startRadius: 2,
+                                        endRadius: max(16, metrics.halfW * 0.85)
+                                    )
                                 )
-                            )
-                            .frame(width: w * 0.86, height: max(20, h * 0.42))
-                            .blur(radius: 8)
-                            .position(x: metrics.x, y: metrics.y + metrics.halfH * 0.62)
+                                .frame(width: w * 0.86, height: max(20, h * 0.42))
+                                .blur(radius: 8)
+                                .position(x: metrics.x, y: metrics.y + metrics.halfH * 0.62)
+                        }
                     }
                     .frame(width: screenSize.width, height: screenSize.height)
                     .compositingGroup()
@@ -315,16 +320,18 @@ private struct PinRefractingBackdropCanvas: View, Animatable {
             if glassFade > 0.01 {
                 RoundedRectangle(cornerRadius: r, style: .continuous)
                     .strokeBorder(
-                        LinearGradient(
-                            colors: [
-                                .white.opacity(isDark ? 0.62 : 0.85),
-                                .white.opacity(isDark ? 0.10 : 0.24),
-                                accentColor.opacity(0.22),
-                                .white.opacity(isDark ? 0.26 : 0.45)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
+                        activeExpansion > 0.05
+                            ? AnyShapeStyle(LinearGradient(
+                                colors: [
+                                    .white.opacity(isDark ? 0.58 : 0.82),
+                                    .white.opacity(isDark ? 0.10 : 0.24),
+                                    accentColor.opacity(0.18 * activeExpansion),
+                                    .white.opacity(isDark ? 0.24 : 0.42)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ))
+                            : AnyShapeStyle(Color.primary.opacity(isDark ? 0.16 : 0.10)),
                         lineWidth: 1.0
                     )
                     .frame(width: w, height: h)
@@ -383,33 +390,56 @@ struct IOSPinComposerOverlay: View {
 
     var body: some View {
         GeometryReader { geo in
+            let effectiveMetrics = (coordinator.mode == .resting && coordinator.animatedMetrics.width <= 60)
+                ? restingMetrics(for: geo.size)
+                : coordinator.animatedMetrics
+
             ZStack {
                 if coordinator.isOverlayActive {
-                    // Tap outside scrim (dismisses cleanly if empty or armed; dismisses keyboard first if typing)
+                    // Tap outside scrim (only active when expanded — resting mode never blocks the board)
                     Color.clear
                         .contentShape(Rectangle())
                         .onTapGesture {
                             handleBackdropTap(in: geo.size)
                         }
-
-                    PinRefractingBackdropCanvas(
-                        metrics: coordinator.animatedMetrics,
-                        launchProgress: coordinator.launchSurfaceProgress,
-                        screenSize: geo.size,
-                        backdropSnapshot: coordinator.backdropSnapshot,
-                        accentColor: resolvedAccent,
-                        isDark: isDark,
-                        reduceTransparency: reduceTransparency
-                    )
-                    .opacity(coordinator.overlayOpacity)
-
-                    PinAnimatableBubbleFrame(metrics: coordinator.animatedMetrics) { bubbleSize, radius in
-                        bubbleInteriorContent(bubbleSize: bubbleSize, cornerRadius: radius, screenSize: geo.size)
-                    }
-                    .opacity(coordinator.overlayOpacity)
                 }
+
+                // Single unified bubble rendered across resting -> draggingUp -> composing -> launching -> resting
+                // so there is ZERO view swap and ZERO blink.
+                PinRefractingBackdropCanvas(
+                    metrics: effectiveMetrics,
+                    launchProgress: coordinator.launchSurfaceProgress,
+                    screenSize: geo.size,
+                    backdropSnapshot: coordinator.backdropSnapshot,
+                    accentColor: resolvedAccent,
+                    isDark: isDark,
+                    reduceTransparency: reduceTransparency
+                )
+                .opacity(coordinator.overlayOpacity)
+
+                PinAnimatableBubbleFrame(metrics: effectiveMetrics) { bubbleSize, radius in
+                    bubbleInteriorContent(bubbleSize: bubbleSize, cornerRadius: radius, screenSize: geo.size)
+                }
+                .opacity(coordinator.overlayOpacity)
             }
             .frame(width: geo.size.width, height: geo.size.height)
+            .onAppear {
+                let rest = restingMetrics(for: geo.size)
+                coordinator.restingOrbCenter = CGPoint(x: geo.size.width, y: geo.size.height)
+                if coordinator.mode == .resting {
+                    var noAnim = Transaction()
+                    noAnim.disablesAnimations = true
+                    withTransaction(noAnim) {
+                        coordinator.animatedMetrics = rest
+                    }
+                }
+            }
+            .onChange(of: geo.size) { _, newSize in
+                coordinator.restingOrbCenter = CGPoint(x: newSize.width, y: newSize.height)
+                if coordinator.mode == .resting {
+                    coordinator.animatedMetrics = restingMetrics(for: newSize)
+                }
+            }
             .onChange(of: coordinator.mode) { oldMode, newMode in
                 syncAnimatedMetricsForModeTransition(from: oldMode, to: newMode, screenSize: geo.size)
             }
@@ -431,27 +461,21 @@ struct IOSPinComposerOverlay: View {
             }
             .onChange(of: measuredTextHeight) { _, _ in
                 if coordinator.mode == .composing {
-                    withAnimation(.spring(response: 0.30, dampingFraction: 0.82)) {
+                    withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
                         coordinator.animatedMetrics = composerMetrics(for: geo.size)
                     }
                 }
             }
             .onChange(of: coordinator.draftAttachments.count) { _, _ in
                 if coordinator.mode == .composing {
-                    withAnimation(.spring(response: 0.32, dampingFraction: 0.80)) {
-                        coordinator.animatedMetrics = composerMetrics(for: geo.size)
-                    }
-                }
-            }
-            .onChange(of: keyboardHeight) { _, _ in
-                if coordinator.mode == .composing {
-                    withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
+                    withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
                         coordinator.animatedMetrics = composerMetrics(for: geo.size)
                     }
                 }
             }
         }
-        .ignoresSafeArea()
+        .ignoresSafeArea(.all)
+        .ignoresSafeArea(.keyboard, edges: .all)
     }
 
     // MARK: - Interior Content (100% Pure SwiftUI Inside Meniscus Shader + Invisible Input Above)
@@ -460,12 +484,21 @@ struct IOSPinComposerOverlay: View {
     private func bubbleInteriorContent(bubbleSize: CGSize, cornerRadius: CGFloat, screenSize: CGSize) -> some View {
         switch coordinator.mode {
         case .resting, .draggingUp:
+            let restRadius = restingOrbRadius(for: screenSize)
+            let cornerOffset: CGFloat = coordinator.mode == .resting ? (-restRadius * 0.37) : 0
             ZStack {
                 Image(systemName: "pin.fill")
-                    .font(.system(size: min(19, bubbleSize.width * 0.38), weight: .semibold))
+                    .font(.system(size: coordinator.mode == .resting ? 22 : min(20, bubbleSize.width * 0.36), weight: .semibold))
                     .foregroundStyle(.primary)
+                    .offset(x: cornerOffset, y: cornerOffset)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Circle())
+            .onTapGesture {
+                guard coordinator.mode == .resting else { return }
+                openComposerFromRestingTap(screenSize: screenSize)
+            }
+            .gesture(restingPullUpGesture(screenSize: screenSize))
 
         case .pickingMedia:
             IOSPinMediaCameraBubble(
@@ -739,20 +772,19 @@ struct IOSPinComposerOverlay: View {
 
     // MARK: - Target Lens Metrics & SpringBoard Gesture Transitions
 
+    private func restingOrbRadius(for screenSize: CGSize) -> CGFloat {
+        min(102, max(88, screenSize.width * 0.25))
+    }
+
+    /// Fixed calm upper-center composer resting position that stays completely independent of keyboard open/close.
     func composerMetrics(for screenSize: CGSize) -> PinBubbleLensMetrics {
         let cardW = min(366, max(288, screenSize.width - 28))
         let mediaH: CGFloat = coordinator.draftAttachments.isEmpty ? 0 : 83
         let linkH: CGFloat = coordinator.detectedLinkDomain == nil ? 0 : 32
-        let cardH = min(380, max(128, measuredTextHeight + mediaH + linkH + 68))
-
-        let centerY: CGFloat
-        if keyboardHeight > 20 {
-            let safeTop = max(cardH / 2 + 68, 120)
-            let aboveKB = screenSize.height - keyboardHeight - 16 - cardH / 2
-            centerY = max(safeTop, aboveKB)
-        } else {
-            centerY = screenSize.height * 0.46
-        }
+        let cardH = min(360, max(128, measuredTextHeight + mediaH + linkH + 68))
+        let safeTop = cardH * 0.5 + 88
+        let preferredY = screenSize.height * 0.35
+        let centerY = max(safeTop, min(preferredY, screenSize.height * 0.42))
 
         return PinBubbleLensMetrics(
             x: Double(screenSize.width * 0.5),
@@ -771,7 +803,7 @@ struct IOSPinComposerOverlay: View {
         let cardH = min(440, max(324, screenSize.height * 0.50))
         return PinBubbleLensMetrics(
             x: Double(screenSize.width * 0.5),
-            y: Double(screenSize.height * 0.47),
+            y: Double(screenSize.height * 0.44),
             halfW: Double(cardW * 0.5),
             halfH: Double(cardH * 0.5),
             cornerRadius: 36,
@@ -785,17 +817,105 @@ struct IOSPinComposerOverlay: View {
         let pt = coordinator.restingOrbCenter == .zero
             ? CGPoint(x: screenSize.width, y: screenSize.height)
             : coordinator.restingOrbCenter
-        let radius = Double(min(102, max(88, screenSize.width * 0.25)))
+        let radius = Double(restingOrbRadius(for: screenSize))
         return PinBubbleLensMetrics(
             x: Double(pt.x),
             y: Double(pt.y),
             halfW: radius,
             halfH: radius,
             cornerRadius: radius,
-            power: 0.72,
-            dispersion: 0.48,
+            power: 0.0,
+            dispersion: 0.0,
             backdropBlur: 0
         )
+    }
+
+    private func openComposerFromRestingTap(screenSize: CGSize) {
+        coordinator.captureBackdropIfNeeded()
+        let cornerCenter = CGPoint(x: screenSize.width, y: screenSize.height)
+        coordinator.restingOrbCenter = cornerCenter
+        let target = composerMetrics(for: screenSize)
+        let (spring, speedNorm) = PinSpringBoardPhysics.velocityCoupledSpring(
+            from: cornerCenter,
+            to: target.center,
+            velocity: CGSize(width: -240, height: -760),
+            reduceMotion: reduceMotion
+        )
+        IOSHaptics.shared.playPinComposerPop(speedNorm: speedNorm)
+        withAnimation(spring) {
+            coordinator.launchSurfaceProgress = 0
+            coordinator.overlayOpacity = 1
+            coordinator.mode = .composing
+            coordinator.animatedMetrics = target
+        }
+    }
+
+    private func restingPullUpGesture(screenSize: CGSize) -> some Gesture {
+        DragGesture(minimumDistance: 5, coordinateSpace: .global)
+            .onChanged { value in
+                let cornerCenter = CGPoint(x: screenSize.width, y: screenSize.height)
+                if coordinator.mode == .resting {
+                    coordinator.captureBackdropIfNeeded()
+                    IOSHaptics.shared.playPinTouchDown()
+                    coordinator.didCrossStretchThreshold = false
+                    coordinator.smoothedFingerVelocity = value.velocity
+                    coordinator.launchSurfaceProgress = 0
+                    coordinator.overlayOpacity = 1
+                    coordinator.mode = .draggingUp
+                }
+                guard coordinator.mode == .draggingUp else { return }
+                let smoothed = PinSpringBoardPhysics.smoothVelocity(
+                    instantaneous: value.velocity,
+                    previous: coordinator.smoothedFingerVelocity
+                )
+                coordinator.smoothedFingerVelocity = smoothed
+                let target = composerMetrics(for: screenSize)
+                let dragMetrics = PinSpringBoardPhysics.viscoelasticDragFromResting(
+                    startCenter: cornerCenter,
+                    targetCenter: target.center,
+                    fingerLocation: value.location,
+                    smoothedVelocity: smoothed,
+                    baseRadius: 34.0
+                )
+                withAnimation(.interactiveSpring(response: 0.14, dampingFraction: 0.88)) {
+                    coordinator.animatedMetrics = dragMetrics
+                }
+                if !coordinator.didCrossStretchThreshold && value.translation.height < -38 {
+                    coordinator.didCrossStretchThreshold = true
+                    IOSHaptics.shared.playPinStretchThreshold()
+                }
+            }
+            .onEnded { value in
+                guard coordinator.mode == .draggingUp else { return }
+                let cornerCenter = CGPoint(x: screenSize.width, y: screenSize.height)
+                let smoothed = PinSpringBoardPhysics.smoothVelocity(
+                    instantaneous: value.velocity,
+                    previous: coordinator.smoothedFingerVelocity
+                )
+                coordinator.smoothedFingerVelocity = .zero
+                let target = composerMetrics(for: screenSize)
+
+                if PinSpringBoardPhysics.shouldCommitOpen(
+                    startY: cornerCenter.y,
+                    currentY: value.location.y,
+                    targetY: target.center.y,
+                    velocityY: smoothed.height
+                ) || value.translation.height < -44 {
+                    let (spring, speedNorm) = PinSpringBoardPhysics.velocityCoupledSpring(
+                        from: coordinator.animatedMetrics.center,
+                        to: target.center,
+                        velocity: smoothed,
+                        reduceMotion: reduceMotion
+                    )
+                    IOSHaptics.shared.playPinComposerPop(speedNorm: speedNorm)
+                    withAnimation(spring) {
+                        coordinator.mode = .composing
+                        coordinator.animatedMetrics = target
+                    }
+                } else {
+                    tuckBackToResting(screenSize: screenSize, releaseVelocity: smoothed)
+                }
+            }
     }
 
     /// Pixel-identical card preview rendered inside the flying frame during `.launching` so handoff has ZERO blink.
@@ -857,9 +977,8 @@ struct IOSPinComposerOverlay: View {
 
                 if coordinator.mode == .composing {
                     coordinator.mode = .draggingToLaunch
-                    if keyboardHeight > 20 {
+                    if isTextFocused {
                         isTextFocused = false
-                        IOSKeyboard.dismiss()
                     }
                 }
 
@@ -871,7 +990,7 @@ struct IOSPinComposerOverlay: View {
                 coordinator.sloshVelocity = min(max(Double(smoothed.height) / 1500.0, -1.0), 1.0)
 
                 let base = composerMetrics(for: screenSize)
-                withAnimation(.interactiveSpring(response: 0.12, dampingFraction: 0.88)) {
+                withAnimation(.interactiveSpring(response: 0.14, dampingFraction: 0.88)) {
                     coordinator.animatedMetrics = PinSpringBoardPhysics.viscoelasticLaunchDrag(
                         composerMetrics: base,
                         translation: value.translation,
@@ -895,13 +1014,10 @@ struct IOSPinComposerOverlay: View {
                     tuckBackToResting(screenSize: screenSize, releaseVelocity: smoothed)
                 } else {
                     let target = composerMetrics(for: screenSize)
-                    let (spring, _) = PinSpringBoardPhysics.velocityCoupledSpring(
-                        from: coordinator.animatedMetrics.center,
-                        to: target.center,
-                        velocity: smoothed,
-                        reduceMotion: reduceMotion
-                    )
-                    withAnimation(spring) {
+                    let calmReturnSpring: Animation = reduceMotion
+                        ? .easeInOut(duration: 0.18)
+                        : .spring(response: 0.44, dampingFraction: 0.84)
+                    withAnimation(calmReturnSpring) {
                         coordinator.mode = .composing
                         coordinator.animatedMetrics = target
                     }
@@ -995,12 +1111,18 @@ struct IOSPinComposerOverlay: View {
                 coordinator.overlayOpacity = 0.0
             }
             coordinator.scheduleLaunchCompletion(after: 0.10) {
+                let rest = restingMetrics(for: UIScreen.main.bounds.size)
                 var resetNoAnim = Transaction()
                 resetNoAnim.disablesAnimations = true
                 withTransaction(resetNoAnim) {
                     coordinator.resetDraft()
                     coordinator.backdropSnapshot = nil
+                    coordinator.animatedMetrics = rest
+                    coordinator.overlayOpacity = 0.0
                     coordinator.mode = .resting
+                }
+                withAnimation(.easeOut(duration: 0.22)) {
+                    coordinator.overlayOpacity = 1.0
                 }
             }
         }
@@ -1012,22 +1134,17 @@ struct IOSPinComposerOverlay: View {
         IOSHaptics.shared.playPinRebound()
 
         let rest = restingMetrics(for: screenSize)
-        let (spring, _) = PinSpringBoardPhysics.velocityCoupledSpring(
-            from: coordinator.animatedMetrics.center,
-            to: rest.center,
-            velocity: releaseVelocity,
-            reduceMotion: reduceMotion
-        )
-        withAnimation(spring) {
+        let calmCloseSpring: Animation = reduceMotion
+            ? .easeInOut(duration: 0.18)
+            : .spring(response: 0.46, dampingFraction: 0.86)
+        withAnimation(calmCloseSpring) {
             coordinator.animatedMetrics = rest
+            coordinator.mode = .resting
         }
-        coordinator.scheduleLaunchCompletion(after: reduceMotion ? 0.16 : 0.30) {
-            var noAnim = Transaction()
-            noAnim.disablesAnimations = true
-            withTransaction(noAnim) {
+        coordinator.scheduleLaunchCompletion(after: reduceMotion ? 0.18 : 0.46) {
+            if coordinator.mode == .resting {
                 coordinator.resetDraft()
                 coordinator.backdropSnapshot = nil
-                coordinator.mode = .resting
             }
         }
     }

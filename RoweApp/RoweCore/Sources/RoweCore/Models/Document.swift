@@ -42,11 +42,20 @@ public enum BackdropKind: String, Codable, CaseIterable, Sendable {
     case sketch
 }
 
+public enum PaperPattern: String, Codable, CaseIterable, Sendable {
+    case none = "Plain"
+    case dots = "Dots"
+    case lines = "Lines"
+    case grid = "Grid"
+    case crosshair = "Cross"
+}
+
 public struct DocumentStyle: Codable, Hashable, Sendable {
     public var themeId: String
     public var backdropKind: BackdropKind
     public var backdropColorsHex: [String]
     public var documentColorHex: String?
+    public var paperPattern: PaperPattern
     public var textColorHex: String?
     public var coverImageName: String?
     public var customBackdropBase64: String?
@@ -61,6 +70,7 @@ public struct DocumentStyle: Codable, Hashable, Sendable {
         backdropKind: BackdropKind = .none,
         backdropColorsHex: [String] = [],
         documentColorHex: String? = nil,
+        paperPattern: PaperPattern = .none,
         textColorHex: String? = nil,
         coverImageName: String? = nil,
         customBackdropBase64: String? = nil,
@@ -74,6 +84,7 @@ public struct DocumentStyle: Codable, Hashable, Sendable {
         self.backdropKind = backdropKind
         self.backdropColorsHex = backdropColorsHex
         self.documentColorHex = documentColorHex
+        self.paperPattern = paperPattern
         self.textColorHex = textColorHex
         self.coverImageName = coverImageName
         self.customBackdropBase64 = customBackdropBase64
@@ -85,7 +96,7 @@ public struct DocumentStyle: Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case themeId, backdropKind, backdropColorsHex, documentColorHex, textColorHex
+        case themeId, backdropKind, backdropColorsHex, documentColorHex, paperPattern, textColorHex
         case coverImageName, customBackdropBase64, separatorStyle, washiPatternId, customWashiBase64
         case fontFamily, isWidePage
     }
@@ -96,6 +107,7 @@ public struct DocumentStyle: Codable, Hashable, Sendable {
         backdropKind = try c.decodeIfPresent(BackdropKind.self, forKey: .backdropKind) ?? .none
         backdropColorsHex = try c.decodeIfPresent([String].self, forKey: .backdropColorsHex) ?? []
         documentColorHex = try c.decodeIfPresent(String.self, forKey: .documentColorHex)
+        paperPattern = try c.decodeIfPresent(PaperPattern.self, forKey: .paperPattern) ?? .none
         textColorHex = try c.decodeIfPresent(String.self, forKey: .textColorHex)
         coverImageName = try c.decodeIfPresent(String.self, forKey: .coverImageName)
         customBackdropBase64 = try c.decodeIfPresent(String.self, forKey: .customBackdropBase64)

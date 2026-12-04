@@ -96,7 +96,6 @@ struct IOSHomeView: View {
                                             onOpenDoc(doc.id)
                                         }
                                         .matchedTransitionSource(id: "doc-\(doc.id)", in: zoomNamespace)
-                                        .draggable("doc:\(doc.id)")
                                         .contextMenu { documentContextMenu(doc) }
                                     }
                                 }

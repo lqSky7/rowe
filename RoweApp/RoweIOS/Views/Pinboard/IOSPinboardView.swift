@@ -521,6 +521,7 @@ struct IOSPinboardView: View {
                 }
                 .padding(.horizontal, 14)
             }
+            .roweHorizontalEdgeFade()
 
             if !topTags.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -540,6 +541,7 @@ struct IOSPinboardView: View {
                     }
                     .padding(.horizontal, 14)
                 }
+                .roweHorizontalEdgeFade()
             }
         }
     }
@@ -1243,22 +1245,27 @@ private struct IOSPinDetailSheet: View {
                     .buttonStyle(RowePressScaleStyle())
                 }
             }
+            .padding(.horizontal, 6)
         }
+        .roweHorizontalEdgeFade(edgeWidth: 14)
+        .padding(.horizontal, -6)
     }
 
     private func sculpturalActionDock(_ pin: PinMetadata) -> some View {
         let hasPhotos = !pin.attachments.isEmpty
-        let blueGlass = Color(hex: "#2F80ED")
-        let amberGlass = Color(hex: "#E68A2E")
-        let tealGlass = Color(hex: "#1FA89A")
-        let greenGlass = Color(hex: "#27AE60")
-        let redGlass = Color(hex: "#E5484D")
+        let pastelSky = Color(hex: "#B9D3F8")
+        let pastelPeach = Color(hex: "#F5CEB5")
+        let pastelMint = Color(hex: "#B7E5C8")
+        let pastelSeafoam = Color(hex: "#B5E2DB")
+        let pastelRose = Color(hex: "#F3B8BE")
+        let pastelInk = Color(hex: "#181A1F")
+        let roseInk = Color(hex: "#4D161C")
 
         return IOSGlassMorphContainer(spacing: 12) {
             HStack(spacing: 10) {
                 if hasPhotos {
-                    // Left Sculptural Circle: Copy Image (Blue/Green Interactive Liquid Glass)
-                    let imgTint = imageCopiedFeedback ? greenGlass : blueGlass
+                    // Left Sculptural Circle: Copy Image (Soft Pastel Sky/Mint Interactive Liquid Glass)
+                    let imgTint = imageCopiedFeedback ? pastelMint : pastelSky
                     Button {
                         let safeIdx = min(max(0, currentPhotoIndex), pin.attachments.count - 1)
                         copyImageAttachment(pin.attachments[safeIdx])
@@ -1269,20 +1276,20 @@ private struct IOSPinDetailSheet: View {
                             Text(imageCopiedFeedback ? "Copied" : "Image")
                                 .font(.system(size: 10, weight: .semibold))
                         }
-                        .foregroundStyle(.white)
+                        .foregroundStyle(pastelInk)
                         .frame(width: 60, height: 60)
                         .contentShape(Circle())
                     }
                     .buttonStyle(RowePressScaleStyle())
-                    .roweIOSGlass(in: Circle(), interactive: true, tint: imgTint.opacity(isDark ? 0.55 : 0.72))
+                    .roweIOSGlass(in: Circle(), interactive: true, tint: imgTint.opacity(0.84))
 
                     // Center Sculptural Pill: On-Demand Copy Text (Accent Interactive Liquid Glass)
                     let centerTint: Color = switch ocrState {
-                    case .copied: greenGlass
-                    case .empty: amberGlass
+                    case .copied: pastelMint
+                    case .empty: pastelPeach
                     default: resolvedAccent
                     }
-                    let centerForeground: Color = (ocrState == .copied || ocrState == .empty) ? .white : onAccentForeground
+                    let centerForeground: Color = (ocrState == .copied || ocrState == .empty) ? pastelInk : onAccentForeground
                     Button {
                         runOnDemandOCRAndCopy(pin: pin)
                     } label: {
@@ -1317,10 +1324,10 @@ private struct IOSPinDetailSheet: View {
                         .contentShape(Capsule())
                     }
                     .buttonStyle(RowePressScaleStyle())
-                    .roweIOSGlassCapsule(interactive: true, tint: centerTint.opacity(0.85))
+                    .roweIOSGlassCapsule(interactive: true, tint: centerTint.opacity(0.86))
                     .disabled(ocrState == .scanning)
 
-                    // Right Sculptural Circle: Open as Doc (Amber Interactive Liquid Glass)
+                    // Right Sculptural Circle: Open as Doc (Soft Pastel Peach Interactive Liquid Glass)
                     Button {
                         IOSHaptics.shared.tap()
                         if let created = store.convertPinToDocument(pinId: doc.id, openImmediately: false) {
@@ -1333,15 +1340,15 @@ private struct IOSPinDetailSheet: View {
                             Text("Doc")
                                 .font(.system(size: 10, weight: .semibold))
                         }
-                        .foregroundStyle(.white)
+                        .foregroundStyle(pastelInk)
                         .frame(width: 60, height: 60)
                         .contentShape(Circle())
                     }
                     .buttonStyle(RowePressScaleStyle())
-                    .roweIOSGlass(in: Circle(), interactive: true, tint: amberGlass.opacity(isDark ? 0.55 : 0.72))
+                    .roweIOSGlass(in: Circle(), interactive: true, tint: pastelPeach.opacity(0.84))
                 } else {
                     // Non-photo Pin 3-Node Interactive Liquid Glass Dock: [Copy] [Open as Doc] [Open Link / Delete]
-                    let copyTint = noteCopiedFeedback ? greenGlass : blueGlass
+                    let copyTint = noteCopiedFeedback ? pastelMint : pastelSky
                     Button {
                         IOSHaptics.shared.tap()
                         let payload = noteDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -1362,12 +1369,12 @@ private struct IOSPinDetailSheet: View {
                             Text(noteCopiedFeedback ? "Copied" : "Copy")
                                 .font(.system(size: 10, weight: .semibold))
                         }
-                        .foregroundStyle(.white)
+                        .foregroundStyle(pastelInk)
                         .frame(width: 60, height: 60)
                         .contentShape(Circle())
                     }
                     .buttonStyle(RowePressScaleStyle())
-                    .roweIOSGlass(in: Circle(), interactive: true, tint: copyTint.opacity(isDark ? 0.55 : 0.72))
+                    .roweIOSGlass(in: Circle(), interactive: true, tint: copyTint.opacity(0.84))
 
                     Button {
                         IOSHaptics.shared.tap()
@@ -1387,7 +1394,7 @@ private struct IOSPinDetailSheet: View {
                         .contentShape(Capsule())
                     }
                     .buttonStyle(RowePressScaleStyle())
-                    .roweIOSGlassCapsule(interactive: true, tint: resolvedAccent.opacity(0.85))
+                    .roweIOSGlassCapsule(interactive: true, tint: resolvedAccent.opacity(0.86))
 
                     if let urlStr = pin.link?.urlString, let url = URL(string: urlStr) {
                         Button {
@@ -1400,12 +1407,12 @@ private struct IOSPinDetailSheet: View {
                                 Text("Open")
                                     .font(.system(size: 10, weight: .semibold))
                             }
-                            .foregroundStyle(.white)
+                            .foregroundStyle(pastelInk)
                             .frame(width: 60, height: 60)
                             .contentShape(Circle())
                         }
                         .buttonStyle(RowePressScaleStyle())
-                        .roweIOSGlass(in: Circle(), interactive: true, tint: tealGlass.opacity(isDark ? 0.55 : 0.72))
+                        .roweIOSGlass(in: Circle(), interactive: true, tint: pastelSeafoam.opacity(0.84))
                     } else {
                         Button(role: .destructive) {
                             IOSHaptics.shared.destructive()
@@ -1418,12 +1425,12 @@ private struct IOSPinDetailSheet: View {
                                 Text("Delete")
                                     .font(.system(size: 10, weight: .semibold))
                             }
-                            .foregroundStyle(.white)
+                            .foregroundStyle(roseInk)
                             .frame(width: 60, height: 60)
                             .contentShape(Circle())
                         }
                         .buttonStyle(RowePressScaleStyle())
-                        .roweIOSGlass(in: Circle(), interactive: true, tint: redGlass.opacity(isDark ? 0.58 : 0.76))
+                        .roweIOSGlass(in: Circle(), interactive: true, tint: pastelRose.opacity(0.86))
                     }
                 }
             }

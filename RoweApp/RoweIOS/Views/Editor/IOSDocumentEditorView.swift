@@ -186,25 +186,9 @@ struct IOSDocumentEditorView: View {
         }
         .fullScreenCover(isPresented: Binding(get: { previewImageBase64 != nil }, set: { if !$0 { previewImageBase64 = nil } })) {
             if let b64 = previewImageBase64, let data = Data(base64Encoded: b64), let img = UIImage(data: data) {
-                ZStack(alignment: .topTrailing) {
-                    Color.black.ignoresSafeArea()
-                    Image(uiImage: img)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .padding(16)
-                    Button {
-                        previewImageBase64 = nil
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 14, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 36, height: 36)
-                            .background(Circle().fill(Color.white.opacity(0.18)))
-                    }
-                    .padding(20)
+                IOSDocumentPhotoViewer(image: img) {
+                    previewImageBase64 = nil
                 }
-                .onTapGesture { previewImageBase64 = nil }
             }
         }
         .onAppear {
@@ -561,7 +545,7 @@ struct IOSDocumentEditorView: View {
                                 .padding(.bottom, 6)
                             }
 
-                            LazyVStack(alignment: .leading, spacing: 6) {
+                            LazyVStack(alignment: .leading, spacing: 1) {
                                 ForEach(segment.blocks) { block in
                                     IOSBlockRowView(
                                         store: store,
@@ -645,6 +629,10 @@ struct IOSDocumentEditorView: View {
                             if hasCardSurface {
                                 RoundedRectangle(cornerRadius: 20, style: .continuous)
                                     .fill(pageSurfaceColor)
+                                    .overlay(
+                                        RowePaperPatternOverlay(pattern: document.style.paperPattern, inkColor: pageInkColor)
+                                            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                                    )
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 20, style: .continuous)
                                             .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
@@ -935,7 +923,7 @@ struct IOSDocumentEditorView: View {
                 surfaceColor: hasCardSurface ? nil : pageSurfaceColor
             )
 
-            IOSGlassMorphContainer(spacing: 16) {
+            IOSGlassMorphContainer(spacing: 10) {
                 if showVoiceRecorder {
                     RoweCompactVoiceRecorderView(
                         onSave: { clip in
@@ -1188,7 +1176,7 @@ struct IOSDocumentEditorView: View {
 
             Spacer()
 
-            HStack(spacing: 8) {
+            HStack(spacing: 14) {
                 IOSCompactImagePicker(
                     clipShape: Circle(),
                     isPresented: $showPhotoPopover,
@@ -1339,18 +1327,6 @@ struct IOSDocumentEditorView: View {
 
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 16) {
-                    // Hero Media Row (2 side-by-side cards)
-                    HStack(spacing: 10) {
-                        insertHeroTile("Photo", subtitle: "From library", icon: "photo") {
-                            showPhotoPopover = true
-                        }
-                        insertHeroTile("Voice Note", subtitle: "Record audio", icon: "waveform") {
-                            withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
-                                showVoiceRecorder = true
-                            }
-                        }
-                    }
-
                     // Text & Lists (6 balanced items = 2x3 grid)
                     VStack(alignment: .leading, spacing: 8) {
                         insertSectionLabel("TEXT & LISTS")
@@ -1504,9 +1480,15 @@ struct IOSDocumentEditorView: View {
         .buttonStyle(RowePressScaleStyle())
     }
 
-    /// Floating Liquid Glass Block Format Card with direct Move Up / Move Down arrow buttons.
+    /// Floating Liquid Glass Block Format Card with pull-down grabber bar & drag-to-dismiss.
     private var blockSelectionFormatSheet: some View {
         VStack(spacing: 10) {
+            Capsule()
+                .fill(Color.primary.opacity(0.26))
+                .frame(width: 38, height: 4.5)
+                .padding(.top, -4)
+                .padding(.bottom, 2)
+
             HStack(spacing: 8) {
                 formatStyleBtn("Heading", active: activeBlock?.textStyle == .heading) {
                     updateTargetBlocks { $0.textStyle = .heading }
@@ -1974,7 +1956,10 @@ struct IOSDocumentEditorView: View {
                 endPoint: .bottomTrailing
             )
         } else {
-            pageSurfaceColor
+            ZStack {
+                pageSurfaceColor
+                RowePaperPatternOverlay(pattern: document.style.paperPattern, inkColor: pageInkColor)
+            }
         }
     }
 }
@@ -2010,6 +1995,21 @@ private struct IOSBlockRowView: View {
     @FocusState private var focusedTableField: IOSTableCellCoord?
     @FocusState private var isCodeFocused: Bool
     @FocusState private var isCollectionFocused: Bool
+
+    private static func encodePastedImageBase64(_ image: UIImage, maxDimension: CGFloat = 1400) -> String? {
+        let orig = image.size
+        guard orig.width > 0, orig.height > 0 else { return nil }
+        let scale = min(1.0, maxDimension / max(orig.width, orig.height))
+        let target = CGSize(width: round(orig.width * scale), height: round(orig.height * scale))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: target, format: format)
+        let resized = renderer.image { _ in
+            image.draw(in: CGRect(origin: .zero, size: target))
+        }
+        return resized.jpegData(compressionQuality: 0.80)?.base64EncodedString()
+    }
 
     private static let iosFormulaRegex = try? NSRegularExpression(pattern: #"\$\$([\s\S]+?)\$\$|(?<!\$)\$([^\$\n]+?)\$(?!\$)"#)
 
@@ -2063,7 +2063,7 @@ private struct IOSBlockRowView: View {
         }
         .padding(.leading, CGFloat(block.indentLevel) * 18)
         .padding(.horizontal, 8)
-        .padding(.vertical, 5)
+        .padding(.vertical, 1.5)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(isSelected ? Color.accentColor.opacity(0.22) : Color.clear)
@@ -2203,6 +2203,12 @@ private struct IOSBlockRowView: View {
                             }
                             onSyncFocusedToStoreActive()
                         },
+                        onPasteImage: { pastedImg in
+                            if let encoded = Self.encodePastedImageBase64(pastedImg) {
+                                IOSHaptics.shared.tap()
+                                _ = store.insertImageBlock(in: documentId, after: block.id, imageBase64: encoded)
+                            }
+                        },
                         onSelectionChange: { location, length in
                             store.activeBlockId = block.id
                             store.activeCaretUTF16Offset = location
@@ -2213,7 +2219,7 @@ private struct IOSBlockRowView: View {
                 }
             }
             .padding(.leading, block.decoration == .focus ? 12 : (block.decoration == .block ? 12 : 0))
-            .padding(.vertical, block.decoration == .block || block.textStyle == .pageCard ? 10 : 3)
+            .padding(.vertical, block.decoration == .block || block.textStyle == .pageCard ? 10 : 1)
             .padding(.trailing, block.decoration == .block || block.textStyle == .pageCard ? 10 : 0)
             .background {
                 if block.decoration == .block || block.textStyle == .pageCard {
@@ -2281,31 +2287,52 @@ private struct IOSBlockRowView: View {
             if let b64 = block.imageBase64,
                let data = Data(base64Encoded: b64),
                let img = UIImage(data: data) {
-                Image(uiImage: img)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .frame(maxWidth: .infinity, maxHeight: 360)
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .strokeBorder(pageInkColor.opacity(0.10), lineWidth: 0.75)
-                    )
-                    .onTapGesture {
-                        IOSHaptics.shared.tap()
-                        onPreviewImage(b64)
-                    }
-                    .contextMenu {
-                        Button("View Full Screen", systemImage: "arrow.up.left.and.arrow.down.right") {
+                ZStack(alignment: .topTrailing) {
+                    Image(uiImage: img)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(maxWidth: .infinity, maxHeight: 360)
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .strokeBorder(pageInkColor.opacity(0.10), lineWidth: 0.75)
+                        )
+                        .onTapGesture {
+                            IOSHaptics.shared.tap()
                             onPreviewImage(b64)
                         }
-                        Button("Copy Image", systemImage: "doc.on.doc") {
-                            UIPasteboard.general.image = img
+                        .contextMenu {
+                            Button("View Full Screen", systemImage: "arrow.up.left.and.arrow.down.right") {
+                                onPreviewImage(b64)
+                            }
+                            Button("Copy Image", systemImage: "doc.on.doc") {
+                                IOSHaptics.shared.tap()
+                                UIPasteboard.general.image = img
+                            }
+                            Button("Save to Photos", systemImage: "square.and.arrow.down") {
+                                IOSHaptics.shared.tap()
+                                UIImageWriteToSavedPhotosAlbum(img, nil, nil, nil)
+                            }
+                            Button("Delete Image", systemImage: "trash", role: .destructive) {
+                                IOSHaptics.shared.destructive()
+                                store.deleteBlock(in: documentId, blockId: block.id)
+                            }
                         }
-                        Button("Delete Image", systemImage: "trash", role: .destructive) {
-                            IOSHaptics.shared.destructive()
-                            store.deleteBlock(in: documentId, blockId: block.id)
-                        }
+
+                    Button {
+                        IOSHaptics.shared.tap()
+                        UIPasteboard.general.image = img
+                    } label: {
+                        Image(systemName: "doc.on.doc")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 30, height: 30)
+                            .background(Circle().fill(.black.opacity(0.48)))
+                            .contentShape(Circle())
                     }
+                    .buttonStyle(RowePressScaleStyle())
+                    .padding(8)
+                }
             } else {
                 HStack(spacing: 8) {
                     Image(systemName: "photo")
@@ -3034,6 +3061,7 @@ private struct IOSBlockTextView: UIViewRepresentable {
     var onReturnSplit: (_ utf16Offset: Int) -> Void
     var onBackspaceAtStart: () -> Void
     var onPasteContent: (_ utf16Offset: Int, _ selectionLength: Int, _ text: String, _ html: String?) -> Void
+    var onPasteImage: (UIImage) -> Void = { _ in }
     var onSelectionChange: (_ location: Int, _ length: Int) -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -3262,8 +3290,19 @@ private final class RoweIOSUITextView: UITextView {
         return CGSize(width: width, height: h)
     }
 
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        if action == #selector(paste(_:)), UIPasteboard.general.hasImages {
+            return true
+        }
+        return super.canPerformAction(action, withSender: sender)
+    }
+
     override func paste(_ sender: Any?) {
         let pb = UIPasteboard.general
+        if let img = pb.image, let coord = coordinator {
+            coord.parent.onPasteImage(img)
+            return
+        }
         let htmlString: String? = {
             if let data = pb.data(forPasteboardType: "public.html"),
                let s = String(data: data, encoding: .utf8), !s.isEmpty {
@@ -3409,6 +3448,167 @@ private struct IOSTabBarDismissRevealBridge: UIViewControllerRepresentable {
                 current = vc.parent
             }
             return nil
+        }
+    }
+}
+
+/// Full-screen interactive document photo viewer with pinch/double-tap zoom, pan, Copy Image, and Save to Photos.
+private struct IOSDocumentPhotoViewer: View {
+    let image: UIImage
+    let onDismiss: () -> Void
+
+    @State private var scale: CGFloat = 1.0
+    @State private var lastScale: CGFloat = 1.0
+    @State private var offset: CGSize = .zero
+    @State private var lastOffset: CGSize = .zero
+    @State private var didCopy: Bool = false
+    @State private var didSave: Bool = false
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack {
+                Color.black.ignoresSafeArea()
+
+                Image(uiImage: image)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .scaleEffect(scale)
+                    .offset(offset)
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .gesture(
+                        MagnifyGesture()
+                            .onChanged { value in
+                                let proposed = lastScale * value.magnification
+                                scale = min(max(proposed, 1.0), 5.0)
+                            }
+                            .onEnded { _ in
+                                if scale <= 1.04 {
+                                    withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
+                                        scale = 1.0
+                                        lastScale = 1.0
+                                        offset = .zero
+                                        lastOffset = .zero
+                                    }
+                                } else {
+                                    lastScale = scale
+                                }
+                            }
+                    )
+                    .simultaneousGesture(
+                        DragGesture()
+                            .onChanged { value in
+                                if scale > 1.02 {
+                                    offset = CGSize(
+                                        width: lastOffset.width + value.translation.width,
+                                        height: lastOffset.height + value.translation.height
+                                    )
+                                } else if value.translation.height > 0 {
+                                    offset = CGSize(width: 0, height: value.translation.height)
+                                }
+                            }
+                            .onEnded { value in
+                                if scale <= 1.02 {
+                                    if value.translation.height > 90 || value.predictedEndTranslation.height > 160 {
+                                        IOSHaptics.shared.tap()
+                                        onDismiss()
+                                    } else {
+                                        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                                            offset = .zero
+                                        }
+                                    }
+                                } else {
+                                    lastOffset = offset
+                                }
+                            }
+                    )
+                    .onTapGesture(count: 2) {
+                        IOSHaptics.shared.tap()
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
+                            if scale > 1.05 {
+                                scale = 1.0
+                                lastScale = 1.0
+                                offset = .zero
+                                lastOffset = .zero
+                            } else {
+                                scale = 2.5
+                                lastScale = 2.5
+                            }
+                        }
+                    }
+
+                VStack {
+                    HStack {
+                        Spacer()
+                        Button {
+                            IOSHaptics.shared.tap()
+                            onDismiss()
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 40, height: 40)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(RowePressScaleStyle())
+                        .roweIOSGlass(in: Circle(), interactive: true)
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.top, 14)
+
+                    Spacer()
+
+                    IOSGlassMorphContainer(spacing: 14) {
+                        HStack(spacing: 12) {
+                            Button {
+                                IOSHaptics.shared.tap()
+                                UIPasteboard.general.image = image
+                                withAnimation { didCopy = true }
+                                Task { @MainActor in
+                                    try? await Task.sleep(nanoseconds: 1_500_000_000)
+                                    withAnimation { didCopy = false }
+                                }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: didCopy ? "checkmark" : "doc.on.doc")
+                                        .font(.system(size: 14, weight: .semibold))
+                                    Text(didCopy ? "Copied" : "Copy Image")
+                                        .font(.system(size: 14.5, weight: .semibold))
+                                }
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 18)
+                                .frame(height: 46)
+                                .contentShape(Capsule())
+                            }
+                            .buttonStyle(RowePressScaleStyle())
+                            .roweIOSGlassCapsule(interactive: true)
+
+                            Button {
+                                IOSHaptics.shared.tap()
+                                UIImageWriteToSavedPhotosAlbum(image, nil, nil, nil)
+                                withAnimation { didSave = true }
+                                Task { @MainActor in
+                                    try? await Task.sleep(nanoseconds: 1_600_000_000)
+                                    withAnimation { didSave = false }
+                                }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: didSave ? "checkmark" : "square.and.arrow.down")
+                                        .font(.system(size: 14, weight: .semibold))
+                                    Text(didSave ? "Saved" : "Download")
+                                        .font(.system(size: 14.5, weight: .semibold))
+                                }
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 18)
+                                .frame(height: 46)
+                                .contentShape(Capsule())
+                            }
+                            .buttonStyle(RowePressScaleStyle())
+                            .roweIOSGlassCapsule(interactive: true)
+                        }
+                    }
+                    .padding(.bottom, 26)
+                }
+            }
         }
     }
 }
