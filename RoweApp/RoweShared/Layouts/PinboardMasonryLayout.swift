@@ -369,9 +369,6 @@ public enum PinSpringBoardPhysics {
         let currentX = guidedX + lateralFollow
         let currentY = Double(fingerLocation.y)
 
-        let blurT = min(max((posP - 0.04) / 0.68, 0.0), 1.0)
-        let smoothBlur = blurT * blurT * (3.0 - 2.0 * blurT)
-
         return PinBubbleLensMetrics(
             x: currentX,
             y: currentY,
@@ -380,7 +377,7 @@ public enum PinSpringBoardPhysics {
             cornerRadius: min(halfW, halfH),
             power: 0.62 + 0.34 * posP,
             dispersion: 0.44 + 0.46 * speedNorm * pinch,
-            backdropBlur: 6.5 * smoothBlur
+            backdropBlur: 0
         )
     }
 
@@ -412,7 +409,7 @@ public enum PinSpringBoardPhysics {
                 cornerRadius: curRadius,
                 power: 0.74 + 0.24 * smoothT,
                 dispersion: 0.48 + 0.38 * (smoothT * (0.5 + 0.5 * speedNorm)),
-                backdropBlur: Double(composerMetrics.backdropBlur) * (1.0 - 0.65 * smoothT)
+                backdropBlur: 0
             )
         } else {
             // Downward tug toward resting dismiss
@@ -426,7 +423,7 @@ public enum PinSpringBoardPhysics {
                 cornerRadius: Double(composerMetrics.cornerRadius),
                 power: composerMetrics.power,
                 dispersion: composerMetrics.dispersion,
-                backdropBlur: Double(composerMetrics.backdropBlur) * (1.0 - 0.80 * t)
+                backdropBlur: 0
             )
         }
     }

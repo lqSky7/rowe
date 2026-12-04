@@ -890,7 +890,7 @@ struct IOSQuickAddTaskCard: View {
     @State private var undoStack: [String] = []
     @State private var redoStack: [String] = []
     @State private var isApplyingHistory = false
-    @FocusState private var isFocused: Bool
+    @State private var isFocused: Bool
     @Namespace private var photoExpandNS
 
     init(
@@ -908,6 +908,7 @@ struct IOSQuickAddTaskCard: View {
         self.editingItem = editingItem
         self.embedGlassBackground = embedGlassBackground
         self.immediateFocus = immediateFocus
+        self._isFocused = State(initialValue: immediateFocus)
         self.onCreatedTaskForFlight = onCreatedTaskForFlight
         self.onOpenDayDocument = onOpenDayDocument
         self.onSwipeDismiss = onSwipeDismiss
@@ -1169,10 +1170,7 @@ struct IOSQuickAddTaskCard: View {
             IOSPasteableTaskTextView(
                 text: $text,
                 placeholder: promptPlaceholder,
-                isFocused: Binding(
-                    get: { isFocused },
-                    set: { isFocused = $0 }
-                ),
+                isFocused: $isFocused,
                 tintColor: UIColor(resolvedAccent),
                 onSubmit: { saveAndClose() },
                 onPasteImage: { pasted in
@@ -1790,8 +1788,6 @@ private struct IOSPasteableTaskTextView: UIViewRepresentable {
     let onSubmit: () -> Void
     let onPasteImage: (UIImage) -> Void
 
-    @State private var measuredHeight: CGFloat = 28
-
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
     }
@@ -1800,6 +1796,7 @@ private struct IOSPasteableTaskTextView: UIViewRepresentable {
         let tv = PasteableTaskUITextView()
         tv.delegate = context.coordinator
         tv.onPasteImage = onPasteImage
+        tv.wantsFocus = isFocused
         tv.backgroundColor = .clear
         tv.font = UIFont.systemFont(ofSize: 17, weight: .medium)
         tv.textColor = .label
@@ -1816,6 +1813,7 @@ private struct IOSPasteableTaskTextView: UIViewRepresentable {
     func updateUIView(_ uiView: PasteableTaskUITextView, context: Context) {
         context.coordinator.parent = self
         uiView.onPasteImage = onPasteImage
+        uiView.wantsFocus = isFocused
         uiView.tintColor = tintColor
         uiView.placeholderLabel.text = placeholder
         if uiView.text != text {
@@ -1823,11 +1821,7 @@ private struct IOSPasteableTaskTextView: UIViewRepresentable {
         }
         uiView.placeholderLabel.isHidden = !text.isEmpty
         if isFocused && !uiView.isFirstResponder {
-            DispatchQueue.main.async {
-                if !uiView.isFirstResponder {
-                    uiView.becomeFirstResponder()
-                }
-            }
+            uiView.requestFocusIfReady()
         } else if !isFocused && uiView.isFirstResponder {
             uiView.resignFirstResponder()
         }
@@ -1842,16 +1836,21 @@ private struct IOSPasteableTaskTextView: UIViewRepresentable {
         return CGSize(width: width, height: min(max(26, fit.height), maxH))
     }
 
+    @MainActor
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: IOSPasteableTaskTextView
         init(parent: IOSPasteableTaskTextView) { self.parent = parent }
 
         func textViewDidBeginEditing(_ textView: UITextView) {
-            if !parent.isFocused { parent.isFocused = true }
+            DispatchQueue.main.async {
+                if !self.parent.isFocused { self.parent.isFocused = true }
+            }
         }
 
         func textViewDidEndEditing(_ textView: UITextView) {
-            if parent.isFocused { parent.isFocused = false }
+            DispatchQueue.main.async {
+                if self.parent.isFocused { self.parent.isFocused = false }
+            }
         }
 
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
@@ -1873,6 +1872,7 @@ private struct IOSPasteableTaskTextView: UIViewRepresentable {
 
     final class PasteableTaskUITextView: UITextView {
         var onPasteImage: ((UIImage) -> Void)?
+        var wantsFocus: Bool = false
         let placeholderLabel: UILabel = {
             let l = UILabel()
             l.font = UIFont.systemFont(ofSize: 17, weight: .medium)
@@ -1887,6 +1887,26 @@ private struct IOSPasteableTaskTextView: UIViewRepresentable {
         }
 
         required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window != nil && wantsFocus && !isFirstResponder {
+                requestFocusIfReady()
+            }
+        }
+
+        func requestFocusIfReady() {
+            guard window != nil, wantsFocus, !isFirstResponder else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.window != nil, self.wantsFocus, !self.isFirstResponder else { return }
+                if !self.becomeFirstResponder() {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak self] in
+                        guard let self, self.window != nil, self.wantsFocus, !self.isFirstResponder else { return }
+                        self.becomeFirstResponder()
+                    }
+                }
+            }
+        }
 
         override func layoutSubviews() {
             super.layoutSubviews()

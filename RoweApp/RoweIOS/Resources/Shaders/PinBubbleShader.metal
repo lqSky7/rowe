@@ -25,7 +25,8 @@ static inline float3 sdgRoundedBox(float2 p, float2 b, float r) {
     float cornerRadius,
     float power,
     float dispersion,
-    float isDark
+    float isDark,
+    float frostProgress
 ) {
     float2 safeHalf = max(halfSize, float2(8.0f));
     float rCorner = clamp(cornerRadius, 3.0f, min(safeHalf.x, safeHalf.y));
@@ -59,10 +60,14 @@ static inline float3 sdgRoundedBox(float2 p, float2 b, float r) {
     half4 bS = layer.sample(position + blueOff);
     half3 color = half3(rS.r, gS.g, bS.b);
 
-    // Subtle optical glass frost so white/dark text inside the composer stays effortlessly legible
+    // Crystal-clear transparent glass while moving (frostProgress = 0);
+    // fades smoothly into legible optical frost once settled in input mode (frostProgress = 1).
     float z = sqrt(max(1.0f - min(edgeT * edgeT, 1.0f), 0.0f));
+    float fp = clamp(frostProgress, 0.0f, 1.0f);
     half3 glassTint = isDark > 0.5f ? half3(0.11h, 0.115h, 0.13h) : half3(0.96h, 0.965h, 0.98h);
-    float frost = (isDark > 0.5f ? 0.34f : 0.42f) * (0.62f + 0.38f * (1.0f - z));
+    float clearFrost = (isDark > 0.5f ? 0.04f : 0.06f) * (0.55f + 0.45f * (1.0f - z));
+    float settledFrost = (isDark > 0.5f ? 0.34f : 0.42f) * (0.62f + 0.38f * (1.0f - z));
+    float frost = mix(clearFrost, settledFrost, fp);
     color = mix(color, glassTint, half(frost));
 
     // Top-left specular highlight + bottom bounce + crisp Fresnel rim

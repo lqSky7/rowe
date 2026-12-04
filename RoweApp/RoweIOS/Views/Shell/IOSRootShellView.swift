@@ -868,6 +868,8 @@ struct IOSRootShellView: View {
         var noAnim = Transaction()
         noAnim.disablesAnimations = true
         withTransaction(noAnim) {
+            pinBubbleCoordinator.cancelSettleBlur()
+            pinBubbleCoordinator.settledBlurProgress = 0
             pinBubbleCoordinator.launchSurfaceProgress = 0
             pinBubbleCoordinator.overlayOpacity = 1
             pinBubbleCoordinator.animatedMetrics = PinBubbleLensMetrics(
@@ -883,7 +885,7 @@ struct IOSRootShellView: View {
             pinBubbleCoordinator.mode = .draggingUp
         }
 
-        let targetCenter = CGPoint(x: screenSize.width * 0.5, y: screenSize.height * 0.46)
+        let targetCenter = CGPoint(x: screenSize.width * 0.5, y: screenSize.height * 0.44)
         let targetW = min(366, max(288, screenSize.width - 28))
         let targetMetrics = PinBubbleLensMetrics(
             x: Double(targetCenter.x),
@@ -893,7 +895,7 @@ struct IOSRootShellView: View {
             cornerRadius: 34,
             power: 0.72,
             dispersion: 0.46,
-            backdropBlur: 6.5
+            backdropBlur: 0
         )
         let (spring, speedNorm) = PinSpringBoardPhysics.velocityCoupledSpring(
             from: cornerCenter,

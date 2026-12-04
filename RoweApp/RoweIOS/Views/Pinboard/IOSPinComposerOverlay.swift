@@ -27,6 +27,7 @@ final class IOSPinBubbleCoordinator {
     var inFlightPinId: String? = nil
     var inFlightCardRect: CGRect? = nil
     var launchSurfaceProgress: Double = 0
+    var settledBlurProgress: Double = 0
     var overlayOpacity: Double = 1
     var launchSpring: Animation = .spring(response: 0.36, dampingFraction: 0.82)
     var launchingPinText: String = ""
@@ -37,6 +38,7 @@ final class IOSPinBubbleCoordinator {
 
     @ObservationIgnored weak var snapshotSourceView: UIView?
     @ObservationIgnored private var launchFinishTask: Task<Void, Never>?
+    @ObservationIgnored private var settleBlurTask: Task<Void, Never>?
 
     var isOverlayActive: Bool {
         mode != .resting
@@ -71,6 +73,32 @@ final class IOSPinBubbleCoordinator {
     func cancelTasks() {
         launchFinishTask?.cancel()
         launchFinishTask = nil
+        settleBlurTask?.cancel()
+        settleBlurTask = nil
+    }
+
+    func cancelSettleBlur() {
+        settleBlurTask?.cancel()
+        settleBlurTask = nil
+    }
+
+    /// Fades in the soft backdrop blur & optical glass frost slowly once the SpringBoard flight settles
+    /// into input-taking mode (`.composing` or `.pickingMedia`).
+    func scheduleSettleBlur(after delay: TimeInterval, reduceMotion: Bool) {
+        settleBlurTask?.cancel()
+        settleBlurTask = Task { @MainActor in
+            if delay > 0.005 {
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            }
+            guard !Task.isCancelled else { return }
+            guard self.mode == .composing || self.mode == .pickingMedia else { return }
+            let bloom: Animation = reduceMotion
+                ? .easeInOut(duration: 0.22)
+                : .spring(response: 0.56, dampingFraction: 1.0)
+            withAnimation(bloom) {
+                self.settledBlurProgress = 1.0
+            }
+        }
     }
 
     func scheduleLaunchCompletion(after seconds: TimeInterval, action: @escaping @MainActor () -> Void) {
@@ -83,12 +111,14 @@ final class IOSPinBubbleCoordinator {
     }
 
     func resetDraft() {
+        cancelSettleBlur()
         draftText = ""
         draftAttachments = []
         launchingPinText = ""
         launchingAttachments = []
         inFlightCardRect = nil
         launchSurfaceProgress = 0
+        settledBlurProgress = 0
         overlayOpacity = 1
         sloshVelocity = 0
         smoothedFingerVelocity = .zero
@@ -204,17 +234,19 @@ private struct PinTransparentTextInputView: UIViewRepresentable {
 private struct PinRefractingBackdropCanvas: View, Animatable {
     var metrics: PinBubbleLensMetrics
     var launchProgress: Double
+    var settledBlur: Double
     let screenSize: CGSize
     let backdropSnapshot: UIImage?
     let accentColor: Color
     let isDark: Bool
     let reduceTransparency: Bool
 
-    nonisolated var animatableData: AnimatablePair<PinBubbleLensMetrics, Double> {
-        get { AnimatablePair(metrics, launchProgress) }
+    nonisolated var animatableData: AnimatablePair<PinBubbleLensMetrics, AnimatablePair<Double, Double>> {
+        get { AnimatablePair(metrics, AnimatablePair(launchProgress, settledBlur)) }
         set {
             metrics = newValue.first
-            launchProgress = newValue.second
+            launchProgress = newValue.second.first
+            settledBlur = newValue.second.second
         }
     }
 
@@ -226,50 +258,51 @@ private struct PinRefractingBackdropCanvas: View, Animatable {
         let w = max(16, metrics.width)
         let h = max(16, metrics.height)
         let r = metrics.cornerRadius
-        let blurAmt = metrics.backdropBlur
-        let activeExpansion = min(1.0, max(0.0, Double(blurAmt) / 4.0))
-        let veilOpacity = min(0.22, Double(blurAmt) / 28.0)
-        let backdropFade = max(0.0, 1.0 - launchProgress * 2.4) * activeExpansion
+        let lensActive = min(1.0, max(0.0, metrics.power / 0.35))
+        let blurProgress = min(1.0, max(0.0, settledBlur)) * max(0.0, 1.0 - launchProgress * 2.4)
+        let blurAmt = CGFloat(6.5 * blurProgress)
+        let interiorBlur = CGFloat(3.6 * blurProgress)
+        let veilOpacity = 0.20 * blurProgress
         let glassFade = max(0.0, 1.0 - launchProgress)
         let cardSolid = min(1.0, max(0.0, launchProgress))
 
         ZStack {
-            if backdropFade > 0.005 {
+            if blurProgress > 0.005 {
                 if let snap = backdropSnapshot {
                     Image(uiImage: snap)
                         .resizable()
                         .frame(width: screenSize.width, height: screenSize.height)
                         .blur(radius: blurAmt, opaque: true)
                         .overlay(Color.black.opacity(isDark ? veilOpacity : veilOpacity * 0.55))
-                        .opacity(backdropFade)
+                        .opacity(blurProgress)
                 } else {
-                    Color.black.opacity(veilOpacity * backdropFade)
+                    Color.black.opacity(veilOpacity)
                 }
             }
 
-            if activeExpansion > 0.01 || cardSolid > 0.01 {
+            if lensActive > 0.01 || cardSolid > 0.01 {
                 RoundedRectangle(cornerRadius: r, style: .continuous)
-                    .fill(Color.black.opacity((isDark ? (0.36 - 0.08 * cardSolid) : (0.14 - 0.08 * cardSolid)) * max(activeExpansion, cardSolid)))
+                    .fill(Color.black.opacity((isDark ? (0.34 - 0.08 * cardSolid) : (0.14 - 0.08 * cardSolid)) * max(lensActive, cardSolid)))
                     .frame(width: w * (0.94 + 0.06 * cardSolid), height: h * (0.94 + 0.06 * cardSolid))
                     .blur(radius: 18 - 10 * cardSolid)
                     .position(x: metrics.x, y: metrics.y + (10 - 7 * cardSolid))
             }
 
             if glassFade > 0.01 {
-                if !reduceTransparency, let snap = backdropSnapshot, metrics.power > 0.02, activeExpansion > 0.01 {
+                if !reduceTransparency, let snap = backdropSnapshot, metrics.power > 0.02, lensActive > 0.01 {
                     ZStack {
                         Image(uiImage: snap)
                             .resizable()
                             .frame(width: screenSize.width, height: screenSize.height)
-                            .blur(radius: max(1.5, blurAmt * 0.55), opaque: true)
+                            .blur(radius: interiorBlur, opaque: true)
 
-                        if activeExpansion > 0.15 {
+                        if blurProgress > 0.05 {
                             Ellipse()
                                 .fill(
                                     RadialGradient(
                                         colors: [
-                                            accentColor.opacity(0.22 * activeExpansion),
-                                            accentColor.opacity(0.06 * activeExpansion),
+                                            accentColor.opacity(0.20 * blurProgress),
+                                            accentColor.opacity(0.05 * blurProgress),
                                             accentColor.opacity(0.0)
                                         ],
                                         center: .center,
@@ -291,7 +324,8 @@ private struct PinRefractingBackdropCanvas: View, Animatable {
                             .float(Float(r)),
                             .float(Float(metrics.power)),
                             .float(Float(metrics.dispersion)),
-                            .float(isDark ? 1.0 : 0.0)
+                            .float(isDark ? 1.0 : 0.0),
+                            .float(Float(blurProgress))
                         ),
                         maxSampleOffset: CGSize(width: 96, height: 96)
                     )
@@ -320,12 +354,12 @@ private struct PinRefractingBackdropCanvas: View, Animatable {
             if glassFade > 0.01 {
                 RoundedRectangle(cornerRadius: r, style: .continuous)
                     .strokeBorder(
-                        activeExpansion > 0.05
+                        lensActive > 0.05
                             ? AnyShapeStyle(LinearGradient(
                                 colors: [
                                     .white.opacity(isDark ? 0.58 : 0.82),
                                     .white.opacity(isDark ? 0.10 : 0.24),
-                                    accentColor.opacity(0.18 * activeExpansion),
+                                    accentColor.opacity(0.18 * max(0.35 * lensActive, blurProgress)),
                                     .white.opacity(isDark ? 0.24 : 0.42)
                                 ],
                                 startPoint: .topLeading,
@@ -409,6 +443,7 @@ struct IOSPinComposerOverlay: View {
                 PinRefractingBackdropCanvas(
                     metrics: effectiveMetrics,
                     launchProgress: coordinator.launchSurfaceProgress,
+                    settledBlur: coordinator.settledBlurProgress,
                     screenSize: geo.size,
                     backdropSnapshot: coordinator.backdropSnapshot,
                     accentColor: resolvedAccent,
@@ -776,15 +811,15 @@ struct IOSPinComposerOverlay: View {
         min(102, max(88, screenSize.width * 0.25))
     }
 
-    /// Fixed calm upper-center composer resting position that stays completely independent of keyboard open/close.
+    /// Fixed calm center-lower composer resting position that stays independent of keyboard open/close.
     func composerMetrics(for screenSize: CGSize) -> PinBubbleLensMetrics {
         let cardW = min(366, max(288, screenSize.width - 28))
         let mediaH: CGFloat = coordinator.draftAttachments.isEmpty ? 0 : 83
         let linkH: CGFloat = coordinator.detectedLinkDomain == nil ? 0 : 32
         let cardH = min(360, max(128, measuredTextHeight + mediaH + linkH + 68))
         let safeTop = cardH * 0.5 + 88
-        let preferredY = screenSize.height * 0.35
-        let centerY = max(safeTop, min(preferredY, screenSize.height * 0.42))
+        let preferredY = screenSize.height * 0.44
+        let centerY = max(safeTop, min(preferredY, screenSize.height * 0.48))
 
         return PinBubbleLensMetrics(
             x: Double(screenSize.width * 0.5),
@@ -794,7 +829,7 @@ struct IOSPinComposerOverlay: View {
             cornerRadius: 34,
             power: 0.72,
             dispersion: 0.46,
-            backdropBlur: 6.5
+            backdropBlur: 0
         )
     }
 
@@ -803,13 +838,13 @@ struct IOSPinComposerOverlay: View {
         let cardH = min(440, max(324, screenSize.height * 0.50))
         return PinBubbleLensMetrics(
             x: Double(screenSize.width * 0.5),
-            y: Double(screenSize.height * 0.44),
+            y: Double(screenSize.height * 0.47),
             halfW: Double(cardW * 0.5),
             halfH: Double(cardH * 0.5),
             cornerRadius: 36,
             power: 0.78,
             dispersion: 0.52,
-            backdropBlur: 7.5
+            backdropBlur: 0
         )
     }
 
@@ -832,6 +867,8 @@ struct IOSPinComposerOverlay: View {
 
     private func openComposerFromRestingTap(screenSize: CGSize) {
         coordinator.captureBackdropIfNeeded()
+        coordinator.cancelSettleBlur()
+        coordinator.settledBlurProgress = 0
         let cornerCenter = CGPoint(x: screenSize.width, y: screenSize.height)
         coordinator.restingOrbCenter = cornerCenter
         let target = composerMetrics(for: screenSize)
@@ -856,6 +893,8 @@ struct IOSPinComposerOverlay: View {
                 let cornerCenter = CGPoint(x: screenSize.width, y: screenSize.height)
                 if coordinator.mode == .resting {
                     coordinator.captureBackdropIfNeeded()
+                    coordinator.cancelSettleBlur()
+                    coordinator.settledBlurProgress = 0
                     IOSHaptics.shared.playPinTouchDown()
                     coordinator.didCrossStretchThreshold = false
                     coordinator.smoothedFingerVelocity = value.velocity
@@ -962,8 +1001,29 @@ struct IOSPinComposerOverlay: View {
             if !coordinator.isArmedForLaunch && coordinator.draftAttachments.isEmpty {
                 isTextFocused = true
             }
-        } else if newMode != .draggingToLaunch {
+            let wasAlreadySettled = (oldMode == .pickingMedia)
+            coordinator.scheduleSettleBlur(
+                after: wasAlreadySettled ? 0 : (reduceMotion ? 0.04 : 0.15),
+                reduceMotion: reduceMotion
+            )
+        } else if newMode == .pickingMedia {
             isTextFocused = false
+            let wasAlreadySettled = (oldMode == .composing)
+            coordinator.scheduleSettleBlur(
+                after: wasAlreadySettled ? 0 : (reduceMotion ? 0.04 : 0.15),
+                reduceMotion: reduceMotion
+            )
+        } else if newMode == .draggingToLaunch {
+            coordinator.cancelSettleBlur()
+        } else {
+            isTextFocused = false
+            coordinator.cancelSettleBlur()
+            let fadeOut: Animation = reduceMotion
+                ? .easeOut(duration: 0.14)
+                : .spring(response: 0.26, dampingFraction: 1.0)
+            withAnimation(fadeOut) {
+                coordinator.settledBlurProgress = 0
+            }
         }
     }
 
@@ -976,6 +1036,7 @@ struct IOSPinComposerOverlay: View {
                 guard abs(dy) > abs(dx) * 0.80 || coordinator.mode == .draggingToLaunch else { return }
 
                 if coordinator.mode == .composing {
+                    coordinator.cancelSettleBlur()
                     coordinator.mode = .draggingToLaunch
                     if isTextFocused {
                         isTextFocused = false
@@ -989,8 +1050,12 @@ struct IOSPinComposerOverlay: View {
                 coordinator.smoothedFingerVelocity = smoothed
                 coordinator.sloshVelocity = min(max(Double(smoothed.height) / 1500.0, -1.0), 1.0)
 
+                let dragDistance = hypot(Double(value.translation.width), Double(value.translation.height))
+                let moveBlur = max(0.0, 1.0 - dragDistance / 64.0)
+
                 let base = composerMetrics(for: screenSize)
                 withAnimation(.interactiveSpring(response: 0.14, dampingFraction: 0.88)) {
+                    coordinator.settledBlurProgress = moveBlur
                     coordinator.animatedMetrics = PinSpringBoardPhysics.viscoelasticLaunchDrag(
                         composerMetrics: base,
                         translation: value.translation,
