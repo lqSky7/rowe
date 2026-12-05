@@ -3804,8 +3804,58 @@ public final class WorkspaceStore {
                     continue
                 }
 
+                // Class documents merge conflict-free by block ID + recency so daily page stamps,
+                // card style tweaks, and multi-device lecture notes never spawn "(Sync Conflict)" copies.
+                let isClassContainer = localDoc.isClassDocument || (decodedEnv?.isClassDocument == true)
+                if isClassContainer && !r.isLocked, let remoteBlocks = decodedRemoteBlocks {
+                    let remoteIsNewer = remoteUpdated > localDoc.updatedAt
+                    let merged = Self.mergeClassBlocks(
+                        local: localDoc.blocks,
+                        remote: remoteBlocks,
+                        documentId: localDoc.id,
+                        remoteIsNewer: remoteIsNewer
+                    )
+                    let blocksChanged = (merged != localDoc.blocks)
+                    documents[idx].blocks = merged
+                    documents[idx].encryptedPayload = nil
+                    documents[idx].isClassDocument = true
+                    if remoteIsNewer {
+                        if !r.title.isEmpty { documents[idx].title = r.title }
+                        if let remoteStyle = decodedRemoteStyle { documents[idx].style = remoteStyle }
+                        if let remoteCard = decodedEnv?.classCardStyle { documents[idx].classCardStyle = remoteCard }
+                    } else {
+                        if documents[idx].classCardStyle == nil, let remoteCard = decodedEnv?.classCardStyle {
+                            documents[idx].classCardStyle = remoteCard
+                        }
+                    }
+                    if let remoteKey = decodedEnv?.lastClassPageDateKey {
+                        if let localKey = localDoc.lastClassPageDateKey {
+                            documents[idx].lastClassPageDateKey = max(localKey, remoteKey)
+                        } else {
+                            documents[idx].lastClassPageDateKey = remoteKey
+                        }
+                    }
+                    documents[idx].folderId = (r.folderId?.isEmpty == false) ? r.folderId : localDoc.folderId
+                    documents[idx].isStarred = r.isStarred || localDoc.isStarred
+                    documents[idx].isTrashed = r.isTrashed
+                    documents[idx].updatedAt = max(localDoc.updatedAt, remoteUpdated)
+                    if merged != remoteBlocks {
+                        dirtyDocumentIds.insert(localDoc.id)
+                        dirtyDocumentVersions[localDoc.id, default: 0] &+= 1
+                    }
+                    if blocksChanged || remoteIsNewer { mergedAny = true }
+                    continue
+                }
+
                 let bothEdited = isLocalDirty && remoteUpdated > localDoc.updatedAt
                 if bothEdited {
+                    let sameBlocks = (decodedRemoteBlocks ?? []) == localDoc.blocks
+                    let sameTitle = r.title == localDoc.title
+                    let sameStyle = (decodedRemoteStyle == nil || decodedRemoteStyle == localDoc.style)
+                    if sameBlocks && sameTitle && sameStyle {
+                        documents[idx].updatedAt = max(localDoc.updatedAt, remoteUpdated)
+                        continue
+                    }
                     let conflictDoc = RoweDocument(
                         id: UUID().uuidString,
                         spaceId: localDoc.spaceId,
@@ -3946,6 +3996,77 @@ public final class WorkspaceStore {
             return true
         }
         return surviving.sorted(by: Block.canonicalTaskOrderComparator)
+    }
+
+    /// Conflict-free merge for Class documents: preserves block order from the newer side,
+    /// resolves matching block IDs by newest `updatedAt` (with tombstone support), and appends
+    /// any unique substantive blocks from the older side while avoiding duplicate daily page
+    /// breaks, date captions, or empty placeholder lines.
+    public static func mergeClassBlocks(
+        local: [Block],
+        remote: [Block],
+        documentId: String,
+        remoteIsNewer: Bool
+    ) -> [Block] {
+        let primary = remoteIsNewer ? remote : local
+        let secondary = remoteIsNewer ? local : remote
+
+        var secondaryById: [String: Block] = [:]
+        secondaryById.reserveCapacity(secondary.count)
+        for blk in secondary {
+            secondaryById[blk.id] = blk
+        }
+
+        func pickWinner(_ p: Block, _ s: Block) -> Block {
+            let delta = p.updatedAt.timeIntervalSince(s.updatedAt)
+            if abs(delta) > 0.002 {
+                return delta > 0 ? p : s
+            }
+            if (p.deletedAt != nil) != (s.deletedAt != nil) {
+                return p.deletedAt != nil ? p : s
+            }
+            return p
+        }
+
+        var result: [Block] = []
+        result.reserveCapacity(primary.count + secondary.count)
+        var seenIds: Set<String> = []
+        var seenDateCaptions: Set<String> = []
+
+        for var p in primary {
+            p.documentId = documentId
+            let winner: Block
+            if var s = secondaryById[p.id] {
+                s.documentId = documentId
+                winner = pickWinner(p, s)
+            } else {
+                winner = p
+            }
+            if seenIds.insert(winner.id).inserted {
+                result.append(winner)
+                if Self.isClassDateCaptionBlock(winner) {
+                    seenDateCaptions.insert(winner.content.trimmingCharacters(in: .whitespacesAndNewlines))
+                }
+            }
+        }
+
+        for var s in secondary {
+            guard !seenIds.contains(s.id) else { continue }
+            guard s.deletedAt == nil else { continue }
+            if s.kind == .line && s.separatorStyle == .pageBreak { continue }
+            if Self.isClassDateCaptionBlock(s) {
+                let key = s.content.trimmingCharacters(in: .whitespacesAndNewlines)
+                if seenDateCaptions.contains(key) { continue }
+                seenDateCaptions.insert(key)
+            } else if !Self.blockHasSubstantiveContent(s) {
+                continue
+            }
+            s.documentId = documentId
+            seenIds.insert(s.id)
+            result.append(s)
+        }
+
+        return result
     }
 
     /// Migrates any legacy "Tasks Inbox" / "Tasks Inbox (Sync Conflict)" tasks into hidden per-day

@@ -1854,6 +1854,21 @@ private struct IOSPasteableTaskTextView: UIViewRepresentable {
         }
 
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+            if text == ">" && range.length == 0 && range.location >= 1 {
+                let ns = (textView.text ?? "") as NSString
+                if range.location <= ns.length && ns.character(at: range.location - 1) == 45 {
+                    let replaceRange = NSRange(location: range.location - 1, length: 1)
+                    let updated = ns.replacingCharacters(in: replaceRange, with: "→")
+                    textView.text = updated
+                    textView.selectedRange = NSRange(location: range.location, length: 0)
+                    parent.text = updated
+                    if let pv = textView as? PasteableTaskUITextView {
+                        pv.placeholderLabel.isHidden = updated.isEmpty
+                    }
+                    textView.invalidateIntrinsicContentSize()
+                    return false
+                }
+            }
             if text == "\n" {
                 parent.onSubmit()
                 return false

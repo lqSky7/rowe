@@ -109,7 +109,13 @@ struct IOSTaskEditorSheet: View {
                     TextField("What needs to be done?", text: $text, axis: .vertical)
                         .font(.system(size: 18, weight: .medium))
                         .lineLimit(1...5)
-                        .onChange(of: text) { _, _ in persistChanges() }
+                        .onChange(of: text) { _, newVal in
+                            if newVal.contains("->") {
+                                text = newVal.replacingOccurrences(of: "->", with: "→")
+                                return
+                            }
+                            persistChanges()
+                        }
                 }
 
                 // Notes
@@ -118,7 +124,13 @@ struct IOSTaskEditorSheet: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1...5)
                     .padding(.leading, 34)
-                    .onChange(of: notes) { _, _ in persistChanges() }
+                    .onChange(of: notes) { _, newVal in
+                        if newVal.contains("->") {
+                            notes = newVal.replacingOccurrences(of: "->", with: "→")
+                            return
+                        }
+                        persistChanges()
+                    }
 
                 // Attached images strip
                 if !attachedImages.isEmpty {

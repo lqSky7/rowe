@@ -151,8 +151,8 @@ struct DocumentEditorView: View {
                                                         }
                                                     }
 
-                                                    LazyVStack(alignment: .leading, spacing: 1.5) {
-                                                        ForEach(segment.blocks) { block in
+                                                    Group {
+                                                        let rows = ForEach(segment.blocks) { block in
                                                             BlockRowView(
                                                                 store: store,
                                                                 documentId: document.id,
@@ -179,6 +179,15 @@ struct DocumentEditorView: View {
                                                                 geo.frame(in: .named("editorScrollContent"))
                                                             } action: { rect in
                                                                 frameStore.frames[block.id] = rect
+                                                            }
+                                                        }
+                                                        if segment.blocks.count <= 400 {
+                                                            VStack(alignment: .leading, spacing: 1.5) {
+                                                                rows
+                                                            }
+                                                        } else {
+                                                            LazyVStack(alignment: .leading, spacing: 1.5) {
+                                                                rows
                                                             }
                                                         }
                                                     }
@@ -569,6 +578,19 @@ struct DocumentEditorView: View {
                 HapticsManager.shared.tap()
                 store.selectAllBlocks(in: document.id)
                 return nil
+            }
+
+            if mods == .command, event.charactersIgnoringModifiers?.lowercased() == "v", !isEditingText {
+                if let img = RoweNSTextView.extractImageFromPasteboard(NSPasteboard.general),
+                   let b64 = Self.encodeImageToBase64(img) {
+                    HapticsManager.shared.tap()
+                    _ = store.insertImageBlock(
+                        in: document.id,
+                        after: store.activeBlockId ?? visibleBlocks.last?.id,
+                        imageBase64: b64
+                    )
+                    return nil
+                }
             }
 
             guard !store.selectedBlockIds.isEmpty, !isEditingText else {
@@ -1033,18 +1055,10 @@ struct DocumentEditorView: View {
         }
     }
 
-    private func pickAndInsertImage(after targetId: String?) {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.image]
-        panel.allowsMultipleSelection = false
-        panel.canChooseDirectories = false
-        panel.prompt = "Insert Image"
-        guard panel.runModal() == .OK, let url = panel.url,
-              let nsImg = NSImage(contentsOf: url) else { return }
-
+    static func encodeImageToBase64(_ nsImg: NSImage) -> String? {
         let maxDim: CGFloat = 1400
         let orig = nsImg.size
-        guard orig.width > 0, orig.height > 0 else { return }
+        guard orig.width > 0, orig.height > 0 else { return nil }
         let scale = min(1.0, maxDim / max(orig.width, orig.height))
         let targetSize = NSSize(width: round(orig.width * scale), height: round(orig.height * scale))
 
@@ -1056,8 +1070,20 @@ struct DocumentEditorView: View {
         guard let tiff = resized.tiffRepresentation,
               let bitmap = NSBitmapImageRep(data: tiff),
               let jpeg = bitmap.representation(using: .jpeg, properties: [.compressionFactor: 0.80]) else {
-            return
+            return nil
         }
-        _ = store.insertImageBlock(in: document.id, after: targetId, imageBase64: jpeg.base64EncodedString())
+        return jpeg.base64EncodedString()
+    }
+
+    private func pickAndInsertImage(after targetId: String?) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.prompt = "Insert Image"
+        guard panel.runModal() == .OK, let url = panel.url,
+              let nsImg = NSImage(contentsOf: url),
+              let b64 = Self.encodeImageToBase64(nsImg) else { return }
+        _ = store.insertImageBlock(in: document.id, after: targetId, imageBase64: b64)
     }
 }

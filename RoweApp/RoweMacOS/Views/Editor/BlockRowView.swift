@@ -432,6 +432,12 @@ struct BlockRowView: View, Equatable {
                                     text: text,
                                     html: html
                                 )
+                            },
+                            onPasteImage: { image in
+                                if let b64 = DocumentEditorView.encodeImageToBase64(image) {
+                                    HapticsManager.shared.tap()
+                                    _ = store.insertImageBlock(in: documentId, after: block.id, imageBase64: b64)
+                                }
                             }
                         )
                     } else {
@@ -489,8 +495,6 @@ struct BlockRowView: View, Equatable {
                     .padding(.vertical, 2)
             }
         }
-        .animation(CraftTheme.microSpring(reduceMotion: reduceMotion), value: block.decoration)
-        .animation(CraftTheme.microSpring(reduceMotion: reduceMotion), value: block.textStyle)
     }
 
     private func applyPrefixTransform(_ transform: RoweBlockTextView.BlockPrefixTransform) {

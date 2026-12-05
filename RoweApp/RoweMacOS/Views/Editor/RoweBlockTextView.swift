@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 import RoweCore
 
 /// Native AppKit TextKit block editor implementing Craft's v2-editor-spec:
@@ -32,6 +33,7 @@ struct RoweBlockTextView: NSViewRepresentable {
     var onOpenSlashMenu: (_ caretRectInWindow: CGRect?) -> Void
     var onApplyPrefixTransform: (_ transform: BlockPrefixTransform) -> Void
     var onPasteContent: (_ utf16Offset: Int, _ selectionLength: Int, _ text: String, _ html: String?) -> Void
+    var onPasteImage: (_ image: NSImage) -> Void = { _ in }
 
     enum BlockPrefixTransform {
         case textStyle(BlockTextStyle)
@@ -57,7 +59,7 @@ struct RoweBlockTextView: NSViewRepresentable {
         textView.isAutomaticDashSubstitutionEnabled = false
         textView.isAutomaticTextReplacementEnabled = false
         textView.isHorizontallyResizable = false
-        textView.isVerticallyResizable = true
+        textView.isVerticallyResizable = false
         textView.textContainerInset = NSSize(width: 0, height: 2)
         textView.textContainer?.lineFragmentPadding = 2
         textView.textContainer?.widthTracksTextView = true
@@ -421,7 +423,6 @@ struct RoweBlockTextView: NSViewRepresentable {
             } else {
                 textView.setSelectedRange(NSRange(location: len, length: 0))
             }
-            textView.scrollRangeToVisible(textView.selectedRange())
         }
 
         func baseTypingAttributes(for block: Block) -> [NSAttributedString.Key: Any] {
@@ -548,6 +549,22 @@ struct RoweBlockTextView: NSViewRepresentable {
 
         func textView(_ textView: NSTextView, shouldChangeTextIn affectedCharRange: NSRange, replacementString: String?) -> Bool {
             guard let replacement = replacementString else { return true }
+
+            // Smart arrow: "->" -> "→"
+            if replacement == ">" && affectedCharRange.length == 0 && affectedCharRange.location >= 1 {
+                let ns = textView.string as NSString
+                if affectedCharRange.location <= ns.length && ns.character(at: affectedCharRange.location - 1) == 45 {
+                    let replaceRange = NSRange(location: affectedCharRange.location - 1, length: 1)
+                    let updated = ns.replacingCharacters(in: replaceRange, with: "→")
+                    let adjustedRuns = adjustRunsForEdit(parent.block.runs, range: replaceRange, replacementUTF16Len: 1)
+                    let newCaret = affectedCharRange.location
+                    parent.onContentChange(updated, adjustedRuns, newCaret)
+                    DispatchQueue.main.async {
+                        textView.setSelectedRange(NSRange(location: newCaret, length: 0))
+                    }
+                    return false
+                }
+            }
 
             // Multi-line or Markdown paste -> parse into structured blocks in one undo step (Spec 04 §4.2)
             if replacement.count > 1 && MarkdownBlockParser.containsMarkdownSyntax(replacement) {
@@ -775,8 +792,71 @@ final class RoweNSTextView: NSTextView {
         invalidateIntrinsicContentSize()
     }
 
+    // Prevent AppKit from fighting SwiftUI's outer NSScrollView clip bounds during typing/paste
+    override func scrollRangeToVisible(_ range: NSRange) {}
+    override func scrollRectToVisible(_ rect: NSRect) -> Bool { false }
+
+    override var readablePasteboardTypes: [NSPasteboard.PasteboardType] {
+        super.readablePasteboardTypes + [.png, .tiff, .fileURL]
+    }
+
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(paste(_:)) && Self.pasteboardContainsImage(NSPasteboard.general) {
+            return true
+        }
+        return super.validateUserInterfaceItem(item)
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if window?.firstResponder === self {
+            let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
+            if mods == .command && event.charactersIgnoringModifiers?.lowercased() == "v" {
+                if Self.pasteboardContainsImage(NSPasteboard.general) {
+                    paste(nil)
+                    return true
+                }
+            }
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    static func pasteboardContainsImage(_ pb: NSPasteboard) -> Bool {
+        if pb.data(forType: .png) != nil || pb.data(forType: .tiff) != nil {
+            return true
+        }
+        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] {
+            for url in urls {
+                if let type = UTType(filenameExtension: url.pathExtension), type.conforms(to: .image) {
+                    return true
+                }
+            }
+        }
+        return pb.canReadObject(forClasses: [NSImage.self], options: nil)
+    }
+
+    static func extractImageFromPasteboard(_ pb: NSPasteboard) -> NSImage? {
+        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] {
+            for url in urls {
+                if let type = UTType(filenameExtension: url.pathExtension), type.conforms(to: .image),
+                   let img = NSImage(contentsOf: url) {
+                    return img
+                }
+            }
+        }
+        if let data = pb.data(forType: .png), let img = NSImage(data: data) { return img }
+        if let data = pb.data(forType: .tiff), let img = NSImage(data: data) { return img }
+        if let imgs = pb.readObjects(forClasses: [NSImage.self], options: nil) as? [NSImage], let first = imgs.first {
+            return first
+        }
+        return nil
+    }
+
     override func paste(_ sender: Any?) {
         let pb = NSPasteboard.general
+        if let img = Self.extractImageFromPasteboard(pb), let coord = coordinator {
+            coord.parent.onPasteImage(img)
+            return
+        }
         let htmlString: String? = {
             if let s = pb.string(forType: .html), !s.isEmpty { return s }
             if let d = pb.data(forType: .html), let s = String(data: d, encoding: .utf8), !s.isEmpty { return s }
@@ -896,7 +976,8 @@ final class RoweNSTextView: NSTextView {
         let widthChanged = abs(newSize.width - frame.size.width) > 0.5
         super.setFrameSize(newSize)
         if widthChanged {
-            markHeightDirty()
+            cachedHeight = nil
+            cachedMeasuredWidth = -1
         }
     }
 

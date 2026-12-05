@@ -917,12 +917,6 @@ struct IOSDocumentEditorView: View {
     @ViewBuilder
     private var editorBottomChrome: some View {
         ZStack(alignment: .bottom) {
-            IOSProgressiveBlurEdge(
-                edge: .bottom,
-                height: 74,
-                surfaceColor: hasCardSurface ? nil : pageSurfaceColor
-            )
-
             IOSGlassMorphContainer(spacing: 10) {
                 if showVoiceRecorder {
                     RoweCompactVoiceRecorderView(
@@ -3232,6 +3226,18 @@ private struct IOSBlockTextView: UIViewRepresentable {
         }
 
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+            if text == ">" && range.length == 0 && range.location >= 1 {
+                let ns = (textView.text ?? "") as NSString
+                if range.location <= ns.length && ns.character(at: range.location - 1) == 45 {
+                    let replaceRange = NSRange(location: range.location - 1, length: 1)
+                    let updated = ns.replacingCharacters(in: replaceRange, with: "→")
+                    textView.text = updated
+                    textView.selectedRange = NSRange(location: range.location, length: 0)
+                    (textView as? RoweIOSUITextView)?.markHeightDirty()
+                    parent.onContentChange(updated)
+                    return false
+                }
+            }
             if text.count > 1 && MarkdownBlockParser.containsMarkdownSyntax(text) {
                 parent.onPasteContent(range.location, range.length, text, nil)
                 return false

@@ -67,6 +67,22 @@ private struct TaskEditorTextView: NSViewRepresentable {
         var parent: TaskEditorTextView
         init(parent: TaskEditorTextView) { self.parent = parent }
 
+        func textView(_ textView: NSTextView, shouldChangeTextIn affectedCharRange: NSRange, replacementString: String?) -> Bool {
+            if replacementString == ">" && affectedCharRange.length == 0 && affectedCharRange.location >= 1 {
+                let ns = textView.string as NSString
+                if affectedCharRange.location <= ns.length && ns.character(at: affectedCharRange.location - 1) == 45 {
+                    let replaceRange = NSRange(location: affectedCharRange.location - 1, length: 1)
+                    let updated = ns.replacingCharacters(in: replaceRange, with: "→")
+                    textView.string = updated
+                    textView.setSelectedRange(NSRange(location: affectedCharRange.location, length: 0))
+                    parent.text = updated
+                    textView.invalidateIntrinsicContentSize()
+                    return false
+                }
+            }
+            return true
+        }
+
         func textDidChange(_ notification: Notification) {
             guard let tv = notification.object as? TaskInputNSTextView else { return }
             parent.text = tv.string
