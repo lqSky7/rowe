@@ -794,7 +794,7 @@ final class RoweNSTextView: NSTextView {
 
     // Prevent AppKit from fighting SwiftUI's outer NSScrollView clip bounds during typing/paste
     override func scrollRangeToVisible(_ range: NSRange) {}
-    override func scrollRectToVisible(_ rect: NSRect) -> Bool { false }
+    override func scrollToVisible(_ rect: NSRect) -> Bool { false }
 
     override var readablePasteboardTypes: [NSPasteboard.PasteboardType] {
         super.readablePasteboardTypes + [.png, .tiff, .fileURL]
