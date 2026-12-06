@@ -389,6 +389,28 @@ private struct IOSAppearanceSettingsView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 10) {
+                    Text("Documents").font(.system(size: 16, weight: .bold))
+                    VStack(spacing: 12) {
+                        Toggle(isOn: Binding(
+                            get: { store.settings.largeDocumentImages },
+                            set: { val in
+                                IOSHaptics.shared.toggle()
+                                store.updateSettings { $0.largeDocumentImages = val }
+                            }
+                        )) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("Large Images in Docs")
+                                Text("Render images larger in documents instead of compact previews.")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .padding(16)
+                    .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.primary.opacity(0.07)))
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
                     Text("Animations").font(.system(size: 16, weight: .bold))
                     VStack(spacing: 12) {
                         Toggle("Reduce Animations", isOn: Binding(

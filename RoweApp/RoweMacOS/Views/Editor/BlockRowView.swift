@@ -21,6 +21,7 @@ struct BlockRowView: View, Equatable {
     let targetedCaretRequest: BlockCaretRequest?
     let evaluatedTableCells: [[EvaluatedTableCell]]?
     let completedTaskStyle: CompletedTaskStyle
+    let largeDocumentImages: Bool
     let reduceMotion: Bool
     var onOpenSlashMenu: (_ blockId: String, _ caretWindowRect: CGRect?) -> Void
 
@@ -34,6 +35,7 @@ struct BlockRowView: View, Equatable {
         lhs.targetedCaretRequest?.id == rhs.targetedCaretRequest?.id &&
         lhs.evaluatedTableCells == rhs.evaluatedTableCells &&
         lhs.completedTaskStyle == rhs.completedTaskStyle &&
+        lhs.largeDocumentImages == rhs.largeDocumentImages &&
         lhs.reduceMotion == rhs.reduceMotion
     }
 
@@ -61,7 +63,8 @@ struct BlockRowView: View, Equatable {
             }
             .padding(.leading, CGFloat(block.indentLevel) * 24)
             .padding(.horizontal, 4)
-            .padding(.vertical, 2)
+            .padding(.top, 2 + blockTopSpacing)
+            .padding(.bottom, 2 + blockBottomSpacing)
             .background {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(
@@ -125,6 +128,7 @@ struct BlockRowView: View, Equatable {
                             targetedCaretRequest: nil,
                             evaluatedTableCells: nil,
                             completedTaskStyle: completedTaskStyle,
+                            largeDocumentImages: largeDocumentImages,
                             reduceMotion: reduceMotion,
                             onOpenSlashMenu: onOpenSlashMenu
                         )
@@ -133,6 +137,26 @@ struct BlockRowView: View, Equatable {
                 .padding(.leading, 24)
                 .transition(.roweUnblur)
             }
+        }
+    }
+
+    private var blockTopSpacing: CGFloat {
+        guard block.kind == .text else { return 0 }
+        switch block.textStyle {
+        case .title: return 10
+        case .subtitle: return 7
+        case .heading: return 7
+        default: return 0
+        }
+    }
+
+    private var blockBottomSpacing: CGFloat {
+        guard block.kind == .text else { return 0 }
+        switch block.textStyle {
+        case .title: return 5
+        case .subtitle: return 4
+        case .heading: return 4
+        default: return 0
         }
     }
 
@@ -540,10 +564,14 @@ struct BlockRowView: View, Equatable {
                 .frame(minWidth: 20, alignment: .trailing)
                 .padding(.top, 2)
         case .todo:
-            TaskCheckboxControl(state: block.task?.state ?? .pending) { newState in
+            MinimalDocCheckboxControl(
+                state: block.task?.state ?? .pending,
+                inkColor: pageInkColor,
+                prefersDarkCheckmark: store.settings.accentColor.prefersDarkForeground(isDark: effectiveColorScheme == .dark)
+            ) { newState in
                 store.setTaskState(docId: documentId, blockId: block.id, state: newState)
             }
-            .padding(.top, 1.5)
+            .padding(.top, 2)
         case .toggle:
             Button {
                 HapticsManager.shared.toggle()
@@ -698,13 +726,17 @@ struct BlockRowView: View, Equatable {
                let nsImg = NSImage(data: data) {
                 Image(nsImage: nsImg)
                     .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .frame(maxWidth: 560, maxHeight: 400, alignment: .leading)
+                    .scaledToFit()
+                    .frame(
+                        maxWidth: largeDocumentImages ? .infinity : 440,
+                        maxHeight: largeDocumentImages ? 820 : 320
+                    )
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
                             .strokeBorder(pageInkColor.opacity(0.10), lineWidth: 0.75)
                     )
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .contextMenu {
                         Button("Copy Image") {
                             NSPasteboard.general.clearContents()
@@ -842,12 +874,40 @@ struct BlockRowView: View, Equatable {
         }
     }
 
+    private func computedTableColumnWidths(table: TableData, evaluated: [[EvaluatedTableCell]]?) -> [CGFloat] {
+        let colCount = table.cells.first?.count ?? 1
+        let baseMin: CGFloat = colCount <= 2 ? 220 : (colCount == 3 ? 180 : 148)
+        let maxColWidth: CGFloat = 460
+        let regularFont = NSFont.systemFont(ofSize: 13, weight: .regular)
+        let headerFont = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        var widths = Array(repeating: baseMin, count: colCount)
+
+        for rowIdx in 0..<table.cells.count {
+            let row = table.cells[rowIdx]
+            for colIdx in 0..<min(colCount, row.count) {
+                let isHeader = (rowIdx == 0 && table.hasHeaderRow) || (colIdx == 0 && table.hasHeaderColumn)
+                let font = isHeader ? headerFont : regularFont
+                let raw = row[colIdx].rawContent
+                let evalText = (evaluated != nil && rowIdx < evaluated!.count && colIdx < evaluated![rowIdx].count)
+                    ? evaluated![rowIdx][colIdx].displayText
+                    : raw
+                let rawW = (raw as NSString).size(withAttributes: [.font: font]).width
+                let evalW = (evalText as NSString).size(withAttributes: [.font: font]).width
+                let needed = ceil(max(rawW, evalW)) + 34
+                widths[colIdx] = min(maxColWidth, max(widths[colIdx], needed))
+            }
+        }
+        return widths
+    }
+
     @ViewBuilder
     private var tableBlockView: some View {
         if let table = block.tableData {
             let evaluated = evaluatedTableCells
             let rowCount = table.cells.count
             let colCount = table.cells.first?.count ?? 1
+            let colWidths = computedTableColumnWidths(table: table, evaluated: evaluated)
+            let totalGridWidth = colWidths.reduce(0, +) + 28
             let activeCoord = editingCellCoord
             let showControls = activeCoord != nil || isHovered || isActiveBlock
 
@@ -913,7 +973,7 @@ struct BlockRowView: View, Equatable {
                                             }
                                         }
                                         .padding(.horizontal, 6)
-                                        .frame(width: 132, height: 22)
+                                        .frame(width: colWidths[colIdx], height: 22)
                                         .background(isColActive ? Color.accentColor.opacity(0.10) : Color.primary.opacity(0.025))
                                         .contentShape(Rectangle())
                                         .onTapGesture {
@@ -1019,7 +1079,8 @@ struct BlockRowView: View, Equatable {
                                                     }
                                                 } else {
                                                     Text(evalDisplay.isEmpty ? " " : evalDisplay)
-                                                        .lineLimit(2)
+                                                        .lineLimit(nil)
+                                                        .fixedSize(horizontal: false, vertical: true)
                                                         .frame(maxWidth: .infinity, alignment: .leading)
                                                         .contentShape(Rectangle())
                                                         .onTapGesture {
@@ -1032,7 +1093,7 @@ struct BlockRowView: View, Equatable {
                                             .foregroundStyle(evalDisplay.hasPrefix("#") ? Color.red : pageInkColor)
                                             .padding(.horizontal, 10)
                                             .padding(.vertical, 7)
-                                            .frame(width: 132, alignment: .leading)
+                                            .frame(width: colWidths[colIdx], alignment: .leading)
                                             .background(
                                                 isEditing
                                                     ? Color.accentColor.opacity(0.09)
@@ -1092,7 +1153,7 @@ struct BlockRowView: View, Equatable {
                                 Spacer()
                             }
                             .foregroundStyle(.secondary)
-                            .frame(width: CGFloat(colCount) * 132 + 28, height: 24)
+                            .frame(width: totalGridWidth, height: 24)
                             .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(showControls ? 0.055 : 0.02)))
                             .contentShape(Rectangle())
                         }
@@ -1648,5 +1709,78 @@ struct BlockRowView: View, Equatable {
         case "malaysia", "planned": Color.blue.opacity(0.16)
         default: Color.primary.opacity(0.08)
         }
+    }
+}
+
+/// Minimal, iOS-consistent inline document checkbox control (crisp rounded square, no blurry glow).
+private struct MinimalDocCheckboxControl: View {
+    let state: TaskCompletionState
+    let inkColor: Color
+    let prefersDarkCheckmark: Bool
+    let onChange: (TaskCompletionState) -> Void
+
+    @State private var lastClickTimestamp: TimeInterval = 0
+    @State private var isHovered = false
+    @State private var isPressed = false
+
+    var body: some View {
+        Button {
+            let now = ProcessInfo.processInfo.systemUptime
+            let isRapidDoubleClick = (now - lastClickTimestamp) < 0.34
+            lastClickTimestamp = now
+
+            if isRapidDoubleClick {
+                HapticsManager.shared.taskCrossOutBuzz()
+                SoundManager.shared.playSubtlePop()
+                onChange(.canceled)
+            } else {
+                switch state {
+                case .pending:
+                    HapticsManager.shared.taskComplete()
+                    SoundManager.shared.playComplete()
+                    onChange(.completed)
+                case .completed, .canceled:
+                    HapticsManager.shared.tap()
+                    onChange(.pending)
+                }
+            }
+        } label: {
+            ZStack {
+                if state == .pending {
+                    RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                        .strokeBorder(
+                            inkColor.opacity(isHovered ? 0.68 : 0.42),
+                            lineWidth: 1.5
+                        )
+                        .background(
+                            RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                                .fill(isHovered ? inkColor.opacity(0.06) : Color.clear)
+                        )
+                        .frame(width: 16.5, height: 16.5)
+                } else {
+                    RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                        .fill(state == .canceled ? Color.red.opacity(0.82) : Color.accentColor)
+                        .frame(width: 16.5, height: 16.5)
+                    Image(systemName: state == .canceled ? "xmark" : "checkmark")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundStyle(
+                            state == .canceled
+                                ? Color.white
+                                : (prefersDarkCheckmark ? Color.black.opacity(0.88) : Color.white)
+                        )
+                        .transition(.scale(scale: 0.6).combined(with: .opacity))
+                }
+            }
+            .scaleEffect(isPressed ? 0.90 : 1.0)
+            .animation(.spring(response: 0.2, dampingFraction: 0.78), value: state)
+            .animation(.easeOut(duration: 0.12), value: isHovered)
+            .frame(width: 20, height: 20)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            if isHovered != hovering { isHovered = hovering }
+        }
+        .help("Click to complete · Double-click to cross out")
     }
 }

@@ -144,6 +144,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
     public var enableSound: Bool
     public var enableHaptics: Bool
     public var applyDocumentStyleToApp: Bool
+    public var largeDocumentImages: Bool
     public var reduceAnimations: Bool
     public var crazyTaskComposeAnimation: Bool
     public var crazySyncAnimation: Bool
@@ -177,6 +178,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
         enableSound: Bool = false,
         enableHaptics: Bool = true,
         applyDocumentStyleToApp: Bool = true,
+        largeDocumentImages: Bool = true,
         reduceAnimations: Bool = false,
         crazyTaskComposeAnimation: Bool = true,
         crazySyncAnimation: Bool = true,
@@ -206,6 +208,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
         self.enableSound = enableSound
         self.enableHaptics = enableHaptics
         self.applyDocumentStyleToApp = applyDocumentStyleToApp
+        self.largeDocumentImages = largeDocumentImages
         self.reduceAnimations = reduceAnimations
         self.crazyTaskComposeAnimation = crazyTaskComposeAnimation
         self.crazySyncAnimation = crazySyncAnimation
@@ -238,6 +241,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
         enableSound = try c.decodeIfPresent(Bool.self, forKey: .enableSound) ?? false
         enableHaptics = try c.decodeIfPresent(Bool.self, forKey: .enableHaptics) ?? true
         applyDocumentStyleToApp = try c.decodeIfPresent(Bool.self, forKey: .applyDocumentStyleToApp) ?? true
+        largeDocumentImages = try c.decodeIfPresent(Bool.self, forKey: .largeDocumentImages) ?? true
         reduceAnimations = try c.decodeIfPresent(Bool.self, forKey: .reduceAnimations) ?? false
         crazyTaskComposeAnimation = try c.decodeIfPresent(Bool.self, forKey: .crazyTaskComposeAnimation) ?? true
         crazySyncAnimation = try c.decodeIfPresent(Bool.self, forKey: .crazySyncAnimation) ?? true
@@ -292,5 +296,50 @@ public struct WorkspaceStats: Hashable, Sendable {
         self.wordCount = wordCount
         self.characterCount = characterCount
         self.estimatedReadingMinutes = estimatedReadingMinutes
+    }
+}
+
+/// Persists per-document vertical scroll offsets locally across app launches on both macOS and iOS.
+@MainActor
+public final class DocumentScrollPositionStore {
+    public static let shared = DocumentScrollPositionStore()
+
+    private static let storageKey = "rowe.documentScrollOffsets.v1"
+    private static let maxEntries = 500
+    private var offsets: [String: Double]
+    private var flushWorkItem: DispatchWorkItem?
+
+    private init() {
+        self.offsets = (UserDefaults.standard.dictionary(forKey: Self.storageKey) as? [String: Double]) ?? [:]
+    }
+
+    public func offset(for documentId: String) -> Double {
+        offsets[documentId] ?? 0
+    }
+
+    public func save(offset: Double, for documentId: String, immediate: Bool = false) {
+        let clamped = max(0, offset)
+        if abs((offsets[documentId] ?? 0) - clamped) < 0.5 && !immediate {
+            return
+        }
+        if clamped < 1 {
+            offsets.removeValue(forKey: documentId)
+        } else {
+            offsets[documentId] = clamped
+            if offsets.count > Self.maxEntries, let firstKey = offsets.keys.first(where: { $0 != documentId }) {
+                offsets.removeValue(forKey: firstKey)
+            }
+        }
+        flushWorkItem?.cancel()
+        if immediate {
+            UserDefaults.standard.set(offsets, forKey: Self.storageKey)
+        } else {
+            let work = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                UserDefaults.standard.set(self.offsets, forKey: Self.storageKey)
+            }
+            flushWorkItem = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
+        }
     }
 }

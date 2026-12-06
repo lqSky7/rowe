@@ -402,6 +402,21 @@ struct SettingsView: View {
                     }
                 ))
                 Divider().opacity(0.25)
+                Toggle(isOn: Binding(
+                    get: { store.settings.largeDocumentImages },
+                    set: { val in
+                        HapticsManager.shared.toggle()
+                        store.updateSettings { $0.largeDocumentImages = val }
+                    }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Large Images in Docs")
+                        Text("Render images at full document width instead of compact thumbnails.")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Divider().opacity(0.25)
                 Toggle("Reduce Animations", isOn: Binding(
                     get: { store.settings.reduceAnimations },
                     set: { val in

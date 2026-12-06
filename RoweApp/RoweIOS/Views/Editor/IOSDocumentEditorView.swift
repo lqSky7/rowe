@@ -11,11 +11,20 @@ private struct IOSTableCellCoord: Hashable {
 struct IOSDocumentEditorView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var appColorScheme
+    @Environment(\.scenePhase) private var scenePhase
     @Bindable var store: WorkspaceStore
     let document: RoweDocument
 
+    private final class IOSScrollStateBox {
+        var currentScrollY: Double = 0
+        var isRestoringScroll: Bool = false
+        var activeDocumentId: String = ""
+    }
+
     @Namespace private var editorSheetNS
     @Namespace private var editorBottomMorphNS
+    @State private var scrollState = IOSScrollStateBox()
+    @State private var scrollPosition = ScrollPosition(edge: .top)
     @State private var isBlockSelectionMode = false
     @State private var showStyleSheet = false
     @State private var styleSheetHeight: CGFloat = 436
@@ -193,6 +202,11 @@ struct IOSDocumentEditorView: View {
         }
         .onAppear {
             decodeCustomBackdropIfNeeded()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .inactive || phase == .background {
+                DocumentScrollPositionStore.shared.save(offset: scrollState.currentScrollY, for: document.id, immediate: true)
+            }
         }
         .onChange(of: document.style.customBackdropBase64) { _, _ in
             decodeCustomBackdropIfNeeded()
@@ -646,6 +660,24 @@ struct IOSDocumentEditorView: View {
                 .padding(.top, 8)
                 .padding(.bottom, 64)
             }
+            .scrollPosition($scrollPosition)
+            .onScrollGeometryChange(for: Double.self) { geo in
+                max(0, Double(geo.contentOffset.y + geo.contentInsets.top))
+            } action: { _, newY in
+                guard !scrollState.isRestoringScroll else { return }
+                scrollState.currentScrollY = newY
+                DocumentScrollPositionStore.shared.save(offset: newY, for: document.id)
+            }
+            .onAppear {
+                restoreIOSScrollPosition(for: document.id)
+            }
+            .onChange(of: document.id) { oldId, newId in
+                DocumentScrollPositionStore.shared.save(offset: scrollState.currentScrollY, for: oldId, immediate: true)
+                restoreIOSScrollPosition(for: newId)
+            }
+            .onDisappear {
+                DocumentScrollPositionStore.shared.save(offset: scrollState.currentScrollY, for: document.id, immediate: true)
+            }
             .scrollDismissesKeyboard(.interactively)
             .iosPullDownToSearch(isPresented: $store.isQuickOpenPresented, reduceMotion: reduceMotion)
             .onChange(of: pendingScrollBlockId) { _, target in
@@ -658,6 +690,37 @@ struct IOSDocumentEditorView: View {
                 }
                 store.activeBlockId = target
                 pendingScrollBlockId = nil
+            }
+        }
+    }
+
+    private func restoreIOSScrollPosition(for docId: String) {
+        scrollState.activeDocumentId = docId
+        guard pendingScrollBlockId == nil else {
+            scrollState.isRestoringScroll = false
+            return
+        }
+        let savedY = DocumentScrollPositionStore.shared.offset(for: docId)
+        scrollState.currentScrollY = savedY
+        scrollState.isRestoringScroll = true
+        if savedY > 1 {
+            DispatchQueue.main.async {
+                guard scrollState.activeDocumentId == docId else { return }
+                scrollPosition.scrollTo(y: CGFloat(savedY))
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                    guard scrollState.activeDocumentId == docId else { return }
+                    scrollPosition.scrollTo(y: CGFloat(savedY))
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                        if scrollState.activeDocumentId == docId {
+                            scrollState.isRestoringScroll = false
+                        }
+                    }
+                }
+            }
+        } else {
+            DispatchQueue.main.async {
+                scrollPosition.scrollTo(edge: .top)
+                scrollState.isRestoringScroll = false
             }
         }
     }
@@ -2057,7 +2120,8 @@ private struct IOSBlockRowView: View {
         }
         .padding(.leading, CGFloat(block.indentLevel) * 18)
         .padding(.horizontal, 8)
-        .padding(.vertical, 1.5)
+        .padding(.top, 1.5 + iosBlockTopSpacing)
+        .padding(.bottom, 1.5 + iosBlockBottomSpacing)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(isSelected ? Color.accentColor.opacity(0.22) : Color.clear)
@@ -2083,6 +2147,26 @@ private struct IOSBlockRowView: View {
     }
 
     // MARK: - Text / List / Todo Block
+
+    private var iosBlockTopSpacing: CGFloat {
+        guard block.kind == .text else { return 0 }
+        switch block.textStyle {
+        case .title: return 8
+        case .subtitle: return 6
+        case .heading: return 6
+        default: return 0
+        }
+    }
+
+    private var iosBlockBottomSpacing: CGFloat {
+        guard block.kind == .text else { return 0 }
+        switch block.textStyle {
+        case .title: return 4
+        case .subtitle: return 3
+        case .heading: return 3
+        default: return 0
+        }
+    }
 
     private var iosTextBlockView: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -2284,8 +2368,11 @@ private struct IOSBlockRowView: View {
                 ZStack(alignment: .topTrailing) {
                     Image(uiImage: img)
                         .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(maxWidth: .infinity, maxHeight: 360)
+                        .scaledToFit()
+                        .frame(
+                            maxWidth: .infinity,
+                            maxHeight: store.settings.largeDocumentImages ? 680 : 300
+                        )
                         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -2433,12 +2520,40 @@ private struct IOSBlockRowView: View {
         }
     }
 
+    private func computedIOSTableColumnWidths(table: TableData, evaluated: [[EvaluatedTableCell]]?) -> [CGFloat] {
+        let colCount = table.cells.first?.count ?? 1
+        let baseMin: CGFloat = colCount <= 2 ? 156 : 124
+        let maxColWidth: CGFloat = 320
+        let regularFont = UIFont.systemFont(ofSize: 13.5, weight: .regular)
+        let headerFont = UIFont.systemFont(ofSize: 13.5, weight: .semibold)
+        var widths = Array(repeating: baseMin, count: colCount)
+
+        for rowIdx in 0..<table.cells.count {
+            let row = table.cells[rowIdx]
+            for colIdx in 0..<min(colCount, row.count) {
+                let isHeader = (rowIdx == 0 && table.hasHeaderRow) || (colIdx == 0 && table.hasHeaderColumn)
+                let font = isHeader ? headerFont : regularFont
+                let raw = row[colIdx].rawContent
+                let evalText = (evaluated != nil && rowIdx < evaluated!.count && colIdx < evaluated![rowIdx].count)
+                    ? evaluated![rowIdx][colIdx].displayText
+                    : raw
+                let rawW = (raw as NSString).size(withAttributes: [.font: font]).width
+                let evalW = (evalText as NSString).size(withAttributes: [.font: font]).width
+                let needed = ceil(max(rawW, evalW)) + 32
+                widths[colIdx] = min(maxColWidth, max(widths[colIdx], needed))
+            }
+        }
+        return widths
+    }
+
     @ViewBuilder
     private var iosTableBlockView: some View {
         if let table = block.tableData {
             let evaluated = evaluatedTableCells
             let rowCount = table.cells.count
             let colCount = table.cells.first?.count ?? 1
+            let colWidths = computedIOSTableColumnWidths(table: table, evaluated: evaluated)
+            let totalGridWidth = colWidths.reduce(0, +) + 28
             let activeCoord = activeTableCell
 
             VStack(alignment: .leading, spacing: 8) {
@@ -2492,7 +2607,7 @@ private struct IOSBlockRowView: View {
                                             }
                                         }
                                         .padding(.horizontal, 6)
-                                        .frame(width: 118, height: 24)
+                                        .frame(width: colWidths[colIdx], height: 24)
                                         .background(isColActive ? Color.accentColor.opacity(0.12) : pageInkColor.opacity(0.03))
                                         .contentShape(Rectangle())
                                         .onTapGesture {
@@ -2574,7 +2689,8 @@ private struct IOSBlockRowView: View {
                                                     }
                                                 } else {
                                                     Text(evalDisplay.isEmpty ? " " : evalDisplay)
-                                                        .lineLimit(2)
+                                                        .lineLimit(nil)
+                                                        .fixedSize(horizontal: false, vertical: true)
                                                         .frame(maxWidth: .infinity, alignment: .leading)
                                                         .contentShape(Rectangle())
                                                         .onTapGesture {
@@ -2587,7 +2703,7 @@ private struct IOSBlockRowView: View {
                                             .foregroundStyle(evalDisplay.hasPrefix("#") ? Color.red : pageInkColor)
                                             .padding(.horizontal, 10)
                                             .padding(.vertical, 9)
-                                            .frame(width: 118, alignment: .leading)
+                                            .frame(width: colWidths[colIdx], alignment: .leading)
                                             .background(isEditing ? Color.accentColor.opacity(0.10) : (isHeader ? pageInkColor.opacity(0.06) : Color.clear))
                                             .overlay(
                                                 Rectangle()
@@ -2679,7 +2795,7 @@ private struct IOSBlockRowView: View {
                                 Spacer()
                             }
                             .foregroundStyle(pageInkColor.opacity(0.65))
-                            .frame(width: CGFloat(colCount) * 118 + 28, height: 28)
+                            .frame(width: totalGridWidth, height: 28)
                             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(pageInkColor.opacity(0.06)))
                         }
                         .buttonStyle(.plain)
@@ -3134,9 +3250,12 @@ private struct IOSBlockTextView: UIViewRepresentable {
             isApplyingModelSync = true
             defer { isApplyingModelSync = false }
 
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.lineHeightMultiple = parent.block.textStyle == .body ? 1.2 : 1.18
             var baseAttrs: [NSAttributedString.Key: Any] = [
                 .font: parent.font,
-                .foregroundColor: parent.inkColor
+                .foregroundColor: parent.inkColor,
+                .paragraphStyle: paragraph
             ]
             if parent.isStrikethrough {
                 baseAttrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue

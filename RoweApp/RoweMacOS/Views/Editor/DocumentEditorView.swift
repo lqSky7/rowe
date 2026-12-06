@@ -11,15 +11,19 @@ struct DocumentEditorView: View {
     @Binding var documentSidebarTab: DocumentSidebarTab
     @Binding var scrollTargetBlockId: String?
 
-    /// Non-observable frame cache inside scroll-content space so scrolling at 120Hz triggers zero @State mutations.
+    /// Non-observable frame & scroll cache so scrolling at 120Hz triggers zero @State mutations.
     private final class BlockFrameStore {
         var frames: [String: CGRect] = [:]
+        var currentScrollY: Double = 0
+        var isRestoringScroll: Bool = false
+        var activeDocumentId: String = ""
     }
 
     @State private var isSlashMenuOpen = false
     @State private var slashTargetBlockId: String?
     @State private var slashCaretWindowRect: CGRect?
     @State private var frameStore = BlockFrameStore()
+    @State private var scrollPosition = ScrollPosition(edge: .top)
     @State private var isSharePopoverOpen = false
     @State private var isVoiceRecorderOpen = false
     @State private var voiceTargetBlockId: String? = nil
@@ -78,6 +82,7 @@ struct DocumentEditorView: View {
                                 .padding(.top, 56)
                                 .transition(.opacity.combined(with: .scale(scale: 0.97)))
                         } else {
+                            VStack(spacing: 0) {
                             ScrollViewReader { proxy in
                                 ScrollView {
                                     let pageWidth = min(
@@ -91,7 +96,8 @@ struct DocumentEditorView: View {
                                     let selectedIds = store.selectedBlockIds
                                     let activeId = store.activeBlockId
                                     let caretReq = store.caretRequest
-                                    let taskStyle = store.settings.completedTaskStyle
+                                     let taskStyle = store.settings.completedTaskStyle
+                                    let largeImages = store.settings.largeDocumentImages
 
                                     ZStack(alignment: .topLeading) {
                                         VStack(spacing: 20) {
@@ -164,6 +170,7 @@ struct DocumentEditorView: View {
                                                                 targetedCaretRequest: (caretReq?.blockId == block.id) ? caretReq : nil,
                                                                 evaluatedTableCells: block.kind == .table ? store.evaluatedTables[block.id] : nil,
                                                                 completedTaskStyle: taskStyle,
+                                                                largeDocumentImages: largeImages,
                                                                 reduceMotion: reduceMotion,
                                                                 onOpenSlashMenu: { blockId, caretWindowRect in
                                                                     slashTargetBlockId = blockId
@@ -287,6 +294,24 @@ struct DocumentEditorView: View {
                                             }
                                     )
                                 }
+                                .scrollPosition($scrollPosition)
+                                .onScrollGeometryChange(for: Double.self) { geo in
+                                    max(0, Double(geo.contentOffset.y + geo.contentInsets.top))
+                                } action: { _, newY in
+                                    guard !frameStore.isRestoringScroll else { return }
+                                    frameStore.currentScrollY = newY
+                                    DocumentScrollPositionStore.shared.save(offset: newY, for: document.id)
+                                }
+                                .onAppear {
+                                    restoreScrollPosition(for: document.id)
+                                }
+                                .onChange(of: document.id) { oldId, newId in
+                                    DocumentScrollPositionStore.shared.save(offset: frameStore.currentScrollY, for: oldId, immediate: true)
+                                    restoreScrollPosition(for: newId)
+                                }
+                                .onDisappear {
+                                    DocumentScrollPositionStore.shared.save(offset: frameStore.currentScrollY, for: document.id, immediate: true)
+                                }
                                 .onChange(of: scrollTargetBlockId) { _, target in
                                     guard let target else { return }
                                     withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
@@ -301,6 +326,11 @@ struct DocumentEditorView: View {
                                     }
                                 }
                             }
+                            .clipped()
+
+                            // Dedicated bottom bar lane below the ScrollView so it never covers document content
+                            editorBottomFloatingBar
+                            }
                             .transition(.opacity.combined(with: .scale(scale: 0.985)))
                         }
                     }
@@ -311,169 +341,6 @@ struct DocumentEditorView: View {
                         .padding(.trailing, 18)
                         .padding(.top, 14)
                         .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: store.isLeftSidebarVisible)
-
-                    // Bottom floating navigation pill (expands into a large interactive Liquid Glass bar when blocks are selected)
-                    VStack {
-                        Spacer()
-                        HStack {
-                            Spacer()
-                            if !store.selectedBlockIds.isEmpty {
-                                HStack(spacing: 14) {
-                                    HStack(spacing: 6) {
-                                        Image(systemName: "checkmark.circle.fill")
-                                            .font(.system(size: 15))
-                                            .foregroundStyle(Color(hex: store.settings.accentColor.hex))
-                                        Text("\(store.selectedBlockIds.count) Selected")
-                                            .font(.system(size: 13.5, weight: .semibold))
-                                    }
-
-                                    Divider().frame(height: 24).opacity(0.3)
-
-                                    blockBarAction("Up", icon: "arrow.up") {
-                                        withAnimation(CraftTheme.microSpring(reduceMotion: reduceMotion)) {
-                                            store.moveBlocks(in: document.id, blockIds: store.selectedBlockIds, offset: -1)
-                                        }
-                                    }
-                                    blockBarAction("Down", icon: "arrow.down") {
-                                        withAnimation(CraftTheme.microSpring(reduceMotion: reduceMotion)) {
-                                            store.moveBlocks(in: document.id, blockIds: store.selectedBlockIds, offset: 1)
-                                        }
-                                    }
-                                    blockBarAction("Outdent", icon: "decrease.indent") {
-                                        withAnimation(CraftTheme.microSpring(reduceMotion: reduceMotion)) {
-                                            store.indentBlocks(in: document.id, blockIds: store.selectedBlockIds, delta: -1)
-                                        }
-                                    }
-                                    blockBarAction("Indent", icon: "increase.indent") {
-                                        withAnimation(CraftTheme.microSpring(reduceMotion: reduceMotion)) {
-                                            store.indentBlocks(in: document.id, blockIds: store.selectedBlockIds, delta: 1)
-                                        }
-                                    }
-
-                                    Divider().frame(height: 24).opacity(0.3)
-
-                                    blockBarAction("Copy", icon: "doc.on.doc") {
-                                        copySelectedBlocksToPasteboard()
-                                    }
-                                    blockBarAction("Duplicate", icon: "plus.square.on.square") {
-                                        withAnimation(CraftTheme.microSpring(reduceMotion: reduceMotion)) {
-                                            store.duplicateBlocks(in: document.id, blockIds: store.selectedBlockIds)
-                                        }
-                                    }
-                                    blockBarAction("Delete", icon: "trash", isDestructive: true) {
-                                        HapticsManager.shared.destructive()
-                                        withAnimation(CraftTheme.microSpring(reduceMotion: reduceMotion)) {
-                                            store.deleteBlocks(in: document.id, blockIds: store.selectedBlockIds)
-                                        }
-                                    }
-
-                                    Divider().frame(height: 24).opacity(0.3)
-
-                                    GlassCircleButton(systemImage: "xmark", helpText: "Clear Selection (Esc)", size: 28, iconSize: 11) {
-                                        store.clearBlockSelection()
-                                    }
-                                }
-                                .padding(.horizontal, 22)
-                                .padding(.vertical, 12)
-                                .roweGlassCapsule(interactive: true)
-                                .shadow(color: .black.opacity(0.16), radius: 18, y: 6)
-                                .transition(.roweUnblur)
-                                .padding(.bottom, 18)
-                            } else if isVoiceRecorderOpen {
-                                RoweCompactVoiceRecorderView(
-                                    onSave: { clip in
-                                        HapticsManager.shared.tap()
-                                        _ = store.insertVoiceBlock(
-                                            in: document.id,
-                                            after: voiceTargetBlockId ?? store.activeBlockId ?? visibleBlocks.last?.id,
-                                            audioBase64: clip.base64,
-                                            durationSeconds: clip.durationSeconds,
-                                            waveformSamples: clip.waveformSamples
-                                        )
-                                        withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
-                                            isVoiceRecorderOpen = false
-                                        }
-                                    },
-                                    onCancel: {
-                                        withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
-                                            isVoiceRecorderOpen = false
-                                        }
-                                    }
-                                )
-                                .padding(.bottom, 16)
-                                .transition(.roweUnblur)
-                            } else {
-                                HStack(spacing: 4) {
-                                    Button {
-                                        HapticsManager.shared.tap()
-                                        slashTargetBlockId = store.activeBlockId ?? visibleBlocks.last?.id
-                                        slashCaretWindowRect = nil
-                                        withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
-                                            isSlashMenuOpen.toggle()
-                                        }
-                                    } label: {
-                                        Image(systemName: "arrow.right.circle.fill")
-                                            .font(.system(size: 15.5, weight: .medium))
-                                            .frame(width: 36, height: 32)
-                                            .contentShape(Capsule())
-                                    }
-                                    .buttonStyle(RowePressScaleButtonStyle())
-                                    .help("Open Command Menu (/)")
-
-                                    Divider().frame(height: 16).opacity(0.28).padding(.horizontal, 2)
-
-                                    Button {
-                                        HapticsManager.shared.tap()
-                                        pickAndInsertImage(after: store.activeBlockId ?? visibleBlocks.last?.id)
-                                    } label: {
-                                        Image(systemName: "photo")
-                                            .font(.system(size: 15, weight: .medium))
-                                            .frame(width: 36, height: 32)
-                                            .contentShape(Capsule())
-                                    }
-                                    .buttonStyle(RowePressScaleButtonStyle())
-                                    .help("Insert Image")
-
-                                    Button {
-                                        HapticsManager.shared.tap()
-                                        voiceTargetBlockId = store.activeBlockId ?? visibleBlocks.last?.id
-                                        withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
-                                            isVoiceRecorderOpen = true
-                                        }
-                                    } label: {
-                                        Image(systemName: "waveform")
-                                            .font(.system(size: 15, weight: .medium))
-                                            .frame(width: 36, height: 32)
-                                            .contentShape(Capsule())
-                                    }
-                                    .buttonStyle(RowePressScaleButtonStyle())
-                                    .help("Record Voice Note")
-
-                                    Divider().frame(height: 16).opacity(0.28).padding(.horizontal, 2)
-
-                                    Button {
-                                        HapticsManager.shared.tap()
-                                        withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
-                                            store.isRightInspectorVisible.toggle()
-                                        }
-                                    } label: {
-                                        Image(systemName: "ellipsis")
-                                            .font(.system(size: 15, weight: .semibold))
-                                            .frame(width: 36, height: 32)
-                                            .contentShape(Capsule())
-                                    }
-                                    .buttonStyle(RowePressScaleButtonStyle())
-                                    .help("Toggle Inspector")
-                                }
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .roweGlassCapsule(interactive: true)
-                                .padding(.bottom, 16)
-                            }
-                            Spacer()
-                        }
-                        .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: store.selectedBlockIds.isEmpty)
-                    }
 
                     // Cursor-anchored, keyboard-navigable Liquid Glass Slash Menu
                     if isSlashMenuOpen {
@@ -1085,5 +952,197 @@ struct DocumentEditorView: View {
               let nsImg = NSImage(contentsOf: url),
               let b64 = Self.encodeImageToBase64(nsImg) else { return }
         _ = store.insertImageBlock(in: document.id, after: targetId, imageBase64: b64)
+    }
+
+    private func restoreScrollPosition(for docId: String) {
+        frameStore.activeDocumentId = docId
+        guard scrollTargetBlockId == nil else {
+            frameStore.isRestoringScroll = false
+            return
+        }
+        let savedY = DocumentScrollPositionStore.shared.offset(for: docId)
+        frameStore.currentScrollY = savedY
+        frameStore.isRestoringScroll = true
+        if savedY > 1 {
+            DispatchQueue.main.async {
+                guard frameStore.activeDocumentId == docId else { return }
+                scrollPosition.scrollTo(y: CGFloat(savedY))
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                    guard frameStore.activeDocumentId == docId else { return }
+                    scrollPosition.scrollTo(y: CGFloat(savedY))
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                        if frameStore.activeDocumentId == docId {
+                            frameStore.isRestoringScroll = false
+                        }
+                    }
+                }
+            }
+        } else {
+            DispatchQueue.main.async {
+                scrollPosition.scrollTo(edge: .top)
+                frameStore.isRestoringScroll = false
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var editorBottomFloatingBar: some View {
+        HStack {
+            Spacer()
+            if !store.selectedBlockIds.isEmpty {
+                HStack(spacing: 14) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 15))
+                            .foregroundStyle(Color(hex: store.settings.accentColor.hex))
+                        Text("\(store.selectedBlockIds.count) Selected")
+                            .font(.system(size: 13.5, weight: .semibold))
+                    }
+
+                    Divider().frame(height: 24).opacity(0.3)
+
+                    blockBarAction("Up", icon: "arrow.up") {
+                        withAnimation(CraftTheme.microSpring(reduceMotion: reduceMotion)) {
+                            store.moveBlocks(in: document.id, blockIds: store.selectedBlockIds, offset: -1)
+                        }
+                    }
+                    blockBarAction("Down", icon: "arrow.down") {
+                        withAnimation(CraftTheme.microSpring(reduceMotion: reduceMotion)) {
+                            store.moveBlocks(in: document.id, blockIds: store.selectedBlockIds, offset: 1)
+                        }
+                    }
+                    blockBarAction("Outdent", icon: "decrease.indent") {
+                        withAnimation(CraftTheme.microSpring(reduceMotion: reduceMotion)) {
+                            store.indentBlocks(in: document.id, blockIds: store.selectedBlockIds, delta: -1)
+                        }
+                    }
+                    blockBarAction("Indent", icon: "increase.indent") {
+                        withAnimation(CraftTheme.microSpring(reduceMotion: reduceMotion)) {
+                            store.indentBlocks(in: document.id, blockIds: store.selectedBlockIds, delta: 1)
+                        }
+                    }
+
+                    Divider().frame(height: 24).opacity(0.3)
+
+                    blockBarAction("Copy", icon: "doc.on.doc") {
+                        copySelectedBlocksToPasteboard()
+                    }
+                    blockBarAction("Duplicate", icon: "plus.square.on.square") {
+                        withAnimation(CraftTheme.microSpring(reduceMotion: reduceMotion)) {
+                            store.duplicateBlocks(in: document.id, blockIds: store.selectedBlockIds)
+                        }
+                    }
+                    blockBarAction("Delete", icon: "trash", isDestructive: true) {
+                        HapticsManager.shared.destructive()
+                        withAnimation(CraftTheme.microSpring(reduceMotion: reduceMotion)) {
+                            store.deleteBlocks(in: document.id, blockIds: store.selectedBlockIds)
+                        }
+                    }
+
+                    Divider().frame(height: 24).opacity(0.3)
+
+                    GlassCircleButton(systemImage: "xmark", helpText: "Clear Selection (Esc)", size: 28, iconSize: 11) {
+                        store.clearBlockSelection()
+                    }
+                }
+                .padding(.horizontal, 22)
+                .padding(.vertical, 12)
+                .roweGlassCapsule(interactive: true)
+                .shadow(color: .black.opacity(0.16), radius: 18, y: 6)
+                .transition(.roweUnblur)
+            } else if isVoiceRecorderOpen {
+                RoweCompactVoiceRecorderView(
+                    onSave: { clip in
+                        HapticsManager.shared.tap()
+                        _ = store.insertVoiceBlock(
+                            in: document.id,
+                            after: voiceTargetBlockId ?? store.activeBlockId ?? visibleBlocks.last?.id,
+                            audioBase64: clip.base64,
+                            durationSeconds: clip.durationSeconds,
+                            waveformSamples: clip.waveformSamples
+                        )
+                        withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
+                            isVoiceRecorderOpen = false
+                        }
+                    },
+                    onCancel: {
+                        withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
+                            isVoiceRecorderOpen = false
+                        }
+                    }
+                )
+                .transition(.roweUnblur)
+            } else {
+                HStack(spacing: 4) {
+                    Button {
+                        HapticsManager.shared.tap()
+                        slashTargetBlockId = store.activeBlockId ?? visibleBlocks.last?.id
+                        slashCaretWindowRect = nil
+                        withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
+                            isSlashMenuOpen.toggle()
+                        }
+                    } label: {
+                        Image(systemName: "arrow.right.circle.fill")
+                            .font(.system(size: 15.5, weight: .medium))
+                            .frame(width: 36, height: 32)
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(RowePressScaleButtonStyle())
+                    .help("Open Command Menu (/)")
+
+                    Divider().frame(height: 16).opacity(0.28).padding(.horizontal, 2)
+
+                    Button {
+                        HapticsManager.shared.tap()
+                        pickAndInsertImage(after: store.activeBlockId ?? visibleBlocks.last?.id)
+                    } label: {
+                        Image(systemName: "photo")
+                            .font(.system(size: 15, weight: .medium))
+                            .frame(width: 36, height: 32)
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(RowePressScaleButtonStyle())
+                    .help("Insert Image")
+
+                    Button {
+                        HapticsManager.shared.tap()
+                        voiceTargetBlockId = store.activeBlockId ?? visibleBlocks.last?.id
+                        withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
+                            isVoiceRecorderOpen = true
+                        }
+                    } label: {
+                        Image(systemName: "waveform")
+                            .font(.system(size: 15, weight: .medium))
+                            .frame(width: 36, height: 32)
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(RowePressScaleButtonStyle())
+                    .help("Record Voice Note")
+
+                    Divider().frame(height: 16).opacity(0.28).padding(.horizontal, 2)
+
+                    Button {
+                        HapticsManager.shared.tap()
+                        withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
+                            store.isRightInspectorVisible.toggle()
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 15, weight: .semibold))
+                            .frame(width: 36, height: 32)
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(RowePressScaleButtonStyle())
+                    .help("Toggle Inspector")
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .roweGlassCapsule(interactive: true)
+            }
+            Spacer()
+        }
+        .padding(.top, 8)
+        .padding(.bottom, 12)
+        .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: store.selectedBlockIds.isEmpty)
     }
 }

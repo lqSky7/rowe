@@ -180,7 +180,7 @@ struct RoweBlockTextView: NSViewRepresentable {
         strikeFraction: Double = 1.0
     ) -> NSAttributedString {
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineHeightMultiple = block.textStyle == .body ? 1.25 : 1.12
+        paragraph.lineHeightMultiple = block.textStyle == .body ? 1.25 : 1.22
         switch block.alignment {
         case .leading: paragraph.alignment = .left
         case .center: paragraph.alignment = .center
@@ -946,7 +946,7 @@ final class RoweNSTextView: NSTextView {
         lm.ensureLayout(for: tc)
         let used = lm.usedRect(for: tc)
         let minLineHeight = (font?.ascender ?? 15) - (font?.descender ?? -4) + (font?.leading ?? 2) + 6
-        let height = max(minLineHeight, ceil(used.height + textContainerInset.height * 2 + 2))
+        let height = max(minLineHeight, ceil(used.height + textContainerInset.height * 2 + 4))
         cachedHeight = height
         cachedMeasuredWidth = width
         return height
@@ -963,7 +963,7 @@ final class RoweNSTextView: NSTextView {
         lm.ensureLayout(for: tc)
         let used = lm.usedRect(for: tc)
         let minLineHeight = (font?.ascender ?? 15) - (font?.descender ?? -4) + (font?.leading ?? 2) + 6
-        let height = max(minLineHeight, ceil(used.height + textContainerInset.height * 2 + 2))
+        let height = max(minLineHeight, ceil(used.height + textContainerInset.height * 2 + 4))
         return NSSize(width: NSView.noIntrinsicMetric, height: height)
     }
 
