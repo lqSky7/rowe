@@ -730,13 +730,17 @@ struct BlockRowView: View, Equatable {
             if let b64 = block.imageBase64,
                let data = Data(base64Encoded: b64),
                let nsImg = NSImage(data: data) {
+                let imgW = max(1, nsImg.size.width)
+                let imgH = max(1, nsImg.size.height)
+                let aspect = imgW / imgH
+                let maxH: CGFloat = largeDocumentImages ? 820 : 320
+                let maxW: CGFloat = largeDocumentImages ? .infinity : 440
+                let effectiveMaxW = min(maxW, maxH * aspect)
+
                 Image(nsImage: nsImg)
                     .resizable()
-                    .scaledToFit()
-                    .frame(
-                        maxWidth: largeDocumentImages ? .infinity : 440,
-                        maxHeight: largeDocumentImages ? 820 : 320
-                    )
+                    .aspectRatio(aspect, contentMode: .fit)
+                    .frame(maxWidth: effectiveMaxW)
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 12, style: .continuous)

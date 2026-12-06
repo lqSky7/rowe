@@ -2365,14 +2365,17 @@ private struct IOSBlockRowView: View {
             if let b64 = block.imageBase64,
                let data = Data(base64Encoded: b64),
                let img = UIImage(data: data) {
+                let imgW = max(1, img.size.width)
+                let imgH = max(1, img.size.height)
+                let aspect = imgW / imgH
+                let maxH: CGFloat = store.settings.largeDocumentImages ? 680 : 300
+                let effectiveMaxW = maxH * aspect
+
                 ZStack(alignment: .topTrailing) {
                     Image(uiImage: img)
                         .resizable()
-                        .scaledToFit()
-                        .frame(
-                            maxWidth: .infinity,
-                            maxHeight: store.settings.largeDocumentImages ? 680 : 300
-                        )
+                        .aspectRatio(aspect, contentMode: .fit)
+                        .frame(maxWidth: effectiveMaxW)
                         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: 14, style: .continuous)
