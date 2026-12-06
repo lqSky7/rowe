@@ -17,6 +17,7 @@ struct BlockRowView: View, Equatable {
     let block: Block
     let listNumberIndex: Int
     let isBlockSelected: Bool
+    let isBlockSelectionMode: Bool
     let isActiveBlock: Bool
     let targetedCaretRequest: BlockCaretRequest?
     let evaluatedTableCells: [[EvaluatedTableCell]]?
@@ -31,6 +32,7 @@ struct BlockRowView: View, Equatable {
         lhs.block == rhs.block &&
         lhs.listNumberIndex == rhs.listNumberIndex &&
         lhs.isBlockSelected == rhs.isBlockSelected &&
+        lhs.isBlockSelectionMode == rhs.isBlockSelectionMode &&
         lhs.isActiveBlock == rhs.isActiveBlock &&
         lhs.targetedCaretRequest?.id == rhs.targetedCaretRequest?.id &&
         lhs.evaluatedTableCells == rhs.evaluatedTableCells &&
@@ -66,26 +68,12 @@ struct BlockRowView: View, Equatable {
             .padding(.top, 2 + blockTopSpacing)
             .padding(.bottom, 2 + blockBottomSpacing)
             .background {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(
                         isBlockSelected
-                            ? Color.accentColor.opacity(0.085)
-                            : (isActiveBlock ? Color.primary.opacity(0.025) : Color.clear)
+                            ? Color.accentColor.opacity(0.14)
+                            : (isActiveBlock ? Color.primary.opacity(0.022) : Color.clear)
                     )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(isBlockSelected ? Color.accentColor.opacity(0.35) : Color.clear, lineWidth: 1.0)
-                    )
-                    .overlay(alignment: .leading) {
-                        if isBlockSelected {
-                            Capsule()
-                                .fill(Color.accentColor)
-                                .frame(width: 2.5)
-                                .padding(.vertical, 4)
-                                .padding(.leading, 1)
-                                .transition(.opacity)
-                        }
-                    }
                     .animation(CraftTheme.hoverEase(reduceMotion: reduceMotion), value: isBlockSelected)
             }
             .overlay(alignment: .bottom) {
@@ -124,6 +112,7 @@ struct BlockRowView: View, Equatable {
                             block: child,
                             listNumberIndex: idx + 1,
                             isBlockSelected: false,
+                            isBlockSelectionMode: isBlockSelectionMode,
                             isActiveBlock: false,
                             targetedCaretRequest: nil,
                             evaluatedTableCells: nil,
@@ -171,63 +160,79 @@ struct BlockRowView: View, Equatable {
     }
 
     private var blockHandle: some View {
-        Image(systemName: "circle.grid.2x3.fill")
-            .font(.system(size: 10.5))
-            .foregroundStyle(isBlockSelected ? Color.accentColor : Color.primary.opacity(0.65))
-            .opacity(isHovered || isBlockSelected ? 0.95 : (isActiveBlock ? 0.32 : 0.0))
-            .scaleEffect(isHovered || isBlockSelected ? 1.0 : 0.92)
-            .frame(width: 22, height: 22)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(
-                        isBlockSelected
-                            ? Color.accentColor.opacity(0.18)
-                            : (isHovered ? Color.primary.opacity(0.09) : Color.clear)
+        let showSelector = isHovered || isBlockSelected || isBlockSelectionMode
+        let prefersDarkCheck = store.settings.accentColor.prefersDarkForeground(isDark: effectiveColorScheme == .dark)
+
+        ZStack {
+            if isBlockSelected {
+                Circle()
+                    .fill(Color.accentColor)
+                    .frame(width: 17, height: 17)
+                Image(systemName: "checkmark")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(prefersDarkCheck ? Color.black.opacity(0.88) : Color.white)
+                    .transition(.scale(scale: 0.5).combined(with: .opacity))
+            } else {
+                Circle()
+                    .strokeBorder(
+                        pageInkColor.opacity(isHovered ? 0.52 : 0.28),
+                        lineWidth: 1.5
                     )
-            )
-            .contentShape(Rectangle())
-            .onHover { hovering in
-                if isHovered != hovering {
-                    isHovered = hovering
-                }
+                    .background(
+                        Circle()
+                            .fill(isHovered ? pageInkColor.opacity(0.06) : Color.clear)
+                    )
+                    .frame(width: 17, height: 17)
             }
-            .draggable("block:\(block.id)") {
-                HStack(spacing: 6) {
-                    Image(systemName: "line.3.horizontal")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                    Text(block.content.isEmpty ? "Block" : String(block.content.prefix(36)))
-                        .font(.system(size: 12, weight: .medium))
-                        .lineLimit(1)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(.ultraThinMaterial, in: Capsule())
+        }
+        .opacity(showSelector ? 1.0 : 0.0)
+        .scaleEffect(showSelector ? 1.0 : 0.85)
+        .animation(.spring(response: 0.2, dampingFraction: 0.78), value: isBlockSelected)
+        .animation(.easeOut(duration: 0.14), value: showSelector)
+        .frame(width: 22, height: 22)
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            if isHovered != hovering {
+                isHovered = hovering
             }
-            .onTapGesture {
-                HapticsManager.shared.tap()
-                let flags = NSEvent.modifierFlags
-                NSApp.keyWindow?.makeFirstResponder(nil)
-                if flags.contains(.shift) {
-                    store.extendBlockSelection(in: documentId, to: block.id)
-                } else if flags.contains(.command) {
-                    store.toggleBlockSelection(block.id)
-                } else {
-                    store.selectSingleBlock(block.id)
-                }
+        }
+        .draggable("block:\(block.id)") {
+            HStack(spacing: 6) {
+                Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                Text(block.content.isEmpty ? "Block" : String(block.content.prefix(36)))
+                    .font(.system(size: 12, weight: .medium))
+                    .lineLimit(1)
             }
-            .contextMenu {
-                Button("Open Command Menu (/)") { onOpenSlashMenu(block.id, nil) }
-                Button("Duplicate") { store.duplicateBlock(in: documentId, blockId: block.id) }
-                Button("Move Up") { store.moveBlock(in: documentId, blockId: block.id, offset: -1) }
-                Button("Move Down") { store.moveBlock(in: documentId, blockId: block.id, offset: 1) }
-                Divider()
-                Button("Delete Block", role: .destructive) {
-                    HapticsManager.shared.destructive()
-                    store.deleteBlock(in: documentId, blockId: block.id)
-                }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(.ultraThinMaterial, in: Capsule())
+        }
+        .onTapGesture {
+            HapticsManager.shared.tap()
+            let flags = NSEvent.modifierFlags
+            NSApp.keyWindow?.makeFirstResponder(nil)
+            if flags.contains(.shift) {
+                store.extendBlockSelection(in: documentId, to: block.id)
+            } else if flags.contains(.command) || isBlockSelectionMode {
+                store.toggleBlockSelection(block.id)
+            } else {
+                store.selectSingleBlock(block.id)
             }
-            .help("Click to select · Drag to reorder · Right-click for options")
+        }
+        .contextMenu {
+            Button("Open Command Menu (/)") { onOpenSlashMenu(block.id, nil) }
+            Button("Duplicate") { store.duplicateBlock(in: documentId, blockId: block.id) }
+            Button("Move Up") { store.moveBlock(in: documentId, blockId: block.id, offset: -1) }
+            Button("Move Down") { store.moveBlock(in: documentId, blockId: block.id, offset: 1) }
+            Divider()
+            Button("Delete Block", role: .destructive) {
+                HapticsManager.shared.destructive()
+                store.deleteBlock(in: documentId, blockId: block.id)
+            }
+        }
+        .help("Click to select · Drag to reorder · Right-click for options")
     }
 
     @ViewBuilder
@@ -565,14 +570,13 @@ struct BlockRowView: View, Equatable {
                 .frame(minWidth: 20, alignment: .trailing)
                 .padding(.top, 2)
         case .todo:
-            MinimalDocCheckboxControl(
+            TaskCheckboxControl(
                 state: block.task?.state ?? .pending,
-                inkColor: pageInkColor,
                 prefersDarkCheckmark: store.settings.accentColor.prefersDarkForeground(isDark: effectiveColorScheme == .dark)
             ) { newState in
                 store.setTaskState(docId: documentId, blockId: block.id, state: newState)
             }
-            .padding(.top, 2)
+            .padding(.top, 1.5)
         case .toggle:
             Button {
                 HapticsManager.shared.toggle()
@@ -1710,78 +1714,5 @@ struct BlockRowView: View, Equatable {
         case "malaysia", "planned": Color.blue.opacity(0.16)
         default: Color.primary.opacity(0.08)
         }
-    }
-}
-
-/// Minimal, iOS-consistent inline document checkbox control (crisp rounded square, no blurry glow).
-private struct MinimalDocCheckboxControl: View {
-    let state: TaskCompletionState
-    let inkColor: Color
-    let prefersDarkCheckmark: Bool
-    let onChange: (TaskCompletionState) -> Void
-
-    @State private var lastClickTimestamp: TimeInterval = 0
-    @State private var isHovered = false
-    @State private var isPressed = false
-
-    var body: some View {
-        Button {
-            let now = ProcessInfo.processInfo.systemUptime
-            let isRapidDoubleClick = (now - lastClickTimestamp) < 0.34
-            lastClickTimestamp = now
-
-            if isRapidDoubleClick {
-                HapticsManager.shared.taskCrossOutBuzz()
-                SoundManager.shared.playSubtlePop()
-                onChange(.canceled)
-            } else {
-                switch state {
-                case .pending:
-                    HapticsManager.shared.taskComplete()
-                    SoundManager.shared.playComplete()
-                    onChange(.completed)
-                case .completed, .canceled:
-                    HapticsManager.shared.tap()
-                    onChange(.pending)
-                }
-            }
-        } label: {
-            ZStack {
-                if state == .pending {
-                    RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                        .strokeBorder(
-                            inkColor.opacity(isHovered ? 0.68 : 0.42),
-                            lineWidth: 1.5
-                        )
-                        .background(
-                            RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                                .fill(isHovered ? inkColor.opacity(0.06) : Color.clear)
-                        )
-                        .frame(width: 16.5, height: 16.5)
-                } else {
-                    RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                        .fill(state == .canceled ? Color.red.opacity(0.82) : Color.accentColor)
-                        .frame(width: 16.5, height: 16.5)
-                    Image(systemName: state == .canceled ? "xmark" : "checkmark")
-                        .font(.system(size: 9.5, weight: .bold))
-                        .foregroundStyle(
-                            state == .canceled
-                                ? Color.white
-                                : (prefersDarkCheckmark ? Color.black.opacity(0.88) : Color.white)
-                        )
-                        .transition(.scale(scale: 0.6).combined(with: .opacity))
-                }
-            }
-            .scaleEffect(isPressed ? 0.90 : 1.0)
-            .animation(.spring(response: 0.2, dampingFraction: 0.78), value: state)
-            .animation(.easeOut(duration: 0.12), value: isHovered)
-            .frame(width: 20, height: 20)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering in
-            if isHovered != hovering { isHovered = hovering }
-        }
-        .help("Click to complete · Double-click to cross out")
     }
 }

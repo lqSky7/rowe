@@ -165,6 +165,7 @@ struct DocumentEditorView: View {
                                                                 block: block,
                                                                 listNumberIndex: listNumbers[block.id] ?? 1,
                                                                 isBlockSelected: selectedIds.contains(block.id),
+                                                                isBlockSelectionMode: !selectedIds.isEmpty,
                                                                 isActiveBlock: activeId == block.id,
                                                                 targetedCaretRequest: (caretReq?.blockId == block.id) ? caretReq : nil,
                                                                 evaluatedTableCells: block.kind == .table ? store.evaluatedTables[block.id] : nil,
