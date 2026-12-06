@@ -263,6 +263,7 @@ struct BlockRowView: View, Equatable {
         }()
 
         Text(block.content.isEmpty ? AttributedString(" ") : attr)
+            .font(CraftTheme.font(for: block.textStyle, family: effectiveFontFamily, isBold: block.isBold))
             .lineSpacing(block.textStyle == .body ? 4 : 3)
             .multilineTextAlignment(textAlignment)
             .fixedSize(horizontal: false, vertical: true)

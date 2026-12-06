@@ -129,12 +129,48 @@ struct RoweBlockTextView: NSViewRepresentable {
             strikeFraction: isStruckCompletedTask ? 1.0 : 0.0,
             omitParagraphStyle: true
         )
-        let swiftAttr = (try? AttributedString(nsAttr, including: \.appKit)) ?? AttributedString(block.content)
+        let swiftAttr = toSwiftUIAttributedString(nsAttr)
         if displayStringCache.count > 1200 {
             displayStringCache.removeAll(keepingCapacity: true)
         }
         displayStringCache[key] = swiftAttr
         return swiftAttr
+    }
+
+    /// Converts an NSAttributedString to native SwiftUI AttributedString attributes (`\.font`, `\.foregroundColor`, etc.)
+    /// so SwiftUI `Text` measures line wrapping with the exact rendered font instead of falling back to 13pt system body.
+    private static func toSwiftUIAttributedString(_ nsAttr: NSAttributedString) -> AttributedString {
+        var out = AttributedString(nsAttr.string)
+        let fullRange = NSRange(location: 0, length: nsAttr.length)
+        let nsString = nsAttr.string as NSString
+        nsAttr.enumerateAttributes(in: fullRange, options: []) { attrs, nsRange, _ in
+            guard let stringRange = Range(nsRange, in: nsAttr.string),
+                  let lower = AttributedString.Index(stringRange.lowerBound, within: out),
+                  let upper = AttributedString.Index(stringRange.upperBound, within: out) else {
+                _ = nsString
+                return
+            }
+            let swiftRange = lower..<upper
+            if let nsFont = attrs[.font] as? NSFont {
+                out[swiftRange].font = Font(nsFont)
+            }
+            if let fg = attrs[.foregroundColor] as? NSColor {
+                out[swiftRange].foregroundColor = Color(nsColor: fg)
+            }
+            if let bg = attrs[.backgroundColor] as? NSColor {
+                out[swiftRange].backgroundColor = Color(nsColor: bg)
+            }
+            if let strike = attrs[.strikethroughStyle] as? Int, strike != 0 {
+                out[swiftRange].strikethroughStyle = .single
+            }
+            if let underline = attrs[.underlineStyle] as? Int, underline != 0 {
+                out[swiftRange].underlineStyle = .single
+            }
+            if let url = attrs[.link] as? URL {
+                out[swiftRange].link = url
+            }
+        }
+        return out
     }
 
     @MainActor
