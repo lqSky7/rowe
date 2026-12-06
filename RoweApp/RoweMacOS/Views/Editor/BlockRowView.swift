@@ -163,7 +163,7 @@ struct BlockRowView: View, Equatable {
         let showSelector = isHovered || isBlockSelected || isBlockSelectionMode
         let prefersDarkCheck = store.settings.accentColor.prefersDarkForeground(isDark: effectiveColorScheme == .dark)
 
-        ZStack {
+        return ZStack {
             if isBlockSelected {
                 Circle()
                     .fill(Color.accentColor)
