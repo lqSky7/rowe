@@ -82,7 +82,6 @@ struct DocumentEditorView: View {
                                 .padding(.top, 56)
                                 .transition(.opacity.combined(with: .scale(scale: 0.97)))
                         } else {
-                            VStack(spacing: 0) {
                             ScrollViewReader { proxy in
                                 ScrollView {
                                     let pageWidth = min(
@@ -241,7 +240,7 @@ struct DocumentEditorView: View {
                                         }
                                         .padding(.horizontal, 28)
                                         .padding(.top, 60)
-                                        .padding(.bottom, 24)
+                                        .padding(.bottom, 110)
                                         .frame(maxWidth: .infinity)
                                         .background(
                                             Color.clear
@@ -326,11 +325,6 @@ struct DocumentEditorView: View {
                                     }
                                 }
                             }
-                            .clipped()
-
-                            // Dedicated bottom bar lane below the ScrollView so it never covers document content
-                            editorBottomFloatingBar
-                            }
                             .transition(.opacity.combined(with: .scale(scale: 0.985)))
                         }
                     }
@@ -341,6 +335,13 @@ struct DocumentEditorView: View {
                         .padding(.trailing, 18)
                         .padding(.top, 14)
                         .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: store.isLeftSidebarVisible)
+
+                    if !document.isLocked || store.isDocumentUnlocked(document.id) {
+                        VStack {
+                            Spacer()
+                            editorBottomFloatingBar
+                        }
+                    }
 
                     // Cursor-anchored, keyboard-navigable Liquid Glass Slash Menu
                     if isSlashMenuOpen {

@@ -258,6 +258,7 @@ struct BlockRowView: View, Equatable {
         }()
 
         Text(block.content.isEmpty ? AttributedString(" ") : attr)
+            .lineSpacing(block.textStyle == .body ? 4 : 3)
             .multilineTextAlignment(textAlignment)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 2)

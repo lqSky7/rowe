@@ -126,7 +126,8 @@ struct RoweBlockTextView: NSViewRepresentable {
             fontFamily: fontFamily,
             textColor: textColor,
             isStruckCompletedTask: isStruckCompletedTask,
-            strikeFraction: isStruckCompletedTask ? 1.0 : 0.0
+            strikeFraction: isStruckCompletedTask ? 1.0 : 0.0,
+            omitParagraphStyle: true
         )
         let swiftAttr = (try? AttributedString(nsAttr, including: \.appKit)) ?? AttributedString(block.content)
         if displayStringCache.count > 1200 {
@@ -152,7 +153,8 @@ struct RoweBlockTextView: NSViewRepresentable {
             fontFamily: fontFamily,
             textColor: textColor,
             isStruckCompletedTask: isStruckCompletedTask,
-            strikeFraction: isStruckCompletedTask ? 1.0 : 0.0
+            strikeFraction: isStruckCompletedTask ? 1.0 : 0.0,
+            useSwiftUILineSpacing: true
         )
         let storage = NSTextStorage(attributedString: nsAttr)
         let layoutManager = NSLayoutManager()
@@ -177,10 +179,16 @@ struct RoweBlockTextView: NSViewRepresentable {
         fontFamily: FontFamily,
         textColor: NSColor,
         isStruckCompletedTask: Bool,
-        strikeFraction: Double = 1.0
+        strikeFraction: Double = 1.0,
+        omitParagraphStyle: Bool = false,
+        useSwiftUILineSpacing: Bool = false
     ) -> NSAttributedString {
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineHeightMultiple = block.textStyle == .body ? 1.25 : 1.22
+        if useSwiftUILineSpacing {
+            paragraph.lineSpacing = block.textStyle == .body ? 4 : 3
+        } else {
+            paragraph.lineHeightMultiple = block.textStyle == .body ? 1.25 : 1.22
+        }
         switch block.alignment {
         case .leading: paragraph.alignment = .left
         case .center: paragraph.alignment = .center
@@ -197,9 +205,11 @@ struct RoweBlockTextView: NSViewRepresentable {
         )
         var baseAttrs: [NSAttributedString.Key: Any] = [
             .font: font,
-            .foregroundColor: isStruckCompletedTask ? textColor.withAlphaComponent(0.5) : textColor,
-            .paragraphStyle: paragraph
+            .foregroundColor: isStruckCompletedTask ? textColor.withAlphaComponent(0.5) : textColor
         ]
+        if !omitParagraphStyle {
+            baseAttrs[.paragraphStyle] = paragraph
+        }
         if block.isStrikethrough {
             baseAttrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
         }
