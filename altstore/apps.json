@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.41",
+          "buildVersion": "37",
+          "date": "2026-12-06",
+          "localizedDescription": "Large doc images setting, remembered scroll position across sessions, auto-scaling tables, fixed heading spacing/overlap, minimal macOS doc checkboxes, and non-overlapping macOS bottom bar.",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.41/Rowe-1.0.41.ipa",
+          "size": 9337507,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.40",
           "buildVersion": "36",
           "date": "2026-12-05",
