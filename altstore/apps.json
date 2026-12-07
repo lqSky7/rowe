@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.42",
+          "buildVersion": "38",
+          "date": "2026-12-07",
+          "localizedDescription": "Typing-intent backdrop frost bloom, drag-fade cap, deferred keyboard focus, and clipboard photo paste in Pinboard composer.",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.42/Rowe-1.0.42.ipa",
+          "size": 9345184,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.41",
           "buildVersion": "37",
           "date": "2026-12-06",
