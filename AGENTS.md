@@ -22,4 +22,13 @@ Whenever adding or modifying a domain feature, document subtype, entity, or bloc
    - Keep clickable hit targets generous (`>= 34×30pt` with explicit `.contentShape(...)` on macOS; `>= 44×44pt` on iOS).
    - Use the pure black-and-white isometric vector kit (`RoweIsometricArtwork.swift`) for all empty states and loading states.
 6. **Verification**
-   - Run `RoweCore` unit tests (`swift test`), `RoweServer` Go tests (`go test ./...`), `RoweIOS` syntax check (`swiftc -parse`), and `RoweMacOS` build (`./install.sh --build-only`) before committing.
+   - Run `RoweCore` unit tests (`swift test`), `RoweServer` Go tests (`go test ./...`), `RoweIOS` syntax check (`xcrun swiftc -parse`), and install/verify `RoweMacOS` locally (`cd RoweApp && ./install.sh`) before finishing.
+
+## 2. iOS & macOS Build / Release Workflow (Mandatory)
+- **NEVER run the iOS Simulator or build for iOS Simulator locally** (do not invoke `xcodebuild` targeting iOS Simulator or launch `simctl`).
+- Whenever making any iOS change:
+  1. Run a quick syntax check (`xcrun swiftc -parse`) on modified iOS files.
+  2. Automatically increment both `CFBundleShortVersionString` (patch version) and `CFBundleVersion` (build number) in `RoweApp/RoweIOS/Info.plist`.
+  3. Commit and push the changes to GitHub (`origin main`).
+  4. Trigger the GitHub Actions iOS release workflow (`gh workflow run release-ios.yml -f notes="..."`).
+- Always install the macOS app locally via `cd RoweApp && ./install.sh`.

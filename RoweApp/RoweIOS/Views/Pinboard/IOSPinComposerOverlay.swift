@@ -74,14 +74,8 @@ final class IOSPinBubbleCoordinator {
     }
 
     func captureBackdropIfNeeded() {
-        guard let view = snapshotSourceView, view.bounds.width > 20, view.bounds.height > 20 else { return }
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = min(UIScreen.main.scale, 2.0)
-        format.opaque = true
-        let renderer = UIGraphicsImageRenderer(bounds: view.bounds, format: format)
-        backdropSnapshot = renderer.image { _ in
-            view.drawHierarchy(in: view.bounds, afterScreenUpdates: false)
-        }
+        // No-op: native iOS 26 clear Liquid Glass refracts the live pinboard directly
+        // without capturing a static screenshot on the main thread.
     }
 
     func cancelTasks() {
@@ -297,83 +291,28 @@ private struct PinRefractingBackdropCanvas: View, Animatable {
         let r = metrics.cornerRadius
         let lensActive = min(1.0, max(0.0, metrics.power / 0.35))
         let blurProgress = min(1.0, max(0.0, settledBlur)) * focusProximity * max(0.0, 1.0 - launchProgress * 2.4)
-        let blurAmt = CGFloat(6.5 * blurProgress)
-        let interiorBlur = CGFloat(3.6 * blurProgress)
-        let veilOpacity = 0.20 * blurProgress
         let glassFade = max(0.0, 1.0 - launchProgress)
         let cardSolid = min(1.0, max(0.0, launchProgress))
 
         ZStack {
-            if blurProgress > 0.005 {
-                if let snap = backdropSnapshot {
-                    Image(uiImage: snap)
-                        .resizable()
-                        .frame(width: screenSize.width, height: screenSize.height)
-                        .blur(radius: blurAmt, opaque: true)
-                        .overlay(Color.black.opacity(isDark ? veilOpacity : veilOpacity * 0.55))
-                        .opacity(blurProgress)
-                } else {
-                    Color.black.opacity(veilOpacity)
-                }
-            }
-
             if lensActive > 0.01 || cardSolid > 0.01 {
                 RoundedRectangle(cornerRadius: r, style: .continuous)
-                    .fill(Color.black.opacity((isDark ? (0.34 - 0.08 * cardSolid) : (0.14 - 0.08 * cardSolid)) * max(lensActive, cardSolid)))
+                    .fill(Color.black.opacity((isDark ? (0.28 - 0.08 * cardSolid) : (0.12 - 0.06 * cardSolid)) * max(lensActive, cardSolid)))
                     .frame(width: w * (0.94 + 0.06 * cardSolid), height: h * (0.94 + 0.06 * cardSolid))
                     .blur(radius: 18 - 10 * cardSolid)
                     .position(x: metrics.x, y: metrics.y + (10 - 7 * cardSolid))
             }
 
             if glassFade > 0.01 {
-                if !reduceTransparency, let snap = backdropSnapshot, metrics.power > 0.02, lensActive > 0.01 {
-                    ZStack {
-                        Image(uiImage: snap)
-                            .resizable()
-                            .frame(width: screenSize.width, height: screenSize.height)
-                            .blur(radius: interiorBlur, opaque: true)
-
-                        if blurProgress > 0.05 {
-                            Ellipse()
-                                .fill(
-                                    RadialGradient(
-                                        colors: [
-                                            accentColor.opacity(0.20 * blurProgress),
-                                            accentColor.opacity(0.05 * blurProgress),
-                                            accentColor.opacity(0.0)
-                                        ],
-                                        center: .center,
-                                        startRadius: 2,
-                                        endRadius: max(16, metrics.halfW * 0.85)
-                                    )
-                                )
-                                .frame(width: w * 0.86, height: max(20, h * 0.42))
-                                .blur(radius: 8)
-                                .position(x: metrics.x, y: metrics.y + metrics.halfH * 0.62)
-                        }
-                    }
-                    .frame(width: screenSize.width, height: screenSize.height)
-                    .compositingGroup()
-                    .layerEffect(
-                        ShaderLibrary.pinBackdropLens(
-                            .float2(Float(metrics.x), Float(metrics.y)),
-                            .float2(Float(metrics.halfW), Float(metrics.halfH)),
-                            .float(Float(r)),
-                            .float(Float(metrics.power)),
-                            .float(Float(metrics.dispersion)),
-                            .float(isDark ? 1.0 : 0.0),
-                            .float(Float(blurProgress))
-                        ),
-                        maxSampleOffset: CGSize(width: 96, height: 96)
-                    )
-                    .opacity(glassFade)
-                } else {
-                    RoundedRectangle(cornerRadius: r, style: .continuous)
-                        .fill(.ultraThinMaterial)
-                        .frame(width: w, height: h)
-                        .position(x: metrics.x, y: metrics.y)
-                        .opacity(glassFade)
-                }
+                bubbleClearGlassSurface(
+                    width: w,
+                    height: h,
+                    cornerRadius: r,
+                    typingFrost: blurProgress,
+                    lensActive: lensActive
+                )
+                .position(x: metrics.x, y: metrics.y)
+                .opacity(glassFade)
             }
 
             if cardSolid > 0.005 {
@@ -387,31 +326,57 @@ private struct PinRefractingBackdropCanvas: View, Animatable {
                     .position(x: metrics.x, y: metrics.y)
                     .opacity(cardSolid)
             }
-
-            if glassFade > 0.01 {
-                RoundedRectangle(cornerRadius: r, style: .continuous)
-                    .strokeBorder(
-                        lensActive > 0.05
-                            ? AnyShapeStyle(LinearGradient(
-                                colors: [
-                                    .white.opacity(isDark ? 0.58 : 0.82),
-                                    .white.opacity(isDark ? 0.10 : 0.24),
-                                    accentColor.opacity(0.18 * max(0.35 * lensActive, blurProgress)),
-                                    .white.opacity(isDark ? 0.24 : 0.42)
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ))
-                            : AnyShapeStyle(Color.primary.opacity(isDark ? 0.16 : 0.10)),
-                        lineWidth: 1.0
-                    )
-                    .frame(width: w, height: h)
-                    .position(x: metrics.x, y: metrics.y)
-                    .opacity(glassFade)
-            }
         }
         .frame(width: screenSize.width, height: screenSize.height)
         .allowsHitTesting(false)
+    }
+
+    @ViewBuilder
+    private func bubbleClearGlassSurface(
+        width: CGFloat,
+        height: CGFloat,
+        cornerRadius: CGFloat,
+        typingFrost: Double,
+        lensActive: Double
+    ) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        ZStack {
+            // Native clear Liquid Glass (.glassEffect(.clear)) refracts ONLY the live background behind the bubble.
+            if #available(iOS 26.0, *), !reduceTransparency {
+                Color.clear
+                    .frame(width: width, height: height)
+                    .glassEffect(.clear, in: shape)
+            } else {
+                shape
+                    .fill(.ultraThinMaterial)
+                    .frame(width: width, height: height)
+                    .opacity(reduceTransparency ? 0.92 : max(0.18, typingFrost))
+                    .overlay(
+                        shape.strokeBorder(
+                            lensActive > 0.05
+                                ? AnyShapeStyle(LinearGradient(
+                                    colors: [
+                                        .white.opacity(isDark ? 0.50 : 0.78),
+                                        .white.opacity(isDark ? 0.10 : 0.22),
+                                        .white.opacity(isDark ? 0.22 : 0.40)
+                                    ],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                ))
+                                : AnyShapeStyle(Color.primary.opacity(isDark ? 0.16 : 0.10)),
+                            lineWidth: 1.0
+                        )
+                    )
+            }
+
+            // Typing legibility frost: .ultraThinMaterial fades smoothly into the composer's background
+            // based on typing intent and live on-screen bubble position (settledBlur * focusProximity),
+            // staying almost transparent whenever not actively typing.
+            shape
+                .fill(.ultraThinMaterial)
+                .frame(width: width, height: height)
+                .opacity(typingFrost)
+        }
     }
 }
 
@@ -611,7 +576,7 @@ struct IOSPinComposerOverlay: View {
                 resolvedAccent: resolvedAccent,
                 onAccentForeground: onAccentForeground,
                 cornerRadius: cornerRadius,
-                meniscusIntensity: reduceMotion ? 0 : 0.44,
+                meniscusIntensity: 0,
                 sloshVelocity: coordinator.sloshVelocity,
                 onDone: {
                     coordinator.isArmedForLaunch = coordinator.hasReadyContent
@@ -636,20 +601,13 @@ struct IOSPinComposerOverlay: View {
 
         case .composing, .draggingToLaunch:
             ZStack {
-                // LAYER A: Pure SwiftUI visual tree refracted by `pinInteriorMeniscus` (ZERO UIViewRepresentable!)
+                // LAYER A: Crisp SwiftUI composer visuals seated cleanly on top of clear Liquid Glass (no interior refraction).
                 pureSwiftUIComposerVisuals
                     .padding(.horizontal, 16)
                     .padding(.vertical, 13)
                     .frame(width: bubbleSize.width, height: bubbleSize.height, alignment: .topLeading)
-                    .compositingGroup()
-                    .modifier(PureSwiftUIMeniscusEffect(
-                        size: bubbleSize,
-                        cornerRadius: cornerRadius,
-                        intensity: reduceMotion ? 0 : (coordinator.mode == .composing ? 0.42 : 0.62),
-                        sloshVelocity: coordinator.sloshVelocity
-                    ))
 
-                // LAYER B: Invisible UIKit text/paste responder + hit targets OUTSIDE `.layerEffect`!
+                // LAYER B: Invisible UIKit text/paste responder + hit targets.
                 if coordinator.mode == .composing {
                     interactiveComposerControlsOverlay
                         .padding(.horizontal, 16)
