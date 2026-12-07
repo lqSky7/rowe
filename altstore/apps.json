@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.43",
+          "buildVersion": "39",
+          "date": "2026-12-07",
+          "localizedDescription": "iOS Pinboard composer: native clear Liquid Glass background (no interior button/text refraction), position-gated ultraThinMaterial typing frost, and deferred keyboard focus.",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.43/Rowe-1.0.43.ipa",
+          "size": 9334835,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.42",
           "buildVersion": "38",
           "date": "2026-12-07",
