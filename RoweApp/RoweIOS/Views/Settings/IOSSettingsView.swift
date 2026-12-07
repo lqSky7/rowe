@@ -50,28 +50,7 @@ struct IOSSettingsView: View {
                     .buttonStyle(.plain)
                     Divider().opacity(0.2).padding(.leading, 42)
                     NavigationLink { IOSFocusPatternsView(store: store) } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: "waveform.and.magnifyingglass")
-                                .font(.system(size: 15))
-                                .foregroundStyle(.secondary)
-                                .frame(width: 24)
-                            Text("Focus Patterns")
-                                .font(.system(size: 16))
-                                .foregroundStyle(.primary)
-                            Text("Beta")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .background(Capsule().fill(Color.primary.opacity(0.08)))
-                            Spacer()
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(.tertiary)
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 14)
-                        .contentShape(Rectangle())
+                        settingsRow("Focus Patterns", icon: "waveform.and.magnifyingglass", badge: "Beta")
                     }
                     .buttonStyle(.plain)
                     Divider().opacity(0.2).padding(.leading, 42)
@@ -94,6 +73,15 @@ struct IOSSettingsView: View {
                     Divider().opacity(0.2).padding(.leading, 42)
                     NavigationLink { IOSAccountSettingsView(store: store) } label: {
                         settingsRow("Account Settings", icon: "person.circle")
+                    }
+                    .buttonStyle(.plain)
+                    Divider().opacity(0.2).padding(.leading, 42)
+                    NavigationLink { IOSDeveloperOptionsView(store: store) } label: {
+                        settingsRow(
+                            "Developer Options",
+                            icon: "wrench.and.screwdriver",
+                            badge: store.settings.enableSyncDiagnostics ? "Logging" : nil
+                        )
                     }
                     .buttonStyle(.plain)
                 }
@@ -145,7 +133,7 @@ struct IOSSettingsView: View {
         }
     }
 
-    private func settingsRow(_ title: String, icon: String) -> some View {
+    private func settingsRow(_ title: String, icon: String, badge: String? = nil) -> some View {
         HStack(spacing: 14) {
             Image(systemName: icon)
                 .font(.system(size: 17))
@@ -154,6 +142,14 @@ struct IOSSettingsView: View {
             Text(title)
                 .font(.system(size: 16.5))
                 .foregroundStyle(.primary)
+            if let badge {
+                Text(badge)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(Color.primary.opacity(0.08)))
+            }
             Spacer()
             Image(systemName: "chevron.right")
                 .font(.system(size: 12, weight: .semibold))
@@ -760,5 +756,230 @@ private struct IOSSearchSettingsView: View {
         }
         .navigationTitle("Global Search & Index")
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+// MARK: - Developer Options & Sync Diagnostics (Available in Release Builds)
+
+private struct IOSSyncSharePayload: Identifiable {
+    let id = UUID()
+    let url: URL
+}
+
+private struct IOSSyncLogShareSheet: UIViewControllerRepresentable {
+    let url: URL
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: [url], applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+}
+
+private struct IOSDeveloperOptionsView: View {
+    @Bindable var store: WorkspaceStore
+    @State private var recentLines: [String] = []
+    @State private var logBytes: Int64 = 0
+    @State private var copiedConfirmation: Bool = false
+    @State private var sharePayload: IOSSyncSharePayload? = nil
+    @State private var isForcingSync: Bool = false
+
+    private var loggingEnabledBinding: Binding<Bool> {
+        Binding(
+            get: { store.settings.enableSyncDiagnostics || SyncDiagnosticLogger.shared.isEnabled },
+            set: { enabled in
+                IOSHaptics.shared.tap()
+                store.setSyncDiagnosticsEnabled(enabled)
+                refreshLogStats()
+            }
+        )
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 18) {
+                // Logging Toggle Card
+                VStack(alignment: .leading, spacing: 12) {
+                    Toggle(isOn: loggingEnabledBinding) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Sync Diagnostics Logging")
+                                .font(.system(size: 15.5, weight: .semibold))
+                            Text("Records pushes, pulls, SSE wakeups, clock skew, and (Sync Conflict) fork diffs locally so you can share them for debugging.")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .tint(Color.accentColor)
+                }
+                .padding(16)
+                .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.primary.opacity(0.07)))
+
+                // Live Sync State Card
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Live Sync State")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.secondary)
+
+                    devInfoRow("Device ID", value: String(store.diagnosticDeviceId.prefix(12)))
+                    Divider().opacity(0.2)
+                    devInfoRow("SSE Realtime", value: store.isRealtimeSyncConnected ? "Connected" : "Disconnected")
+                    Divider().opacity(0.2)
+                    devInfoRow("Watermark (ms)", value: "\(store.diagnosticWatermarkMs)")
+                    Divider().opacity(0.2)
+                    devInfoRow("Pending Dirty Docs", value: "\(store.pendingDirtyDocumentCount)")
+                    Divider().opacity(0.2)
+                    devInfoRow("Active Conflict Docs", value: "\(store.syncConflictDocumentCount)")
+                    Divider().opacity(0.2)
+                    devInfoRow(
+                        "Captured Logs",
+                        value: "\(SyncDiagnosticLogger.shared.entryCount()) entries · \(ByteCountFormatter.string(fromByteCount: logBytes, countStyle: .file))"
+                    )
+                }
+                .padding(16)
+                .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.primary.opacity(0.07)))
+
+                // Share & Actions Card
+                VStack(spacing: 10) {
+                    Button {
+                        IOSHaptics.shared.tap()
+                        if let url = store.exportSyncDiagnosticLogFile() {
+                            sharePayload = IOSSyncSharePayload(url: url)
+                        }
+                    } label: {
+                        Label("Share Sync Log File", systemImage: "square.and.arrow.up")
+                            .font(.system(size: 15, weight: .semibold))
+                            .frame(maxWidth: .infinity)
+                            .frame(minHeight: 44)
+                            .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Color.accentColor.opacity(0.18)))
+                    }
+                    .buttonStyle(RowePressScaleStyle())
+
+                    HStack(spacing: 10) {
+                        Button {
+                            IOSHaptics.shared.tap()
+                            UIPasteboard.general.string = store.buildSyncDiagnosticLogText()
+                            copiedConfirmation = true
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
+                                copiedConfirmation = false
+                            }
+                        } label: {
+                            Label(copiedConfirmation ? "Copied!" : "Copy Logs", systemImage: copiedConfirmation ? "checkmark" : "doc.on.doc")
+                                .font(.system(size: 14, weight: .medium))
+                                .frame(maxWidth: .infinity)
+                                .frame(minHeight: 44)
+                                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.08)))
+                        }
+                        .buttonStyle(RowePressScaleStyle())
+
+                        Button {
+                            IOSHaptics.shared.tap()
+                            isForcingSync = true
+                            Task {
+                                await store.syncWithBackend(forceFullPull: true)
+                                isForcingSync = false
+                                refreshLogStats()
+                            }
+                        } label: {
+                            Label(isForcingSync ? "Syncing…" : "Force Full Sync", systemImage: "arrow.triangle.2.circlepath")
+                                .font(.system(size: 14, weight: .medium))
+                                .frame(maxWidth: .infinity)
+                                .frame(minHeight: 44)
+                                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.08)))
+                        }
+                        .disabled(isForcingSync)
+                        .buttonStyle(RowePressScaleStyle())
+                    }
+
+                    Button(role: .destructive) {
+                        IOSHaptics.shared.tap()
+                        SyncDiagnosticLogger.shared.clear()
+                        refreshLogStats()
+                    } label: {
+                        Label("Clear Captured Logs", systemImage: "trash")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(.red)
+                            .frame(maxWidth: .infinity)
+                            .frame(minHeight: 44)
+                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.red.opacity(0.10)))
+                    }
+                    .buttonStyle(RowePressScaleStyle())
+                }
+                .padding(16)
+                .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.primary.opacity(0.07)))
+
+                // Recent Log Preview Card
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("Recent Log Entries")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button {
+                            IOSHaptics.shared.tap()
+                            refreshLogStats()
+                        } label: {
+                            Label("Refresh", systemImage: "arrow.clockwise")
+                                .font(.system(size: 12.5, weight: .medium))
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    if recentLines.isEmpty {
+                        Text("No log entries yet. Turn on Sync Diagnostics Logging above, then edit or sync across devices.")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(.secondary)
+                            .padding(.vertical, 8)
+                    } else {
+                        ScrollView(.horizontal, showsIndicators: true) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                ForEach(Array(recentLines.enumerated()), id: \.offset) { _, line in
+                                    Text(line)
+                                        .font(.system(size: 10.5, design: .monospaced))
+                                        .foregroundStyle(logLineColor(line))
+                                        .textSelection(.enabled)
+                                }
+                            }
+                            .padding(10)
+                        }
+                        .frame(maxHeight: 280)
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.black.opacity(0.25)))
+                    }
+                }
+                .padding(16)
+                .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.primary.opacity(0.07)))
+            }
+            .padding(18)
+        }
+        .navigationTitle("Developer Options")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            refreshLogStats()
+        }
+        .sheet(item: $sharePayload) { payload in
+            IOSSyncLogShareSheet(url: payload.url)
+        }
+    }
+
+    private func refreshLogStats() {
+        recentLines = SyncDiagnosticLogger.shared.recentLines(limit: 80).reversed()
+        logBytes = SyncDiagnosticLogger.shared.totalLogByteCount()
+    }
+
+    private func logLineColor(_ line: String) -> Color {
+        if line.contains("[CONFLICT]") { return .orange }
+        if line.contains("[ERROR]") { return .red }
+        return .primary
+    }
+
+    private func devInfoRow(_ label: String, value: String) -> some View {
+        HStack {
+            Text(label)
+                .font(.system(size: 14))
+                .foregroundStyle(.secondary)
+            Spacer()
+            Text(value)
+                .font(.system(size: 13.5, weight: .medium, design: .monospaced))
+                .foregroundStyle(.primary)
+        }
     }
 }

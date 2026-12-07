@@ -680,6 +680,47 @@ struct SettingsView: View {
                 "Sync History",
                 value: "New: \(store.syncDiagnostics.pendingCount) > Uploading: \(store.syncDiagnostics.uploadingCount) > Synced: \(store.syncDiagnostics.syncedCount)"
             )
+            Divider().opacity(0.25)
+            statRow("Device ID", value: String(store.diagnosticDeviceId.prefix(12)))
+            Divider().opacity(0.25)
+            statRow("Pending Dirty Docs", value: "\(store.pendingDirtyDocumentCount)")
+            Divider().opacity(0.25)
+            statRow("Active Conflict Docs", value: "\(store.syncConflictDocumentCount)")
+        }
+
+        settingsCard {
+            Toggle(
+                isOn: Binding(
+                    get: { store.settings.enableSyncDiagnostics || SyncDiagnosticLogger.shared.isEnabled },
+                    set: { enabled in
+                        HapticsManager.shared.tap()
+                        store.setSyncDiagnosticsEnabled(enabled)
+                    }
+                )
+            ) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Sync Diagnostics Logging")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text("Records pushes, pulls, SSE wakeups, clock skew, and (Sync Conflict) fork diffs locally for debugging.")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Divider().opacity(0.25)
+            HStack(spacing: 10) {
+                GlassPillButton("Copy Sync Logs", systemImage: "doc.on.doc") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(store.buildSyncDiagnosticLogText(), forType: .string)
+                }
+                GlassPillButton("Reveal Log File", systemImage: "folder") {
+                    if let url = store.exportSyncDiagnosticLogFile() {
+                        NSWorkspace.shared.activateFileViewerSelecting([url])
+                    }
+                }
+                GlassPillButton("Clear Logs", systemImage: "trash") {
+                    SyncDiagnosticLogger.shared.clear()
+                }
+            }
         }
 
         settingsCard {

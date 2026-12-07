@@ -303,6 +303,9 @@ public final class WorkspaceStore {
             }
             self.connections = loaded.connections
             self.settings = loaded.settings
+            if loaded.settings.enableSyncDiagnostics {
+                SyncDiagnosticLogger.shared.setEnabled(true)
+            }
             UserDefaults.standard.set(loaded.settings.hasCompletedOnboarding, forKey: "rowe.hasCompletedOnboarding")
             UserDefaults.standard.set(loaded.settings.appearanceMode.rawValue, forKey: "rowe.appearanceMode")
             self.vaultEnvelope = loaded.vaultEnvelope
@@ -3023,9 +3026,75 @@ public final class WorkspaceStore {
     }
 
     public func resetSync() {
+        SyncDiagnosticLogger.shared.log("SYNC", "resetSync() requested by user")
         Task {
             await syncScheduler.resetSyncState()
         }
+    }
+
+    // MARK: - Sync Diagnostics & Developer Logging
+
+    public var diagnosticDeviceId: String { deviceId }
+    public var diagnosticWatermarkMs: Int64 { lastSyncServerTimeMs }
+    public var pendingDirtyDocumentCount: Int { dirtyDocumentIds.count }
+    public var syncConflictDocumentCount: Int {
+        documents.filter { !$0.isTrashed && $0.title.hasSuffix("(Sync Conflict)") }.count
+    }
+
+    public func setSyncDiagnosticsEnabled(_ enabled: Bool) {
+        updateSettings { $0.enableSyncDiagnostics = enabled }
+        SyncDiagnosticLogger.shared.setEnabled(enabled)
+        if enabled {
+            SyncDiagnosticLogger.shared.log(
+                "STATE",
+                "snapshot dev=\(deviceId.prefix(8)) signedIn=\(isSignedIn) sse=\(isRealtimeSyncConnected) watermarkMs=\(lastSyncServerTimeMs) docs=\(documents.count) dirty=\(dirtyDocumentIds.count) conflicts=\(syncConflictDocumentCount)"
+            )
+        }
+    }
+
+    public func syncDiagnosticsHeader() -> String {
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let serverURL = authSession?.serverURL ?? "(signed out)"
+        let lastSyncStr = lastSuccessfulSyncAt.map { SyncDiagnosticLogger.isoMs($0) } ?? "never"
+        let conflictTitles = documents
+            .filter { !$0.isTrashed && $0.title.hasSuffix("(Sync Conflict)") }
+            .prefix(10)
+            .map { "\($0.id.prefix(8)):\($0.title)" }
+            .joined(separator: ", ")
+        return """
+        Platform: \(SyncDiagnosticLogger.platformTag) \(ProcessInfo.processInfo.operatingSystemVersionString)
+        App Version: \(SyncDiagnosticLogger.appVersionSummary)
+        Device ID: \(deviceId)
+        Server URL: \(serverURL)
+        Signed In: \(isSignedIn) | SSE Connected: \(isRealtimeSyncConnected)
+        Local Clock (ms): \(nowMs) (\(SyncDiagnosticLogger.isoMs(Date())))
+        Last Sync Watermark (ms): \(lastSyncServerTimeMs)
+        Last Successful Sync: \(lastSyncStr) | Status: \(lastSyncStatusMessage ?? "none")
+        Documents: \(documents.count) | Pending Dirty: \(dirtyDocumentIds.count) | Active Conflicts: \(syncConflictDocumentCount)
+        Conflict Samples: \(conflictTitles.isEmpty ? "none" : conflictTitles)
+        """
+    }
+
+    public func buildSyncDiagnosticLogText() -> String {
+        SyncDiagnosticLogger.shared.buildExportString(header: syncDiagnosticsHeader())
+    }
+
+    public func exportSyncDiagnosticLogFile() -> URL? {
+        SyncDiagnosticLogger.shared.writeExportFile(header: syncDiagnosticsHeader())
+    }
+
+    private static func summarizeFirstBlockDiff(local: [Block], remote: [Block]) -> String {
+        let count = max(local.count, remote.count)
+        for i in 0..<count {
+            let l: Block? = i < local.count ? local[i] : nil
+            let r: Block? = i < remote.count ? remote[i] : nil
+            if l != r {
+                let lDesc = l.map { "id=\($0.id.prefix(8)) kind=\($0.kind.rawValue) len=\($0.content.count) upd=\(SyncDiagnosticLogger.isoMs($0.updatedAt))" } ?? "nil"
+                let rDesc = r.map { "id=\($0.id.prefix(8)) kind=\($0.kind.rawValue) len=\($0.content.count) upd=\(SyncDiagnosticLogger.isoMs($0.updatedAt))" } ?? "nil"
+                return "idx=\(i) local(\(lDesc)) vs remote(\(rDesc))"
+            }
+        }
+        return "none"
     }
 
     // MARK: - Private Helpers
@@ -3061,8 +3130,16 @@ public final class WorkspaceStore {
 
     private func persistAndReindex(_ doc: RoweDocument, fastSync: Bool = false) {
         dirtyDocumentIds.insert(doc.id)
-        dirtyDocumentVersions[doc.id, default: 0] &+= 1
+        let newVer = (dirtyDocumentVersions[doc.id] ?? 0) &+ 1
+        dirtyDocumentVersions[doc.id] = newVer
         pendingReindexDocIds.insert(doc.id)
+        if SyncDiagnosticLogger.shared.isEnabled {
+            let knownServer = lastServerUpdatedAtByDoc[doc.id]
+            SyncDiagnosticLogger.shared.log(
+                "DIRTY",
+                "doc=\(doc.id.prefix(8)) title=\"\(doc.displayTitle.prefix(28))\" ver=\(newVer) fast=\(fastSync) localUpd=\(SyncDiagnosticLogger.isoMs(doc.updatedAt)) knownSrv=\(SyncDiagnosticLogger.isoMs(knownServer)) blocks=\(doc.blocks.count)"
+            )
+        }
         scheduleDebouncedCloudSync(delayOverride: fastSync ? 0.08 : nil)
         schedulePersistence(debounceMs: fastSync ? 120 : 450)
     }
@@ -3227,6 +3304,7 @@ public final class WorkspaceStore {
                                 guard let self else { return }
                                 self.isRealtimeSyncConnected = true
                                 self.lastSSEActivityAt = Date()
+                                SyncDiagnosticLogger.shared.log("SSE", "connected dev=\(self.deviceId.prefix(8))")
                             }
                         },
                         onHeartbeat: { [weak self] in
@@ -3238,6 +3316,7 @@ public final class WorkspaceStore {
                         await MainActor.run { [weak self] in
                             guard let self else { return }
                             self.lastSSEActivityAt = Date()
+                            SyncDiagnosticLogger.shared.log("SSE", "event type=\(evt.type) dirtyCount=\(self.dirtyDocumentIds.count) isSyncing=\(self.isSyncing)")
                             if evt.type == "focus.updated" {
                                 // GET-only pull (only when Focus Patterns Beta is enabled)
                                 if self.focusBehavior.isEnabled {
@@ -3249,9 +3328,11 @@ public final class WorkspaceStore {
                         }
                     }
                     self.isRealtimeSyncConnected = false
+                    SyncDiagnosticLogger.shared.log("SSE", "stream ended cleanly; reconnecting")
                     retryDelay = 1.0
                 } catch BackendError.unauthorized {
                     self.isRealtimeSyncConnected = false
+                    SyncDiagnosticLogger.shared.log("SSE", "unauthorized; refreshing token")
                     // Immediately refresh and reconnect with zero backoff on token expiry.
                     do {
                         _ = try await self.refreshSessionSerialized()
@@ -3259,12 +3340,15 @@ public final class WorkspaceStore {
                         continue
                     } catch BackendError.unauthorized {
                         self.lastSyncStatusMessage = "Session expired — please sign in again"
+                        SyncDiagnosticLogger.shared.log("SSE", "token refresh unauthorized; stopping SSE")
                         return
                     } catch {
                         // Transient network error while refreshing; back off and retry.
+                        SyncDiagnosticLogger.shared.log("SSE", "token refresh transient error: \(error.localizedDescription)")
                     }
                 } catch {
                     self.isRealtimeSyncConnected = false
+                    SyncDiagnosticLogger.shared.log("SSE", "error: \(error.localizedDescription) retryIn=\(String(format: "%.1f", retryDelay))s")
                 }
                 try? await Task.sleep(nanoseconds: UInt64(retryDelay * 1_000_000_000))
                 retryDelay = min(15.0, retryDelay * 1.6)
@@ -3500,8 +3584,10 @@ public final class WorkspaceStore {
         if isSyncing {
             // Never drop a concurrent task edit or SSE wakeup — queue one immediate follow-up pass.
             needsFollowUpSync = true
+            SyncDiagnosticLogger.shared.log("SYNC", "deferred (already syncing) dirty=\(dirtyDocumentIds.count)")
             return
         }
+        let syncId = String(UUID().uuidString.prefix(6))
         isSyncing = true
         syncDebounceTask?.cancel()
         syncDebounceTask = nil
@@ -3529,12 +3615,17 @@ public final class WorkspaceStore {
             var pendingIds = (lastSyncServerTimeMs == 0) ? Set(documents.map(\.id)) : dirtyDocumentIds
             // 5s overlap window eliminates boundary skips even when pushes take >1s across devices.
             let sinceWatermark: Int64 = forceFullPull ? 0 : max(0, lastSyncServerTimeMs - 5000)
+            SyncDiagnosticLogger.shared.log(
+                "SYNC",
+                "START id=\(syncId) dev=\(deviceId.prefix(8)) forceFull=\(forceFullPull) watermarkMs=\(lastSyncServerTimeMs) sinceMs=\(sinceWatermark) pendingDirty=\(pendingIds.count)"
+            )
 
             // Step 1: Pull delta first so tombstones and concurrent edits on another device are applied safely
             let previousWatermark = lastSyncServerTimeMs
             let pulled = try await withAuthorizedSession { sess in
                 try await self.backendClient.syncPull(serverURL: sess.serverURL, accessToken: sess.accessToken, sinceMs: sinceWatermark)
             }
+            let localNowAfterPullMs = Int64(Date().timeIntervalSince1970 * 1000)
             let deletedRemoteIds = Set(pulled.documents.filter { $0.deletedAt != nil }.map(\.id))
             pendingIds.subtract(deletedRemoteIds)
             // Snapshot local tasks synchronously RIGHT BEFORE mergeRemoteDocuments (after network await)
@@ -3542,6 +3633,10 @@ public final class WorkspaceStore {
             // misclassified as remote downsync changes.
             let tasksBeforeMerge = allTasks().map(\.block)
             let mergedAnyRemoteChange = mergeRemoteDocuments(pulled.documents, localDirtyIds: pendingIds)
+            SyncDiagnosticLogger.shared.log(
+                "PULL",
+                "id=\(syncId) pulled=\(pulled.documents.count) deleted=\(deletedRemoteIds.count) mergedAny=\(mergedAnyRemoteChange) srvTimeMs=\(pulled.serverTime) clockSkewMs=\(localNowAfterPullMs - pulled.serverTime)"
+            )
             if mergedAnyRemoteChange {
                 syncPulseDirection = .received
                 syncPulseId = UUID()
@@ -3585,7 +3680,11 @@ public final class WorkspaceStore {
                 if !currentBatch.isEmpty { batches.append(currentBatch) }
 
                 var latestServerTime = pulled.serverTime
-                for batch in batches {
+                for (batchIdx, batch) in batches.enumerated() {
+                    if SyncDiagnosticLogger.shared.isEnabled {
+                        let idsList = batch.prefix(8).map { String($0.id.prefix(8)) }.joined(separator: ",")
+                        SyncDiagnosticLogger.shared.log("PUSH", "id=\(syncId) batch=\(batchIdx + 1)/\(batches.count) count=\(batch.count) docs=[\(idsList)]")
+                    }
                     let pushed = try await withAuthorizedSession { sess in
                         try await self.backendClient.syncPush(serverURL: sess.serverURL, accessToken: sess.accessToken, documents: batch, deviceId: deviceId)
                     }
@@ -3593,7 +3692,15 @@ public final class WorkspaceStore {
                         if let serverUpdated = serverDoc.updatedAt {
                             lastServerUpdatedAtByDoc[serverDoc.id] = serverUpdated
                             if let idx = documents.firstIndex(where: { $0.id == serverDoc.id }) {
+                                let prevLocalUpd = documents[idx].updatedAt
                                 documents[idx].updatedAt = serverUpdated
+                                if SyncDiagnosticLogger.shared.isEnabled {
+                                    let skewMs = Int((serverUpdated.timeIntervalSince(prevLocalUpd) * 1000).rounded())
+                                    SyncDiagnosticLogger.shared.log(
+                                        "PUSH_ACK",
+                                        "id=\(syncId) doc=\(serverDoc.id.prefix(8)) srvUpd=\(SyncDiagnosticLogger.isoMs(serverUpdated)) prevLocalUpd=\(SyncDiagnosticLogger.isoMs(prevLocalUpd)) deltaMs=\(skewMs)"
+                                    )
+                                }
                             }
                         }
                     }
@@ -3632,6 +3739,10 @@ public final class WorkspaceStore {
                     dirtyDocumentIds.remove(id)
                 } else {
                     needsFollowUpSync = true
+                    SyncDiagnosticLogger.shared.log(
+                        "SYNC",
+                        "id=\(syncId) inFlightEdit doc=\(id.prefix(8)) pushedVer=\(pushedVersions[id] ?? 0) currentVer=\(dirtyDocumentVersions[id] ?? 0)"
+                    )
                 }
             }
             dirtyDocumentIds.subtract(deletedRemoteIds)
@@ -3640,13 +3751,19 @@ public final class WorkspaceStore {
             let now = Date()
             lastSuccessfulSyncAt = now
             lastSyncStatusMessage = "Synced at \(now.formatted(date: .omitted, time: .shortened))"
+            SyncDiagnosticLogger.shared.log(
+                "SYNC",
+                "DONE id=\(syncId) newWatermarkMs=\(lastSyncServerTimeMs) remainingDirty=\(dirtyDocumentIds.count) followUp=\(needsFollowUpSync)"
+            )
             await database.scheduleSave(makeSnapshot())
         } catch BackendError.unauthorized {
             consecutiveSyncFailures = 0
             lastSyncStatusMessage = "Session expired — please sign in again"
+            SyncDiagnosticLogger.shared.log("ERROR", "id=\(syncId) unauthorized")
         } catch {
             consecutiveSyncFailures += 1
             let backoffSecs = min(30.0, 2.0 * pow(2.0, Double(consecutiveSyncFailures - 1)))
+            SyncDiagnosticLogger.shared.log("ERROR", "id=\(syncId) fail#\(consecutiveSyncFailures) backoff=\(Int(backoffSecs))s err=\(error.localizedDescription)")
             if case BackendError.serverError(let msg) = error {
                 lastSyncStatusMessage = "Sync error (\(msg)) · retrying in \(Int(backoffSecs))s"
             } else {
@@ -3724,8 +3841,13 @@ public final class WorkspaceStore {
                 // Skip exact echoes of our own recent pushes returned by the 5s overlap pull window.
                 if let knownServerTs = lastServerUpdatedAtByDoc[r.id],
                    abs(knownServerTs.timeIntervalSince(remoteUpdated)) < 0.002 {
+                    SyncDiagnosticLogger.shared.log(
+                        "MERGE",
+                        "ECHO_SKIP doc=\(r.id.prefix(8)) ts=\(SyncDiagnosticLogger.isoMs(remoteUpdated)) localDirty=\(isLocalDirty)"
+                    )
                     continue
                 }
+                let prevKnownServerTs = lastServerUpdatedAtByDoc[r.id]
 
                 var decodedEnv: SyncDocumentPayloadEnvelope? = nil
                 if !r.isLocked {
@@ -3854,6 +3976,10 @@ public final class WorkspaceStore {
                     let sameStyle = (decodedRemoteStyle == nil || decodedRemoteStyle == localDoc.style)
                     if sameBlocks && sameTitle && sameStyle {
                         documents[idx].updatedAt = max(localDoc.updatedAt, remoteUpdated)
+                        SyncDiagnosticLogger.shared.log(
+                            "MERGE",
+                            "CONFLICT_DEDUP doc=\(r.id.prefix(8)) title=\"\(localDoc.displayTitle.prefix(28))\" localUpd=\(SyncDiagnosticLogger.isoMs(localDoc.updatedAt)) remoteUpd=\(SyncDiagnosticLogger.isoMs(remoteUpdated))"
+                        )
                         continue
                     }
                     let conflictDoc = RoweDocument(
@@ -3871,9 +3997,24 @@ public final class WorkspaceStore {
                         authorName: space.authorName,
                         updatedAt: remoteUpdated
                     )
+                    if SyncDiagnosticLogger.shared.isEnabled {
+                        let deltaMs = Int((remoteUpdated.timeIntervalSince(localDoc.updatedAt) * 1000).rounded())
+                        let diffSummary = Self.summarizeFirstBlockDiff(local: localDoc.blocks, remote: decodedRemoteBlocks ?? [])
+                        SyncDiagnosticLogger.shared.log(
+                            "CONFLICT",
+                            "FORK doc=\(r.id.prefix(8)) conflictId=\(conflictDoc.id.prefix(8)) title=\"\(localDoc.displayTitle.prefix(28))\" dirtyVer=\(dirtyDocumentVersions[r.id] ?? 0) localUpd=\(SyncDiagnosticLogger.isoMs(localDoc.updatedAt)) remoteUpd=\(SyncDiagnosticLogger.isoMs(remoteUpdated)) deltaMs=\(deltaMs) prevKnownSrv=\(SyncDiagnosticLogger.isoMs(prevKnownServerTs)) sameBlocks=\(sameBlocks) sameTitle=\(sameTitle) sameStyle=\(sameStyle) localBlocks=\(localDoc.blocks.count) remoteBlocks=\(decodedRemoteBlocks?.count ?? -1) locked=\(r.isLocked) firstDiff={\(diffSummary)}"
+                        )
+                    }
                     documents.insert(conflictDoc, at: 0)
                     mergedAny = true
                 } else if !isLocalDirty || remoteUpdated > localDoc.updatedAt {
+                    if SyncDiagnosticLogger.shared.isEnabled {
+                        let deltaMs = Int((remoteUpdated.timeIntervalSince(localDoc.updatedAt) * 1000).rounded())
+                        SyncDiagnosticLogger.shared.log(
+                            "MERGE",
+                            "OVERWRITE doc=\(r.id.prefix(8)) title=\"\(r.title.prefix(28))\" localDirty=\(isLocalDirty) localUpd=\(SyncDiagnosticLogger.isoMs(localDoc.updatedAt)) remoteUpd=\(SyncDiagnosticLogger.isoMs(remoteUpdated)) deltaMs=\(deltaMs) prevKnownSrv=\(SyncDiagnosticLogger.isoMs(prevKnownServerTs))"
+                        )
+                    }
                     documents[idx].title = r.title
                     documents[idx].folderId = (r.folderId?.isEmpty == false) ? r.folderId : nil
                     documents[idx].isLocked = r.isLocked
@@ -3908,6 +4049,12 @@ public final class WorkspaceStore {
                         documents[idx].encryptedPayload = nil
                     }
                     mergedAny = true
+                } else if SyncDiagnosticLogger.shared.isEnabled {
+                    let deltaMs = Int((remoteUpdated.timeIntervalSince(localDoc.updatedAt) * 1000).rounded())
+                    SyncDiagnosticLogger.shared.log(
+                        "MERGE",
+                        "SKIP_OLDER_REMOTE doc=\(r.id.prefix(8)) title=\"\(r.title.prefix(28))\" localDirty=\(isLocalDirty) localUpd=\(SyncDiagnosticLogger.isoMs(localDoc.updatedAt)) remoteUpd=\(SyncDiagnosticLogger.isoMs(remoteUpdated)) deltaMs=\(deltaMs)"
+                    )
                 }
             } else {
                 var decodedEnv: SyncDocumentPayloadEnvelope? = nil

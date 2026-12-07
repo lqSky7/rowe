@@ -172,6 +172,8 @@ public struct AppSettings: Codable, Hashable, Sendable {
     public var searchAutoDeepen: Bool
     public var searchCacheLimit: Int
 
+    public var enableSyncDiagnostics: Bool
+
     public init(
         appearanceMode: AppearanceMode = .system,
         accentColor: AccentColorChoice = .graphite,
@@ -201,7 +203,8 @@ public struct AppSettings: Codable, Hashable, Sendable {
         dailyEmailEnabled: Bool = false,
         searchMaxDepth: SearchMaxDepth = .everything,
         searchAutoDeepen: Bool = true,
-        searchCacheLimit: Int = 128
+        searchCacheLimit: Int = 128,
+        enableSyncDiagnostics: Bool = false
     ) {
         self.appearanceMode = appearanceMode
         self.accentColor = accentColor
@@ -232,6 +235,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
         self.searchMaxDepth = searchMaxDepth
         self.searchAutoDeepen = searchAutoDeepen
         self.searchCacheLimit = searchCacheLimit
+        self.enableSyncDiagnostics = enableSyncDiagnostics
     }
 
     public init(from decoder: Decoder) throws {
@@ -265,6 +269,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
         searchMaxDepth = try c.decodeIfPresent(SearchMaxDepth.self, forKey: .searchMaxDepth) ?? .everything
         searchAutoDeepen = try c.decodeIfPresent(Bool.self, forKey: .searchAutoDeepen) ?? true
         searchCacheLimit = try c.decodeIfPresent(Int.self, forKey: .searchCacheLimit) ?? 128
+        enableSyncDiagnostics = try c.decodeIfPresent(Bool.self, forKey: .enableSyncDiagnostics) ?? false
     }
 }
 
