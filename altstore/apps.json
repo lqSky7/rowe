@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.44",
+          "buildVersion": "40",
+          "date": "2026-12-07",
+          "localizedDescription": "Added Developer Options with release-safe Sync Diagnostics Logging (shareable log file + live viewer) for debugging iOS/macOS sync conflicts, and fixed Focus Patterns row alignment in Settings.",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.44/Rowe-1.0.44.ipa",
+          "size": 9410469,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.43",
           "buildVersion": "39",
           "date": "2026-12-07",
