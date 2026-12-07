@@ -54,36 +54,16 @@ struct CraftWindowShell: View {
                     .frame(width: 0, height: 0)
                     .allowsHitTesting(false)
 
-                HStack(spacing: 0) {
-                    if sidebarShown {
-                        ZStack(alignment: .trailing) {
-                            leftSidebarContent
-                                .frame(width: appliedSidebarWidth)
-                                .background(MacSidebarBackdrop())
+                let isDocumentDest: Bool = {
+                    if case .document = store.currentDestination { return true }
+                    return false
+                }()
 
-                            Rectangle()
-                                .fill(Color.clear)
-                                .frame(width: 6)
-                                .contentShape(Rectangle())
-                                .onHover { hovering in
-                                    if hovering { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
-                                }
-                                .gesture(
-                                    DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                                        .onChanged { value in
-                                            if dragStartSidebarWidth == nil {
-                                                dragStartSidebarWidth = store.leftSidebarWidth
-                                            }
-                                            let proposed = (dragStartSidebarWidth ?? 240) + value.translation.width
-                                            applySidebarResize(proposed: proposed, containerWidth: containerWidth)
-                                        }
-                                        .onEnded { _ in
-                                            dragStartSidebarWidth = nil
-                                        }
-                                )
-                        }
-                        .zIndex(2)
-                        .ignoresSafeArea(edges: .top)
+                HStack(spacing: 0) {
+                    if sidebarShown && !isDocumentDest {
+                        leftSidebarPane(width: appliedSidebarWidth, containerWidth: containerWidth)
+                            .zIndex(2)
+                            .ignoresSafeArea(edges: .top)
                     }
 
                     ZStack {
@@ -115,6 +95,21 @@ struct CraftWindowShell: View {
                 }
                 .ignoresSafeArea(edges: .top)
 
+                // In Document views, float the left sidebar as a GPU-composited glass drawer so
+                // opening/closing it NEVER resizes or re-lays out large documents.
+                if sidebarShown && isDocumentDest {
+                    leftSidebarPane(width: appliedSidebarWidth, containerWidth: containerWidth)
+                        .overlay(alignment: .trailing) {
+                            Rectangle()
+                                .fill(Color.primary.opacity(0.08))
+                                .frame(width: 1)
+                        }
+                        .shadow(color: .black.opacity(isDarkAppearance ? 0.42 : 0.14), radius: 22, x: 4, y: 0)
+                        .transition(.move(edge: .leading).combined(with: .opacity))
+                        .zIndex(3)
+                        .ignoresSafeArea(edges: .top)
+                }
+
                 // Floating glass sidebar-reopen button aligned dead-level with top bar buttons
                 if !sidebarShown && !store.isFocusMode {
                     GlassCircleButton(systemImage: "sidebar.left", helpText: "Show Sidebar (⌘[)", size: 32) {
@@ -125,6 +120,7 @@ struct CraftWindowShell: View {
                     .padding(.leading, 18)
                     .padding(.top, 14)
                     .ignoresSafeArea(edges: .top)
+                    .zIndex(4)
                 }
 
                 if store.isQuickOpenPresented {
@@ -324,6 +320,36 @@ struct CraftWindowShell: View {
                 NSEvent.removeMonitor(m)
                 globalKeyMonitor = nil
             }
+        }
+    }
+
+    @ViewBuilder
+    private func leftSidebarPane(width: Double, containerWidth: Double) -> some View {
+        ZStack(alignment: .trailing) {
+            leftSidebarContent
+                .frame(width: width)
+                .background(MacSidebarBackdrop())
+
+            Rectangle()
+                .fill(Color.clear)
+                .frame(width: 6)
+                .contentShape(Rectangle())
+                .onHover { hovering in
+                    if hovering { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+                }
+                .gesture(
+                    DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                        .onChanged { value in
+                            if dragStartSidebarWidth == nil {
+                                dragStartSidebarWidth = store.leftSidebarWidth
+                            }
+                            let proposed = (dragStartSidebarWidth ?? 240) + value.translation.width
+                            applySidebarResize(proposed: proposed, containerWidth: containerWidth)
+                        }
+                        .onEnded { _ in
+                            dragStartSidebarWidth = nil
+                        }
+                )
         }
     }
 

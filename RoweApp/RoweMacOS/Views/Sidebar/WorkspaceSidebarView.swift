@@ -31,7 +31,7 @@ struct WorkspaceSidebarView: View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
                 Spacer()
-                GlassCircleButton(systemImage: "sidebar.left", helpText: "Hide Sidebar (⌘[)", size: 30) {
+                GlassCircleButton(systemImage: "sidebar.left", helpText: "Hide Sidebar (⌘[)", size: 32) {
                     withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
                         store.toggleLeftSidebar()
                     }

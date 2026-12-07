@@ -651,7 +651,17 @@ struct IOSPinComposerOverlay: View {
 
                     Spacer()
 
-                    // THE ONLY ICON when empty: small Photos icon
+                    // Paste photo from clipboard icon right next to Gallery
+                    ZStack {
+                        Circle()
+                            .fill(Color.primary.opacity(0.09))
+                        Image(systemName: "doc.on.clipboard")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.primary)
+                    }
+                    .frame(width: 36, height: 36)
+
+                    // Gallery / Photos icon
                     ZStack {
                         Circle()
                             .fill(Color.primary.opacity(0.09))
@@ -764,7 +774,28 @@ struct IOSPinComposerOverlay: View {
             HStack(spacing: 10) {
                 Spacer()
 
-                // Hit target for the single Photos icon (>= 44x44 touch padding)
+                // Hit target for Paste Photo from clipboard icon (>= 44x44 touch padding)
+                Button {
+                    let pb = UIPasteboard.general
+                    let pastedImage: UIImage? = pb.image
+                        ?? pb.data(forPasteboardType: "public.png").flatMap(UIImage.init(data:))
+                        ?? pb.data(forPasteboardType: "public.jpeg").flatMap(UIImage.init(data:))
+                    if let img = pastedImage, let att = PinImageEncoder.makeAttachment(from: img) {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                            coordinator.draftAttachments.append(att)
+                        }
+                        IOSHaptics.shared.playPinTickArmed()
+                    } else {
+                        IOSHaptics.shared.tap()
+                    }
+                } label: {
+                    Color.clear
+                        .frame(width: 44, height: 44)
+                        .contentShape(Circle())
+                }
+                .frame(width: 36, height: 36)
+
+                // Hit target for the Photos icon (>= 44x44 touch padding)
                 Button {
                     IOSHaptics.shared.tap()
                     isTextFocused = false

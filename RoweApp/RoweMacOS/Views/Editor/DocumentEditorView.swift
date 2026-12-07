@@ -68,26 +68,17 @@ struct DocumentEditorView: View {
     }
 
     var body: some View {
-        HStack(spacing: 0) {
-            GeometryReader { editorGeo in
-                ZStack(alignment: .topLeading) {
-                    documentBackdrop
-                        .frame(width: editorGeo.size.width, height: editorGeo.size.height)
-                        .clipped()
-                        .allowsHitTesting(false)
-
-                    Group {
-                        if document.isLocked && !store.isDocumentUnlocked(document.id) {
-                            lockedDocumentCover(editorWidth: editorGeo.size.width)
-                                .padding(.top, 56)
-                                .transition(.opacity.combined(with: .scale(scale: 0.97)))
-                        } else {
-                            ScrollViewReader { proxy in
-                                ScrollView {
-                                    let pageWidth = min(
-                                        max(320, editorGeo.size.width - 56),
-                                        document.style.isWidePage ? CraftTheme.widePageWidth : CraftTheme.normalPageWidth
-                                    )
+        let maxPageWidth = document.style.isWidePage ? CraftTheme.widePageWidth : CraftTheme.normalPageWidth
+        ZStack(alignment: .trailing) {
+            ZStack(alignment: .topLeading) {
+                Group {
+                    if document.isLocked && !store.isDocumentUnlocked(document.id) {
+                        lockedDocumentCover(maxPageWidth: maxPageWidth)
+                            .padding(.top, 56)
+                            .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                    } else {
+                        ScrollViewReader { proxy in
+                            ScrollView {
                                     let blocks = visibleBlocks
                                     let listNumbers = computeAllListIndices(in: blocks)
                                     let segments = splitIntoPageSegments(blocks)
@@ -218,7 +209,8 @@ struct DocumentEditorView: View {
                                                 }
                                                 .padding(.horizontal, 44)
                                                 .padding(.vertical, segIdx == 0 ? 36 : 28)
-                                                .frame(width: pageWidth, alignment: .leading)
+                                                .frame(maxWidth: maxPageWidth, alignment: .leading)
+                                                .padding(.horizontal, 28)
                                                 .background {
                                                     if hasCardSurface {
                                                         RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -329,62 +321,77 @@ struct DocumentEditorView: View {
                             .transition(.opacity.combined(with: .scale(scale: 0.985)))
                         }
                     }
-                    .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: store.isDocumentUnlocked(document.id))
+                .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: store.isDocumentUnlocked(document.id))
 
-                    floatingEditorHeader
-                        .padding(.leading, store.isLeftSidebarVisible ? 18 : 58)
-                        .padding(.trailing, 18)
-                        .padding(.top, 14)
-                        .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: store.isLeftSidebarVisible)
+                floatingEditorHeader
+                    .padding(.leading, store.isLeftSidebarVisible ? 18 : 60)
+                    .padding(.trailing, store.isRightInspectorVisible ? 286 : 18)
+                    .padding(.top, 14)
+                    .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: store.isLeftSidebarVisible)
+                    .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: store.isRightInspectorVisible)
 
-                    if !document.isLocked || store.isDocumentUnlocked(document.id) {
-                        VStack {
-                            Spacer()
-                            editorBottomFloatingBar
-                        }
-                    }
-
-                    // Cursor-anchored, keyboard-navigable Liquid Glass Slash Menu
-                    if isSlashMenuOpen {
-                        Color.clear
-                            .frame(width: editorGeo.size.width, height: editorGeo.size.height)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                withAnimation(CraftTheme.microSpring(reduceMotion: reduceMotion)) {
-                                    isSlashMenuOpen = false
-                                }
-                            }
-
-                        let pos = slashMenuOrigin(in: editorGeo)
-                        SlashMenuView(isPresented: $isSlashMenuOpen) { action in
-                            applySlashAction(action)
-                        }
-                        .offset(x: pos.x, y: pos.y)
-                        .transition(.rowePopoverUnblur)
+                if !document.isLocked || store.isDocumentUnlocked(document.id) {
+                    VStack {
+                        Spacer()
+                        editorBottomFloatingBar
                     }
                 }
+
+                // Cursor-anchored, keyboard-navigable Liquid Glass Slash Menu
+                if isSlashMenuOpen {
+                    GeometryReader { editorGeo in
+                        ZStack(alignment: .topLeading) {
+                            Color.clear
+                                .frame(width: editorGeo.size.width, height: editorGeo.size.height)
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    withAnimation(CraftTheme.microSpring(reduceMotion: reduceMotion)) {
+                                        isSlashMenuOpen = false
+                                    }
+                                }
+
+                            let pos = slashMenuOrigin(in: editorGeo)
+                            SlashMenuView(isPresented: $isSlashMenuOpen) { action in
+                                applySlashAction(action)
+                            }
+                            .offset(x: pos.x, y: pos.y)
+                            .transition(.rowePopoverUnblur)
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background {
+                documentBackdrop
+                    .clipped()
+                    .allowsHitTesting(false)
             }
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
+            // Overlay right inspector so opening/closing never resizes or re-lays out large docs
             if store.isRightInspectorVisible {
-                Divider().opacity(0.35)
-                RightInspectorView(
-                    store: store,
-                    document: document,
-                    selectedTab: $inspectorTab,
-                    onInsertAction: { action in
-                        slashTargetBlockId = store.activeBlockId ?? visibleBlocks.last?.id
-                        applySlashAction(action)
-                    },
-                    onFindInPage: {
-                        withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
-                            store.isLeftSidebarVisible = true
-                            documentSidebarTab = .find
+                HStack(spacing: 0) {
+                    Divider().opacity(0.35)
+                    RightInspectorView(
+                        store: store,
+                        document: document,
+                        selectedTab: $inspectorTab,
+                        onInsertAction: { action in
+                            slashTargetBlockId = store.activeBlockId ?? visibleBlocks.last?.id
+                            applySlashAction(action)
+                        },
+                        onFindInPage: {
+                            withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
+                                store.isLeftSidebarVisible = true
+                                documentSidebarTab = .find
+                            }
                         }
-                    }
-                )
+                    )
+                }
+                .shadow(color: .black.opacity(appColorScheme == .dark ? 0.42 : 0.14), radius: 22, x: -4, y: 0)
                 .transition(.move(edge: .trailing).combined(with: .opacity))
+                .zIndex(5)
             }
         }
         .sheet(isPresented: $store.isStyleGalleryPresented) {
@@ -617,12 +624,12 @@ struct DocumentEditorView: View {
 
     private var floatingEditorHeader: some View {
         HStack(spacing: 10) {
-            GlassCircleButton(systemImage: "chevron.left", helpText: "Go Back (⌘←)", size: 36, iconSize: 14.5) {
+            GlassCircleButton(systemImage: "chevron.left", helpText: "Go Back (⌘←)", size: 32, iconSize: 13.5) {
                 store.goBack()
             }
             .opacity(store.canGoBack ? 1.0 : 0.45)
 
-            GlassCircleButton(systemImage: "plus", helpText: "Insert Block (/)", size: 36, iconSize: 15) {
+            GlassCircleButton(systemImage: "plus", helpText: "Insert Block (/)", size: 32, iconSize: 13.5) {
                 slashTargetBlockId = store.activeBlockId ?? visibleBlocks.last?.id
                 slashCaretWindowRect = nil
                 withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
@@ -638,14 +645,15 @@ struct DocumentEditorView: View {
                 HapticsManager.shared.tap()
                 isSharePopoverOpen.toggle()
             } label: {
-                HStack(spacing: 6) {
+                HStack(spacing: 5)
+                {
                     Image(systemName: "lock")
-                        .font(.system(size: 12.5, weight: .medium))
+                        .font(.system(size: 12, weight: .medium))
                     Text("Share")
-                        .font(.system(size: 13.5, weight: .medium))
+                        .font(.system(size: 13, weight: .medium))
                 }
-                .padding(.horizontal, 14)
-                .frame(height: 36)
+                .padding(.horizontal, 12)
+                .frame(height: 32)
                 .contentShape(Capsule())
             }
             .buttonStyle(RowePressScaleButtonStyle())
@@ -654,12 +662,12 @@ struct DocumentEditorView: View {
                 SharePopoverView(store: store, document: document)
             }
 
-            HStack(spacing: 4) {
+            HStack(spacing: 3) {
                 inspectorToggleButton(icon: "textformat", tab: .format)
                 inspectorToggleButton(icon: "paintbrush", tab: .style)
                 inspectorToggleButton(icon: "info.circle", tab: .info)
             }
-            .padding(.horizontal, 5)
+            .padding(.horizontal, 4)
             .padding(.vertical, 3)
             .roweGlassCapsule(interactive: true)
         }
@@ -679,9 +687,9 @@ struct DocumentEditorView: View {
             }
         } label: {
             Image(systemName: icon)
-                .font(.system(size: 14, weight: isActive ? .semibold : .medium))
+                .font(.system(size: 13, weight: isActive ? .semibold : .medium))
                 .foregroundStyle(isActive ? .primary : .secondary)
-                .frame(width: 34, height: 30)
+                .frame(width: 30, height: 26)
                 .background(Capsule().fill(isActive ? Color.primary.opacity(0.14) : Color.clear))
                 .contentShape(Capsule())
         }
@@ -704,23 +712,20 @@ struct DocumentEditorView: View {
             }
         } label: {
             Image(systemName: iconName)
-                .font(.system(size: 14.5, weight: .semibold))
+                .font(.system(size: 13.5, weight: .semibold))
                 .foregroundStyle(tint)
                 .contentTransition(.symbolEffect(.replace))
-                .frame(width: 36, height: 36)
+                .frame(width: 32, height: 32)
                 .contentShape(Circle())
         }
         .buttonStyle(RowePressScaleButtonStyle())
-        .frame(width: 36, height: 36)
+        .frame(width: 32, height: 32)
         .roweGlass(in: Circle(), interactive: true)
         .help(helpLabel)
     }
 
-    private func lockedDocumentCover(editorWidth: CGFloat) -> some View {
-        let pageWidth = min(
-            max(320, editorWidth - 56),
-            document.style.isWidePage ? CraftTheme.widePageWidth : CraftTheme.normalPageWidth
-        )
+    private func lockedDocumentCover(maxPageWidth: CGFloat) -> some View {
+        let pageWidth = maxPageWidth
         return VStack {
             Spacer(minLength: 40)
             RoweIsometricEmptyStateView(

@@ -89,6 +89,23 @@ enum MacPinImageEncoder {
         return panel.urls.compactMap { makeAttachment(from: $0) }
     }
 
+    static func extractImageFromPasteboard(_ pb: NSPasteboard = .general) -> NSImage? {
+        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] {
+            for url in urls {
+                if let type = UTType(filenameExtension: url.pathExtension), type.conforms(to: .image),
+                   let img = NSImage(contentsOf: url) {
+                    return img
+                }
+            }
+        }
+        if let data = pb.data(forType: .png), let img = NSImage(data: data) { return img }
+        if let data = pb.data(forType: .tiff), let img = NSImage(data: data) { return img }
+        if let imgs = pb.readObjects(forClasses: [NSImage.self], options: nil) as? [NSImage], let first = imgs.first {
+            return first
+        }
+        return NSImage(pasteboard: pb)
+    }
+
     private static func sampleDominantHex(from cgImage: CGImage) -> String? {
         var pixel: [UInt8] = [0, 0, 0, 0]
         guard let ctx = CGContext(
@@ -215,16 +232,17 @@ struct MacPinComposerOverlay: View {
 
     @State private var isRestingHovered: Bool = false
     @State private var isDropTargeted: Bool = false
+    @State private var pasteFeedbackMessage: String? = nil
     @FocusState private var isTextFocused: Bool
 
     private var isDark: Bool { colorScheme == .dark }
     private var reduceMotion: Bool { store.settings.reduceAnimations }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
+        ZStack(alignment: .bottomTrailing) {
             // Soft ambient veil when composing (clicking outside collapses smoothly)
             if coordinator.mode == .composing {
-                Color.black.opacity(isDark ? 0.30 : 0.14)
+                Color.black.opacity(isDark ? 0.34 : 0.16)
                     .ignoresSafeArea()
                     .onTapGesture {
                         coordinator.closeAndReset(reduceMotion: reduceMotion)
@@ -235,14 +253,14 @@ struct MacPinComposerOverlay: View {
             switch coordinator.mode {
             case .resting, .draggingUp:
                 if !isHiddenForSelection {
-                    fullBottomRestingDome
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    cornerGlassOrb
+                        .transition(.scale(scale: 0.72, anchor: .bottomTrailing).combined(with: .opacity))
                 }
 
             case .composing:
                 expandedBubbleComposer
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-                    .transition(.scale(scale: 0.86, anchor: .bottom).combined(with: .opacity))
+                    .transition(.scale(scale: 0.86, anchor: .bottomTrailing).combined(with: .opacity))
 
             case .launching:
                 launchingBubbleGhost
@@ -260,93 +278,58 @@ struct MacPinComposerOverlay: View {
         }
     }
 
-    /// Full-width sculptural Liquid Glass dome covering the bottom area (just like lnreader-ios onboarding!)
-    private var fullBottomRestingDome: some View {
-        let domeWidth = max(420, canvasSize.width - 48)
+    /// Sculptural iOS-inspired floating Liquid Glass corner orb (tucked bottom-right, pulls up into the big composer)
+    private var cornerGlassOrb: some View {
+        let orbDiameter: CGFloat = 156
         let lift = max(0, -coordinator.dragOffsetY)
-        let visibleHeight: CGFloat = 70 + min(56, lift * 0.45) + (isRestingHovered ? 5 : 0)
+        let hoverScale: CGFloat = isRestingHovered ? 1.06 : 1.0
+        let dragScale: CGFloat = 1.0 + min(0.14, lift / 420)
 
-        return ZStack(alignment: .top) {
-            // Sculptural Liquid Glass bottom dome shape (rounded top arch, seamless bottom bleed)
-            UnevenRoundedRectangle(
-                topLeadingRadius: 42,
-                bottomLeadingRadius: 0,
-                bottomTrailingRadius: 0,
-                topTrailingRadius: 42,
-                style: .continuous
-            )
-            .fill(.ultraThinMaterial)
-            .overlay {
-                UnevenRoundedRectangle(
-                    topLeadingRadius: 42,
-                    bottomLeadingRadius: 0,
-                    bottomTrailingRadius: 0,
-                    topTrailingRadius: 42,
-                    style: .continuous
-                )
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            Color.white.opacity(isDark ? 0.14 : 0.56),
-                            resolvedAccent.opacity(isDark ? 0.10 : 0.07),
-                            Color.clear
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-            }
-            .overlay {
-                UnevenRoundedRectangle(
-                    topLeadingRadius: 42,
-                    bottomLeadingRadius: 0,
-                    bottomTrailingRadius: 0,
-                    topTrailingRadius: 42,
-                    style: .continuous
-                )
-                .strokeBorder(
-                    LinearGradient(
-                        colors: [
-                            Color.white.opacity(isDark ? 0.34 : 0.78),
-                            Color.white.opacity(isDark ? 0.08 : 0.24),
-                            Color.clear
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    lineWidth: 1.15
-                )
-            }
-            .shadow(color: .black.opacity(isDark ? 0.42 : 0.14), radius: 26, y: -4)
-
-            // Subtle grabber + prompt inside the dome
-            VStack(spacing: 8) {
-                Capsule()
-                    .fill(Color.primary.opacity(isDark ? 0.32 : 0.22))
-                    .frame(width: 44, height: 4.5)
-                    .padding(.top, 11)
-
-                HStack(spacing: 8) {
-                    Image(systemName: "plus")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(resolvedAccent)
-                    Text("Click or drag up to pin a thought, link, or photo…")
-                        .font(.system(size: 13.5, weight: .medium))
-                        .foregroundStyle(.primary.opacity(isRestingHovered ? 0.92 : 0.72))
+        return ZStack {
+            Circle()
+                .fill(.ultraThinMaterial)
+                .overlay {
+                    Circle()
+                        .fill(
+                            RadialGradient(
+                                colors: [
+                                    Color.white.opacity(isDark ? 0.18 : 0.65),
+                                    resolvedAccent.opacity(isDark ? 0.14 : 0.10),
+                                    Color.clear
+                                ],
+                                center: .topLeading,
+                                startRadius: 6,
+                                endRadius: orbDiameter * 0.65
+                            )
+                        )
                 }
-            }
+                .overlay {
+                    Circle()
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [
+                                    Color.white.opacity(isDark ? 0.44 : 0.88),
+                                    Color.white.opacity(isDark ? 0.10 : 0.28),
+                                    resolvedAccent.opacity(isDark ? 0.20 : 0.16)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 1.35
+                        )
+                }
+                .shadow(color: .black.opacity(isDark ? 0.48 : 0.18), radius: 24, x: -4, y: 8)
+
+            Image(systemName: "pin.fill")
+                .font(.system(size: 26, weight: .semibold))
+                .foregroundStyle(.primary)
+                .offset(x: -24, y: -24)
         }
-        .frame(width: domeWidth, height: visibleHeight)
-        .contentShape(
-            UnevenRoundedRectangle(
-                topLeadingRadius: 42,
-                bottomLeadingRadius: 0,
-                bottomTrailingRadius: 0,
-                topTrailingRadius: 42,
-                style: .continuous
-            )
-        )
-        .animation(.spring(response: 0.30, dampingFraction: 0.80), value: isRestingHovered)
+        .frame(width: orbDiameter, height: orbDiameter)
+        .scaleEffect(hoverScale * dragScale)
+        .offset(x: 42, y: 42 - min(44, lift * 0.45))
+        .contentShape(Circle())
+        .animation(.spring(response: 0.30, dampingFraction: 0.78), value: isRestingHovered)
         .onHover { isRestingHovered = $0 }
         .onTapGesture {
             coordinator.open(reduceMotion: reduceMotion)
@@ -360,7 +343,7 @@ struct MacPinComposerOverlay: View {
                     }
                 }
                 .onEnded { value in
-                    if value.translation.height < -38 || value.predictedEndTranslation.height < -90 {
+                    if value.translation.height < -32 || value.predictedEndTranslation.height < -80 {
                         coordinator.open(reduceMotion: reduceMotion)
                     } else {
                         withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
@@ -375,11 +358,12 @@ struct MacPinComposerOverlay: View {
             handleDroppedProviders(providers)
             return true
         }
+        .help("Pin a thought, link, or photo")
     }
 
-    /// Expanded floating Liquid Glass composer bubble with guaranteed visible text & photos
+    /// Expanded floating Liquid Glass composer bubble — big, spacious, iOS-inspired desktop card
     private var expandedBubbleComposer: some View {
-        let cardWidth = min(520, max(380, canvasSize.width - 72))
+        let cardWidth = min(640, max(480, canvasSize.width - 96))
 
         return VStack(alignment: .leading, spacing: 14) {
             // Drag handle + header
@@ -428,10 +412,10 @@ struct MacPinComposerOverlay: View {
                                     maxPixel: 320,
                                     contentMode: .fill
                                 )
-                                .frame(width: 78, height: 78)
-                                .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                                .frame(width: 96, height: 96)
+                                .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                    RoundedRectangle(cornerRadius: 15, style: .continuous)
                                         .stroke(Color.primary.opacity(0.14), lineWidth: 0.8)
                                 )
 
@@ -441,9 +425,9 @@ struct MacPinComposerOverlay: View {
                                     }
                                 } label: {
                                     Image(systemName: "xmark")
-                                        .font(.system(size: 8.5, weight: .bold))
+                                        .font(.system(size: 9, weight: .bold))
                                         .foregroundStyle(.white)
-                                        .frame(width: 19, height: 19)
+                                        .frame(width: 21, height: 21)
                                         .background(Circle().fill(.black.opacity(0.75)))
                                         .contentShape(Circle())
                                 }
@@ -455,25 +439,32 @@ struct MacPinComposerOverlay: View {
                         }
                     }
                 }
-                .frame(height: 88)
+                .frame(height: 108)
             }
 
-            // Borderless editorial TextField with explicit .foregroundStyle(.primary) (100% visible!)
+            // Spacious borderless editorial TextField with explicit .foregroundStyle(.primary)
             ScrollView {
-                TextField("Write a note, paste a link, or drop images…", text: $coordinator.draftText, axis: .vertical)
+                TextField("Pin a thought, link, or drop images…", text: $coordinator.draftText, axis: .vertical)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 16, weight: .regular))
+                    .font(.system(size: 18, weight: .regular))
                     .foregroundStyle(.primary)
                     .focused($isTextFocused)
-                    .lineLimit(3...10)
+                    .lineLimit(5...14)
                     .frame(maxWidth: .infinity, alignment: .topLeading)
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 6)
                     .padding(.horizontal, 2)
             }
-            .frame(minHeight: 74, maxHeight: 170)
+            .frame(minHeight: 150, maxHeight: 300)
+
+            if let msg = pasteFeedbackMessage {
+                Text(msg)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .transition(.opacity)
+            }
 
             // Bottom action strip inside the bubble
-            HStack(spacing: 8) {
+            HStack(spacing: 10) {
                 Button {
                     let picked = MacPinImageEncoder.pickImagesViaOpenPanel()
                     if !picked.isEmpty {
@@ -483,62 +474,72 @@ struct MacPinComposerOverlay: View {
                         }
                     }
                 } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "photo.badge.plus")
-                            .font(.system(size: 12.5, weight: .semibold))
+                    HStack(spacing: 6) {
+                        Image(systemName: "photo.on.rectangle.angled")
+                            .font(.system(size: 13.5, weight: .semibold))
                         Text("Photos")
-                            .font(.system(size: 12.5, weight: .medium))
+                            .font(.system(size: 13.5, weight: .medium))
                     }
                     .foregroundStyle(.primary)
-                    .padding(.horizontal, 12)
-                    .frame(height: 32)
-                    .background(Capsule().fill(Color.primary.opacity(isDark ? 0.11 : 0.07)))
+                    .padding(.horizontal, 14)
+                    .frame(height: 38)
+                    .background(Capsule().fill(Color.primary.opacity(isDark ? 0.12 : 0.08)))
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
 
-                if let clipImg = NSImage(pasteboard: .general) {
-                    Button {
-                        if let att = MacPinImageEncoder.makeAttachment(from: clipImg) {
-                            HapticsManager.shared.tap()
-                            withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
-                                coordinator.draftAttachments.append(att)
+                Button {
+                    if let clipImg = MacPinImageEncoder.extractImageFromPasteboard(.general),
+                       let att = MacPinImageEncoder.makeAttachment(from: clipImg) {
+                        HapticsManager.shared.tap()
+                        pasteFeedbackMessage = nil
+                        withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
+                            coordinator.draftAttachments.append(att)
+                        }
+                    } else {
+                        withAnimation(.easeOut(duration: 0.18)) {
+                            pasteFeedbackMessage = "No image found in clipboard"
+                        }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
+                            withAnimation(.easeOut(duration: 0.2)) {
+                                pasteFeedbackMessage = nil
                             }
                         }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "doc.on.clipboard")
-                                .font(.system(size: 12, weight: .semibold))
-                            Text("Paste")
-                                .font(.system(size: 12.5, weight: .medium))
-                        }
-                        .foregroundStyle(.primary)
-                        .padding(.horizontal, 12)
-                        .frame(height: 32)
-                        .background(Capsule().fill(Color.primary.opacity(isDark ? 0.11 : 0.07)))
-                        .contentShape(Capsule())
                     }
-                    .buttonStyle(.plain)
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "doc.on.clipboard")
+                            .font(.system(size: 13, weight: .semibold))
+                        Text("Paste Photo")
+                            .font(.system(size: 13.5, weight: .medium))
+                    }
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 14)
+                    .frame(height: 38)
+                    .background(Capsule().fill(Color.primary.opacity(isDark ? 0.12 : 0.08)))
+                    .contentShape(Capsule())
                 }
+                .buttonStyle(.plain)
+                .help("Paste photo from clipboard")
 
                 Spacer()
 
                 Text("⌘↩ or swipe up")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(.tertiary)
 
                 Button {
                     coordinator.launch(store: store, canvasSize: canvasSize, reduceMotion: reduceMotion)
                 } label: {
-                    HStack(spacing: 5) {
+                    HStack(spacing: 6) {
                         Image(systemName: "checkmark")
-                            .font(.system(size: 12, weight: .bold))
+                            .font(.system(size: 13, weight: .bold))
                         Text("Pin")
-                            .font(.system(size: 13, weight: .semibold))
+                            .font(.system(size: 14, weight: .semibold))
                     }
                     .foregroundStyle(coordinator.hasReadyContent ? onAccentForeground : .secondary)
-                    .padding(.horizontal, 16)
-                    .frame(height: 34)
+                    .padding(.horizontal, 18)
+                    .frame(height: 38)
                     .background(
                         Capsule()
                             .fill(coordinator.hasReadyContent ? resolvedAccent : Color.primary.opacity(0.08))
@@ -550,7 +551,7 @@ struct MacPinComposerOverlay: View {
                 .keyboardShortcut(.return, modifiers: .command)
             }
         }
-        .padding(22)
+        .padding(28)
         .frame(width: cardWidth)
         .roweGlassRoundedRect(radius: 30, interactive: false)
         .overlay(
