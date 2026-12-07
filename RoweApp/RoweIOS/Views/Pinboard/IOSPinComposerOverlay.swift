@@ -36,6 +36,20 @@ final class IOSPinBubbleCoordinator {
     var isArmedForLaunch: Bool = false
     var backdropSnapshot: UIImage? = nil
 
+    /// Near-transparent backdrop frost used whenever the composer is open but the user is NOT typing.
+    static let idleBlurFloor: Double = 0.07
+
+    /// True while the keyboard is up (or about to come up) for the composer text field.
+    /// Full backdrop frost is reserved for this state; everything else rests at `idleBlurFloor`.
+    @ObservationIgnored private(set) var isTypingIntent: Bool = false
+    /// Settled frost level captured at the moment a launch/dismiss drag begins so the
+    /// SpringBoard drag-out fade starts from what was on screen (never jumps to full frost).
+    @ObservationIgnored var dragBlurCap: Double = 0
+
+    var settleBlurTarget: Double {
+        isTypingIntent ? 1.0 : Self.idleBlurFloor
+    }
+
     @ObservationIgnored weak var snapshotSourceView: UIView?
     @ObservationIgnored private var launchFinishTask: Task<Void, Never>?
     @ObservationIgnored private var settleBlurTask: Task<Void, Never>?
@@ -96,9 +110,17 @@ final class IOSPinBubbleCoordinator {
                 ? .easeInOut(duration: 0.22)
                 : .spring(response: 0.56, dampingFraction: 1.0)
             withAnimation(bloom) {
-                self.settledBlurProgress = 1.0
+                self.settledBlurProgress = self.settleBlurTarget
             }
         }
+    }
+
+    /// Switches between full typing frost and the near-transparent idle frost with the same calm bloom spring.
+    func setTypingIntent(_ typing: Bool, reduceMotion: Bool) {
+        guard isTypingIntent != typing else { return }
+        isTypingIntent = typing
+        guard mode == .composing || mode == .pickingMedia else { return }
+        scheduleSettleBlur(after: 0, reduceMotion: reduceMotion)
     }
 
     func scheduleLaunchCompletion(after seconds: TimeInterval, action: @escaping @MainActor () -> Void) {
@@ -124,6 +146,8 @@ final class IOSPinBubbleCoordinator {
         smoothedFingerVelocity = .zero
         didCrossStretchThreshold = false
         isArmedForLaunch = false
+        isTypingIntent = false
+        dragBlurCap = 0
     }
 }
 
@@ -236,6 +260,10 @@ private struct PinRefractingBackdropCanvas: View, Animatable {
     var launchProgress: Double
     var settledBlur: Double
     let screenSize: CGSize
+    /// Where the bubble lives when tucked away (corner orb).
+    let restCenter: CGPoint
+    /// Where the bubble settles for input (typing / media position).
+    let focusCenter: CGPoint
     let backdropSnapshot: UIImage?
     let accentColor: Color
     let isDark: Bool
@@ -254,12 +282,21 @@ private struct PinRefractingBackdropCanvas: View, Animatable {
         isDark ? Color(uiColor: .secondarySystemBackground) : Color(uiColor: .systemBackground)
     }
 
+    /// 0 at the resting corner -> 1 at the input position, evaluated on the *presented* (per-frame animated)
+    /// bubble center, so the frost tracks the bubble's real on-screen flight instead of snapping in/out.
+    private var focusProximity: Double {
+        let span = max(1.0, hypot(Double(focusCenter.x - restCenter.x), Double(focusCenter.y - restCenter.y)))
+        let dist = hypot(metrics.x - Double(focusCenter.x), metrics.y - Double(focusCenter.y))
+        let t = min(1.0, max(0.0, 1.0 - dist / span))
+        return t * t * (3.0 - 2.0 * t)
+    }
+
     var body: some View {
         let w = max(16, metrics.width)
         let h = max(16, metrics.height)
         let r = metrics.cornerRadius
         let lensActive = min(1.0, max(0.0, metrics.power / 0.35))
-        let blurProgress = min(1.0, max(0.0, settledBlur)) * max(0.0, 1.0 - launchProgress * 2.4)
+        let blurProgress = min(1.0, max(0.0, settledBlur)) * focusProximity * max(0.0, 1.0 - launchProgress * 2.4)
         let blurAmt = CGFloat(6.5 * blurProgress)
         let interiorBlur = CGFloat(3.6 * blurProgress)
         let veilOpacity = 0.20 * blurProgress
@@ -412,6 +449,10 @@ struct IOSPinComposerOverlay: View {
 
     @State private var measuredTextHeight: CGFloat = 44
     @State private var isTextFocused: Bool = false
+    /// Keyboard request deferred until the SpringBoard flight has visually landed. Bringing the keyboard up
+    /// stalls the main thread for a few hundred ms; doing it mid-flight made the ~0.3s spring finish
+    /// "inside" the stall so the bubble appeared to snap straight to the typing position.
+    @State private var pendingFocusTask: Task<Void, Never>?
 
     private var isDark: Bool { colorScheme == .dark }
     private var reduceMotion: Bool { store.settings.reduceAnimations }
@@ -445,6 +486,12 @@ struct IOSPinComposerOverlay: View {
                     launchProgress: coordinator.launchSurfaceProgress,
                     settledBlur: coordinator.settledBlurProgress,
                     screenSize: geo.size,
+                    restCenter: coordinator.restingOrbCenter == .zero
+                        ? CGPoint(x: geo.size.width, y: geo.size.height)
+                        : coordinator.restingOrbCenter,
+                    focusCenter: coordinator.mode == .pickingMedia
+                        ? mediaPickerMetrics(for: geo.size).center
+                        : composerMetrics(for: geo.size).center,
                     backdropSnapshot: coordinator.backdropSnapshot,
                     accentColor: resolvedAccent,
                     isDark: isDark,
@@ -511,6 +558,29 @@ struct IOSPinComposerOverlay: View {
         }
         .ignoresSafeArea(.all)
         .ignoresSafeArea(.keyboard, edges: .all)
+        .onDisappear {
+            pendingFocusTask?.cancel()
+            pendingFocusTask = nil
+        }
+    }
+
+    // MARK: - Deferred Keyboard Focus
+
+    /// Roughly when the velocity-coupled flight spring (response 0.29–0.38s) has visually settled.
+    private var flightSettleDelay: TimeInterval { reduceMotion ? 0.18 : 0.42 }
+
+    private func scheduleDeferredFocus(after delay: TimeInterval) {
+        pendingFocusTask?.cancel()
+        pendingFocusTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(max(0, delay) * 1_000_000_000))
+            guard !Task.isCancelled, coordinator.mode == .composing, coordinator.isTypingIntent else { return }
+            isTextFocused = true
+        }
+    }
+
+    private func cancelDeferredFocus() {
+        pendingFocusTask?.cancel()
+        pendingFocusTask = nil
     }
 
     // MARK: - Interior Content (100% Pure SwiftUI Inside Meniscus Shader + Invisible Input Above)
@@ -764,6 +834,13 @@ struct IOSPinComposerOverlay: View {
                 onFocusChanged: { focused in
                     if focused {
                         coordinator.isArmedForLaunch = false
+                        isTextFocused = true
+                        coordinator.setTypingIntent(true, reduceMotion: reduceMotion)
+                    } else if coordinator.mode == .composing || coordinator.mode == .pickingMedia {
+                        // Keyboard went away while the composer stays open -> calm fade to near-transparent frost.
+                        isTextFocused = false
+                        cancelDeferredFocus()
+                        coordinator.setTypingIntent(false, reduceMotion: reduceMotion)
                     }
                 }
             )
@@ -1029,25 +1106,29 @@ struct IOSPinComposerOverlay: View {
         screenSize: CGSize
     ) {
         if newMode == .composing {
-            if !coordinator.isArmedForLaunch && coordinator.draftAttachments.isEmpty {
-                isTextFocused = true
+            let wantsKeyboard = !coordinator.isArmedForLaunch && coordinator.draftAttachments.isEmpty
+            coordinator.setTypingIntent(wantsKeyboard, reduceMotion: reduceMotion)
+            if wantsKeyboard {
+                // Let the flight land first, then raise the keyboard (see `pendingFocusTask`).
+                scheduleDeferredFocus(after: oldMode == .pickingMedia ? 0.05 : flightSettleDelay)
+            } else {
+                cancelDeferredFocus()
             }
-            let wasAlreadySettled = (oldMode == .pickingMedia)
-            coordinator.scheduleSettleBlur(
-                after: wasAlreadySettled ? 0 : (reduceMotion ? 0.04 : 0.15),
-                reduceMotion: reduceMotion
-            )
+            // Start the frost bloom immediately; `focusProximity` in the canvas gates it by the bubble's
+            // live on-screen position so it ramps in with the flight instead of popping in on landing.
+            coordinator.scheduleSettleBlur(after: 0, reduceMotion: reduceMotion)
         } else if newMode == .pickingMedia {
+            cancelDeferredFocus()
             isTextFocused = false
-            let wasAlreadySettled = (oldMode == .composing)
-            coordinator.scheduleSettleBlur(
-                after: wasAlreadySettled ? 0 : (reduceMotion ? 0.04 : 0.15),
-                reduceMotion: reduceMotion
-            )
+            coordinator.setTypingIntent(false, reduceMotion: reduceMotion)
+            coordinator.scheduleSettleBlur(after: 0, reduceMotion: reduceMotion)
         } else if newMode == .draggingToLaunch {
+            cancelDeferredFocus()
             coordinator.cancelSettleBlur()
         } else {
+            cancelDeferredFocus()
             isTextFocused = false
+            coordinator.setTypingIntent(false, reduceMotion: reduceMotion)
             coordinator.cancelSettleBlur()
             let fadeOut: Animation = reduceMotion
                 ? .easeOut(duration: 0.14)
@@ -1068,6 +1149,7 @@ struct IOSPinComposerOverlay: View {
 
                 if coordinator.mode == .composing {
                     coordinator.cancelSettleBlur()
+                    coordinator.dragBlurCap = coordinator.settledBlurProgress
                     coordinator.mode = .draggingToLaunch
                     if isTextFocused {
                         isTextFocused = false
@@ -1082,7 +1164,7 @@ struct IOSPinComposerOverlay: View {
                 coordinator.sloshVelocity = min(max(Double(smoothed.height) / 1500.0, -1.0), 1.0)
 
                 let dragDistance = hypot(Double(value.translation.width), Double(value.translation.height))
-                let moveBlur = max(0.0, 1.0 - dragDistance / 64.0)
+                let moveBlur = max(0.0, 1.0 - dragDistance / 64.0) * coordinator.dragBlurCap
 
                 let base = composerMetrics(for: screenSize)
                 withAnimation(.interactiveSpring(response: 0.14, dampingFraction: 0.88)) {

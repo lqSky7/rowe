@@ -139,13 +139,25 @@ final class MacPinBubbleCoordinator {
     var draftText: String = ""
     var draftAttachments: [PinMediaAttachment] = []
     var dragOffsetY: CGFloat = 0
+    var settledBlurProgress: Double = 0.0
     var launchCenter: CGPoint = .zero
     var launchSize: CGSize = .zero
     var launchOpacity: Double = 1.0
     var topLeftSlotRect: CGRect = CGRect(x: 24, y: 120, width: 240, height: 150)
     var inFlightPinId: String? = nil
 
+    /// Near-transparent backdrop frost used whenever the composer is open but the user is NOT typing.
+    static let idleBlurFloor: Double = 0.07
+
+    @ObservationIgnored private(set) var isTypingIntent: Bool = false
+    @ObservationIgnored var dragBlurCap: Double = 0
+    @ObservationIgnored var isDraggingComposer: Bool = false
     @ObservationIgnored private var completionTask: Task<Void, Never>?
+    @ObservationIgnored private var settleBlurTask: Task<Void, Never>?
+
+    var settleBlurTarget: Double {
+        isTypingIntent ? 1.0 : Self.idleBlurFloor
+    }
 
     var isExpanded: Bool {
         mode == .composing || mode == .launching
@@ -153,6 +165,35 @@ final class MacPinBubbleCoordinator {
 
     var hasReadyContent: Bool {
         !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !draftAttachments.isEmpty
+    }
+
+    func cancelSettleBlur() {
+        settleBlurTask?.cancel()
+        settleBlurTask = nil
+    }
+
+    func scheduleSettleBlur(after delay: TimeInterval, reduceMotion: Bool) {
+        cancelSettleBlur()
+        settleBlurTask = Task { @MainActor in
+            if delay > 0 {
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            }
+            guard !Task.isCancelled, self.mode == .composing else { return }
+            let bloom: Animation = reduceMotion
+                ? .easeInOut(duration: 0.22)
+                : .spring(response: 0.56, dampingFraction: 1.0)
+            withAnimation(bloom) {
+                self.settledBlurProgress = self.settleBlurTarget
+            }
+        }
+    }
+
+    /// Switches between full typing frost and near-transparent idle frost with the same calm bloom spring.
+    func setTypingIntent(_ typing: Bool, reduceMotion: Bool) {
+        guard isTypingIntent != typing else { return }
+        isTypingIntent = typing
+        guard mode == .composing else { return }
+        scheduleSettleBlur(after: 0, reduceMotion: reduceMotion)
     }
 
     func open(reduceMotion: Bool = false) {
@@ -166,9 +207,14 @@ final class MacPinBubbleCoordinator {
 
     func closeAndReset(reduceMotion: Bool = false) {
         completionTask?.cancel()
+        cancelSettleBlur()
+        isTypingIntent = false
+        dragBlurCap = 0
+        isDraggingComposer = false
         withAnimation(reduceMotion ? .easeOut(duration: 0.14) : .spring(response: 0.36, dampingFraction: 0.84)) {
             mode = .resting
             dragOffsetY = 0
+            settledBlurProgress = 0
             launchOpacity = 1.0
         }
         draftText = ""
@@ -178,6 +224,13 @@ final class MacPinBubbleCoordinator {
     func launch(store: WorkspaceStore, canvasSize: CGSize, reduceMotion: Bool = false) {
         guard hasReadyContent else { return }
         HapticsManager.shared.boundarySnap()
+        cancelSettleBlur()
+        isTypingIntent = false
+        dragBlurCap = 0
+        isDraggingComposer = false
+        withAnimation(reduceMotion ? .easeOut(duration: 0.14) : .spring(response: 0.24, dampingFraction: 0.92)) {
+            settledBlurProgress = 0
+        }
 
         let created = store.createPin(text: draftText, attachments: draftAttachments)
         inFlightPinId = created.id
@@ -233,21 +286,24 @@ struct MacPinComposerOverlay: View {
     @State private var isRestingHovered: Bool = false
     @State private var isDropTargeted: Bool = false
     @State private var pasteFeedbackMessage: String? = nil
+    @State private var pendingFocusTask: Task<Void, Never>?
     @FocusState private var isTextFocused: Bool
 
     private var isDark: Bool { colorScheme == .dark }
     private var reduceMotion: Bool { store.settings.reduceAnimations }
+    private var flightSettleDelay: TimeInterval { reduceMotion ? 0.14 : 0.34 }
 
     var body: some View {
+        let veilAlpha = (isDark ? 0.24 : 0.12) * max(0.0, min(1.0, coordinator.settledBlurProgress))
         ZStack(alignment: .bottomTrailing) {
-            // Soft ambient veil when composing (clicking outside collapses smoothly)
+            // Soft ambient veil gated by settledBlurProgress (transparent while moving/idle, blooms when typing)
             if coordinator.mode == .composing {
-                Color.black.opacity(isDark ? 0.34 : 0.16)
+                Color.black.opacity(veilAlpha)
                     .ignoresSafeArea()
+                    .contentShape(Rectangle())
                     .onTapGesture {
                         coordinator.closeAndReset(reduceMotion: reduceMotion)
                     }
-                    .transition(.opacity)
             }
 
             switch coordinator.mode {
@@ -269,13 +325,45 @@ struct MacPinComposerOverlay: View {
         .frame(width: canvasSize.width, height: canvasSize.height)
         .onChange(of: coordinator.mode) { _, newMode in
             if newMode == .composing {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                    isTextFocused = true
+                let wantsKeyboard = coordinator.draftAttachments.isEmpty
+                coordinator.setTypingIntent(wantsKeyboard, reduceMotion: reduceMotion)
+                coordinator.scheduleSettleBlur(after: 0, reduceMotion: reduceMotion)
+                if wantsKeyboard {
+                    scheduleDeferredFocus(after: flightSettleDelay)
+                } else {
+                    cancelDeferredFocus()
                 }
             } else {
+                cancelDeferredFocus()
                 isTextFocused = false
+                coordinator.setTypingIntent(false, reduceMotion: reduceMotion)
             }
         }
+        .onChange(of: isTextFocused) { _, focused in
+            guard coordinator.mode == .composing else { return }
+            if !focused {
+                cancelDeferredFocus()
+            }
+            coordinator.setTypingIntent(focused, reduceMotion: reduceMotion)
+        }
+        .onDisappear {
+            cancelDeferredFocus()
+            coordinator.cancelSettleBlur()
+        }
+    }
+
+    private func scheduleDeferredFocus(after delay: TimeInterval) {
+        pendingFocusTask?.cancel()
+        pendingFocusTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(max(0, delay) * 1_000_000_000))
+            guard !Task.isCancelled, coordinator.mode == .composing, coordinator.isTypingIntent else { return }
+            isTextFocused = true
+        }
+    }
+
+    private func cancelDeferredFocus() {
+        pendingFocusTask?.cancel()
+        pendingFocusTask = nil
     }
 
     /// Sculptural iOS-inspired floating Liquid Glass corner orb (tucked bottom-right, pulls up into the big composer)
@@ -573,9 +661,18 @@ struct MacPinComposerOverlay: View {
         .gesture(
             DragGesture(minimumDistance: 12)
                 .onChanged { value in
+                    if !coordinator.isDraggingComposer {
+                        coordinator.isDraggingComposer = true
+                        coordinator.dragBlurCap = coordinator.settledBlurProgress
+                        coordinator.cancelSettleBlur()
+                        cancelDeferredFocus()
+                    }
                     coordinator.dragOffsetY = value.translation.height
+                    let dragDistance = abs(Double(value.translation.height))
+                    coordinator.settledBlurProgress = max(0.0, 1.0 - dragDistance / 64.0) * coordinator.dragBlurCap
                 }
                 .onEnded { value in
+                    coordinator.isDraggingComposer = false
                     if value.translation.height < -70 && coordinator.hasReadyContent {
                         coordinator.launch(store: store, canvasSize: canvasSize, reduceMotion: reduceMotion)
                     } else if value.translation.height > 90 {
@@ -584,6 +681,7 @@ struct MacPinComposerOverlay: View {
                         withAnimation(.spring(response: 0.34, dampingFraction: 0.80)) {
                             coordinator.dragOffsetY = 0
                         }
+                        coordinator.scheduleSettleBlur(after: 0, reduceMotion: reduceMotion)
                     }
                 }
         )

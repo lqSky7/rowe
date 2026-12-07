@@ -208,8 +208,7 @@ struct PinboardView: View {
                         }
                     }
                 }
-                .blur(radius: bubbleCoordinator.mode == .composing ? 4.5 : 0)
-                .animation(.easeOut(duration: 0.22), value: bubbleCoordinator.mode == .composing)
+                .blur(radius: CGFloat(6.5 * max(0.0, min(1.0, bubbleCoordinator.settledBlurProgress))))
 
                 // Full-Bottom Liquid Glass Bubble Composer (lnreader-ios onboarding style)
                 MacPinComposerOverlay(
