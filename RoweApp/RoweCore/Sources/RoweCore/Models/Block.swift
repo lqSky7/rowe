@@ -631,4 +631,75 @@ public struct Block: Identifiable, Codable, Hashable, Sendable {
         listStyle == .none &&
         decoration == .none
     }
+
+    /// Strips heavy media, text, and nested payload from a soft-deleted (tombstoned) block
+    /// so CRDT deletions propagate cleanly without bloating local/remote storage with dead base64 images.
+    public mutating func stripPayloadForTombstone(deletedAt date: Date? = nil) {
+        if let date {
+            self.deletedAt = date
+            self.updatedAt = date
+        }
+        guard self.deletedAt != nil else { return }
+        content = ""
+        runs = []
+        imageBase64 = nil
+        audioBase64 = nil
+        audioDurationSeconds = nil
+        audioWaveformSamples = nil
+        tableData = nil
+        collectionData = nil
+        subblocks = []
+        if var t = task {
+            t.attachedImagesBase64 = []
+            t.notes = ""
+            task = t
+        }
+    }
+
+    /// Returns a copy with heavy payload stripped if `deletedAt != nil`, otherwise returns `self`.
+    public func strippedForTombstone() -> Block {
+        guard deletedAt != nil else { return self }
+        var copy = self
+        copy.stripPayloadForTombstone()
+        return copy
+    }
+
+    /// Compares two blocks for semantic content/style equality, ignoring `updatedAt` timestamps
+    /// so identical edits across devices with clock skew never register as a diff.
+    public func hasSameContent(as other: Block) -> Bool {
+        guard id == other.id,
+              kind == other.kind,
+              content == other.content,
+              textStyle == other.textStyle,
+              listStyle == other.listStyle,
+              decoration == other.decoration,
+              color == other.color,
+              fontOverride == other.fontOverride,
+              alignment == other.alignment,
+              indentLevel == other.indentLevel,
+              isBold == other.isBold,
+              isItalic == other.isItalic,
+              isStrikethrough == other.isStrikethrough,
+              isInlineCode == other.isInlineCode,
+              runs == other.runs,
+              isToggleExpanded == other.isToggleExpanded,
+              codeLanguage == other.codeLanguage,
+              separatorStyle == other.separatorStyle,
+              imageBase64 == other.imageBase64,
+              audioBase64 == other.audioBase64,
+              audioDurationSeconds == other.audioDurationSeconds,
+              audioWaveformSamples == other.audioWaveformSamples,
+              task == other.task,
+              tableData == other.tableData,
+              collectionData == other.collectionData,
+              (deletedAt == nil) == (other.deletedAt == nil),
+              sortOrder == other.sortOrder,
+              subblocks.count == other.subblocks.count else {
+            return false
+        }
+        for (a, b) in zip(subblocks, other.subblocks) {
+            if !a.hasSameContent(as: b) { return false }
+        }
+        return true
+    }
 }

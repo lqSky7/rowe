@@ -370,7 +370,7 @@ struct SettingsView: View {
             Text("Sound & Haptics")
                 .font(.system(size: 13, weight: .semibold))
             settingsCard {
-                Toggle("Enable Sound", isOn: Binding(
+                settingsToggleRow("Enable Sound", isOn: Binding(
                     get: { store.settings.enableSound },
                     set: { val in
                         store.updateSettings { $0.enableSound = val }
@@ -379,7 +379,7 @@ struct SettingsView: View {
                     }
                 ))
                 Divider().opacity(0.25)
-                Toggle("Enable Haptics", isOn: Binding(
+                settingsToggleRow("Enable Haptics", isOn: Binding(
                     get: { store.settings.enableHaptics },
                     set: { val in
                         store.updateSettings { $0.enableHaptics = val }
@@ -394,7 +394,7 @@ struct SettingsView: View {
             Text("Additional Options")
                 .font(.system(size: 13, weight: .semibold))
             settingsCard {
-                Toggle("Apply Document Style to the App", isOn: Binding(
+                settingsToggleRow("Apply Document Style to the App", isOn: Binding(
                     get: { store.settings.applyDocumentStyleToApp },
                     set: { val in
                         HapticsManager.shared.toggle()
@@ -402,22 +402,19 @@ struct SettingsView: View {
                     }
                 ))
                 Divider().opacity(0.25)
-                Toggle(isOn: Binding(
-                    get: { store.settings.largeDocumentImages },
-                    set: { val in
-                        HapticsManager.shared.toggle()
-                        store.updateSettings { $0.largeDocumentImages = val }
-                    }
-                )) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Large Images in Docs")
-                        Text("Render images at full document width instead of compact thumbnails.")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(.secondary)
-                    }
-                }
+                settingsToggleRow(
+                    "Large Images in Docs",
+                    subtitle: "Render images at full document width instead of compact thumbnails.",
+                    isOn: Binding(
+                        get: { store.settings.largeDocumentImages },
+                        set: { val in
+                            HapticsManager.shared.toggle()
+                            store.updateSettings { $0.largeDocumentImages = val }
+                        }
+                    )
+                )
                 Divider().opacity(0.25)
-                Toggle("Reduce Animations", isOn: Binding(
+                settingsToggleRow("Reduce Animations", isOn: Binding(
                     get: { store.settings.reduceAnimations },
                     set: { val in
                         HapticsManager.shared.toggle()
@@ -425,7 +422,7 @@ struct SettingsView: View {
                     }
                 ))
                 Divider().opacity(0.25)
-                Toggle("Crazy Task Compose Animation", isOn: Binding(
+                settingsToggleRow("Crazy Task Compose Animation", isOn: Binding(
                     get: { store.settings.crazyTaskComposeAnimation },
                     set: { val in
                         HapticsManager.shared.toggle()
@@ -433,7 +430,7 @@ struct SettingsView: View {
                     }
                 ))
                 Divider().opacity(0.25)
-                Toggle("Crazy Sync Animation", isOn: Binding(
+                settingsToggleRow("Crazy Sync Animation", isOn: Binding(
                     get: { store.settings.crazySyncAnimation },
                     set: { val in
                         HapticsManager.shared.toggle()
@@ -520,7 +517,7 @@ struct SettingsView: View {
 
                 Divider().opacity(0.25)
 
-                Toggle("Auto-Deepen When Current View Is Sparse", isOn: Binding(
+                settingsToggleRow("Auto-Deepen When Current View Is Sparse", isOn: Binding(
                     get: { store.settings.searchAutoDeepen },
                     set: { val in
                         HapticsManager.shared.toggle()
@@ -628,7 +625,7 @@ struct SettingsView: View {
         }
 
         settingsCard {
-            Toggle("Select text across multiple blocks – Beta", isOn: Binding(
+            settingsToggleRow("Select text across multiple blocks – Beta", isOn: Binding(
                 get: { store.settings.multiBlockInlineSelection },
                 set: { val in
                     HapticsManager.shared.toggle()
@@ -641,17 +638,17 @@ struct SettingsView: View {
     @ViewBuilder
     private var notificationsBody: some View {
         settingsCard {
-            Toggle("Push Notifications", isOn: Binding(
+            settingsToggleRow("Push Notifications", isOn: Binding(
                 get: { store.settings.pushNotificationsEnabled },
                 set: { val in store.updateSettings { $0.pushNotificationsEnabled = val } }
             ))
             Divider().opacity(0.25)
-            Toggle("Email Notifications", isOn: Binding(
+            settingsToggleRow("Email Notifications", isOn: Binding(
                 get: { store.settings.emailNotificationsEnabled },
                 set: { val in store.updateSettings { $0.emailNotificationsEnabled = val } }
             ))
             Divider().opacity(0.25)
-            Toggle("Receive Daily Email", isOn: Binding(
+            settingsToggleRow("Receive Daily Email", isOn: Binding(
                 get: { store.settings.dailyEmailEnabled },
                 set: { val in store.updateSettings { $0.dailyEmailEnabled = val } }
             ))
@@ -689,7 +686,10 @@ struct SettingsView: View {
         }
 
         settingsCard {
-            Toggle(
+            settingsToggleRow(
+                "Sync Diagnostics Logging",
+                subtitle: "Records pushes, pulls, SSE wakeups, clock skew, and (Sync Conflict) fork diffs locally for debugging.",
+                titleFont: .system(size: 13, weight: .semibold),
                 isOn: Binding(
                     get: { store.settings.enableSyncDiagnostics || SyncDiagnosticLogger.shared.isEnabled },
                     set: { enabled in
@@ -697,15 +697,7 @@ struct SettingsView: View {
                         store.setSyncDiagnosticsEnabled(enabled)
                     }
                 )
-            ) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Sync Diagnostics Logging")
-                        .font(.system(size: 13, weight: .semibold))
-                    Text("Records pushes, pulls, SSE wakeups, clock skew, and (Sync Conflict) fork diffs locally for debugging.")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
-                }
-            }
+            )
             Divider().opacity(0.25)
             HStack(spacing: 10) {
                 GlassPillButton("Copy Sync Logs", systemImage: "doc.on.doc") {
@@ -897,6 +889,33 @@ struct SettingsView: View {
             statRow("Architecture", value: "Shared RoweCore (Swift 6) + SwiftUI Liquid Glass + Isometric Vector Kit")
             Divider().opacity(0.25)
             statRow("Trackpad Haptics", value: "Force Touch Taptic Patterns Enabled")
+        }
+    }
+
+    private func settingsToggleRow(
+        _ title: String,
+        subtitle: String? = nil,
+        titleFont: Font? = nil,
+        isOn: Binding<Bool>
+    ) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                if let titleFont {
+                    Text(title)
+                        .font(titleFont)
+                } else {
+                    Text(title)
+                }
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 12)
+            Toggle("", isOn: isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
         }
     }
 

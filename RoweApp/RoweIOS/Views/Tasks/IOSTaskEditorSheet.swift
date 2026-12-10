@@ -286,9 +286,9 @@ struct IOSTaskEditorSheet: View {
                 for pickerItem in newItems {
                     if let data = try? await pickerItem.loadTransferable(type: Data.self),
                        let uiImg = UIImage(data: data),
-                       let compressed = uiImg.jpegData(compressionQuality: 0.72) {
+                       let encoded = IOSImageEncoding.compressToBase64(uiImg, maxDimension: 900, quality: 0.72) {
                         await MainActor.run {
-                            attachedImages.append(compressed.base64EncodedString())
+                            attachedImages.append(encoded)
                             persistChanges()
                         }
                     }

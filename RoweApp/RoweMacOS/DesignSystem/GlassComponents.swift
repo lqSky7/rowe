@@ -359,9 +359,24 @@ struct GlassPillButton: View {
     }
 }
 
-/// Custom neutral Liquid Glass dropdown picker (replaces native blue-accented macOS Picker).
+private struct RoweAccentColorKey: EnvironmentKey {
+    static let defaultValue: Color = .accentColor
+}
+
+extension EnvironmentValues {
+    /// Resolved Rowe app accent color propagated from `CraftWindowShell` into popovers and sheets.
+    var roweAccentColor: Color {
+        get { self[RoweAccentColorKey.self] }
+        set { self[RoweAccentColorKey.self] = newValue }
+    }
+}
+
+/// Custom Liquid Glass dropdown picker (default replacement for SwiftUI's default popup `Picker`).
 /// Uses NSGlassEffectView + concentric corner radii (outer 14, padding 5, inner 9).
+/// Selection highlight and checkmark inherit `roweAccentColor`; popup item text stays `.primary`.
 struct RoweGlassMenuPicker<Item: Hashable>: View {
+    @Environment(\.roweAccentColor) private var roweAccentColor
+
     let items: [Item]
     @Binding var selection: Item
     let titleForItem: (Item) -> String
@@ -417,7 +432,7 @@ struct RoweGlassMenuPicker<Item: Hashable>: View {
                         HStack(spacing: 8) {
                             Image(systemName: "checkmark")
                                 .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(.primary)
+                                .foregroundStyle(roweAccentColor)
                                 .opacity(isSelected ? 1 : 0)
                                 .frame(width: 14)
 
@@ -431,7 +446,11 @@ struct RoweGlassMenuPicker<Item: Hashable>: View {
                         .padding(.vertical, 6.5)
                         .background(
                             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .fill(isHovered || isSelected ? Color.primary.opacity(isHovered ? 0.11 : 0.06) : Color.clear)
+                                .fill(
+                                    isSelected
+                                        ? roweAccentColor.opacity(isHovered ? 0.26 : 0.18)
+                                        : (isHovered ? Color.primary.opacity(0.09) : Color.clear)
+                                )
                         )
                         .contentShape(Rectangle())
                     }
@@ -476,7 +495,98 @@ struct RoweGlassActionMenuItem: Identifiable {
     }
 }
 
+/// Reusable Liquid Glass action popup menu with any custom trigger label.
+/// Replaces SwiftUI's default dropdown `Menu` while keeping popup item text `.primary`
+/// and tinting only the selection highlight and checkmark with `roweAccentColor`.
+struct RoweGlassActionMenu<Label: View>: View {
+    @Environment(\.roweAccentColor) private var roweAccentColor
+
+    let items: [RoweGlassActionMenuItem]
+    let minWidth: CGFloat
+    let helpText: String
+    let label: () -> Label
+
+    @State private var isOpen = false
+    @State private var hoveredId: String?
+
+    init(
+        items: [RoweGlassActionMenuItem],
+        minWidth: CGFloat = 180,
+        helpText: String = "",
+        @ViewBuilder label: @escaping () -> Label
+    ) {
+        self.items = items
+        self.minWidth = minWidth
+        self.helpText = helpText
+        self.label = label
+    }
+
+    var body: some View {
+        Button {
+            HapticsManager.shared.tap()
+            withAnimation(.spring(response: 0.26, dampingFraction: 0.8)) {
+                isOpen.toggle()
+            }
+        } label: {
+            label()
+        }
+        .buttonStyle(.plain)
+        .help(helpText)
+        .popover(isPresented: $isOpen, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(items) { item in
+                    let isHovered = hoveredId == item.id
+                    Button {
+                        HapticsManager.shared.tap()
+                        isOpen = false
+                        item.action()
+                    } label: {
+                        HStack(spacing: 8) {
+                            if let icon = item.icon {
+                                Image(systemName: icon)
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(item.isDestructive ? .red : .secondary)
+                                    .frame(width: 16)
+                            }
+                            Text(item.title)
+                                .font(.system(size: 12.5, weight: item.isSelected ? .semibold : .regular))
+                                .foregroundStyle(item.isDestructive ? .red : .primary)
+                            Spacer(minLength: 10)
+                            if item.isSelected {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(roweAccentColor)
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6.5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(
+                                    item.isSelected
+                                        ? roweAccentColor.opacity(isHovered ? 0.26 : 0.18)
+                                        : (isHovered ? Color.primary.opacity(0.09) : Color.clear)
+                                )
+                        )
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { hovering in
+                        hoveredId = hovering ? item.id : (hoveredId == item.id ? nil : hoveredId)
+                    }
+                }
+            }
+            .padding(5)
+            .frame(minWidth: minWidth)
+            .background(RoweNativeGlassBackdrop(cornerRadius: 14))
+            .presentationBackground(.clear)
+        }
+    }
+}
+
 struct RoweGlassCircleMenu: View {
+    @Environment(\.roweAccentColor) private var roweAccentColor
+
     let systemImage: String
     let helpText: String
     let size: CGFloat
@@ -524,14 +634,18 @@ struct RoweGlassCircleMenu: View {
                             if item.isSelected {
                                 Image(systemName: "checkmark")
                                     .font(.system(size: 10.5, weight: .semibold))
-                                    .foregroundStyle(.primary)
+                                    .foregroundStyle(roweAccentColor)
                             }
                         }
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6.5)
                         .background(
                             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .fill(isHovered ? Color.primary.opacity(0.11) : Color.clear)
+                                .fill(
+                                    item.isSelected
+                                        ? roweAccentColor.opacity(isHovered ? 0.26 : 0.18)
+                                        : (isHovered ? Color.primary.opacity(0.09) : Color.clear)
+                                )
                         )
                         .contentShape(Rectangle())
                     }

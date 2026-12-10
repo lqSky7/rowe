@@ -1247,26 +1247,31 @@ struct BlockRowView: View, Equatable {
             .padding(.vertical, 3)
             .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.05)))
 
-            Menu {
-                Button {
-                    store.updateBlock(in: documentId, blockId: block.id) { $0.tableData?.hasHeaderRow.toggle() }
-                } label: {
-                    Label("Header Row", systemImage: table.hasHeaderRow ? "checkmark" : "")
-                }
-                Button {
-                    store.updateBlock(in: documentId, blockId: block.id) { $0.tableData?.hasHeaderColumn.toggle() }
-                } label: {
-                    Label("Header Column", systemImage: table.hasHeaderColumn ? "checkmark" : "")
-                }
-            } label: {
+            RoweGlassActionMenu(
+                items: [
+                    RoweGlassActionMenuItem(
+                        title: "Header Row",
+                        isSelected: table.hasHeaderRow
+                    ) {
+                        store.updateBlock(in: documentId, blockId: block.id) { $0.tableData?.hasHeaderRow.toggle() }
+                    },
+                    RoweGlassActionMenuItem(
+                        title: "Header Column",
+                        isSelected: table.hasHeaderColumn
+                    ) {
+                        store.updateBlock(in: documentId, blockId: block.id) { $0.tableData?.hasHeaderColumn.toggle() }
+                    }
+                ],
+                minWidth: 165,
+                helpText: "Table Header Options"
+            ) {
                 Image(systemName: "slider.horizontal.3")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.secondary)
                     .frame(width: 24, height: 22)
                     .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.05)))
+                    .contentShape(Rectangle())
             }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
         }
     }
 

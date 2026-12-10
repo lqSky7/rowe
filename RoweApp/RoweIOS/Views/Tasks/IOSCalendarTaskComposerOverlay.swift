@@ -1547,11 +1547,14 @@ struct IOSCalendarTaskComposerOverlay: View {
         let orig = image.size
         guard orig.width > 0, orig.height > 0 else { return nil }
         let scale = min(1.0, maxDimension / max(orig.width, orig.height))
-        let target = CGSize(width: round(orig.width * scale), height: round(orig.height * scale))
-        let renderer = UIGraphicsImageRenderer(size: target)
+        let target = CGSize(width: max(1, round(orig.width * scale)), height: max(1, round(orig.height * scale)))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: target, format: format)
         let resized = renderer.image { _ in
             image.draw(in: CGRect(origin: .zero, size: target))
         }
-        return resized.jpegData(compressionQuality: 0.78)?.base64EncodedString()
+        return resized.jpegData(compressionQuality: 0.72)?.base64EncodedString()
     }
 }

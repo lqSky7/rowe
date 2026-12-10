@@ -81,6 +81,7 @@ func (h *SyncHandler) Push(w http.ResponseWriter, r *http.Request) {
 		toSave = append(toSave, doc)
 	}
 
+	beforePushMs := time.Now().UTC().UnixMilli()
 	saved, err := h.store.UpsertDocumentsBatch(r.Context(), toSave)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to sync document batch")
@@ -89,10 +90,18 @@ func (h *SyncHandler) Push(w http.ResponseWriter, r *http.Request) {
 
 	nowMs := time.Now().UTC().UnixMilli()
 	originDeviceID := r.Header.Get("X-Rowe-Device-Id")
-	if len(saved) > 0 && h.hub != nil {
+	changedCount := 0
+	lastChangedID := ""
+	for i := range saved {
+		if saved[i].UpdatedAt.UTC().UnixMilli() >= beforePushMs {
+			changedCount++
+			lastChangedID = saved[i].ID
+		}
+	}
+	if changedCount > 0 && h.hub != nil {
 		evtDocID := ""
-		if len(saved) == 1 {
-			evtDocID = saved[0].ID
+		if changedCount == 1 {
+			evtDocID = lastChangedID
 		}
 		h.hub.Publish(userID, SyncEvent{
 			Type:           "doc.updated",

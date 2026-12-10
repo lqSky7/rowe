@@ -110,21 +110,27 @@ struct CalendarTasksView: View {
                 }
             }
 
-            Menu {
-                Toggle("Show Completed", isOn: $showCompleted)
-                Toggle("Show Previous Days", isOn: $showPreviousDays)
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .frame(width: 32, height: 32)
-                    .contentShape(Circle())
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .frame(width: 32, height: 32)
-            .roweGlass(in: Circle(), interactive: true)
-            .help("Calendar Options")
+            RoweGlassCircleMenu(
+                systemImage: "ellipsis",
+                helpText: "Calendar Options",
+                size: 32,
+                items: [
+                    RoweGlassActionMenuItem(
+                        title: "Show Completed",
+                        isSelected: showCompleted
+                    ) {
+                        showCompleted.toggle()
+                    },
+                    RoweGlassActionMenuItem(
+                        title: "Show Previous Days",
+                        isSelected: showPreviousDays
+                    ) {
+                        withAnimation(.easeInOut(duration: 0.22)) {
+                            showPreviousDays.toggle()
+                        }
+                    }
+                ]
+            )
         }
         .onChange(of: showCompleted) { _, enabled in
             if !enabled {

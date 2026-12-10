@@ -389,20 +389,22 @@ struct PinboardView: View {
             .padding(.vertical, 7)
             .roweGlassCapsule(interactive: true)
 
-            Menu {
-                Button("Export as Markdown…") { exportPinboard(format: "md") }
-                Button("Export as Plain Text…") { exportPinboard(format: "txt") }
-                Button("Export as HTML Gallery…") { exportPinboard(format: "html") }
-            } label: {
-                Image(systemName: "square.and.arrow.up")
-                    .font(.system(size: 13, weight: .medium))
-                    .frame(width: 34, height: 32)
-                    .contentShape(Circle())
-            }
-            .menuStyle(.borderlessButton)
-            .frame(width: 34, height: 32)
-            .roweGlass(in: Circle(), interactive: true)
-            .help("Export Pinboard")
+            RoweGlassCircleMenu(
+                systemImage: "square.and.arrow.up",
+                helpText: "Export Pinboard",
+                size: 32,
+                items: [
+                    RoweGlassActionMenuItem(title: "Export as Markdown…", icon: "doc.text") {
+                        exportPinboard(format: "md")
+                    },
+                    RoweGlassActionMenuItem(title: "Export as Plain Text…", icon: "doc.plaintext") {
+                        exportPinboard(format: "txt")
+                    },
+                    RoweGlassActionMenuItem(title: "Export as HTML Gallery…", icon: "globe") {
+                        exportPinboard(format: "html")
+                    }
+                ]
+            )
         }
         .padding(.horizontal, 24)
         .padding(.top, 18)

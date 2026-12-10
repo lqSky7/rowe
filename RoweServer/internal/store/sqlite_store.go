@@ -120,7 +120,12 @@ func (s *SQLiteStore) migrate() error {
 	}
 	_ = s.db.exec(`ALTER TABLE users ADD COLUMN avatar_base64 TEXT NOT NULL DEFAULT ''`)
 	_ = s.db.exec(`ALTER TABLE users ADD COLUMN avatar_mime TEXT NOT NULL DEFAULT ''`)
-	_ = s.db.exec(`DELETE FROM refresh_sessions WHERE expires_at < ?`, time.Now().UTC().UnixMilli())
+	nowMs := time.Now().UTC().UnixMilli()
+	_ = s.db.exec(`DELETE FROM refresh_sessions WHERE expires_at < ?`, nowMs)
+	// Purge soft-deleted document tombstones older than 30 days and reclaim freed SQLite pages.
+	tombstoneCutoffMs := nowMs - 30*24*60*60*1000
+	_ = s.db.exec(`DELETE FROM documents WHERE deleted_at IS NOT NULL AND deleted_at < ?`, tombstoneCutoffMs)
+	_ = s.db.exec(`PRAGMA incremental_vacuum(500);`)
 	return nil
 }
 
@@ -363,6 +368,7 @@ func (s *SQLiteStore) UpsertDocument(_ context.Context, doc *model.SyncDocument)
 }
 
 // UpsertDocumentsBatch atomically upserts all documents in a single SQLite transaction.
+// Identical no-op pushes skip the SQLite write so they never churn WAL/freelist pages or bump version/updated_at.
 func (s *SQLiteStore) UpsertDocumentsBatch(_ context.Context, docs []model.SyncDocument) ([]model.SyncDocument, error) {
 	saved := make([]model.SyncDocument, 0, len(docs))
 	if len(docs) == 0 {
@@ -376,9 +382,49 @@ func (s *SQLiteStore) UpsertDocumentsBatch(_ context.Context, docs []model.SyncD
 				doc.PayloadJSON = ""
 			}
 			var deletedArg any = nil
+			var incomingDeletedMs int64
+			hasIncomingDeleted := false
 			if doc.DeletedAt != nil {
-				deletedArg = doc.DeletedAt.UTC().UnixMilli()
+				incomingDeletedMs = doc.DeletedAt.UTC().UnixMilli()
+				deletedArg = incomingDeletedMs
+				hasIncomingDeleted = true
 			}
+
+			// Check if an identical row already exists so no-op pushes don't bloat WAL/freelist or trigger false sync loops.
+			var existing *model.SyncDocument
+			if err := s.db.queryRowsLocked(
+				`SELECT id, user_id, space_id, folder_id, title, is_locked,
+				        payload_json, encrypted_payload, is_starred, is_trashed,
+				        version, updated_at, deleted_at
+				 FROM documents WHERE user_id = ? AND id = ? LIMIT 1`,
+				[]any{doc.UserID, doc.ID},
+				func(cols []any) error {
+					d := scanDocument(cols)
+					existing = &d
+					return nil
+				},
+			); err != nil {
+				return err
+			}
+
+			if existing != nil {
+				existingHasDeleted := existing.DeletedAt != nil
+				sameDeleted := existingHasDeleted == hasIncomingDeleted &&
+					(!existingHasDeleted || existing.DeletedAt.UTC().UnixMilli() == incomingDeletedMs)
+				if existing.SpaceID == doc.SpaceID &&
+					existing.FolderID == doc.FolderID &&
+					existing.Title == doc.Title &&
+					existing.IsLocked == doc.IsLocked &&
+					existing.PayloadJSON == doc.PayloadJSON &&
+					existing.EncryptedPayload == doc.EncryptedPayload &&
+					existing.IsStarred == doc.IsStarred &&
+					existing.IsTrashed == doc.IsTrashed &&
+					sameDeleted {
+					saved = append(saved, *existing)
+					continue
+				}
+			}
+
 			if err := s.db.execLocked(
 				`INSERT INTO documents (
 					id, user_id, space_id, folder_id, title, is_locked,
@@ -472,11 +518,15 @@ func (s *SQLiteStore) ListDocumentsSince(_ context.Context, userID string, since
 
 func (s *SQLiteStore) DeleteDocument(_ context.Context, userID, docID string) error {
 	now := time.Now().UTC().UnixMilli()
-	return s.db.exec(
+	if err := s.db.exec(
 		`UPDATE documents SET deleted_at = ?, updated_at = ?, payload_json = '', encrypted_payload = '', version = version + 1
 		 WHERE user_id = ? AND id = ?`,
 		now, now, userID, docID,
-	)
+	); err != nil {
+		return err
+	}
+	_ = s.db.exec(`PRAGMA incremental_vacuum(200);`)
+	return nil
 }
 
 func scanDocument(cols []any) model.SyncDocument {

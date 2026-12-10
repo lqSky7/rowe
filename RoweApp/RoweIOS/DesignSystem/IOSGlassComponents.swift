@@ -671,3 +671,103 @@ private struct IOSExpandableGlassSurfaceModifier: ViewModifier {
         }
     }
 }
+
+private struct IOSRoweAccentColorKey: EnvironmentKey {
+    static let defaultValue: Color = .accentColor
+}
+
+extension EnvironmentValues {
+    /// Resolved Rowe app accent color propagated from `IOSRootShellView` into popovers and sheets.
+    var roweAccentColor: Color {
+        get { self[IOSRoweAccentColorKey.self] }
+        set { self[IOSRoweAccentColorKey.self] = newValue }
+    }
+}
+
+/// Custom Liquid Glass dropdown picker for iOS (default replacement for SwiftUI's default popup `Picker`).
+/// Selection highlight and checkmark inherit `roweAccentColor`; popup item text stays `.primary`.
+struct IOSGlassMenuPicker<Item: Hashable>: View {
+    @Environment(\.roweAccentColor) private var roweAccentColor
+
+    let items: [Item]
+    @Binding var selection: Item
+    let titleForItem: (Item) -> String
+    var onSelect: ((Item) -> Void)?
+
+    @State private var isOpen = false
+
+    init(
+        items: [Item],
+        selection: Binding<Item>,
+        titleForItem: @escaping (Item) -> String,
+        onSelect: ((Item) -> Void)? = nil
+    ) {
+        self.items = items
+        self._selection = selection
+        self.titleForItem = titleForItem
+        self.onSelect = onSelect
+    }
+
+    var body: some View {
+        Button {
+            IOSHaptics.shared.tap()
+            withAnimation(.spring(response: 0.26, dampingFraction: 0.82)) {
+                isOpen.toggle()
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Text(titleForItem(selection))
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(.primary)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(RowePressScaleStyle())
+        .roweIOSGlassCapsule(interactive: true)
+        .popover(isPresented: $isOpen, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 3) {
+                ForEach(items, id: \.self) { item in
+                    let isSelected = item == selection
+                    Button {
+                        IOSHaptics.shared.tap()
+                        selection = item
+                        onSelect?(item)
+                        isOpen = false
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(roweAccentColor)
+                                .opacity(isSelected ? 1 : 0)
+                                .frame(width: 16)
+
+                            Text(titleForItem(item))
+                                .font(.system(size: 14.5, weight: isSelected ? .semibold : .regular))
+                                .foregroundStyle(.primary)
+
+                            Spacer(minLength: 14)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(isSelected ? roweAccentColor.opacity(0.18) : Color.clear)
+                        )
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(6)
+            .frame(minWidth: 190)
+            .roweIOSGlassRoundedRect(radius: 16, interactive: false)
+            .presentationCompactAdaptation(.popover)
+            .presentationBackground(.clear)
+        }
+    }
+}

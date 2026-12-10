@@ -339,6 +339,7 @@ public final class WorkspaceStore {
             self.tags = loaded.tags
             self.sidebarSections = loaded.sidebarSections
             self.documents = loaded.documents
+            self.stripBloatedTombstonesInMemory()
             self.deduplicateInboxAndSeedDocuments()
             self.rolloverOverduePendingTasksToToday()
             self.sharedDocuments = loaded.sharedDocuments.filter {
@@ -354,6 +355,7 @@ public final class WorkspaceStore {
             self.vaultEnvelope = loaded.vaultEnvelope
             self.authSession = loaded.authSession
             self.lastSyncServerTimeMs = loaded.lastSyncServerTimeMs
+            self.lastServerUpdatedAtByDoc = loaded.lastServerUpdatedAtByDoc
             self.dirtyDocumentIds = Set(loaded.dirtyDocumentIds)
             self.pendingRemoteDeleteIds = Set(loaded.pendingRemoteDeleteIds)
             self.focusBehavior = loaded.focusBehavior
@@ -1597,8 +1599,7 @@ public final class WorkspaceStore {
             // across offline devices without resurrecting deleted tasks.
             for idx in blocks.indices where blockIds.contains(blocks[idx].id) {
                 if blocks[idx].isTaskOrTombstone {
-                    blocks[idx].deletedAt = now
-                    blocks[idx].updatedAt = now
+                    blocks[idx].stripPayloadForTombstone(deletedAt: now)
                     deletedAnyTask = true
                 }
             }
@@ -2307,12 +2308,12 @@ public final class WorkspaceStore {
         meta.scheduleDate = normalizedDay
         moved.task = meta
 
-        // Tombstone in ALL other documents (not just sourceIdx) so a task never duplicates across days
+        // Tombstone in ALL other documents (not just sourceIdx) so a task never duplicates across days.
+        // Always strip heavy media/notes from tombstones so rollovers never bloat past-day documents.
         for docIdx in documents.indices where documents[docIdx].id != targetDoc.id {
             var touched = false
             for bIdx in documents[docIdx].blocks.indices where documents[docIdx].blocks[bIdx].id == blockId && documents[docIdx].blocks[bIdx].deletedAt == nil {
-                documents[docIdx].blocks[bIdx].deletedAt = now
-                documents[docIdx].blocks[bIdx].updatedAt = now
+                documents[docIdx].blocks[bIdx].stripPayloadForTombstone(deletedAt: now)
                 touched = true
             }
             if touched {
@@ -3774,12 +3775,15 @@ public final class WorkspaceStore {
                 }
             }
             let encoder = Self.makeFractionalISO8601Encoder()
-            var pendingIds = (lastSyncServerTimeMs == 0) ? Set(documents.map(\.id)) : dirtyDocumentIds
+            let isFirstFullSync = (lastSyncServerTimeMs == 0)
+            // During Step 1 merge, only treat genuinely edited local docs as dirty so a fresh full pull
+            // (watermark == 0) NEVER falsely marks clean local docs as conflicting.
+            let localDirtyBeforePull = dirtyDocumentIds
             // 5s overlap window eliminates boundary skips even when pushes take >1s across devices.
             let sinceWatermark: Int64 = forceFullPull ? 0 : max(0, lastSyncServerTimeMs - 5000)
             SyncDiagnosticLogger.shared.log(
                 "SYNC",
-                "START id=\(syncId) dev=\(deviceId.prefix(8)) forceFull=\(forceFullPull) watermarkMs=\(lastSyncServerTimeMs) sinceMs=\(sinceWatermark) pendingDirty=\(pendingIds.count)"
+                "START id=\(syncId) dev=\(deviceId.prefix(8)) forceFull=\(forceFullPull) watermarkMs=\(lastSyncServerTimeMs) sinceMs=\(sinceWatermark) pendingDirty=\(localDirtyBeforePull.count)"
             )
 
             // Step 1: Pull delta first so tombstones and concurrent edits on another device are applied safely
@@ -3789,12 +3793,19 @@ public final class WorkspaceStore {
             }
             let localNowAfterPullMs = Int64(Date().timeIntervalSince1970 * 1000)
             let deletedRemoteIds = Set(pulled.documents.filter { $0.deletedAt != nil }.map(\.id))
-            pendingIds.subtract(deletedRemoteIds)
+            let pulledRemoteIds = Set(pulled.documents.map(\.id))
             // Snapshot local tasks synchronously RIGHT BEFORE mergeRemoteDocuments (after network await)
             // so local task creations/edits/toggles performed while syncPull was in flight are NEVER
             // misclassified as remote downsync changes.
             let tasksBeforeMerge = allTasks().map(\.block)
-            let mergedAnyRemoteChange = mergeRemoteDocuments(pulled.documents, localDirtyIds: pendingIds)
+            let mergedAnyRemoteChange = mergeRemoteDocuments(pulled.documents, localDirtyIds: localDirtyBeforePull)
+            var pendingIds = localDirtyBeforePull
+            if isFirstFullSync {
+                // Only upload local docs that don't yet exist on the server (or were explicitly dirtied).
+                let localOnlyIds = Set(documents.map(\.id)).subtracting(pulledRemoteIds)
+                pendingIds.formUnion(localOnlyIds)
+            }
+            pendingIds.subtract(deletedRemoteIds)
             SyncDiagnosticLogger.shared.log(
                 "PULL",
                 "id=\(syncId) pulled=\(pulled.documents.count) deleted=\(deletedRemoteIds.count) mergedAny=\(mergedAnyRemoteChange) srvTimeMs=\(pulled.serverTime) clockSkewMs=\(localNowAfterPullMs - pulled.serverTime)"
@@ -4148,22 +4159,64 @@ public final class WorkspaceStore {
 
                 let bothEdited = isLocalDirty && remoteUpdated > localDoc.updatedAt
                 if bothEdited {
-                    let sameBlocks = (decodedRemoteBlocks ?? []) == localDoc.blocks
-                    let sameTitle = r.title == localDoc.title
-                    let sameStyle = (decodedRemoteStyle == nil || decodedRemoteStyle == localDoc.style)
-                    if sameBlocks && sameTitle && sameStyle {
-                        documents[idx].updatedAt = max(localDoc.updatedAt, remoteUpdated)
-                        SyncDiagnosticLogger.shared.log(
-                            "MERGE",
-                            "CONFLICT_DEDUP doc=\(r.id.prefix(8)) title=\"\(localDoc.displayTitle.prefix(28))\" localUpd=\(SyncDiagnosticLogger.isoMs(localDoc.updatedAt)) remoteUpd=\(SyncDiagnosticLogger.isoMs(remoteUpdated))"
+                    if !r.isLocked && !localDoc.isLocked, let remoteBlocks = decodedRemoteBlocks {
+                        let sameBlocks = Self.blocksHaveSameContent(localDoc.blocks, remoteBlocks)
+                        let sameTitle = r.title == localDoc.title
+                        let sameStyle = (decodedRemoteStyle == nil || decodedRemoteStyle == localDoc.style)
+                        if sameBlocks && sameTitle && sameStyle {
+                            documents[idx].updatedAt = max(localDoc.updatedAt, remoteUpdated)
+                            SyncDiagnosticLogger.shared.log(
+                                "MERGE",
+                                "CONFLICT_DEDUP doc=\(r.id.prefix(8)) title=\"\(localDoc.displayTitle.prefix(28))\" localUpd=\(SyncDiagnosticLogger.isoMs(localDoc.updatedAt)) remoteUpd=\(SyncDiagnosticLogger.isoMs(remoteUpdated))"
+                            )
+                            continue
+                        }
+                        // Conflict-free block-level CRDT merge for all unlocked documents:
+                        // resolves matching block IDs by newest updatedAt and preserves unique blocks from
+                        // both devices without ever spawning "(Sync Conflict)" duplicate documents.
+                        let merged = Self.mergeDocumentBlocks(
+                            local: localDoc.blocks,
+                            remote: remoteBlocks,
+                            documentId: localDoc.id,
+                            remoteIsNewer: true
                         )
+                        let blocksChanged = !Self.blocksHaveSameContent(merged, localDoc.blocks)
+                        documents[idx].blocks = merged
+                        documents[idx].encryptedPayload = nil
+                        if !r.title.isEmpty { documents[idx].title = r.title }
+                        if let remoteStyle = decodedRemoteStyle { documents[idx].style = remoteStyle }
+                        documents[idx].folderId = (r.folderId?.isEmpty == false) ? r.folderId : localDoc.folderId
+                        documents[idx].isStarred = r.isStarred || localDoc.isStarred
+                        documents[idx].isTrashed = r.isTrashed
+                        documents[idx].updatedAt = max(localDoc.updatedAt, remoteUpdated)
+                        if !Self.blocksHaveSameContent(merged, remoteBlocks) {
+                            dirtyDocumentIds.insert(localDoc.id)
+                            dirtyDocumentVersions[localDoc.id, default: 0] &+= 1
+                        } else {
+                            dirtyDocumentIds.remove(localDoc.id)
+                        }
+                        if SyncDiagnosticLogger.shared.isEnabled {
+                            SyncDiagnosticLogger.shared.log(
+                                "MERGE",
+                                "BLOCK_CRDT_MERGE doc=\(r.id.prefix(8)) title=\"\(localDoc.displayTitle.prefix(28))\" localBlocks=\(localDoc.blocks.count) remoteBlocks=\(remoteBlocks.count) mergedBlocks=\(merged.count)"
+                            )
+                        }
+                        if blocksChanged || !sameTitle || !sameStyle { mergedAny = true }
                         continue
                     }
+
+                    // Locked/encrypted documents cannot be block-merged on plaintext — only fork if ciphertext truly diverged.
+                    let sameCiphertext = (r.encryptedPayload == localDoc.encryptedPayload) && (r.title == localDoc.title)
+                    if sameCiphertext {
+                        documents[idx].updatedAt = max(localDoc.updatedAt, remoteUpdated)
+                        continue
+                    }
+                    let baseTitle = Self.strippingSyncConflictSuffix(r.title.isEmpty ? localDoc.displayTitle : r.title)
                     let conflictDoc = RoweDocument(
                         id: UUID().uuidString,
                         spaceId: localDoc.spaceId,
                         folderId: localDoc.folderId,
-                        title: "\(r.title.isEmpty ? localDoc.displayTitle : r.title) (Sync Conflict)",
+                        title: "\(baseTitle) (Sync Conflict)",
                         blocks: decodedRemoteBlocks ?? [],
                         style: decodedRemoteStyle ?? localDoc.style,
                         isClassDocument: decodedEnv?.isClassDocument ?? localDoc.isClassDocument,
@@ -4176,10 +4229,9 @@ public final class WorkspaceStore {
                     )
                     if SyncDiagnosticLogger.shared.isEnabled {
                         let deltaMs = Int((remoteUpdated.timeIntervalSince(localDoc.updatedAt) * 1000).rounded())
-                        let diffSummary = Self.summarizeFirstBlockDiff(local: localDoc.blocks, remote: decodedRemoteBlocks ?? [])
                         SyncDiagnosticLogger.shared.log(
                             "CONFLICT",
-                            "FORK doc=\(r.id.prefix(8)) conflictId=\(conflictDoc.id.prefix(8)) title=\"\(localDoc.displayTitle.prefix(28))\" dirtyVer=\(dirtyDocumentVersions[r.id] ?? 0) localUpd=\(SyncDiagnosticLogger.isoMs(localDoc.updatedAt)) remoteUpd=\(SyncDiagnosticLogger.isoMs(remoteUpdated)) deltaMs=\(deltaMs) prevKnownSrv=\(SyncDiagnosticLogger.isoMs(prevKnownServerTs)) sameBlocks=\(sameBlocks) sameTitle=\(sameTitle) sameStyle=\(sameStyle) localBlocks=\(localDoc.blocks.count) remoteBlocks=\(decodedRemoteBlocks?.count ?? -1) locked=\(r.isLocked) firstDiff={\(diffSummary)}"
+                            "FORK_LOCKED doc=\(r.id.prefix(8)) conflictId=\(conflictDoc.id.prefix(8)) title=\"\(baseTitle.prefix(28))\" deltaMs=\(deltaMs) prevKnownSrv=\(SyncDiagnosticLogger.isoMs(prevKnownServerTs))"
                         )
                     }
                     documents.insert(conflictDoc, at: 0)
@@ -4318,11 +4370,116 @@ public final class WorkspaceStore {
         }
 
         let tombstoneCutoff = now.addingTimeInterval(-30 * 86400)
-        let surviving = byId.values.filter { blk in
-            if let del = blk.deletedAt, del < tombstoneCutoff { return false }
-            return true
+        let surviving = byId.values.compactMap { blk -> Block? in
+            if let del = blk.deletedAt {
+                if del < tombstoneCutoff { return nil }
+                return blk.strippedForTombstone()
+            }
+            return blk
         }
         return surviving.sorted(by: Block.canonicalTaskOrderComparator)
+    }
+
+    /// Timestamp-insensitive comparison for block arrays so clock skew never triggers false diffs.
+    public static func blocksHaveSameContent(_ lhs: [Block], _ rhs: [Block]) -> Bool {
+        guard lhs.count == rhs.count else { return false }
+        for (a, b) in zip(lhs, rhs) {
+            if !a.hasSameContent(as: b) { return false }
+        }
+        return true
+    }
+
+    /// Removes any trailing ` (Sync Conflict)` suffixes so nested conflicts can never accumulate.
+    public static func strippingSyncConflictSuffix(_ title: String) -> String {
+        var result = title
+        let suffix = " (Sync Conflict)"
+        while result.hasSuffix(suffix) {
+            result = String(result.dropLast(suffix.count))
+        }
+        return result.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Conflict-free block-level CRDT merge for regular unlocked documents:
+    /// preserves the newer side's ordering, resolves matching block IDs by newest `updatedAt`
+    /// (with tombstone support), and preserves unique substantive blocks from the older side.
+    public static func mergeDocumentBlocks(
+        local: [Block],
+        remote: [Block],
+        documentId: String,
+        remoteIsNewer: Bool
+    ) -> [Block] {
+        let primary = remoteIsNewer ? remote : local
+        let secondary = remoteIsNewer ? local : remote
+
+        var secondaryById: [String: Block] = [:]
+        secondaryById.reserveCapacity(secondary.count)
+        for blk in secondary {
+            secondaryById[blk.id] = blk
+        }
+
+        func pickWinner(_ p: Block, _ s: Block) -> Block {
+            let delta = p.updatedAt.timeIntervalSince(s.updatedAt)
+            if abs(delta) > 0.002 {
+                return delta > 0 ? p : s
+            }
+            if (p.deletedAt != nil) != (s.deletedAt != nil) {
+                return p.deletedAt != nil ? p : s
+            }
+            return p
+        }
+
+        var result: [Block] = []
+        result.reserveCapacity(primary.count + secondary.count)
+        var seenIds: Set<String> = []
+
+        for var p in primary {
+            p.documentId = documentId
+            var winner: Block
+            if var s = secondaryById[p.id] {
+                s.documentId = documentId
+                winner = pickWinner(p, s)
+            } else {
+                winner = p
+            }
+            if winner.deletedAt != nil {
+                winner = winner.strippedForTombstone()
+            }
+            if seenIds.insert(winner.id).inserted {
+                result.append(winner)
+            }
+        }
+
+        for var s in secondary {
+            guard !seenIds.contains(s.id) else { continue }
+            guard s.deletedAt == nil else { continue }
+            guard Self.blockHasSubstantiveContent(s) else { continue }
+            s.documentId = documentId
+            seenIds.insert(s.id)
+            result.append(s)
+        }
+
+        return result
+    }
+
+    /// Strips any legacy bloated media/payload from soft-deleted (tombstoned) blocks on startup.
+    private func stripBloatedTombstonesInMemory() {
+        for idx in documents.indices {
+            var changed = false
+            for bIdx in documents[idx].blocks.indices {
+                let blk = documents[idx].blocks[bIdx]
+                if blk.deletedAt != nil {
+                    let stripped = blk.strippedForTombstone()
+                    if stripped != blk {
+                        documents[idx].blocks[bIdx] = stripped
+                        changed = true
+                    }
+                }
+            }
+            if changed {
+                dirtyDocumentIds.insert(documents[idx].id)
+                dirtyDocumentVersions[documents[idx].id, default: 0] &+= 1
+            }
+        }
     }
 
     /// Conflict-free merge for Class documents: preserves block order from the newer side,
@@ -4899,6 +5056,7 @@ public final class WorkspaceStore {
             authSession: authSession,
             serverURL: serverURL,
             lastSyncServerTimeMs: lastSyncServerTimeMs,
+            lastServerUpdatedAtByDoc: lastServerUpdatedAtByDoc,
             dirtyDocumentIds: Array(dirtyDocumentIds),
             pendingRemoteDeleteIds: Array(pendingRemoteDeleteIds),
             focusBehavior: focusBehavior,
@@ -4936,8 +5094,7 @@ public final class WorkspaceStore {
     private static func tombstoneOrRemoveBlockRecursive(in blocks: inout [Block], id: String, now: Date, deletedTask: inout Bool) -> Bool {
         if let idx = blocks.firstIndex(where: { $0.id == id }) {
             if blocks[idx].isTaskOrTombstone {
-                blocks[idx].deletedAt = now
-                blocks[idx].updatedAt = now
+                blocks[idx].stripPayloadForTombstone(deletedAt: now)
                 deletedTask = true
             } else {
                 blocks.remove(at: idx)

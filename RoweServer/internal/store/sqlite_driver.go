@@ -49,6 +49,7 @@ func openSQLite(path string) (*sqliteDB, error) {
 
 	s := &sqliteDB{db: handle}
 	pragmas := []string{
+		"PRAGMA auto_vacuum=INCREMENTAL;",
 		"PRAGMA journal_mode=WAL;",
 		"PRAGMA synchronous=NORMAL;",
 		"PRAGMA foreign_keys=ON;",

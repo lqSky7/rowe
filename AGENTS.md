@@ -19,6 +19,11 @@ Whenever adding or modifying a domain feature, document subtype, entity, or bloc
    - Support every `BlockKind` in `exportMarkdown`, `exportPlainText`, and `exportHTML`.
 5. **Cross-Platform UI & Ergonomics (`RoweIOS` + `RoweMacOS` + `RoweShared`)**
    - Maintain visual parity and Liquid Glass materials on both platforms.
+   - **Mandatory Custom Glass Popups (No SwiftUI Default Popups)**: Always use Rowe's custom Liquid Glass popup controls instead of SwiftUI's default popup `Picker` or dropdown `Menu`:
+     - **macOS**: Use `RoweGlassMenuPicker` for value pickers, `RoweGlassCircleMenu` for circular icon dropdowns, and `RoweGlassActionMenu` for custom-label dropdowns (all in `RoweApp/RoweMacOS/DesignSystem/GlassComponents.swift`).
+     - **iOS**: Use `IOSGlassMenuPicker` for value pickers (in `RoweApp/RoweIOS/DesignSystem/IOSGlassComponents.swift`) and `IOSExpandableGlassMenu` for morphing glass menus.
+     - **Accent Color Rule**: Only the **selection highlight** and **checkmark** take from the app's resolved accent color (`@Environment(\.roweAccentColor)`). Popup item **text must always stay neutral (`.primary`)** — never tint popup labels with the accent color.
+     - Segmented controls, `DatePicker`, `PhotosPicker`, `ColorPicker`, `.familyActivityPicker`, native `.contextMenu`, and macOS menu bar `CommandMenu` are exempt.
    - Keep clickable hit targets generous (`>= 34×30pt` with explicit `.contentShape(...)` on macOS; `>= 44×44pt` on iOS).
    - Use the pure black-and-white isometric vector kit (`RoweIsometricArtwork.swift`) for all empty states and loading states.
 6. **Verification**

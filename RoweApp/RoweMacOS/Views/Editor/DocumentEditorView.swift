@@ -939,20 +939,38 @@ struct DocumentEditorView: View {
     }
 
     static func encodeImageToBase64(_ nsImg: NSImage) -> String? {
-        let maxDim: CGFloat = 1400
+        let maxDim: CGFloat = 1280
         let orig = nsImg.size
         guard orig.width > 0, orig.height > 0 else { return nil }
         let scale = min(1.0, maxDim / max(orig.width, orig.height))
-        let targetSize = NSSize(width: round(orig.width * scale), height: round(orig.height * scale))
+        let targetW = max(1, Int(round(orig.width * scale)))
+        let targetH = max(1, Int(round(orig.height * scale)))
 
-        let resized = NSImage(size: targetSize)
-        resized.lockFocus()
-        nsImg.draw(in: NSRect(origin: .zero, size: targetSize), from: .zero, operation: .copy, fraction: 1.0)
-        resized.unlockFocus()
+        // Render into an explicit 1x pixel bitmap so Retina displays never produce 2x oversized JPEGs.
+        guard let bitmap = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: targetW,
+            pixelsHigh: targetH,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ) else {
+            return nil
+        }
+        bitmap.size = NSSize(width: targetW, height: targetH)
+        NSGraphicsContext.saveGraphicsState()
+        if let ctx = NSGraphicsContext(bitmapImageRep: bitmap) {
+            NSGraphicsContext.current = ctx
+            ctx.imageInterpolation = .high
+            nsImg.draw(in: NSRect(x: 0, y: 0, width: targetW, height: targetH), from: .zero, operation: .copy, fraction: 1.0)
+        }
+        NSGraphicsContext.restoreGraphicsState()
 
-        guard let tiff = resized.tiffRepresentation,
-              let bitmap = NSBitmapImageRep(data: tiff),
-              let jpeg = bitmap.representation(using: .jpeg, properties: [.compressionFactor: 0.80]) else {
+        guard let jpeg = bitmap.representation(using: .jpeg, properties: [.compressionFactor: 0.75]) else {
             return nil
         }
         return jpeg.base64EncodedString()

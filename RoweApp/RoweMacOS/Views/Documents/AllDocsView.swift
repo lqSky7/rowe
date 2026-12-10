@@ -1147,29 +1147,28 @@ struct AllDocsView: View {
                         Divider().frame(height: 18).opacity(0.3).padding(.horizontal, 2)
                     }
 
-                    Menu {
-                        Button("All Docs (Unfiled)") {
-                            store.moveDocuments(docIds: selectedDocIds, toFolderId: nil)
-                            clearSelection()
-                        }
-                        if !store.folders.isEmpty {
-                            Divider()
-                            ForEach(store.sortedFolders) { folder in
-                                Button(folder.name) {
-                                    store.moveDocuments(docIds: selectedDocIds, toFolderId: folder.id)
-                                    clearSelection()
-                                }
+                    RoweGlassActionMenu(
+                        items: [
+                            RoweGlassActionMenuItem(id: "unfiled", title: "All Docs (Unfiled)", icon: "tray") {
+                                store.moveDocuments(docIds: selectedDocIds, toFolderId: nil)
+                                clearSelection()
                             }
-                        }
-                    } label: {
+                        ] + store.sortedFolders.map { folder in
+                            RoweGlassActionMenuItem(id: folder.id, title: folder.name, icon: "folder") {
+                                store.moveDocuments(docIds: selectedDocIds, toFolderId: folder.id)
+                                clearSelection()
+                            }
+                        },
+                        minWidth: 185,
+                        helpText: "Move to Folder"
+                    ) {
                         Label("Move", systemImage: "folder")
                             .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(.primary)
                             .padding(.horizontal, 10)
                             .frame(height: 30)
                             .contentShape(Capsule())
                     }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
 
                     MacSelectionBarButton(
                         title: allStarred ? "Unstar" : "Star",
