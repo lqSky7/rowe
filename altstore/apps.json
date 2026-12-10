@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.47",
+          "buildVersion": "43",
+          "date": "2026-12-10",
+          "localizedDescription": "Fix sync conflicts via block-level CRDT merge and persisted server timestamps, strip tombstone media bloat, fix 1x pixel-scale image compression on iOS/macOS, enable SQLite incremental vacuum & no-op push dedup, and polish Liquid Glass popups.",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.47/Rowe-1.0.47.ipa",
+          "size": 9801292,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.44",
           "buildVersion": "40",
           "date": "2026-12-07",
