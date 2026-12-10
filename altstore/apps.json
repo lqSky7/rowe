@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.48",
+          "buildVersion": "44",
+          "date": "2026-12-10",
+          "localizedDescription": "Fix iOS pull-to-search so it only triggers on deliberate top overscroll, fix merged bottom editor toolbar glass pill, and restore native SwiftUI popup menus on iOS.",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.48/Rowe-1.0.48.ipa",
+          "size": 9791470,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.47",
           "buildVersion": "43",
           "date": "2026-12-10",
