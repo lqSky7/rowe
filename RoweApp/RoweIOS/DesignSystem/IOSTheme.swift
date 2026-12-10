@@ -165,14 +165,8 @@ extension Date {
             return "\(secs / 3600)h ago"
         }
         if cal.isDateInYesterday(self) { return "Yesterday" }
-        return Self.roweShortDayMonthFormatter.string(from: self)
+        return self.formatted(.dateTime.day().month(.abbreviated))
     }
-
-    private static let roweShortDayMonthFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "d MMM"
-        return f
-    }()
 }
 
 /// Reliably dismisses the iOS software keyboard from any SwiftUI screen.

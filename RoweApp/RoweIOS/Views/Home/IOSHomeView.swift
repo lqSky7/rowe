@@ -487,7 +487,7 @@ struct IOSHomeRecentCard: View, Equatable {
     let colorScheme: ColorScheme
     let action: () -> Void
 
-    static func == (lhs: Self, rhs: Self) -> Bool {
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.doc.id == rhs.doc.id &&
         lhs.doc.title == rhs.doc.title &&
         lhs.doc.updatedAt == rhs.doc.updatedAt &&

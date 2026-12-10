@@ -563,7 +563,7 @@ struct IOSCalendarTasksView: View {
 }
 
 struct IOSTaskRow: View, Equatable {
-    static func == (lhs: IOSTaskRow, rhs: IOSTaskRow) -> Bool {
+    nonisolated static func == (lhs: IOSTaskRow, rhs: IOSTaskRow) -> Bool {
         lhs.item.id == rhs.item.id
             && lhs.item.documentId == rhs.item.documentId
             && lhs.item.isInbox == rhs.item.isInbox

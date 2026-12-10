@@ -470,22 +470,22 @@ struct IOSDocumentEditorView: View {
 
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
                     quickInsertGlassTile("Heading", icon: "textformat.size.larger") {
-                        quickInsertBlock(style: .title, listStyle: .none, decoration: .none)
+                        quickInsertBlock(textStyle: .heading)
                     }
                     quickInsertGlassTile("To-Do", icon: "checkmark.square") {
-                        quickInsertBlock(style: .body, listStyle: .todo, decoration: .none)
+                        quickInsertBlock(listStyle: .todo)
                     }
                     quickInsertGlassTile("Bullet", icon: "list.bullet") {
-                        quickInsertBlock(style: .body, listStyle: .bullet, decoration: .none)
+                        quickInsertBlock(listStyle: .bullet)
                     }
                     quickInsertGlassTile("Quote", icon: "text.quote") {
-                        quickInsertBlock(style: .body, listStyle: .none, decoration: .focus)
+                        quickInsertBlock(decoration: .focus)
                     }
                     quickInsertGlassTile("Code", icon: "chevron.left.forwardslash.chevron.right") {
-                        quickInsertBlock(style: .code, listStyle: .none, decoration: .none)
+                        quickInsertBlock(kind: .code)
                     }
                     quickInsertGlassTile("Card", icon: "rectangle.portrait.on.rectangle.portrait") {
-                        quickInsertBlock(style: .body, listStyle: .none, decoration: .block)
+                        quickInsertBlock(decoration: .block)
                     }
                 }
             }
@@ -520,12 +520,29 @@ struct IOSDocumentEditorView: View {
         .buttonStyle(RowePressScaleStyle())
     }
 
-    private func quickInsertBlock(style: BlockStyle, listStyle: ListStyle, decoration: BlockDecoration) {
-        let newBlock = store.insertBlock(in: document.id, after: focusedBlockId ?? visibleBlocks.last?.id, style: style, listStyle: listStyle, content: "")
-        if decoration != .none {
-            store.updateBlock(in: document.id, blockId: newBlock.id) { $0.decoration = decoration }
+    private func quickInsertBlock(
+        kind: BlockKind = .text,
+        textStyle: BlockTextStyle = .body,
+        listStyle: ListStyle = .none,
+        decoration: BlockDecoration = .none
+    ) {
+        let targetId = focusedBlockId ?? visibleBlocks.last?.id
+        if kind == .code {
+            let codeBlk = Block(documentId: document.id, kind: .code, content: "", codeLanguage: "swift")
+            let inserted = store.insertStructuredBlock(in: document.id, after: targetId, block: codeBlk, focusTrailingBody: false)
+            pendingScrollBlockId = inserted.id
+        } else {
+            let newBlock = Block(
+                documentId: document.id,
+                content: "",
+                textStyle: textStyle,
+                listStyle: listStyle,
+                decoration: decoration,
+                task: listStyle == .todo ? TaskMetadata() : nil
+            )
+            let inserted = store.insertBlock(in: document.id, after: targetId, block: newBlock)
+            focusedBlockId = inserted.id
         }
-        focusedBlockId = newBlock.id
     }
 
     private func decodeCustomBackdropIfNeeded() {
@@ -2261,7 +2278,7 @@ private struct IOSBlockRowView: View, Equatable {
     let reduceMotion: Bool
     let largeDocumentImages: Bool
 
-    static func == (lhs: Self, rhs: Self) -> Bool {
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.documentId == rhs.documentId &&
         lhs.documentStyle == rhs.documentStyle &&
         lhs.block == rhs.block &&
