@@ -486,49 +486,29 @@ struct IOSDoodleSeparatorView: View {
     }
 }
 
-/// Replaces SwiftUI's native spinning `.refreshable` loader with a clean magnifying-glass
-/// icon indicator that opens Global Search on a deliberate pull-down (~92pt overscroll).
+/// Interactive Pull-to-Search modifier that bridges any scrollable screen to the shared
+/// `IOSExpandableSearchCoordinator` in `IOSRootShellView` via `iosPullDownGesture`.
 struct IOSPullDownToSearchModifier: ViewModifier {
+    @Environment(IOSExpandableSearchCoordinator.self) private var searchCoordinator: IOSExpandableSearchCoordinator?
     @Binding var isPresented: Bool
     let reduceMotion: Bool
 
-    @State private var pullDistance: CGFloat = 0
-    @State private var hasTriggered = false
-
-    // Deliberate pull distance so casual scrolling never triggers Global Search accidentally.
-    private let triggerThreshold: CGFloat = 148
-
     func body(content: Content) -> some View {
-        let progress = min(1.0, max(0.0, pullDistance / triggerThreshold))
         content
-            .onScrollGeometryChange(for: CGFloat.self) { geo in
-                geo.contentOffset.y + geo.contentInsets.top
-            } action: { _, adjustedOffset in
-                let pulled = max(0, -adjustedOffset)
-                pullDistance = pulled
-                if pulled >= triggerThreshold && !hasTriggered && !isPresented {
-                    hasTriggered = true
-                    IOSHaptics.shared.snap()
-                    IOSKeyboard.dismiss()
-                    withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+            .iosPullDownGesture(
+                allowOverScroll: true,
+                isEnabled: !isPresented && !(searchCoordinator?.isExpanded ?? false)
+            ) { state, translation, velocity in
+                guard let coord = searchCoordinator else { return }
+                coord.handlePullDown(
+                    state: state,
+                    translation: translation,
+                    velocity: velocity,
+                    reduceMotion: reduceMotion,
+                    onDidExpand: {
                         isPresented = true
                     }
-                } else if pulled < 12 && hasTriggered {
-                    hasTriggered = false
-                }
-            }
-            .overlay(alignment: .top) {
-                if progress > 0.42 && !isPresented {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(progress >= 0.88 ? Color.accentColor : .primary)
-                        .frame(width: 36, height: 36)
-                        .roweIOSGlass(in: Circle(), interactive: false)
-                        .scaleEffect(0.65 + 0.35 * progress)
-                        .opacity(Double(min(1.0, (progress - 0.38) * 1.7)))
-                        .padding(.top, 10)
-                        .allowsHitTesting(false)
-                }
+                )
             }
     }
 }

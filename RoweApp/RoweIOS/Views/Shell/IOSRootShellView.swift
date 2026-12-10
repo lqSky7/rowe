@@ -122,6 +122,7 @@ struct IOSRootShellView: View {
     @State private var searchDragOffsetY: CGFloat = 0
     @State private var searchDismissOpacity: Double = 1.0
     @State private var isDismissingSearchBySwipe: Bool = false
+    @Bindable private var searchCoordinator = IOSExpandableSearchCoordinator.shared
     @State private var flightCoordinator = IOSTaskFlightCoordinator()
     @State private var downsyncWaveCoordinator = IOSDownsyncWaveCoordinator()
     @State private var pinBubbleCoordinator = IOSPinBubbleCoordinator()
@@ -344,10 +345,15 @@ struct IOSRootShellView: View {
                 handleDownsyncWaveTrigger()
             }
             .onChange(of: store.isQuickOpenPresented) { _, presented in
-                if presented {
-                    searchDragOffsetY = 0
-                    searchDismissOpacity = 1.0
-                    isDismissingSearchBySwipe = false
+                if presented && !searchCoordinator.isExpanded {
+                    searchCoordinator.expand(store: store, reduceMotion: store.settings.reduceAnimations)
+                } else if !presented && (searchCoordinator.isExpanded || searchCoordinator.progress > 0) {
+                    searchCoordinator.collapse(store: store, reduceMotion: store.settings.reduceAnimations)
+                }
+            }
+            .onChange(of: searchCoordinator.isExpanded) { _, expanded in
+                if store.isQuickOpenPresented != expanded {
+                    store.isQuickOpenPresented = expanded
                 }
             }
             .onAppear {
@@ -724,35 +730,32 @@ struct IOSRootShellView: View {
                 )
             }
 
-            // Global Contextual Search (Spotlight-style top card inside safe area, matching macOS QuickOpenPanel)
-            if store.isQuickOpenPresented {
-                Color.black.opacity(0.28 * searchDismissOpacity * max(0.25, 1.0 - max(0, searchDragOffsetY) / 280.0))
+            // Floating Pull-to-Search Liquid Glass Expandable Search Bar
+            if searchCoordinator.progress > 0.005 || searchCoordinator.isExpanded {
+                let progress = max(0, min(1, searchCoordinator.progress))
+                Color.black.opacity(0.24 * progress)
                     .ignoresSafeArea()
+                    .allowsHitTesting(searchCoordinator.isExpanded)
                     .onTapGesture {
-                        IOSKeyboard.dismiss()
-                        withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
-                            store.isQuickOpenPresented = false
-                        }
+                        searchCoordinator.collapse(store: store, reduceMotion: store.settings.reduceAnimations)
                     }
                     .gesture(
-                        DragGesture(minimumDistance: 8, coordinateSpace: .global)
-                            .onChanged { value in
-                                handleSearchDragChanged(value)
-                            }
+                        DragGesture(minimumDistance: 10)
                             .onEnded { value in
-                                handleSearchDragEnded(value)
+                                if value.translation.height < -32 || value.translation.height > 48 {
+                                    searchCoordinator.collapse(store: store, reduceMotion: store.settings.reduceAnimations)
+                                }
                             }
                     )
 
                 GeometryReader { quickGeo in
-                    IOSQuickOpenView(
+                    let maxContentH = max(240, min(440, quickGeo.size.height - keyboardHeight - 130))
+                    IOSExpandableSearchBar(
                         store: store,
+                        progress: $searchCoordinator.progress,
+                        isExpanded: $searchCoordinator.isExpanded,
                         resolvedAccent: resolvedAccent,
-                        maxResultsHeight: max(112, min(380, quickGeo.size.height - 148)),
-                        dragOffsetY: searchDragOffsetY,
-                        onDragChanged: handleSearchDragChanged,
-                        onDragEnded: handleSearchDragEnded,
-                        onPullDownDismiss: triggerSearchSwipeDismiss,
+                        contentHeight: maxContentH,
                         onNavigateRoute: { route, targetTab in
                             if let targetTab { selectedTab = targetTab }
                             switch selectedTab {
@@ -766,16 +769,15 @@ struct IOSRootShellView: View {
                             selectedTab = .pinboard
                             pinboardPath.removeAll()
                             store.highlightedPinId = pinId
+                        },
+                        onCollapse: {
+                            searchCoordinator.collapse(store: store, reduceMotion: store.settings.reduceAnimations)
                         }
                     )
-                    .scaleEffect(max(0.94, 1.0 - max(0, searchDragOffsetY) / 1800.0))
-                    .offset(y: searchDragOffsetY)
-                    .opacity(searchDismissOpacity)
-                    .padding(.horizontal, 14)
-                    .padding(.top, 12)
+                    .padding(.top, 10)
+                    .opacity(searchCoordinator.isExpanded ? 1.0 : Double(min(1.0, progress * 2.4)))
                     .frame(width: quickGeo.size.width, height: quickGeo.size.height, alignment: .top)
                 }
-                .transition(.roweConvergeUnblur)
             }
         }
     }
@@ -1310,7 +1312,7 @@ private struct IOSSharedPlaceholderView: View {
 
 // MARK: - Ported Global Contextual Search (QuickOpenPanel parity)
 
-private enum IOSQuickOpenItem: Identifiable {
+enum IOSQuickOpenItem: Identifiable {
     case searchHit(GlobalSearchHit)
     case recentDoc(RoweDocument)
     case createDoc(String)

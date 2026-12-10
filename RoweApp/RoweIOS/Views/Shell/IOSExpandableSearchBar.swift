@@ -1,0 +1,400 @@
+import SwiftUI
+import UIKit
+import RoweCore
+
+// MARK: - Expanding Floating Liquid Glass Search Bar
+
+struct IOSExpandableSearchBar: View {
+    @Bindable var store: WorkspaceStore
+    @Binding var progress: CGFloat
+    @Binding var isExpanded: Bool
+    let resolvedAccent: Color
+    let contentHeight: CGFloat
+    var onNavigateRoute: (IOSRoute, IOSTab?) -> Void
+    var onOpenPin: (String) -> Void
+    var onCollapse: () -> Void
+
+    @State private var searchText: String = ""
+    @State private var focusTask: Task<Void, Never>?
+    @FocusState private var isFocused: Bool
+
+    private let searchBarHeight: CGFloat = 48
+
+    private var reduceMotion: Bool { store.settings.reduceAnimations }
+
+    private var contextDisplayName: String {
+        store.tabTitle(for: store.currentDestination)
+    }
+
+    private var items: [IOSQuickOpenItem] {
+        let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            var list: [IOSQuickOpenItem] = [.newDocument]
+            list.append(contentsOf: store.visibleDocuments.filter { !$0.isTrashed }.prefix(8).map { .recentDoc($0) })
+            return list
+        }
+        var list: [IOSQuickOpenItem] = store.contextualSearchResponse.hits.map { .searchHit($0) }
+        if list.isEmpty {
+            list.append(.createDoc(trimmed))
+            list.append(.createTask(trimmed))
+        }
+        return list
+    }
+
+    var body: some View {
+        let clamped = max(0, min(1, progress))
+        let height: CGFloat = searchBarHeight + (max(searchBarHeight + 80, contentHeight) - searchBarHeight) * clamped
+
+        resultsContainer
+            .frame(height: height)
+            .allowsHitTesting(isExpanded)
+            .overlay {
+                if !isExpanded {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            withAnimation(IOSExpandableSearchCoordinator.expandAnimation(reduceMotion: reduceMotion)) {
+                                isExpanded = true
+                                progress = 1
+                            }
+                        }
+                }
+            }
+            .clipShape(.rect(cornerRadius: 30, style: .continuous))
+            .modifier(ExpandableSearchGlassModifier())
+            // Max button inset on both sides is 60pt when minimized; expands to full width at progress == 1
+            .padding(.horizontal, 60 * (1 - clamped))
+            .padding(.horizontal, 15)
+            .geometryGroup()
+            .onChange(of: isExpanded) { _, expanded in
+                focusTask?.cancel()
+                if expanded {
+                    // Slight delay so keyboard presentation doesn't stall the bouncy expansion spring
+                    focusTask = Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: reduceMotion ? 80_000_000 : 180_000_000)
+                        guard !Task.isCancelled, isExpanded else { return }
+                        isFocused = true
+                    }
+                } else {
+                    isFocused = false
+                    searchText = ""
+                }
+            }
+            .onChange(of: searchText) { _, newValue in
+                store.performContextualSearch(query: newValue)
+            }
+            .onDisappear {
+                focusTask?.cancel()
+                focusTask = nil
+            }
+    }
+
+    @ViewBuilder
+    private var resultsContainer: some View {
+        if #available(iOS 26.0, *) {
+            ScrollView(.vertical) {
+                resultsListContent
+            }
+            .safeAreaBar(edge: .top, spacing: 0) {
+                searchBarHeader
+            }
+            .scrollIndicators(.hidden)
+            .scrollEdgeEffectStyle(.soft, for: .top)
+            .scrollDismissesKeyboard(.interactively)
+        } else {
+            VStack(spacing: 0) {
+                searchBarHeader
+                if progress > 0.12 {
+                    Divider().opacity(0.2)
+                    ScrollView(.vertical) {
+                        resultsListContent
+                    }
+                    .scrollIndicators(.hidden)
+                    .scrollDismissesKeyboard(.interactively)
+                }
+            }
+        }
+    }
+
+    private var resultsListContent: some View {
+        LazyVStack(alignment: .leading, spacing: 8) {
+            ForEach(items) { item in
+                rowView(for: item)
+            }
+
+            contextFooter
+                .padding(.top, 4)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .opacity(Double(max(0, min(1, (progress - 0.25) / 0.55))))
+    }
+
+    private var searchBarHeader: some View {
+        let clamped = max(0, min(1, progress))
+        return HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 15.5, weight: .semibold))
+                .foregroundStyle(isExpanded ? resolvedAccent : .secondary)
+
+            TextField("Search \(contextDisplayName)…", text: $searchText)
+                .font(.system(size: 16))
+                .focused($isFocused)
+                .submitLabel(.search)
+                .onSubmit {
+                    if let first = items.first { activate(first) }
+                }
+
+            if isExpanded {
+                Menu {
+                    Section("Maximum Search Depth") {
+                        ForEach(SearchMaxDepth.allCases, id: \.self) { depth in
+                            Button {
+                                store.updateSettings { $0.searchMaxDepth = depth }
+                                store.performContextualSearch(query: searchText)
+                            } label: {
+                                Label(depth.label, systemImage: store.settings.searchMaxDepth == depth ? "checkmark" : "")
+                            }
+                        }
+                    }
+                    Toggle("Auto-Deepen", isOn: Binding(
+                        get: { store.settings.searchAutoDeepen },
+                        set: { val in
+                            store.updateSettings { $0.searchAutoDeepen = val }
+                            store.performContextualSearch(query: searchText)
+                        }
+                    ))
+                    Button("Clear Query Cache", systemImage: "trash") {
+                        store.clearSearchCache()
+                    }
+                    Button("Rebuild Index", systemImage: "arrow.clockwise") {
+                        store.rebuildSearchIndex()
+                    }
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 28, height: 28)
+                        .background(Circle().fill(Color.primary.opacity(0.08)))
+                }
+
+                Button {
+                    IOSHaptics.shared.tap()
+                    if !searchText.isEmpty {
+                        searchText = ""
+                    } else {
+                        onCollapse()
+                    }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 28, height: 28)
+                        .background(Circle().fill(Color.primary.opacity(0.10)))
+                }
+                .buttonStyle(RowePressScaleStyle())
+                .transition(.scale(scale: 0.7).combined(with: .opacity))
+            }
+        }
+        .padding(.horizontal, 15)
+        .frame(height: searchBarHeight)
+        // Slight top padding as the 30pt corner radius rounds the top edges
+        .padding(.top, 5 * clamped)
+    }
+
+    private var contextFooter: some View {
+        HStack(spacing: 8) {
+            Label("Context: \(contextDisplayName)", systemImage: "scope")
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+
+            let activeLabel = searchText.trimmingCharacters(in: .whitespaces).isEmpty
+                ? store.settings.searchMaxDepth.label
+                : store.contextualSearchResponse.reachedDepth.label
+            Text("·")
+                .foregroundStyle(.tertiary)
+            Text(activeLabel)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(.secondary)
+
+            if !searchText.trimmingCharacters(in: .whitespaces).isEmpty && store.contextualSearchResponse.servedFromCache {
+                Text("Cached")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1.5)
+                    .background(Capsule().fill(Color.primary.opacity(0.08)))
+            }
+
+            Spacer()
+        }
+        .padding(.horizontal, 4)
+        .padding(.top, 4)
+    }
+
+    @ViewBuilder
+    private func rowView(for item: IOSQuickOpenItem) -> some View {
+        switch item {
+        case .searchHit(let hit):
+            searchRow(
+                hit.title,
+                icon: iconForHit(hit.kind),
+                subtitle: hit.subtitle,
+                badge: hit.scopeLabel,
+                isPrimaryScope: hit.depthTier == .currentView
+            ) { activate(item) }
+        case .recentDoc(let doc):
+            searchRow(doc.displayTitle, icon: "doc.text", subtitle: doc.previewSnippet, badge: nil, isPrimaryScope: false) {
+                activate(item)
+            }
+        case .createDoc(let title):
+            searchRow("Create \"\(title)\"", icon: "plus.circle", subtitle: "New document with this title", badge: nil, isPrimaryScope: false) {
+                activate(item)
+            }
+        case .createTask(let title):
+            searchRow("Add Task: \"\(title)\"", icon: "checkmark.square", subtitle: "Schedule for Today in Inbox", badge: nil, isPrimaryScope: false) {
+                activate(item)
+            }
+        case .newDocument:
+            searchRow("New Document", icon: "doc.badge.plus", subtitle: "Create blank page", badge: nil, isPrimaryScope: false) {
+                activate(item)
+            }
+        }
+    }
+
+    private func iconForHit(_ kind: GlobalSearchHitKind) -> String {
+        switch kind {
+        case .document: "doc.text"
+        case .block: "text.alignleft"
+        case .task: "checkmark.square"
+        case .pin: "pin.fill"
+        case .folder: "folder"
+        case .tag: "number"
+        case .connection: "cloud"
+        case .sharedDocument: "person.2"
+        case .settingsSection: "gearshape"
+        }
+    }
+
+    private func searchRow(
+        _ title: String,
+        icon: String,
+        subtitle: String,
+        badge: String?,
+        isPrimaryScope: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button {
+            IOSHaptics.shared.tap()
+            action()
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(isPrimaryScope ? resolvedAccent : .secondary)
+                    .frame(width: 28, height: 28)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill((isPrimaryScope ? resolvedAccent : Color.primary).opacity(0.08))
+                    )
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 14.5, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    if !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+
+                Spacer(minLength: 8)
+
+                if let badge, !badge.isEmpty {
+                    Text(badge)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(isPrimaryScope ? resolvedAccent : .secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(
+                            Capsule()
+                                .fill((isPrimaryScope ? resolvedAccent : Color.primary).opacity(isPrimaryScope ? 0.12 : 0.07))
+                        )
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(Color.primary.opacity(0.04))
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(RowePressScaleStyle())
+    }
+
+    private func activate(_ item: IOSQuickOpenItem) {
+        onCollapse()
+        switch item {
+        case .newDocument:
+            let doc = store.createDocument(openImmediately: false)
+            onNavigateRoute(.document(doc.id), nil)
+        case .recentDoc(let doc):
+            onNavigateRoute(.document(doc.id), nil)
+        case .createDoc(let title):
+            let doc = store.createDocument(title: title, openImmediately: false)
+            onNavigateRoute(.document(doc.id), nil)
+        case .createTask(let title):
+            _ = store.createTaskInInbox(content: title, scheduleDate: Date())
+            onNavigateRoute(.allTasks, .calendar)
+        case .searchHit(let hit):
+            switch hit.kind {
+            case .document, .block:
+                if let docId = hit.documentId {
+                    if let blockId = hit.blockId {
+                        store.activeBlockId = blockId
+                    }
+                    onNavigateRoute(.document(docId), nil)
+                }
+            case .task:
+                if let docId = hit.documentId {
+                    onNavigateRoute(.document(docId), nil)
+                } else {
+                    onNavigateRoute(.allTasks, .calendar)
+                }
+            case .pin:
+                if let pinId = hit.pinId {
+                    onOpenPin(pinId)
+                }
+            case .folder:
+                if let folderId = hit.folderId {
+                    onNavigateRoute(.allDocs(folderId: folderId, title: hit.title, isTrash: false), .home)
+                }
+            case .tag:
+                onNavigateRoute(.tag(hit.title), .home)
+            case .connection:
+                onNavigateRoute(.connections, .home)
+            case .sharedDocument:
+                onNavigateRoute(.sharedWithMe, .home)
+            case .settingsSection:
+                onNavigateRoute(.settings, .home)
+            }
+        }
+    }
+}
+
+private struct ExpandableSearchGlassModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content
+                .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 30))
+        } else {
+            content
+                .roweIOSGlassRoundedRect(radius: 30, interactive: false)
+        }
+    }
+}
