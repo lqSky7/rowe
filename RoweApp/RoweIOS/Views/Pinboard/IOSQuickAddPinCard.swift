@@ -169,13 +169,15 @@ struct IOSQuickAddPinCard: View {
             HStack(spacing: 8) {
                 ForEach(attachments) { att in
                     ZStack(alignment: .topTrailing) {
-                        if let data = Data(base64Encoded: att.imageBase64), let uiImg = UIImage(data: data) {
-                            Image(uiImage: uiImg)
-                                .resizable()
-                                .aspectRatio(contentMode: .fill)
-                                .frame(width: 60, height: 60)
-                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        }
+                        PinCachedCGImageView(
+                            attachmentId: "quick-pin-thumb-\(att.id)",
+                            base64: att.imageBase64,
+                            dominantHex: att.dominantHex,
+                            maxPixel: 200,
+                            contentMode: .fill
+                        )
+                        .frame(width: 60, height: 60)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         Button {
                             IOSHaptics.shared.tap()
                             withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {

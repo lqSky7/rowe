@@ -437,24 +437,41 @@ public struct FormulaEngine: Sendable {
                 let clean = n.truncatingRemainder(dividingBy: 1) == 0 ? String(Int64(n)) : String(n)
                 return EvaluatedTableCell(displayText: clean, numericValue: n)
             }
-            let formatter = NumberFormatter()
-            formatter.locale = Locale(identifier: "en_US")
-            formatter.maximumFractionDigits = format.precision
-            formatter.minimumFractionDigits = (format.kind == .text) ? 0 : format.precision
-            switch format.kind {
-            case .text:
-                formatter.numberStyle = .decimal
-                formatter.maximumFractionDigits = 5
-            case .number:
-                formatter.numberStyle = .decimal
-            case .percentage:
-                formatter.numberStyle = .percent
-            case .currency:
-                formatter.numberStyle = .currency
-                formatter.currencyCode = format.currencyCode
-            }
-            let rendered = formatter.string(from: NSNumber(value: n)) ?? String(n)
+            let rendered = Self.formatNumber(n, format: format)
             return EvaluatedTableCell(displayText: rendered, numericValue: n)
         }
+    }
+
+    private static let numberFormatterLock = NSLock()
+    nonisolated(unsafe) private static var numberFormatterCache: [String: NumberFormatter] = [:]
+
+    private static func formatNumber(_ value: Double, format: TableCellFormat) -> String {
+        let key = "\(format.kind.rawValue)|\(format.precision)|\(format.currencyCode)"
+        numberFormatterLock.lock()
+        defer { numberFormatterLock.unlock() }
+        let formatter: NumberFormatter
+        if let cached = numberFormatterCache[key] {
+            formatter = cached
+        } else {
+            let f = NumberFormatter()
+            f.locale = Locale(identifier: "en_US")
+            f.maximumFractionDigits = format.precision
+            f.minimumFractionDigits = (format.kind == .text) ? 0 : format.precision
+            switch format.kind {
+            case .text:
+                f.numberStyle = .decimal
+                f.maximumFractionDigits = 5
+            case .number:
+                f.numberStyle = .decimal
+            case .percentage:
+                f.numberStyle = .percent
+            case .currency:
+                f.numberStyle = .currency
+                f.currencyCode = format.currencyCode
+            }
+            numberFormatterCache[key] = f
+            formatter = f
+        }
+        return formatter.string(from: NSNumber(value: value)) ?? String(value)
     }
 }

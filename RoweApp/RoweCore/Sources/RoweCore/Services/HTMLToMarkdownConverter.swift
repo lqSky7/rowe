@@ -645,10 +645,20 @@ public enum HTMLToMarkdownConverter {
 
     // MARK: - Helpers
 
+    private static let regexCacheLock = NSLock()
+    nonisolated(unsafe) private static var regexCache: [String: NSRegularExpression] = [:]
+    private static let numericEntityRegex = try? NSRegularExpression(pattern: #"&#(x?[0-9A-Fa-f]+);"#)
+
     private static func stripPattern(_ pattern: String, in input: String) -> String {
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
-            return input
-        }
+        let regex: NSRegularExpression? = {
+            regexCacheLock.lock()
+            defer { regexCacheLock.unlock() }
+            if let hit = regexCache[pattern] { return hit }
+            guard let compiled = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
+            regexCache[pattern] = compiled
+            return compiled
+        }()
+        guard let regex else { return input }
         let range = NSRange(location: 0, length: (input as NSString).length)
         return regex.stringByReplacingMatches(in: input, options: [], range: range, withTemplate: "")
     }
@@ -675,7 +685,7 @@ public enum HTMLToMarkdownConverter {
 
         // Decode numeric entities &#NNN; and &#xHHH;
         guard s.contains("&#"),
-              let regex = try? NSRegularExpression(pattern: #"&#(x?[0-9A-Fa-f]+);"#) else {
+              let regex = Self.numericEntityRegex else {
             return s
         }
         let ns = s as NSString

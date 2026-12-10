@@ -949,16 +949,14 @@ struct IOSCalendarTaskComposerOverlay: View {
                             previewImageIndex = idx
                         } label: {
                             HStack(spacing: 5) {
-                                if let data = Data(base64Encoded: b64), let uiImg = UIImage(data: data) {
-                                    Image(uiImage: uiImg)
-                                        .resizable()
-                                        .aspectRatio(contentMode: .fill)
-                                        .frame(width: 20, height: 20)
-                                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-                                } else {
-                                    Image(systemName: "photo")
-                                        .font(.system(size: 11))
-                                }
+                                PinCachedCGImageView(
+                                    attachmentId: "cal-composer-thumb-\(idx)-\(b64.count)-\(b64.prefix(16))",
+                                    base64: b64,
+                                    maxPixel: 80,
+                                    contentMode: .fill
+                                )
+                                .frame(width: 20, height: 20)
+                                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
                                 Text("#image \(idx + 1)")
                                     .font(.system(size: 12, weight: .medium))
                                     .foregroundStyle(.primary)
@@ -1098,13 +1096,14 @@ struct IOSCalendarTaskComposerOverlay: View {
     private func imagePreviewSheet(index: Int, base64: String) -> some View {
         NavigationStack {
             VStack(spacing: 16) {
-                if let data = Data(base64Encoded: base64), let uiImg = UIImage(data: data) {
-                    Image(uiImage: uiImg)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
+                PinCachedCGImageView(
+                    attachmentId: "cal-composer-preview-\(index)-\(base64.count)-\(base64.prefix(16))",
+                    base64: base64,
+                    maxPixel: 1400,
+                    contentMode: .fit
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 HStack(spacing: 12) {
                     Button {
                         copyImage(at: index)

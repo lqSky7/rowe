@@ -100,6 +100,7 @@ public actor RoweDatabaseActor {
     private let decoder: JSONDecoder
     private var pendingSaveTask: Task<Void, Never>?
     private var latestPendingSnapshot: WorkspaceSnapshot?
+    private var lastEncodedWorkspaceBytes: Int64 = 0
 
     public init(directoryURL: URL? = nil) {
         let baseDir: URL
@@ -113,26 +114,28 @@ public actor RoweDatabaseActor {
         try? FileManager.default.createDirectory(at: baseDir, withIntermediateDirectories: true)
         self.fileURL = baseDir.appendingPathComponent("workspace.json")
 
+        nonisolated(unsafe) let encFmt = ISO8601DateFormatter()
+        encFmt.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+
         let enc = JSONEncoder()
         enc.dateEncodingStrategy = .custom { date, encoder in
-            let fmt = ISO8601DateFormatter()
-            fmt.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
             var container = encoder.singleValueContainer()
-            try container.encode(fmt.string(from: date))
+            try container.encode(encFmt.string(from: date))
         }
         enc.outputFormatting = [.sortedKeys]
         self.encoder = enc
+
+        nonisolated(unsafe) let decWithFrac = ISO8601DateFormatter()
+        decWithFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        nonisolated(unsafe) let decPlain = ISO8601DateFormatter()
+        decPlain.formatOptions = [.withInternetDateTime]
 
         let dec = JSONDecoder()
         dec.dateDecodingStrategy = .custom { decoder in
             let container = try decoder.singleValueContainer()
             let str = try container.decode(String.self)
-            let withFrac = ISO8601DateFormatter()
-            withFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            if let d = withFrac.date(from: str) { return d }
-            let plain = ISO8601DateFormatter()
-            plain.formatOptions = [.withInternetDateTime]
-            if let d = plain.date(from: str) { return d }
+            if let d = decWithFrac.date(from: str) { return d }
+            if let d = decPlain.date(from: str) { return d }
             throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid ISO8601 date: \(str)")
         }
         self.decoder = dec
@@ -142,6 +145,7 @@ public actor RoweDatabaseActor {
         guard FileManager.default.fileExists(atPath: fileURL.path) else { return nil }
         do {
             let data = try Data(contentsOf: fileURL)
+            lastEncodedWorkspaceBytes = Int64(data.count)
             return try decoder.decode(WorkspaceSnapshot.self, from: data)
         } catch {
             return nil
@@ -169,6 +173,7 @@ public actor RoweDatabaseActor {
     private func writeAtomic(_ snapshot: WorkspaceSnapshot) {
         do {
             let data = try encoder.encode(snapshot)
+            lastEncodedWorkspaceBytes = Int64(data.count)
             try data.write(to: fileURL, options: .atomic)
         } catch {
             // Preserve previous intact snapshot on disk if encoding or disk write fails.
@@ -192,21 +197,24 @@ public actor RoweDatabaseActor {
                 if block.textStyle == .pageRegular || block.textStyle == .pageCard {
                     pageCount += 1
                 }
-                charCount += block.content.count
-                wordCount += block.content.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).count
+                let (bWords, bChars) = Self.countWordsAndChars(in: block.content)
+                charCount += bChars
+                wordCount += bWords
                 if let table = block.tableData {
                     for row in table.cells {
                         for cell in row {
-                            charCount += cell.rawContent.count
-                            wordCount += cell.rawContent.split(whereSeparator: { $0.isWhitespace }).count
+                            let (cWords, cChars) = Self.countWordsAndChars(in: cell.rawContent)
+                            charCount += cChars
+                            wordCount += cWords
                         }
                     }
                 }
                 if let collection = block.collectionData {
                     for row in collection.rows {
                         for val in row.values.values {
-                            charCount += val.count
-                            wordCount += val.split(whereSeparator: { $0.isWhitespace }).count
+                            let (vWords, vChars) = Self.countWordsAndChars(in: val)
+                            charCount += vChars
+                            wordCount += vWords
                         }
                     }
                 }
@@ -217,18 +225,21 @@ public actor RoweDatabaseActor {
         }
 
         for doc in activeDocs {
-            charCount += doc.title.count
-            wordCount += doc.title.split(whereSeparator: { $0.isWhitespace }).count
+            let (tWords, tChars) = Self.countWordsAndChars(in: doc.title)
+            charCount += tChars
+            wordCount += tWords
             walk(doc.blocks)
         }
 
-        let fileSize = (try? FileManager.default.attributesOfItem(atPath: fileURL.path)[.size] as? Int64) ?? 0
+        let fileSize = lastEncodedWorkspaceBytes > 0
+            ? lastEncodedWorkspaceBytes
+            : ((try? FileManager.default.attributesOfItem(atPath: fileURL.path)[.size] as? Int64) ?? 0)
         let readingMinutes = max(1, Int(ceil(Double(wordCount) / 220.0)))
         let cloudBytes: Int64
         if isSignedIn {
-            let docsBytes = (try? encoder.encode(activeDocs).count) ?? (charCount * 2)
-            let avatarBytes = avatarBase64?.utf8.count ?? 0
-            cloudBytes = Int64(docsBytes + avatarBytes)
+            let docsBytes = max(fileSize, Int64(charCount * 2))
+            let avatarBytes = Int64(avatarBase64?.utf8.count ?? 0)
+            cloudBytes = docsBytes + avatarBytes
         } else {
             cloudBytes = 0
         }
@@ -243,5 +254,21 @@ public actor RoweDatabaseActor {
             characterCount: charCount,
             estimatedReadingMinutes: wordCount == 0 ? 0 : readingMinutes
         )
+    }
+
+    private static func countWordsAndChars(in text: String) -> (words: Int, chars: Int) {
+        var words = 0
+        var chars = 0
+        var inWord = false
+        for ch in text {
+            chars += 1
+            if ch.isWhitespace || ch.isNewline {
+                inWord = false
+            } else if !inWord {
+                inWord = true
+                words += 1
+            }
+        }
+        return (words, chars)
     }
 }

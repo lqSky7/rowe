@@ -48,7 +48,7 @@ struct CalendarTasksView: View {
                 .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: store.isLeftSidebarVisible)
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+                LazyVStack(alignment: .leading, spacing: 18) {
                     Button {
                         HapticsManager.shared.tap()
                         withAnimation(.easeInOut(duration: 0.22)) {
@@ -69,25 +69,9 @@ struct CalendarTasksView: View {
                     .transaction { $0.animation = nil }
                     .padding(.leading, 18)
 
-                    let allTasks = store.allTasks()
-                    let startOfToday = calendar.startOfDay(for: Date())
+                    let bucketed = tasksBucketedByDay()
                     ForEach(visibleDays, id: \.self) { day in
-                        let isToday = calendar.isDateInToday(day)
-                        let dayTasks = allTasks.filter { item in
-                            let isPending = (item.block.task?.state ?? .pending) == .pending
-                            if let sched = item.block.task?.scheduleDate {
-                                let schedDay = calendar.startOfDay(for: sched)
-                                if isToday {
-                                    return calendar.isDate(schedDay, inSameDayAs: day) || (isPending && schedDay < startOfToday)
-                                }
-                                if schedDay < startOfToday && isPending {
-                                    return false
-                                }
-                                return calendar.isDate(schedDay, inSameDayAs: day)
-                            }
-                            return isToday
-                        }
-                        dayCard(for: day, tasks: dayTasks)
+                        dayCard(for: day, tasks: bucketed[day] ?? [])
                     }
                 }
                 .frame(maxWidth: 820)
@@ -529,16 +513,42 @@ struct CalendarTasksView: View {
         }
     }
 
-    private func dayNumberTitle(_ date: Date) -> String {
+    private func tasksBucketedByDay() -> [Date: [ResolvedTaskItem]] {
+        let allTasks = store.allTasks()
+        let startOfToday = calendar.startOfDay(for: Date())
+        var buckets: [Date: [ResolvedTaskItem]] = [:]
+        buckets.reserveCapacity(16)
+        for item in allTasks {
+            let isPending = (item.block.task?.state ?? .pending) == .pending
+            if let sched = item.block.task?.scheduleDate {
+                let schedDay = calendar.startOfDay(for: sched)
+                let targetDay = (schedDay < startOfToday && isPending) ? startOfToday : schedDay
+                buckets[targetDay, default: []].append(item)
+            } else {
+                buckets[startOfToday, default: []].append(item)
+            }
+        }
+        return buckets
+    }
+
+    private static let dayNumberFormatter: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "d MMM"
-        return f.string(from: date)
+        return f
+    }()
+
+    private static let weekdayFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "EEEE"
+        return f
+    }()
+
+    private func dayNumberTitle(_ date: Date) -> String {
+        Self.dayNumberFormatter.string(from: date)
     }
 
     private func weekdayName(_ date: Date) -> String {
-        let f = DateFormatter()
-        f.dateFormat = "EEEE"
-        return f.string(from: date)
+        Self.weekdayFormatter.string(from: date)
     }
 
     private func relativeDayLabel(_ date: Date) -> String? {

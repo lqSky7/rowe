@@ -86,27 +86,28 @@ struct AllDocsView: View {
         return WorkspaceStore.sortedDocuments(list, by: sortOrder)
     }
 
-    private var groupedDocuments: [(String, [RoweDocument])] {
-        let docs = filteredDocuments
+    private func groupedDocuments(for docs: [RoweDocument]) -> [(String, [RoweDocument])] {
         if sortOrder == .manual || sortOrder == .titleAsc {
             return docs.isEmpty ? [] : [(sortOrder == .manual ? "Custom Order · Drag to Rearrange" : "Alphabetical", docs)]
         }
 
         let cutoff = Calendar.current.date(byAdding: .day, value: -30, to: Date()) ?? Date()
-        let recent = docs.filter { $0.updatedAt >= cutoff }
-        let older = docs.filter { $0.updatedAt < cutoff }
+        var recent: [RoweDocument] = []
+        var byMonth: [String: [RoweDocument]] = [:]
+        var monthOrder: [String] = []
+        for doc in docs {
+            if doc.updatedAt >= cutoff {
+                recent.append(doc)
+            } else {
+                let key = Self.monthFormatter.string(from: doc.updatedAt)
+                if byMonth[key] == nil { monthOrder.append(key) }
+                byMonth[key, default: []].append(doc)
+            }
+        }
 
         var groups: [(String, [RoweDocument])] = []
         if !recent.isEmpty {
             groups.append(("Last 30 days", recent))
-        }
-
-        var byMonth: [String: [RoweDocument]] = [:]
-        var monthOrder: [String] = []
-        for doc in older {
-            let key = Self.monthFormatter.string(from: doc.updatedAt)
-            if byMonth[key] == nil { monthOrder.append(key) }
-            byMonth[key, default: []].append(doc)
         }
         for key in monthOrder {
             if let monthDocs = byMonth[key] {
@@ -513,7 +514,8 @@ struct AllDocsView: View {
 
             Divider().opacity(0.35).padding(.horizontal, 20)
 
-            ForEach(groupedDocuments, id: \.0) { groupTitle, groupDocs in
+            let folderNamesById = Dictionary(uniqueKeysWithValues: store.folders.map { ($0.id, $0.name) })
+            ForEach(groupedDocuments(for: docs), id: \.0) { groupTitle, groupDocs in
                 Text(groupTitle)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.secondary)
@@ -523,7 +525,7 @@ struct AllDocsView: View {
 
                 LazyVStack(spacing: 0) {
                     ForEach(groupDocs) { doc in
-                        documentListRow(doc, in: docs)
+                        documentListRow(doc, in: docs, folderName: doc.folderId.flatMap { folderNamesById[$0] })
                     }
                 }
             }
@@ -531,8 +533,7 @@ struct AllDocsView: View {
         .padding(.bottom, 32)
     }
 
-    private func documentListRow(_ doc: RoweDocument, in docs: [RoweDocument]) -> some View {
-        let folderName = store.folders.first(where: { $0.id == doc.folderId })?.name
+    private func documentListRow(_ doc: RoweDocument, in docs: [RoweDocument], folderName: String?) -> some View {
         let isHovered = hoveredDocId == doc.id
         let isSelected = selectedDocIds.contains(doc.id)
         let isDropTarget = dropTargetDocId == doc.id
@@ -989,7 +990,7 @@ struct AllDocsView: View {
                 }
                 if !store.folders.isEmpty {
                     Divider()
-                    ForEach(store.folders.sorted(by: { $0.sortOrder < $1.sortOrder })) { folder in
+                    ForEach(store.sortedFolders) { folder in
                         Button(folder.name) {
                             store.moveDocuments(docIds: targetIds, toFolderId: folder.id)
                         }
@@ -1153,7 +1154,7 @@ struct AllDocsView: View {
                         }
                         if !store.folders.isEmpty {
                             Divider()
-                            ForEach(store.folders.sorted(by: { $0.sortOrder < $1.sortOrder })) { folder in
+                            ForEach(store.sortedFolders) { folder in
                                 Button(folder.name) {
                                     store.moveDocuments(docIds: selectedDocIds, toFolderId: folder.id)
                                     clearSelection()

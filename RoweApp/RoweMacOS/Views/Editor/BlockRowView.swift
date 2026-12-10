@@ -727,36 +727,14 @@ struct BlockRowView: View, Equatable {
     @ViewBuilder
     private var imageBlockView: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let b64 = block.imageBase64,
-               let data = Data(base64Encoded: b64),
-               let nsImg = NSImage(data: data) {
-                let imgW = max(1, nsImg.size.width)
-                let imgH = max(1, nsImg.size.height)
-                let aspect = imgW / imgH
-                let maxH: CGFloat = largeDocumentImages ? 820 : 320
-                let maxW: CGFloat = largeDocumentImages ? .infinity : 440
-                let effectiveMaxW = min(maxW, maxH * aspect)
-
-                Image(nsImage: nsImg)
-                    .resizable()
-                    .aspectRatio(aspect, contentMode: .fit)
-                    .frame(maxWidth: effectiveMaxW)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(pageInkColor.opacity(0.10), lineWidth: 0.75)
-                    )
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contextMenu {
-                        Button("Copy Image") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.writeObjects([nsImg])
-                        }
-                        Button("Delete Image", role: .destructive) {
-                            HapticsManager.shared.destructive()
-                            store.deleteBlock(in: documentId, blockId: block.id)
-                        }
-                    }
+            if let b64 = block.imageBase64, !b64.isEmpty {
+                MacCachedDocumentImageView(
+                    blockId: block.id,
+                    base64: b64,
+                    largeDocumentImages: largeDocumentImages,
+                    pageInkColor: pageInkColor,
+                    onDelete: { store.deleteBlock(in: documentId, blockId: block.id) }
+                )
             } else {
                 HStack(spacing: 8) {
                     Image(systemName: "photo")
@@ -1718,6 +1696,84 @@ struct BlockRowView: View, Equatable {
         case "indonesia": Color.purple.opacity(0.16)
         case "malaysia", "planned": Color.blue.opacity(0.16)
         default: Color.primary.opacity(0.08)
+        }
+    }
+}
+
+/// Off-main-thread cached image renderer for macOS document image blocks.
+private struct MacCachedDocumentImageView: View {
+    let blockId: String
+    let base64: String
+    let largeDocumentImages: Bool
+    let pageInkColor: Color
+    let onDelete: () -> Void
+
+    @State private var cgImage: CGImage?
+    @State private var failedToDecode = false
+
+    private var maxPixel: Int { largeDocumentImages ? 1800 : 960 }
+    private var cacheId: String { "mac-doc-img-\(blockId)-\(maxPixel)-\(base64.count)-\(base64.prefix(16))" }
+
+    var body: some View {
+        let resolved = cgImage ?? PinDecodedImageCache.shared.cachedCGImage(id: cacheId, maxPixel: maxPixel)
+        Group {
+            if let cg = resolved {
+                let imgW = max(1, CGFloat(cg.width))
+                let imgH = max(1, CGFloat(cg.height))
+                let aspect = imgW / imgH
+                let maxH: CGFloat = largeDocumentImages ? 820 : 320
+                let maxW: CGFloat = largeDocumentImages ? .infinity : 440
+                let effectiveMaxW = min(maxW, maxH * aspect)
+
+                Image(decorative: cg, scale: 1.0)
+                    .resizable()
+                    .aspectRatio(aspect, contentMode: .fit)
+                    .frame(maxWidth: effectiveMaxW)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(pageInkColor.opacity(0.10), lineWidth: 0.75)
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contextMenu {
+                        Button("Copy Image") {
+                            let nsImg = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.writeObjects([nsImg])
+                        }
+                        Button("Delete Image", role: .destructive) {
+                            HapticsManager.shared.destructive()
+                            onDelete()
+                        }
+                    }
+            } else if failedToDecode {
+                HStack(spacing: 8) {
+                    Image(systemName: "photo")
+                        .foregroundStyle(pageInkColor.opacity(0.45))
+                    Text("Image unavailable")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(pageInkColor.opacity(0.55))
+                }
+                .padding(14)
+                .frame(maxWidth: 360, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(pageInkColor.opacity(0.05)))
+            } else {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(pageInkColor.opacity(0.06))
+                    .frame(maxWidth: largeDocumentImages ? 520 : 320, minHeight: 160, maxHeight: 160)
+                    .overlay(ProgressView().controlSize(.small))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .task(id: cacheId) {
+            if let cached = PinDecodedImageCache.shared.cachedCGImage(id: cacheId, maxPixel: maxPixel) {
+                cgImage = cached
+                failedToDecode = false
+                return
+            }
+            let decoded = await PinDecodedImageCache.shared.decodeIfNeeded(id: cacheId, base64: base64, maxPixel: maxPixel)
+            cgImage = decoded
+            failedToDecode = (decoded == nil)
         }
     }
 }

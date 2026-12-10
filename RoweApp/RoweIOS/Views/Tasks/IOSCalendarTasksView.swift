@@ -57,14 +57,33 @@ struct IOSCalendarTasksView: View {
         return (startOffset...6).compactMap { cal.date(byAdding: .day, value: $0, to: today) }
     }
 
+    private func tasksBucketedByDay() -> [Date: [ResolvedTaskItem]] {
+        let cal = Calendar.current
+        let startOfToday = cal.startOfDay(for: Date())
+        var buckets: [Date: [ResolvedTaskItem]] = [:]
+        for item in allTasks {
+            let isPending = (item.block.task?.state ?? .pending) == .pending
+            if let sched = item.block.task?.scheduleDate {
+                let schedDay = cal.startOfDay(for: sched)
+                let targetDay = (isPending && schedDay < startOfToday) ? startOfToday : schedDay
+                buckets[targetDay, default: []].append(item)
+            } else {
+                buckets[startOfToday, default: []].append(item)
+            }
+        }
+        return buckets
+    }
+
     var body: some View {
         ZStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     if mode == .calendar {
-                        VStack(alignment: .leading, spacing: 34) {
+                        let cal = Calendar.current
+                        let buckets = tasksBucketedByDay()
+                        LazyVStack(alignment: .leading, spacing: 34) {
                             ForEach(visibleDays, id: \.self) { day in
-                                daySection(for: day)
+                                daySection(for: day, dayTasks: buckets[cal.startOfDay(for: day)] ?? [])
                                     .transition(.opacity)
                             }
                         }
@@ -127,27 +146,12 @@ struct IOSCalendarTasksView: View {
         }
     }
 
-    private func daySection(for day: Date) -> some View {
+    private func daySection(for day: Date, dayTasks: [ResolvedTaskItem]) -> some View {
         let cal = Calendar.current
         let startOfToday = cal.startOfDay(for: Date())
         let isToday = cal.isDateInToday(day)
         let isTomorrow = cal.isDateInTomorrow(day)
         let isYesterday = cal.isDateInYesterday(day)
-
-        let dayTasks = allTasks.filter { item in
-            let isPending = (item.block.task?.state ?? .pending) == .pending
-            if let sched = item.block.task?.scheduleDate {
-                let schedDay = cal.startOfDay(for: sched)
-                if isToday {
-                    return cal.isDate(schedDay, inSameDayAs: day) || (isPending && schedDay < startOfToday)
-                }
-                if schedDay < startOfToday && isPending {
-                    return false
-                }
-                return cal.isDate(schedDay, inSameDayAs: day)
-            }
-            return isToday
-        }
 
         let livePendingTasks = dayTasks.filter {
             ($0.block.task?.state ?? .pending) == .pending || lingeringTaskIds.contains($0.block.id)
@@ -257,6 +261,7 @@ struct IOSCalendarTasksView: View {
                             ) { newState in
                                 handleTaskStateChange(item: item, newState: newState)
                             }
+                            .equatable()
                             .background(
                                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                                     .fill(flightCoordinator?.isEditingRow(item.block.id) == true ? selectedAccent.opacity(0.10) : Color.clear)
@@ -347,6 +352,7 @@ struct IOSCalendarTasksView: View {
                             ) { newState in
                                 handleTaskStateChange(item: item, newState: newState)
                             }
+                            .equatable()
                             .transition(.roweUnblur)
                         }
                     }
@@ -430,6 +436,7 @@ struct IOSCalendarTasksView: View {
                     ) { newState in
                         handleTaskStateChange(item: item, newState: newState)
                     }
+                    .equatable()
                     .opacity(isHidden ? 0 : 1)
                     .scaleEffect(isHiddenForReveal ? 0.90 : 1.0)
                     .blur(radius: isHiddenForReveal ? 6 : 0)
@@ -458,6 +465,7 @@ struct IOSCalendarTasksView: View {
                         }) { newState in
                             handleTaskStateChange(item: item, newState: newState)
                         }
+                        .equatable()
                         .transition(.roweUnblur)
                     }
                 }
@@ -554,7 +562,16 @@ struct IOSCalendarTasksView: View {
     }
 }
 
-struct IOSTaskRow: View {
+struct IOSTaskRow: View, Equatable {
+    static func == (lhs: IOSTaskRow, rhs: IOSTaskRow) -> Bool {
+        lhs.item.id == rhs.item.id
+            && lhs.item.documentId == rhs.item.documentId
+            && lhs.item.isInbox == rhs.item.isInbox
+            && lhs.item.block == rhs.item.block
+            && lhs.hideCheckboxForFlight == rhs.hideCheckboxForFlight
+            && lhs.holdContentForUnfurl == rhs.holdContentForUnfurl
+    }
+
     @Environment(\.colorScheme) private var colorScheme
     @Bindable var store: WorkspaceStore
     let item: ResolvedTaskItem
@@ -1320,16 +1337,14 @@ struct IOSQuickAddTaskCard: View {
                             previewImageIndex = idx
                         } label: {
                             HStack(spacing: 5) {
-                                if let data = Data(base64Encoded: b64), let uiImg = UIImage(data: data) {
-                                    Image(uiImage: uiImg)
-                                        .resizable()
-                                        .aspectRatio(contentMode: .fill)
-                                        .frame(width: 20, height: 20)
-                                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-                                } else {
-                                    Image(systemName: "photo")
-                                        .font(.system(size: 11))
-                                }
+                                PinCachedCGImageView(
+                                    attachmentId: "task-thumb-\(idx)-\(b64.count)-\(b64.prefix(16))",
+                                    base64: b64,
+                                    maxPixel: 80,
+                                    contentMode: .fill
+                                )
+                                .frame(width: 20, height: 20)
+                                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
                                 Text("#image \(idx + 1)")
                                     .font(.system(size: 12, weight: .medium))
                                     .foregroundStyle(.primary)
@@ -1501,20 +1516,14 @@ struct IOSQuickAddTaskCard: View {
     private func imagePreviewSheet(index: Int, base64: String) -> some View {
         NavigationStack {
             VStack(spacing: 16) {
-                if let data = Data(base64Encoded: base64), let uiImg = UIImage(data: data) {
-                    Image(uiImage: uiImg)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    RoweIsometricEmptyStateView(
-                        kind: .imageUnavailable,
-                        title: "Image unavailable.",
-                        subtitleHeadline: "Could not decode attachment.",
-                        isPaused: reduceMotion
-                    )
-                }
+                PinCachedCGImageView(
+                    attachmentId: "task-preview-\(index)-\(base64.count)-\(base64.prefix(16))",
+                    base64: base64,
+                    maxPixel: 1400,
+                    contentMode: .fit
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                 HStack(spacing: 12) {
                     Button {

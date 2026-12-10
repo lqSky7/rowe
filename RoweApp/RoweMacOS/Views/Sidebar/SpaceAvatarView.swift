@@ -15,20 +15,17 @@ struct SpaceAvatarView: View {
         self.cornerRadius = cornerRadius
     }
 
-    private var decodedImage: NSImage? {
-        guard let b64 = space.avatarImageBase64,
-              let data = Data(base64Encoded: b64) else { return nil }
-        return NSImage(data: data)
-    }
-
     var body: some View {
         ZStack {
-            if let nsImage = decodedImage {
-                Image(nsImage: nsImage)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: size, height: size)
-                    .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            if let b64 = space.avatarImageBase64, !b64.isEmpty {
+                PinCachedCGImageView(
+                    attachmentId: "space-avatar-\(space.id)-\(b64.count)-\(b64.prefix(16))",
+                    base64: b64,
+                    maxPixel: max(128, Int(size * 3)),
+                    contentMode: .fill
+                )
+                .frame(width: size, height: size)
+                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             } else {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .fill(

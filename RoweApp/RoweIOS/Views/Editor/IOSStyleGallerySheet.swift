@@ -315,12 +315,13 @@ struct IOSStyleGallerySheet: View {
                 PhotosPicker(selection: $pickedCoverItem, matching: .images, photoLibrary: .shared()) {
                     VStack(spacing: 8) {
                         ZStack {
-                            if let b64 = document.style.customBackdropBase64,
-                               let data = Data(base64Encoded: b64),
-                               let uiImg = UIImage(data: data) {
-                                Image(uiImage: uiImg)
-                                    .resizable()
-                                    .scaledToFill()
+                            if let b64 = document.style.customBackdropBase64 {
+                                PinCachedCGImageView(
+                                    attachmentId: "style-backdrop-\(document.id)-\(b64.count)-\(b64.prefix(16))",
+                                    base64: b64,
+                                    maxPixel: 200,
+                                    contentMode: .fill
+                                )
                             } else if let cover = document.style.coverImageName {
                                 IOSCoverArtwork(artworkName: cover)
                             } else {

@@ -63,7 +63,10 @@ struct IOSPinboardView: View {
     }
 
     private var filteredPins: [RoweDocument] {
-        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if selectedFilter == .all && selectedTag == nil && q.isEmpty {
+            return allPins
+        }
         return allPins.filter { doc in
             guard let pin = doc.pinMetadata else { return false }
             switch selectedFilter {
@@ -76,15 +79,13 @@ struct IOSPinboardView: View {
                 return false
             }
             if !q.isEmpty {
-                let haystack = [
-                    pin.text,
-                    pin.link?.title ?? "",
-                    pin.link?.domain ?? "",
-                    pin.link?.summary ?? "",
-                    pin.extractedOCRText ?? "",
-                    pin.effectiveTags.map { "#\($0)" }.joined(separator: " ")
-                ].joined(separator: " ").lowercased()
-                if !haystack.contains(q) { return false }
+                let matched = pin.text.localizedCaseInsensitiveContains(q)
+                    || (pin.link?.title.localizedCaseInsensitiveContains(q) ?? false)
+                    || (pin.link?.domain.localizedCaseInsensitiveContains(q) ?? false)
+                    || (pin.link?.summary.localizedCaseInsensitiveContains(q) ?? false)
+                    || (pin.extractedOCRText?.localizedCaseInsensitiveContains(q) ?? false)
+                    || pin.effectiveTags.contains(where: { $0.localizedCaseInsensitiveContains(q) || (q.hasPrefix("#") && $0.localizedCaseInsensitiveContains(String(q.dropFirst()))) })
+                if !matched { return false }
             }
             return true
         }

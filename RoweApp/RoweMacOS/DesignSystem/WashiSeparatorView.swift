@@ -63,11 +63,13 @@ struct WashiTapeSeparatorView: View {
         Group {
             if patternId == "custom",
                let b64 = customImageBase64,
-               let data = Data(base64Encoded: b64),
-               let img = NSImage(data: data) {
-                Image(nsImage: img)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
+               !b64.isEmpty {
+                PinCachedCGImageView(
+                    attachmentId: "washi-custom-\(b64.count)-\(b64.prefix(16))",
+                    base64: b64,
+                    maxPixel: 800,
+                    contentMode: .fill
+                )
             } else {
                 Canvas { ctx, size in
                     drawPattern(patternId, in: &ctx, size: size)

@@ -480,13 +480,17 @@ struct TaskEditorPopover: View {
         return shortDateLabel(date)
     }
 
+    private static let shortDateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "d MMM"
+        return f
+    }()
+
     private func shortDateLabel(_ date: Date) -> String {
         let cal = Calendar.current
         if cal.isDateInToday(date) { return "Today" }
         if cal.isDateInTomorrow(date) { return "Tomorrow" }
-        let f = DateFormatter()
-        f.dateFormat = "d MMM"
-        return f.string(from: date)
+        return Self.shortDateFormatter.string(from: date)
     }
 
     private func persistExistingChanges() {

@@ -27,6 +27,19 @@ public enum RoweSyntaxHighlighter {
         "auto", "swift", "python", "go", "javascript", "typescript", "rust", "c", "json", "sql", "bash"
     ]
 
+    private static let regexCacheLock = NSLock()
+    nonisolated(unsafe) private static var regexCache: [String: NSRegularExpression] = [:]
+
+    private static func cachedRegex(_ pattern: String, options: NSRegularExpression.Options) -> NSRegularExpression? {
+        let key = "\(options.rawValue):\(pattern)"
+        regexCacheLock.lock()
+        defer { regexCacheLock.unlock() }
+        if let hit = regexCache[key] { return hit }
+        guard let compiled = try? NSRegularExpression(pattern: pattern, options: options) else { return nil }
+        regexCache[key] = compiled
+        return compiled
+    }
+
     /// Roughly detects the programming language from code content when set to "auto" or empty.
     public static func detectLanguage(for code: String, hint: String) -> String {
         let normalized = hint.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -66,7 +79,7 @@ public enum RoweSyntaxHighlighter {
         }
 
         func applyRegex(_ pattern: String, options: NSRegularExpression.Options = [], group: Int = 0, kind: SyntaxTokenKind) {
-            guard let regex = try? NSRegularExpression(pattern: pattern, options: options) else { return }
+            guard let regex = Self.cachedRegex(pattern, options: options) else { return }
             for match in regex.matches(in: code, range: fullRange) {
                 guard group < match.numberOfRanges else { continue }
                 claim(match.range(at: group), kind: kind)

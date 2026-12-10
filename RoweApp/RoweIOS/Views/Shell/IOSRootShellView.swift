@@ -242,7 +242,7 @@ struct IOSRootShellView: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
                 if keyboardHeight > 0 {
-                    let isOverlayActive = showQuickAddSheet || showPinQuickAddSheet || store.isQuickOpenPresented || flightCoordinator.activeFlight != nil || pinBubbleCoordinator.isOverlayActive || taskBubbleCoordinator.isOverlayActive || taskBubbleCoordinator.isOverlayActive
+                    let isOverlayActive = showQuickAddSheet || showPinQuickAddSheet || store.isQuickOpenPresented || flightCoordinator.activeFlight != nil || pinBubbleCoordinator.isOverlayActive || taskBubbleCoordinator.isOverlayActive
                     if isOverlayActive {
                         withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
                             keyboardHeight = 0
@@ -376,7 +376,7 @@ struct IOSRootShellView: View {
         guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
         let screenH = currentWindowScreenHeight()
         let newHeight = max(0, screenH - frame.minY)
-        let isOverlayActive = showQuickAddSheet || showPinQuickAddSheet || store.isQuickOpenPresented || flightCoordinator.activeFlight != nil || pinBubbleCoordinator.isOverlayActive || taskBubbleCoordinator.isOverlayActive || taskBubbleCoordinator.isOverlayActive
+        let isOverlayActive = showQuickAddSheet || showPinQuickAddSheet || store.isQuickOpenPresented || flightCoordinator.activeFlight != nil || pinBubbleCoordinator.isOverlayActive || taskBubbleCoordinator.isOverlayActive
         guard isOverlayActive else {
             if newHeight <= 0.5 && keyboardHeight > 0 {
                 keyboardHeight = 0
@@ -751,32 +751,6 @@ struct IOSRootShellView: View {
                 )
             }
 
-            // Experimental Morphing Liquid Glass Calendar Task Bubble Overlay
-            if (isCalendarPageOpen && store.settings.crazyCalendarTaskComposer) || taskBubbleCoordinator.isOverlayActive {
-                IOSCalendarTaskComposerOverlay(
-                    store: store,
-                    coordinator: taskBubbleCoordinator,
-                    keyboardHeight: keyboardHeight,
-                    resolvedAccent: resolvedAccent,
-                    onCreatedTaskForFlight: { created, textFieldFrame, cardFrame in
-                        flightCoordinator.launchSettleToRow(
-                            blockId: created.block.id,
-                            title: created.block.content,
-                            scheduleDate: created.block.task?.scheduleDate ?? Date(),
-                            hasRepeat: created.block.task?.repeatRule != nil,
-                            imageCount: created.block.task?.attachedImagesBase64.count ?? 0,
-                            isInbox: created.isInbox,
-                            accentColor: resolvedAccent,
-                            isDarkMode: isDarkMode,
-                            textFieldFrame: textFieldFrame,
-                            composerCardFrame: cardFrame
-                        )
-                    },
-                    onOpenDayDocument: { docId in
-                        calendarPath.append(.document(docId))
-                    }
-                )
-            }
 
             // Experimental Morphing Liquid Glass Calendar Task Bubble Overlay
             if (isCalendarPageOpen && store.settings.crazyCalendarTaskComposer) || taskBubbleCoordinator.isOverlayActive {
@@ -1124,176 +1098,44 @@ final class CompactTabBarController: UITabBarController {
     }
 }
 
-private struct CompactTabBarContainer: UIViewControllerRepresentable {
+@MainActor
+@Observable
+private final class IOSTabShellBridge {
+    var resolvedAccent: Color
+    @ObservationIgnored var resolvedAccentHex: String
+    @ObservationIgnored var onOpenQuickAdd: (Date?) -> Void
+    @ObservationIgnored var onCreateClass: () -> Void
+    @ObservationIgnored var onOpenPinComposer: () -> Void
+    @ObservationIgnored var onEditTask: (ResolvedTaskItem) -> Void
+    @ObservationIgnored var onReplayOnboarding: () -> Void
+
+    init(
+        resolvedAccent: Color,
+        resolvedAccentHex: String,
+        onOpenQuickAdd: @escaping (Date?) -> Void,
+        onCreateClass: @escaping () -> Void,
+        onOpenPinComposer: @escaping () -> Void,
+        onEditTask: @escaping (ResolvedTaskItem) -> Void,
+        onReplayOnboarding: @escaping () -> Void
+    ) {
+        self.resolvedAccent = resolvedAccent
+        self.resolvedAccentHex = resolvedAccentHex
+        self.onOpenQuickAdd = onOpenQuickAdd
+        self.onCreateClass = onCreateClass
+        self.onOpenPinComposer = onOpenPinComposer
+        self.onEditTask = onEditTask
+        self.onReplayOnboarding = onReplayOnboarding
+    }
+}
+
+private struct IOSRouteDestinationView: View {
     @Bindable var store: WorkspaceStore
-    @Binding var selectedTab: IOSTab
-    @Binding var homePath: [IOSRoute]
-    @Binding var classesPath: [IOSRoute]
-    @Binding var pinboardPath: [IOSRoute]
-    @Binding var calendarPath: [IOSRoute]
-    let hidesTabBar: Bool
-    let preferredScheme: ColorScheme?
-    let resolvedAccent: Color
-    let flightCoordinator: IOSTaskFlightCoordinator
-    let downsyncWaveCoordinator: IOSDownsyncWaveCoordinator
-    let pinBubbleCoordinator: IOSPinBubbleCoordinator
-    let onOpenQuickAdd: (Date?) -> Void
-    let onCreateClass: () -> Void
-    let onOpenPinComposer: () -> Void
-    let onEditTask: (ResolvedTaskItem) -> Void
-    let onReplayOnboarding: () -> Void
-    let onTabBarFrameChange: (CGRect) -> Void
+    let route: IOSRoute
+    @Binding var path: [IOSRoute]
+    let zoomNS: Namespace.ID
+    let bridge: IOSTabShellBridge
 
-    @Namespace private var homeZoomNS
-    @Namespace private var classesZoomNS
-    @Namespace private var pinboardZoomNS
-    @Namespace private var calendarZoomNS
-
-    private var uiInterfaceStyle: UIUserInterfaceStyle {
-        switch preferredScheme {
-        case .dark: .dark
-        case .light: .light
-        default: .unspecified
-        }
-    }
-
-    private func applyAppearanceStyle(to controller: CompactTabBarController) {
-        let style = uiInterfaceStyle
-        controller.overrideUserInterfaceStyle = style
-        controller.view.backgroundColor = .systemBackground
-        controller.view.window?.overrideUserInterfaceStyle = style
-        controller.view.window?.backgroundColor = .systemBackground
-        for child in controller.viewControllers ?? [] {
-            child.overrideUserInterfaceStyle = style
-            child.view.backgroundColor = .systemBackground
-        }
-    }
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(parent: self)
-    }
-
-    func makeUIViewController(context: Context) -> CompactTabBarController {
-        let controller = CompactTabBarController()
-        controller.delegate = context.coordinator
-
-        let homeVC = makeTabHostingController(tab: .home, rootView: AnyView(homeNavStack))
-        let classesVC = makeTabHostingController(tab: .classes, rootView: AnyView(classesNavStack))
-        let pinboardVC = makeTabHostingController(tab: .pinboard, rootView: AnyView(pinboardNavStack))
-        let calVC = makeTabHostingController(tab: .calendar, rootView: AnyView(calendarNavStack))
-
-        controller.viewControllers = [homeVC, classesVC, pinboardVC, calVC]
-        controller.selectedIndex = selectedTab.rawValue
-        controller.tabBar.tintColor = UIColor(resolvedAccent)
-        controller.hidesCompactTabBar = hidesTabBar
-        controller.onTabBarFrameChange = onTabBarFrameChange
-        applyAppearanceStyle(to: controller)
-        flightCoordinator.snapshotSourceView = controller.view
-        return controller
-    }
-
-    func updateUIViewController(_ uiViewController: CompactTabBarController, context: Context) {
-        context.coordinator.parent = self
-        if uiViewController.selectedIndex != selectedTab.rawValue {
-            uiViewController.selectedIndex = selectedTab.rawValue
-        }
-        uiViewController.tabBar.tintColor = UIColor(resolvedAccent)
-        uiViewController.hidesCompactTabBar = hidesTabBar
-        uiViewController.onTabBarFrameChange = onTabBarFrameChange
-        applyAppearanceStyle(to: uiViewController)
-        flightCoordinator.snapshotSourceView = uiViewController.view
-
-        if let vcs = uiViewController.viewControllers, vcs.count == 4 {
-            (vcs[0] as? UIHostingController<AnyView>)?.rootView = AnyView(homeNavStack)
-            (vcs[1] as? UIHostingController<AnyView>)?.rootView = AnyView(classesNavStack)
-            (vcs[2] as? UIHostingController<AnyView>)?.rootView = AnyView(pinboardNavStack)
-            (vcs[3] as? UIHostingController<AnyView>)?.rootView = AnyView(calendarNavStack)
-        }
-    }
-
-    private func makeTabHostingController(tab: IOSTab, rootView: AnyView) -> UIHostingController<AnyView> {
-        let vc = UIHostingController(rootView: rootView)
-        vc.overrideUserInterfaceStyle = uiInterfaceStyle
-        vc.view.backgroundColor = .systemBackground
-        let item = UITabBarItem(title: nil, image: UIImage(systemName: tab.icon), tag: tab.rawValue)
-        item.accessibilityLabel = tab.label
-        if #unavailable(iOS 26.0) {
-            item.imageInsets = UIEdgeInsets(top: 6, left: 0, bottom: -6, right: 0)
-        }
-        vc.tabBarItem = item
-        return vc
-    }
-
-    private var homeNavStack: some View {
-        NavigationStack(path: $homePath) {
-            IOSHomeView(
-                store: store,
-                zoomNamespace: homeZoomNS,
-                onOpenDoc: { id in homePath.append(.document(id)) },
-                onOpenAllDocs: { folderId, title, isTrash in
-                    homePath.append(.allDocs(folderId: folderId, title: title, isTrash: isTrash))
-                },
-                onOpenSettings: { homePath.append(.settings) },
-                onOpenConnections: { homePath.append(.connections) },
-                onOpenShared: { homePath.append(.sharedWithMe) }
-            )
-            .navigationDestination(for: IOSRoute.self) { route in
-                destinationView(for: route, path: $homePath, zoomNS: homeZoomNS)
-            }
-        }
-    }
-
-    private var classesNavStack: some View {
-        NavigationStack(path: $classesPath) {
-            IOSClassesView(
-                store: store,
-                zoomNamespace: classesZoomNS,
-                onOpenDoc: { id in classesPath.append(.document(id)) },
-                onOpenSettings: { classesPath.append(.settings) },
-                onCreateClass: onCreateClass
-            )
-            .navigationDestination(for: IOSRoute.self) { route in
-                destinationView(for: route, path: $classesPath, zoomNS: classesZoomNS)
-            }
-        }
-    }
-
-    private var pinboardNavStack: some View {
-        NavigationStack(path: $pinboardPath) {
-            IOSPinboardView(
-                store: store,
-                zoomNamespace: pinboardZoomNS,
-                bubbleCoordinator: pinBubbleCoordinator,
-                onOpenDoc: { id in pinboardPath.append(.document(id)) },
-                onOpenSettings: { pinboardPath.append(.settings) },
-                onOpenComposer: onOpenPinComposer
-            )
-            .navigationDestination(for: IOSRoute.self) { route in
-                destinationView(for: route, path: $pinboardPath, zoomNS: pinboardZoomNS)
-            }
-        }
-    }
-
-    private var calendarNavStack: some View {
-        NavigationStack(path: $calendarPath) {
-            IOSCalendarTasksView(
-                store: store,
-                mode: .calendar,
-                zoomNamespace: calendarZoomNS,
-                flightCoordinator: flightCoordinator,
-                downsyncWaveCoordinator: downsyncWaveCoordinator,
-                onOpenSettings: { calendarPath.append(.settings) },
-                onOpenQuickAdd: onOpenQuickAdd,
-                onEditTask: onEditTask
-            )
-            .navigationDestination(for: IOSRoute.self) { route in
-                destinationView(for: route, path: $calendarPath, zoomNS: calendarZoomNS)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func destinationView(for route: IOSRoute, path: Binding<[IOSRoute]>, zoomNS: Namespace.ID) -> some View {
+    var body: some View {
         switch route {
         case .allDocs(let folderId, let title, let isTrash, let initialSearch):
             let srcId = isTrash ? "row-trash" : (folderId.map { "folder-\($0)" } ?? "row-alldocs")
@@ -1304,7 +1146,7 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
                 isTrashMode: isTrash,
                 zoomNamespace: zoomNS,
                 initialSearchText: initialSearch ?? "",
-                onOpenDoc: { id in path.wrappedValue.append(.document(id)) }
+                onOpenDoc: { id in path.append(.document(id)) }
             )
             .navigationTransition(.zoom(sourceID: srcId, in: zoomNS))
         case .document(let docId):
@@ -1328,21 +1170,273 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
             }
             .navigationTransition(.zoom(sourceID: "doc-\(docId)", in: zoomNS))
         case .settings:
-            IOSSettingsView(store: store, onReplayOnboarding: onReplayOnboarding)
+            IOSSettingsView(store: store, onReplayOnboarding: { bridge.onReplayOnboarding() })
                 .navigationTransition(.zoom(sourceID: "settings-avatar", in: zoomNS))
         case .connections:
             IOSConnectionsView(store: store)
                 .navigationTransition(.zoom(sourceID: "row-connections", in: zoomNS))
         case .sharedWithMe:
-            IOSSharedPlaceholderView(store: store, resolvedAccent: resolvedAccent)
+            IOSSharedPlaceholderView(store: store, resolvedAccent: bridge.resolvedAccent)
                 .navigationTransition(.zoom(sourceID: "row-shared", in: zoomNS))
         }
+    }
+}
+
+private struct IOSHomeTabRoot: View {
+    @Bindable var store: WorkspaceStore
+    @Binding var path: [IOSRoute]
+    let bridge: IOSTabShellBridge
+    @Namespace private var zoomNS
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            IOSHomeView(
+                store: store,
+                zoomNamespace: zoomNS,
+                onOpenDoc: { id in path.append(.document(id)) },
+                onOpenAllDocs: { folderId, title, isTrash in
+                    path.append(.allDocs(folderId: folderId, title: title, isTrash: isTrash))
+                },
+                onOpenSettings: { path.append(.settings) },
+                onOpenConnections: { path.append(.connections) },
+                onOpenShared: { path.append(.sharedWithMe) }
+            )
+            .navigationDestination(for: IOSRoute.self) { route in
+                IOSRouteDestinationView(store: store, route: route, path: $path, zoomNS: zoomNS, bridge: bridge)
+            }
+        }
+    }
+}
+
+private struct IOSClassesTabRoot: View {
+    @Bindable var store: WorkspaceStore
+    @Binding var path: [IOSRoute]
+    let bridge: IOSTabShellBridge
+    @Namespace private var zoomNS
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            IOSClassesView(
+                store: store,
+                zoomNamespace: zoomNS,
+                onOpenDoc: { id in path.append(.document(id)) },
+                onOpenSettings: { path.append(.settings) },
+                onCreateClass: { bridge.onCreateClass() }
+            )
+            .navigationDestination(for: IOSRoute.self) { route in
+                IOSRouteDestinationView(store: store, route: route, path: $path, zoomNS: zoomNS, bridge: bridge)
+            }
+        }
+    }
+}
+
+private struct IOSPinboardTabRoot: View {
+    @Bindable var store: WorkspaceStore
+    @Binding var path: [IOSRoute]
+    let pinBubbleCoordinator: IOSPinBubbleCoordinator
+    let bridge: IOSTabShellBridge
+    @Namespace private var zoomNS
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            IOSPinboardView(
+                store: store,
+                zoomNamespace: zoomNS,
+                bubbleCoordinator: pinBubbleCoordinator,
+                onOpenDoc: { id in path.append(.document(id)) },
+                onOpenSettings: { path.append(.settings) },
+                onOpenComposer: { bridge.onOpenPinComposer() }
+            )
+            .navigationDestination(for: IOSRoute.self) { route in
+                IOSRouteDestinationView(store: store, route: route, path: $path, zoomNS: zoomNS, bridge: bridge)
+            }
+        }
+    }
+}
+
+private struct IOSCalendarTabRoot: View {
+    @Bindable var store: WorkspaceStore
+    @Binding var path: [IOSRoute]
+    let flightCoordinator: IOSTaskFlightCoordinator
+    let downsyncWaveCoordinator: IOSDownsyncWaveCoordinator
+    let bridge: IOSTabShellBridge
+    @Namespace private var zoomNS
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            IOSCalendarTasksView(
+                store: store,
+                mode: .calendar,
+                zoomNamespace: zoomNS,
+                flightCoordinator: flightCoordinator,
+                downsyncWaveCoordinator: downsyncWaveCoordinator,
+                onOpenSettings: { path.append(.settings) },
+                onOpenQuickAdd: { bridge.onOpenQuickAdd($0) },
+                onEditTask: { bridge.onEditTask($0) }
+            )
+            .navigationDestination(for: IOSRoute.self) { route in
+                IOSRouteDestinationView(store: store, route: route, path: $path, zoomNS: zoomNS, bridge: bridge)
+            }
+        }
+    }
+}
+
+private struct CompactTabBarContainer: UIViewControllerRepresentable {
+    @Bindable var store: WorkspaceStore
+    @Binding var selectedTab: IOSTab
+    @Binding var homePath: [IOSRoute]
+    @Binding var classesPath: [IOSRoute]
+    @Binding var pinboardPath: [IOSRoute]
+    @Binding var calendarPath: [IOSRoute]
+    let hidesTabBar: Bool
+    let preferredScheme: ColorScheme?
+    let resolvedAccent: Color
+    let flightCoordinator: IOSTaskFlightCoordinator
+    let downsyncWaveCoordinator: IOSDownsyncWaveCoordinator
+    let pinBubbleCoordinator: IOSPinBubbleCoordinator
+    let onOpenQuickAdd: (Date?) -> Void
+    let onCreateClass: () -> Void
+    let onOpenPinComposer: () -> Void
+    let onEditTask: (ResolvedTaskItem) -> Void
+    let onReplayOnboarding: () -> Void
+    let onTabBarFrameChange: (CGRect) -> Void
+
+    private var uiInterfaceStyle: UIUserInterfaceStyle {
+        switch preferredScheme {
+        case .dark: .dark
+        case .light: .light
+        default: .unspecified
+        }
+    }
+
+    private var resolvedAccentKey: String {
+        "\(store.settings.accentColor.rawValue)-\(uiInterfaceStyle.rawValue)"
+    }
+
+    private func applyAppearanceStyle(to controller: CompactTabBarController) {
+        let style = uiInterfaceStyle
+        controller.overrideUserInterfaceStyle = style
+        controller.view.backgroundColor = .systemBackground
+        controller.view.window?.overrideUserInterfaceStyle = style
+        controller.view.window?.backgroundColor = .systemBackground
+        for child in controller.viewControllers ?? [] {
+            child.overrideUserInterfaceStyle = style
+            child.view.backgroundColor = .systemBackground
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeUIViewController(context: Context) -> CompactTabBarController {
+        let controller = CompactTabBarController()
+        controller.delegate = context.coordinator
+        let bridge = context.coordinator.bridge
+
+        let homeVC = makeTabHostingController(
+            tab: .home,
+            rootView: IOSHomeTabRoot(store: store, path: $homePath, bridge: bridge)
+        )
+        let classesVC = makeTabHostingController(
+            tab: .classes,
+            rootView: IOSClassesTabRoot(store: store, path: $classesPath, bridge: bridge)
+        )
+        let pinboardVC = makeTabHostingController(
+            tab: .pinboard,
+            rootView: IOSPinboardTabRoot(store: store, path: $pinboardPath, pinBubbleCoordinator: pinBubbleCoordinator, bridge: bridge)
+        )
+        let calVC = makeTabHostingController(
+            tab: .calendar,
+            rootView: IOSCalendarTabRoot(
+                store: store,
+                path: $calendarPath,
+                flightCoordinator: flightCoordinator,
+                downsyncWaveCoordinator: downsyncWaveCoordinator,
+                bridge: bridge
+            )
+        )
+
+        controller.viewControllers = [homeVC, classesVC, pinboardVC, calVC]
+        controller.selectedIndex = selectedTab.rawValue
+        controller.tabBar.tintColor = UIColor(resolvedAccent)
+        controller.hidesCompactTabBar = hidesTabBar
+        controller.onTabBarFrameChange = onTabBarFrameChange
+        applyAppearanceStyle(to: controller)
+        context.coordinator.lastInterfaceStyle = uiInterfaceStyle
+        context.coordinator.lastAccentKey = resolvedAccentKey
+        flightCoordinator.snapshotSourceView = controller.view
+        return controller
+    }
+
+    func updateUIViewController(_ uiViewController: CompactTabBarController, context: Context) {
+        let coord = context.coordinator
+        coord.parent = self
+        coord.bridge.onOpenQuickAdd = onOpenQuickAdd
+        coord.bridge.onCreateClass = onCreateClass
+        coord.bridge.onOpenPinComposer = onOpenPinComposer
+        coord.bridge.onEditTask = onEditTask
+        coord.bridge.onReplayOnboarding = onReplayOnboarding
+
+        if uiViewController.selectedIndex != selectedTab.rawValue {
+            uiViewController.selectedIndex = selectedTab.rawValue
+        }
+        if uiViewController.hidesCompactTabBar != hidesTabBar {
+            uiViewController.hidesCompactTabBar = hidesTabBar
+        }
+        uiViewController.onTabBarFrameChange = onTabBarFrameChange
+
+        let accentKey = resolvedAccentKey
+        if coord.lastAccentKey != accentKey {
+            coord.lastAccentKey = accentKey
+            coord.bridge.resolvedAccentHex = accentKey
+            coord.bridge.resolvedAccent = resolvedAccent
+            uiViewController.tabBar.tintColor = UIColor(resolvedAccent)
+        }
+
+        let style = uiInterfaceStyle
+        if coord.lastInterfaceStyle != style {
+            coord.lastInterfaceStyle = style
+            applyAppearanceStyle(to: uiViewController)
+        }
+
+        if flightCoordinator.snapshotSourceView !== uiViewController.view {
+            flightCoordinator.snapshotSourceView = uiViewController.view
+        }
+    }
+
+    private func makeTabHostingController<Content: View>(tab: IOSTab, rootView: Content) -> UIHostingController<Content> {
+        let vc = UIHostingController(rootView: rootView)
+        vc.overrideUserInterfaceStyle = uiInterfaceStyle
+        vc.view.backgroundColor = .systemBackground
+        let item = UITabBarItem(title: nil, image: UIImage(systemName: tab.icon), tag: tab.rawValue)
+        item.accessibilityLabel = tab.label
+        if #unavailable(iOS 26.0) {
+            item.imageInsets = UIEdgeInsets(top: 6, left: 0, bottom: -6, right: 0)
+        }
+        vc.tabBarItem = item
+        return vc
     }
 
     @MainActor
     final class Coordinator: NSObject, UITabBarControllerDelegate {
         var parent: CompactTabBarContainer
-        init(parent: CompactTabBarContainer) { self.parent = parent }
+        let bridge: IOSTabShellBridge
+        var lastInterfaceStyle: UIUserInterfaceStyle?
+        var lastAccentKey: String = ""
+
+        init(parent: CompactTabBarContainer) {
+            self.parent = parent
+            self.bridge = IOSTabShellBridge(
+                resolvedAccent: parent.resolvedAccent,
+                resolvedAccentHex: parent.resolvedAccentKey,
+                onOpenQuickAdd: parent.onOpenQuickAdd,
+                onCreateClass: parent.onCreateClass,
+                onOpenPinComposer: parent.onOpenPinComposer,
+                onEditTask: parent.onEditTask,
+                onReplayOnboarding: parent.onReplayOnboarding
+            )
+        }
 
         func tabBarController(_ tabBarController: UITabBarController, didSelect viewController: UIViewController) {
             IOSHaptics.shared.toggle()

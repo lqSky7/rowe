@@ -138,28 +138,29 @@ struct IOSTaskEditorSheet: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 10) {
                             ForEach(Array(attachedImages.enumerated()), id: \.offset) { idx, b64 in
-                                if let data = Data(base64Encoded: b64), let uiImg = UIImage(data: data) {
-                                    ZStack(alignment: .topTrailing) {
-                                        Image(uiImage: uiImg)
-                                            .resizable()
-                                            .aspectRatio(contentMode: .fill)
-                                            .frame(width: 76, height: 76)
-                                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                            .onTapGesture { previewImageBase64 = b64 }
+                                ZStack(alignment: .topTrailing) {
+                                    PinCachedCGImageView(
+                                        attachmentId: "task-editor-thumb-\(idx)-\(b64.count)-\(b64.prefix(16))",
+                                        base64: b64,
+                                        maxPixel: 240,
+                                        contentMode: .fill
+                                    )
+                                    .frame(width: 76, height: 76)
+                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .onTapGesture { previewImageBase64 = b64 }
 
-                                        Button {
-                                            IOSHaptics.shared.tap()
-                                            withAnimation(IOSTheme.microSpring(reduceMotion: store.settings.reduceAnimations)) {
-                                                attachedImages.remove(at: idx)
-                                                persistChanges()
-                                            }
-                                        } label: {
-                                            Image(systemName: "xmark.circle.fill")
-                                                .font(.system(size: 18))
-                                                .foregroundStyle(.white, .black.opacity(0.65))
+                                    Button {
+                                        IOSHaptics.shared.tap()
+                                        withAnimation(IOSTheme.microSpring(reduceMotion: store.settings.reduceAnimations)) {
+                                            attachedImages.remove(at: idx)
+                                            persistChanges()
                                         }
-                                        .offset(x: 4, y: -4)
+                                    } label: {
+                                        Image(systemName: "xmark.circle.fill")
+                                            .font(.system(size: 18))
+                                            .foregroundStyle(.white, .black.opacity(0.65))
                                     }
+                                    .offset(x: 4, y: -4)
                                 }
                             }
                         }
@@ -299,17 +300,20 @@ struct IOSTaskEditorSheet: View {
             get: { previewImageBase64 != nil },
             set: { if !$0 { previewImageBase64 = nil } }
         )) {
-            if let b64 = previewImageBase64, let data = Data(base64Encoded: b64), let uiImg = UIImage(data: data) {
+            if let b64 = previewImageBase64 {
                 NavigationStack {
-                    Image(uiImage: uiImg)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .padding()
-                        .toolbar {
-                            ToolbarItem(placement: .topBarTrailing) {
-                                Button("Done") { previewImageBase64 = nil }
-                            }
+                    PinCachedCGImageView(
+                        attachmentId: "task-editor-preview-\(b64.count)-\(b64.prefix(16))",
+                        base64: b64,
+                        maxPixel: 1600,
+                        contentMode: .fit
+                    )
+                    .padding()
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("Done") { previewImageBase64 = nil }
                         }
+                    }
                 }
             }
         }
@@ -534,13 +538,17 @@ struct IOSTaskEditorSheet: View {
         .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.primary.opacity(0.05)))
     }
 
+    private static let shortDateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "d MMM"
+        return f
+    }()
+
     private func shortDateLabel(_ date: Date) -> String {
         let cal = Calendar.current
         if cal.isDateInToday(date) { return "Today" }
         if cal.isDateInTomorrow(date) { return "Tomorrow" }
-        let f = DateFormatter()
-        f.dateFormat = "d MMM"
-        return f.string(from: date)
+        return Self.shortDateFormatter.string(from: date)
     }
 
     private func persistChanges() {

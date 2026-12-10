@@ -225,17 +225,22 @@ public struct FocusNudgeEngine: Sendable {
 
     // MARK: - 4. Task Selection & Heuristic Duration Estimation
 
+    private static let minutesDurationRegex = try? NSRegularExpression(pattern: #"\b(\d{1,3})\s*(min|mins|minute|minutes|m)\b"#)
+    private static let hoursDurationRegex = try? NSRegularExpression(pattern: #"\b(\d{1,2})\s*(hr|hrs|hour|hours|h)\b"#)
+
     public func estimateMinutesDeterministic(for title: String) -> Int {
         let lower = title.lowercased()
+        let nsLower = lower as NSString
+        let fullRange = NSRange(location: 0, length: nsLower.length)
         // Explicit duration hint like "10m", "20 min", "1h", "2 hours"
-        if let regex = try? NSRegularExpression(pattern: #"\b(\d{1,3})\s*(min|mins|minute|minutes|m)\b"#),
-           let m = regex.firstMatch(in: lower, range: NSRange(location: 0, length: (lower as NSString).length)),
-           let mins = Int((lower as NSString).substring(with: m.range(at: 1))) {
+        if let regex = Self.minutesDurationRegex,
+           let m = regex.firstMatch(in: lower, range: fullRange),
+           let mins = Int(nsLower.substring(with: m.range(at: 1))) {
             return max(3, min(180, mins))
         }
-        if let regex = try? NSRegularExpression(pattern: #"\b(\d{1,2})\s*(hr|hrs|hour|hours|h)\b"#),
-           let m = regex.firstMatch(in: lower, range: NSRange(location: 0, length: (lower as NSString).length)),
-           let hrs = Int((lower as NSString).substring(with: m.range(at: 1))) {
+        if let regex = Self.hoursDurationRegex,
+           let m = regex.firstMatch(in: lower, range: fullRange),
+           let hrs = Int(nsLower.substring(with: m.range(at: 1))) {
             return max(30, min(240, hrs * 60))
         }
 
@@ -415,10 +420,10 @@ public struct FocusNudgeEngine: Sendable {
     }
 
     public static func dayKey(for date: Date, tzOffsetMinutes: Int) -> String {
-        let f = DateFormatter()
-        f.dateFormat = "yyyy-MM-dd"
-        f.timeZone = TimeZone(secondsFromGMT: tzOffsetMinutes * 60) ?? .current
-        return f.string(from: date)
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: tzOffsetMinutes * 60) ?? .current
+        let c = cal.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", c.year ?? 2026, c.month ?? 1, c.day ?? 1)
     }
 }
 

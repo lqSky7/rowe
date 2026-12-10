@@ -151,13 +151,16 @@ public actor RoweBackendClient {
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
 
-    private static func parseISO8601Date(_ raw: String) -> Date? {
-        let withFrac = ISO8601DateFormatter()
-        withFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let d = withFrac.date(from: raw) { return d }
-        let plain = ISO8601DateFormatter()
-        plain.formatOptions = [.withInternetDateTime]
-        return plain.date(from: raw)
+    private static func makeFractionalISO8601Formatter() -> ISO8601DateFormatter {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }
+
+    private static func makePlainISO8601Formatter() -> ISO8601DateFormatter {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f
     }
 
     private static func makeStreamingSession() -> URLSession {
@@ -175,19 +178,20 @@ public actor RoweBackendClient {
         self.session = session
         self.sseSession = Self.makeStreamingSession()
         let enc = JSONEncoder()
+        nonisolated(unsafe) let encFmt = Self.makeFractionalISO8601Formatter()
         enc.dateEncodingStrategy = .custom { date, encoder in
-            let fmt = ISO8601DateFormatter()
-            fmt.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
             var container = encoder.singleValueContainer()
-            try container.encode(fmt.string(from: date))
+            try container.encode(encFmt.string(from: date))
         }
         self.encoder = enc
 
         let dec = JSONDecoder()
+        nonisolated(unsafe) let decWithFrac = Self.makeFractionalISO8601Formatter()
+        nonisolated(unsafe) let decPlain = Self.makePlainISO8601Formatter()
         dec.dateDecodingStrategy = .custom { decoder in
             let container = try decoder.singleValueContainer()
             let str = try container.decode(String.self)
-            if let date = RoweBackendClient.parseISO8601Date(str) {
+            if let date = decWithFrac.date(from: str) ?? decPlain.date(from: str) {
                 return date
             }
             throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid ISO8601 date: \(str)")

@@ -27,34 +27,37 @@ struct IOSHomeView: View {
         Color(hex: store.settings.accentColor.resolvedHex(isDark: colorScheme == .dark))
     }
 
-    private var allUnfilteredDocs: [RoweDocument] {
-        store.visibleDocuments.filter { !$0.isTrashed && !$0.isClassDocument }.sorted { $0.updatedAt > $1.updatedAt }
-    }
-
-    private var activeDocs: [RoweDocument] {
-        let base = allUnfilteredDocs
-        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return base }
-        return base.filter {
-            $0.displayTitle.lowercased().contains(q) || $0.previewSnippet.lowercased().contains(q)
-        }
-    }
-
-    private var carouselDocs: [RoweDocument] {
-        let docs = activeDocs
-        return showStarredOnly ? docs.filter(\.isStarred) : docs
-    }
-
-    private var trashedCount: Int {
-        store.visibleDocuments.filter(\.isTrashed).count
-    }
-
     var body: some View {
-        let unfiltered = allUnfilteredDocs
-        let allActive = activeDocs
-        let carousel = carouselDocs
-        let orderedFolders = store.folders.sorted(by: { $0.sortOrder < $1.sortOrder })
-        let isSearching = !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let visible = store.visibleDocuments
+        var unfiltered: [RoweDocument] = []
+        var trashedCount = 0
+        var folderDocCounts: [String: Int] = [:]
+        unfiltered.reserveCapacity(visible.count)
+        for doc in visible {
+            if doc.isTrashed {
+                trashedCount += 1
+            } else if !doc.isClassDocument {
+                unfiltered.append(doc)
+                if let fid = doc.folderId {
+                    folderDocCounts[fid, default: 0] += 1
+                }
+            }
+        }
+        unfiltered.sort { $0.updatedAt > $1.updatedAt }
+
+        let trimmedQuery = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isSearching = !trimmedQuery.isEmpty
+        let allActive: [RoweDocument]
+        if isSearching {
+            let q = trimmedQuery.lowercased()
+            allActive = unfiltered.filter {
+                $0.displayTitle.lowercased().contains(q) || $0.previewSnippet.lowercased().contains(q)
+            }
+        } else {
+            allActive = unfiltered
+        }
+        let carousel = showStarredOnly ? allActive.filter(\.isStarred) : allActive
+        let orderedFolders = store.sortedFolders
 
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
@@ -88,13 +91,14 @@ struct IOSHomeView: View {
                             }
 
                             ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 14) {
+                                LazyHStack(spacing: 14) {
                                     ForEach(carousel.prefix(12)) { doc in
                                         IOSHomeRecentCard(doc: doc, colorScheme: colorScheme) {
                                             IOSHaptics.shared.tap()
                                             IOSKeyboard.dismiss()
                                             onOpenDoc(doc.id)
                                         }
+                                        .equatable()
                                         .matchedTransitionSource(id: "doc-\(doc.id)", in: zoomNamespace)
                                         .contextMenu { documentContextMenu(doc) }
                                     }
@@ -167,8 +171,7 @@ struct IOSHomeView: View {
                         } else {
                             VStack(spacing: 0) {
                                 ForEach(Array(orderedFolders.enumerated()), id: \.element.id) { idx, folder in
-                                    let count = unfiltered.filter { $0.folderId == folder.id }.count
-                                    folderListRow(folder: folder, index: idx, orderedFolders: orderedFolders, count: count)
+                                    folderListRow(folder: folder, index: idx, orderedFolders: orderedFolders, count: folderDocCounts[folder.id] ?? 0)
                                 }
                             }
                             .padding(.horizontal, 10)
@@ -350,7 +353,7 @@ struct IOSHomeView: View {
                         store.moveDocument(docId: doc.id, toFolderId: nil)
                     }
                 }
-                ForEach(store.folders.sorted(by: { $0.sortOrder < $1.sortOrder })) { folder in
+                ForEach(store.sortedFolders) { folder in
                     Button(folder.name, systemImage: doc.folderId == folder.id ? "checkmark" : folder.iconName) {
                         withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
                             store.moveDocument(docId: doc.id, toFolderId: folder.id)
@@ -479,10 +482,20 @@ struct IOSHomeView: View {
     }
 }
 
-struct IOSHomeRecentCard: View {
+struct IOSHomeRecentCard: View, Equatable {
     let doc: RoweDocument
     let colorScheme: ColorScheme
     let action: () -> Void
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.doc.id == rhs.doc.id &&
+        lhs.doc.title == rhs.doc.title &&
+        lhs.doc.updatedAt == rhs.doc.updatedAt &&
+        lhs.doc.style == rhs.doc.style &&
+        lhs.doc.isStarred == rhs.doc.isStarred &&
+        lhs.doc.isLocked == rhs.doc.isLocked &&
+        lhs.colorScheme == rhs.colorScheme
+    }
 
     private var surfaceColor: Color {
         if let hex = doc.style.documentColorHex { return Color(hex: hex) }

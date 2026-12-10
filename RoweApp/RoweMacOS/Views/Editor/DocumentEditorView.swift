@@ -179,7 +179,7 @@ struct DocumentEditorView: View {
                                                                 frameStore.frames[block.id] = rect
                                                             }
                                                         }
-                                                        if segment.blocks.count <= 400 {
+                                                        if segment.blocks.count <= 80 {
                                                             VStack(alignment: .leading, spacing: 1.5) {
                                                                 rows
                                                             }
@@ -417,12 +417,21 @@ struct DocumentEditorView: View {
     }
 
     private func decodeCustomBackdropIfNeeded() {
-        if let b64 = document.style.customBackdropBase64,
-           let data = Data(base64Encoded: b64),
-           let img = NSImage(data: data) {
-            cachedCustomBackdropImage = img
-        } else {
+        guard let b64 = document.style.customBackdropBase64, !b64.isEmpty else {
             cachedCustomBackdropImage = nil
+            return
+        }
+        let cacheId = "mac-doc-backdrop-\(document.id)-\(b64.count)-\(b64.prefix(16))"
+        if let cached = PinDecodedImageCache.shared.cachedCGImage(id: cacheId, maxPixel: 1800) {
+            cachedCustomBackdropImage = NSImage(cgImage: cached, size: NSSize(width: cached.width, height: cached.height))
+            return
+        }
+        Task {
+            let cg = await PinDecodedImageCache.shared.decodeIfNeeded(id: cacheId, base64: b64, maxPixel: 1800)
+            await MainActor.run {
+                guard document.style.customBackdropBase64 == b64 else { return }
+                cachedCustomBackdropImage = cg.map { NSImage(cgImage: $0, size: NSSize(width: $0.width, height: $0.height)) }
+            }
         }
     }
 

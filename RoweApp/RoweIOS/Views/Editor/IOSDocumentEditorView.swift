@@ -224,8 +224,8 @@ struct IOSDocumentEditorView: View {
             }
         }
         .fullScreenCover(isPresented: Binding(get: { previewImageBase64 != nil }, set: { if !$0 { previewImageBase64 = nil } })) {
-            if let b64 = previewImageBase64, let data = Data(base64Encoded: b64), let img = UIImage(data: data) {
-                IOSDocumentPhotoViewer(image: img) {
+            if let b64 = previewImageBase64 {
+                IOSDocumentPhotoViewer(base64: b64) {
                     previewImageBase64 = nil
                 }
             }
@@ -529,12 +529,21 @@ struct IOSDocumentEditorView: View {
     }
 
     private func decodeCustomBackdropIfNeeded() {
-        if let b64 = document.style.customBackdropBase64,
-           let data = Data(base64Encoded: b64),
-           let img = UIImage(data: data) {
-            cachedCustomBackdropImage = img
-        } else {
+        guard let b64 = document.style.customBackdropBase64, !b64.isEmpty else {
             cachedCustomBackdropImage = nil
+            return
+        }
+        let cacheId = "doc-backdrop-\(document.id)-\(b64.count)-\(b64.prefix(16))"
+        if let cached = PinDecodedImageCache.shared.cachedCGImage(id: cacheId, maxPixel: 1600) {
+            cachedCustomBackdropImage = UIImage(cgImage: cached)
+            return
+        }
+        Task {
+            let cg = await PinDecodedImageCache.shared.decodeIfNeeded(id: cacheId, base64: b64, maxPixel: 1600)
+            await MainActor.run {
+                guard document.style.customBackdropBase64 == b64 else { return }
+                cachedCustomBackdropImage = cg.map { UIImage(cgImage: $0) }
+            }
         }
     }
 
@@ -744,6 +753,7 @@ struct IOSDocumentEditorView: View {
                                         evaluatedTableCells: block.kind == .table ? store.evaluatedTables[block.id] : nil,
                                         pageInkColor: pageInkColor,
                                         reduceMotion: reduceMotion,
+                                        largeDocumentImages: store.settings.largeDocumentImages,
                                         onToggleSelection: { toggleSelection(for: block.id) },
                                         onEnterBlockSelection: {
                                             IOSHaptics.shared.snap()
@@ -772,6 +782,7 @@ struct IOSDocumentEditorView: View {
                                             previewImageBase64 = b64
                                         }
                                     )
+                                    .equatable()
                                     .id(block.id)
                                 }
                             }
@@ -2234,7 +2245,7 @@ struct IOSDocumentEditorView: View {
 
 // MARK: - Isolated iOS Block Row (Prevents Cross-Block Re-evaluation on Every Keystroke)
 
-private struct IOSBlockRowView: View {
+private struct IOSBlockRowView: View, Equatable {
     let store: WorkspaceStore
     let documentId: String
     let documentStyle: DocumentStyle
@@ -2248,6 +2259,22 @@ private struct IOSBlockRowView: View {
     let evaluatedTableCells: [[EvaluatedTableCell]]?
     let pageInkColor: Color
     let reduceMotion: Bool
+    let largeDocumentImages: Bool
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.documentId == rhs.documentId &&
+        lhs.documentStyle == rhs.documentStyle &&
+        lhs.block == rhs.block &&
+        lhs.listNumberIndex == rhs.listNumberIndex &&
+        lhs.isSingleBlockDoc == rhs.isSingleBlockDoc &&
+        lhs.isSelected == rhs.isSelected &&
+        lhs.isFocused == rhs.isFocused &&
+        lhs.isBlockSelectionMode == rhs.isBlockSelectionMode &&
+        lhs.targetedCaretRequest?.id == rhs.targetedCaretRequest?.id &&
+        lhs.evaluatedTableCells == rhs.evaluatedTableCells &&
+        lhs.reduceMotion == rhs.reduceMotion &&
+        lhs.largeDocumentImages == rhs.largeDocumentImages
+    }
 
     var onToggleSelection: () -> Void
     var onEnterBlockSelection: () -> Void
@@ -2573,61 +2600,15 @@ private struct IOSBlockRowView: View {
     @ViewBuilder
     private var iosImageBlockView: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let b64 = block.imageBase64,
-               let data = Data(base64Encoded: b64),
-               let img = UIImage(data: data) {
-                let imgW = max(1, img.size.width)
-                let imgH = max(1, img.size.height)
-                let aspect = imgW / imgH
-                let maxH: CGFloat = store.settings.largeDocumentImages ? 680 : 300
-                let effectiveMaxW = maxH * aspect
-
-                ZStack(alignment: .topTrailing) {
-                    Image(uiImage: img)
-                        .resizable()
-                        .aspectRatio(aspect, contentMode: .fit)
-                        .frame(maxWidth: effectiveMaxW)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .strokeBorder(pageInkColor.opacity(0.10), lineWidth: 0.75)
-                        )
-                        .onTapGesture {
-                            IOSHaptics.shared.tap()
-                            onPreviewImage(b64)
-                        }
-                        .contextMenu {
-                            Button("View Full Screen", systemImage: "arrow.up.left.and.arrow.down.right") {
-                                onPreviewImage(b64)
-                            }
-                            Button("Copy Image", systemImage: "doc.on.doc") {
-                                IOSHaptics.shared.tap()
-                                UIPasteboard.general.image = img
-                            }
-                            Button("Save to Photos", systemImage: "square.and.arrow.down") {
-                                IOSHaptics.shared.tap()
-                                UIImageWriteToSavedPhotosAlbum(img, nil, nil, nil)
-                            }
-                            Button("Delete Image", systemImage: "trash", role: .destructive) {
-                                IOSHaptics.shared.destructive()
-                                store.deleteBlock(in: documentId, blockId: block.id)
-                            }
-                        }
-
-                    Button {
-                        IOSHaptics.shared.tap()
-                        UIPasteboard.general.image = img
-                    } label: {
-                        Image(systemName: "doc.on.doc")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 30, height: 30)
-                            .background(Circle().fill(.black.opacity(0.48)))
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(RowePressScaleStyle())
-                    .padding(8)
-                }
+            if let b64 = block.imageBase64, !b64.isEmpty {
+                IOSCachedDocumentImageView(
+                    blockId: block.id,
+                    base64: b64,
+                    largeDocumentImages: largeDocumentImages,
+                    pageInkColor: pageInkColor,
+                    onPreview: { onPreviewImage(b64) },
+                    onDelete: { store.deleteBlock(in: documentId, blockId: block.id) }
+                )
             } else {
                 HStack(spacing: 8) {
                     Image(systemName: "photo")
@@ -3445,7 +3426,7 @@ private struct IOSBlockTextView: UIViewRepresentable {
         var parent: IOSBlockTextView
         var isApplyingModelSync = false
         var lastHandledRequestId: UUID?
-        var lastStyleSignature: String = ""
+        var lastStyleSignature: Int = 0
 
         init(parent: IOSBlockTextView) {
             self.parent = parent
@@ -3454,7 +3435,14 @@ private struct IOSBlockTextView: UIViewRepresentable {
         func syncFromModel(_ tv: RoweIOSUITextView, force: Bool) {
             if !force && tv.markedTextRange != nil { return }
 
-            let styleSig = "\(parent.font.fontName)|\(parent.font.pointSize)|\(parent.inkColor.description)|\(parent.isStrikethrough)|\(parent.block.isInlineCode)|\(parent.block.runs.hashValue)"
+            var hasher = Hasher()
+            hasher.combine(parent.font.fontName)
+            hasher.combine(parent.font.pointSize)
+            hasher.combine(parent.inkColor)
+            hasher.combine(parent.isStrikethrough)
+            hasher.combine(parent.block.isInlineCode)
+            hasher.combine(parent.block.runs)
+            let styleSig = hasher.finalize()
             let textMatches = (tv.text ?? "") == parent.block.content
             let styleMatches = (styleSig == lastStyleSignature)
 
@@ -3791,11 +3779,114 @@ private struct IOSTabBarDismissRevealBridge: UIViewControllerRepresentable {
     }
 }
 
+/// Off-main-thread cached image renderer for document image blocks.
+private struct IOSCachedDocumentImageView: View {
+    let blockId: String
+    let base64: String
+    let largeDocumentImages: Bool
+    let pageInkColor: Color
+    let onPreview: () -> Void
+    let onDelete: () -> Void
+
+    @State private var cgImage: CGImage?
+    @State private var failedToDecode = false
+
+    private var maxPixel: Int { largeDocumentImages ? 1600 : 960 }
+    private var cacheId: String { "doc-img-\(blockId)-\(maxPixel)-\(base64.count)-\(base64.prefix(16))" }
+
+    var body: some View {
+        let resolved = cgImage ?? PinDecodedImageCache.shared.cachedCGImage(id: cacheId, maxPixel: maxPixel)
+        Group {
+            if let cg = resolved {
+                let imgW = max(1, CGFloat(cg.width))
+                let imgH = max(1, CGFloat(cg.height))
+                let aspect = imgW / imgH
+                let maxH: CGFloat = largeDocumentImages ? 680 : 300
+                let effectiveMaxW = maxH * aspect
+
+                ZStack(alignment: .topTrailing) {
+                    Image(decorative: cg, scale: 1.0)
+                        .resizable()
+                        .aspectRatio(aspect, contentMode: .fit)
+                        .frame(maxWidth: effectiveMaxW)
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .strokeBorder(pageInkColor.opacity(0.10), lineWidth: 0.75)
+                        )
+                        .onTapGesture {
+                            IOSHaptics.shared.tap()
+                            onPreview()
+                        }
+                        .contextMenu {
+                            Button("View Full Screen", systemImage: "arrow.up.left.and.arrow.down.right") {
+                                onPreview()
+                            }
+                            Button("Copy Image", systemImage: "doc.on.doc") {
+                                IOSHaptics.shared.tap()
+                                UIPasteboard.general.image = UIImage(cgImage: cg)
+                            }
+                            Button("Save to Photos", systemImage: "square.and.arrow.down") {
+                                IOSHaptics.shared.tap()
+                                UIImageWriteToSavedPhotosAlbum(UIImage(cgImage: cg), nil, nil, nil)
+                            }
+                            Button("Delete Image", systemImage: "trash", role: .destructive) {
+                                IOSHaptics.shared.destructive()
+                                onDelete()
+                            }
+                        }
+
+                    Button {
+                        IOSHaptics.shared.tap()
+                        UIPasteboard.general.image = UIImage(cgImage: cg)
+                    } label: {
+                        Image(systemName: "doc.on.doc")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 30, height: 30)
+                            .background(Circle().fill(.black.opacity(0.48)))
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(RowePressScaleStyle())
+                    .padding(8)
+                }
+            } else if failedToDecode {
+                HStack(spacing: 8) {
+                    Image(systemName: "photo")
+                        .foregroundStyle(pageInkColor.opacity(0.45))
+                    Text("Image unavailable")
+                        .font(.system(size: 13))
+                        .foregroundStyle(pageInkColor.opacity(0.55))
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(pageInkColor.opacity(0.05)))
+            } else {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(pageInkColor.opacity(0.06))
+                    .frame(height: 180)
+                    .overlay(ProgressView())
+            }
+        }
+        .task(id: cacheId) {
+            if let cached = PinDecodedImageCache.shared.cachedCGImage(id: cacheId, maxPixel: maxPixel) {
+                cgImage = cached
+                failedToDecode = false
+                return
+            }
+            let decoded = await PinDecodedImageCache.shared.decodeIfNeeded(id: cacheId, base64: base64, maxPixel: maxPixel)
+            cgImage = decoded
+            failedToDecode = (decoded == nil)
+        }
+    }
+}
+
 /// Full-screen interactive document photo viewer with pinch/double-tap zoom, pan, Copy Image, and Save to Photos.
 private struct IOSDocumentPhotoViewer: View {
-    let image: UIImage
+    let base64: String
     let onDismiss: () -> Void
 
+    @State private var decodedImage: UIImage?
     @State private var scale: CGFloat = 1.0
     @State private var lastScale: CGFloat = 1.0
     @State private var offset: CGSize = .zero
@@ -3803,77 +3894,86 @@ private struct IOSDocumentPhotoViewer: View {
     @State private var didCopy: Bool = false
     @State private var didSave: Bool = false
 
+    private var cacheId: String { "doc-preview-\(base64.count)-\(base64.prefix(16))" }
+
     var body: some View {
+        let resolvedImage: UIImage? = decodedImage ?? PinDecodedImageCache.shared.cachedCGImage(id: cacheId, maxPixel: 2048).map { UIImage(cgImage: $0) }
+
         GeometryReader { geo in
             ZStack {
                 Color.black.ignoresSafeArea()
 
-                Image(uiImage: image)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .scaleEffect(scale)
-                    .offset(offset)
-                    .frame(width: geo.size.width, height: geo.size.height)
-                    .gesture(
-                        MagnifyGesture()
-                            .onChanged { value in
-                                let proposed = lastScale * value.magnification
-                                scale = min(max(proposed, 1.0), 5.0)
-                            }
-                            .onEnded { _ in
-                                if scale <= 1.04 {
-                                    withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
-                                        scale = 1.0
-                                        lastScale = 1.0
-                                        offset = .zero
-                                        lastOffset = .zero
-                                    }
-                                } else {
-                                    lastScale = scale
+                if let image = resolvedImage {
+                    Image(uiImage: image)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .scaleEffect(scale)
+                        .offset(offset)
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .gesture(
+                            MagnifyGesture()
+                                .onChanged { value in
+                                    let proposed = lastScale * value.magnification
+                                    scale = min(max(proposed, 1.0), 5.0)
                                 }
-                            }
-                    )
-                    .simultaneousGesture(
-                        DragGesture()
-                            .onChanged { value in
-                                if scale > 1.02 {
-                                    offset = CGSize(
-                                        width: lastOffset.width + value.translation.width,
-                                        height: lastOffset.height + value.translation.height
-                                    )
-                                } else if value.translation.height > 0 {
-                                    offset = CGSize(width: 0, height: value.translation.height)
-                                }
-                            }
-                            .onEnded { value in
-                                if scale <= 1.02 {
-                                    if value.translation.height > 90 || value.predictedEndTranslation.height > 160 {
-                                        IOSHaptics.shared.tap()
-                                        onDismiss()
-                                    } else {
-                                        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                                .onEnded { _ in
+                                    if scale <= 1.04 {
+                                        withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
+                                            scale = 1.0
+                                            lastScale = 1.0
                                             offset = .zero
+                                            lastOffset = .zero
                                         }
+                                    } else {
+                                        lastScale = scale
                                     }
-                                } else {
-                                    lastOffset = offset
                                 }
-                            }
-                    )
-                    .onTapGesture(count: 2) {
-                        IOSHaptics.shared.tap()
-                        withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
-                            if scale > 1.05 {
-                                scale = 1.0
-                                lastScale = 1.0
-                                offset = .zero
-                                lastOffset = .zero
-                            } else {
-                                scale = 2.5
-                                lastScale = 2.5
+                        )
+                        .simultaneousGesture(
+                            DragGesture()
+                                .onChanged { value in
+                                    if scale > 1.02 {
+                                        offset = CGSize(
+                                            width: lastOffset.width + value.translation.width,
+                                            height: lastOffset.height + value.translation.height
+                                        )
+                                    } else if value.translation.height > 0 {
+                                        offset = CGSize(width: 0, height: value.translation.height)
+                                    }
+                                }
+                                .onEnded { value in
+                                    if scale <= 1.02 {
+                                        if value.translation.height > 90 || value.predictedEndTranslation.height > 160 {
+                                            IOSHaptics.shared.tap()
+                                            onDismiss()
+                                        } else {
+                                            withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                                                offset = .zero
+                                            }
+                                        }
+                                    } else {
+                                        lastOffset = offset
+                                    }
+                                }
+                        )
+                        .onTapGesture(count: 2) {
+                            IOSHaptics.shared.tap()
+                            withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
+                                if scale > 1.05 {
+                                    scale = 1.0
+                                    lastScale = 1.0
+                                    offset = .zero
+                                    lastOffset = .zero
+                                } else {
+                                    scale = 2.5
+                                    lastScale = 2.5
+                                }
                             }
                         }
-                    }
+                } else {
+                    ProgressView()
+                        .tint(.white)
+                }
 
                 VStack {
                     HStack {
@@ -3896,57 +3996,68 @@ private struct IOSDocumentPhotoViewer: View {
 
                     Spacer()
 
-                    IOSGlassMorphContainer(spacing: 14) {
-                        HStack(spacing: 12) {
-                            Button {
-                                IOSHaptics.shared.tap()
-                                UIPasteboard.general.image = image
-                                withAnimation { didCopy = true }
-                                Task { @MainActor in
-                                    try? await Task.sleep(nanoseconds: 1_500_000_000)
-                                    withAnimation { didCopy = false }
+                    if let image = resolvedImage {
+                        IOSGlassMorphContainer(spacing: 14) {
+                            HStack(spacing: 12) {
+                                Button {
+                                    IOSHaptics.shared.tap()
+                                    UIPasteboard.general.image = image
+                                    withAnimation { didCopy = true }
+                                    Task { @MainActor in
+                                        try? await Task.sleep(nanoseconds: 1_500_000_000)
+                                        withAnimation { didCopy = false }
+                                    }
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: didCopy ? "checkmark" : "doc.on.doc")
+                                            .font(.system(size: 14, weight: .semibold))
+                                        Text(didCopy ? "Copied" : "Copy Image")
+                                            .font(.system(size: 14.5, weight: .semibold))
+                                    }
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 18)
+                                    .frame(height: 46)
+                                    .contentShape(Capsule())
                                 }
-                            } label: {
-                                HStack(spacing: 6) {
-                                    Image(systemName: didCopy ? "checkmark" : "doc.on.doc")
-                                        .font(.system(size: 14, weight: .semibold))
-                                    Text(didCopy ? "Copied" : "Copy Image")
-                                        .font(.system(size: 14.5, weight: .semibold))
-                                }
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 18)
-                                .frame(height: 46)
-                                .contentShape(Capsule())
-                            }
-                            .buttonStyle(RowePressScaleStyle())
-                            .roweIOSGlassCapsule(interactive: true)
+                                .buttonStyle(RowePressScaleStyle())
+                                .roweIOSGlassCapsule(interactive: true)
 
-                            Button {
-                                IOSHaptics.shared.tap()
-                                UIImageWriteToSavedPhotosAlbum(image, nil, nil, nil)
-                                withAnimation { didSave = true }
-                                Task { @MainActor in
-                                    try? await Task.sleep(nanoseconds: 1_600_000_000)
-                                    withAnimation { didSave = false }
+                                Button {
+                                    IOSHaptics.shared.tap()
+                                    UIImageWriteToSavedPhotosAlbum(image, nil, nil, nil)
+                                    withAnimation { didSave = true }
+                                    Task { @MainActor in
+                                        try? await Task.sleep(nanoseconds: 1_600_000_000)
+                                        withAnimation { didSave = false }
+                                    }
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: didSave ? "checkmark" : "square.and.arrow.down")
+                                            .font(.system(size: 14, weight: .semibold))
+                                        Text(didSave ? "Saved" : "Download")
+                                            .font(.system(size: 14.5, weight: .semibold))
+                                    }
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 18)
+                                    .frame(height: 46)
+                                    .contentShape(Capsule())
                                 }
-                            } label: {
-                                HStack(spacing: 6) {
-                                    Image(systemName: didSave ? "checkmark" : "square.and.arrow.down")
-                                        .font(.system(size: 14, weight: .semibold))
-                                    Text(didSave ? "Saved" : "Download")
-                                        .font(.system(size: 14.5, weight: .semibold))
-                                }
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 18)
-                                .frame(height: 46)
-                                .contentShape(Capsule())
+                                .buttonStyle(RowePressScaleStyle())
+                                .roweIOSGlassCapsule(interactive: true)
                             }
-                            .buttonStyle(RowePressScaleStyle())
-                            .roweIOSGlassCapsule(interactive: true)
                         }
+                        .padding(.bottom, 26)
                     }
-                    .padding(.bottom, 26)
                 }
+            }
+        }
+        .task(id: cacheId) {
+            if let cached = PinDecodedImageCache.shared.cachedCGImage(id: cacheId, maxPixel: 2048) {
+                decodedImage = UIImage(cgImage: cached)
+                return
+            }
+            if let cg = await PinDecodedImageCache.shared.decodeIfNeeded(id: cacheId, base64: base64, maxPixel: 2048) {
+                decodedImage = UIImage(cgImage: cg)
             }
         }
     }

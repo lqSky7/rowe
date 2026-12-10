@@ -208,8 +208,9 @@ struct WorkspaceSidebarView: View {
                     }
 
                     if !foldersSection.isCollapsed {
-                        ForEach(store.folders.sorted(by: { $0.sortOrder < $1.sortOrder })) { folder in
-                            let folderDocCount = visibleDocs.filter { $0.folderId == folder.id }.count
+                        let folderDocCounts = Dictionary(visibleDocs.compactMap { $0.folderId.map { ($0, 1) } }, uniquingKeysWith: +)
+                        ForEach(store.sortedFolders) { folder in
+                            let folderDocCount = folderDocCounts[folder.id] ?? 0
                             sidebarFolderRow(folder, count: folderDocCount)
                                 .draggable("folder:\(folder.id)")
                                 .dropDestination(for: String.self) { items, _ in
@@ -545,12 +546,13 @@ struct WorkspaceSidebarView: View {
 
     @ViewBuilder
     private var sidebarAvatarGraphic: some View {
-        if let b64 = store.space.avatarImageBase64,
-           let data = Data(base64Encoded: b64),
-           let nsImg = NSImage(data: data) {
-            Image(nsImage: nsImg)
-                .resizable()
-                .aspectRatio(contentMode: .fill)
+        if let b64 = store.space.avatarImageBase64, !b64.isEmpty {
+            PinCachedCGImageView(
+                attachmentId: "sidebar-avatar-\(store.space.id)-\(b64.count)-\(b64.prefix(16))",
+                base64: b64,
+                maxPixel: 128,
+                contentMode: .fill
+            )
         } else {
             ZStack {
                 LinearGradient(

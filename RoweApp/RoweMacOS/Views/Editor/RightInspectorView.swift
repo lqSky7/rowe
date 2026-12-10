@@ -503,8 +503,7 @@ struct RightInspectorView: View {
             }
 
             inspectorSectionLabel("STATS · FULL DOCUMENT")
-            let wordCount = document.blocks.reduce(0) { $0 + $1.content.split(whereSeparator: \.isWhitespace).count }
-            let charCount = document.blocks.reduce(0) { $0 + $1.content.count }
+            let (wordCount, charCount) = Self.documentStats(for: document.blocks)
             VStack(alignment: .leading, spacing: 4) {
                 Text("\(document.blocks.count) blocks · \(wordCount) words · \(charCount) chars")
                     .font(.system(size: 12))
@@ -742,5 +741,23 @@ struct RightInspectorView: View {
             $0.customWashiBase64 = b64
         }
         showWashiGallery = false
+    }
+
+    private static func documentStats(for blocks: [Block]) -> (words: Int, chars: Int) {
+        var words = 0
+        var chars = 0
+        for block in blocks {
+            var inWord = false
+            for ch in block.content {
+                chars += 1
+                if ch.isWhitespace || ch.isNewline {
+                    inWord = false
+                } else if !inWord {
+                    inWord = true
+                    words += 1
+                }
+            }
+        }
+        return (words, chars)
     }
 }

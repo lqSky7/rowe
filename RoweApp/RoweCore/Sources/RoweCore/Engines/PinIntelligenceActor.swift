@@ -443,11 +443,20 @@ public actor PinIntelligenceActor {
         )
     }
 
+    private var regexCache: [String: NSRegularExpression] = [:]
+
+    private func cachedRegex(_ pattern: String) -> NSRegularExpression? {
+        if let hit = regexCache[pattern] { return hit }
+        guard let compiled = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
+        regexCache[pattern] = compiled
+        return compiled
+    }
+
     private func extractMetaContent(in html: String, property: String? = nil, name: String? = nil) -> String? {
         let keyAttr = property != nil ? "property" : "name"
         let keyVal = property ?? name ?? ""
         let pattern = #"<meta[^>]+?"# + keyAttr + #"\s*=\s*["']"# + NSRegularExpression.escapedPattern(for: keyVal) + #"["'][^>]+?content\s*=\s*["']([^"']+)["']"#
-        if let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+        if let regex = cachedRegex(pattern),
            let match = regex.firstMatch(in: html, range: NSRange(html.startIndex..<html.endIndex, in: html)),
            let r = Range(match.range(at: 1), in: html) {
             return String(html[r])
@@ -457,7 +466,7 @@ public actor PinIntelligenceActor {
 
     private func extractHTMLTag(in html: String, tag: String) -> String? {
         let pattern = "<\(tag)[^>]*>([\\s\\S]*?)</\(tag)>"
-        if let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+        if let regex = cachedRegex(pattern),
            let match = regex.firstMatch(in: html, range: NSRange(html.startIndex..<html.endIndex, in: html)),
            let r = Range(match.range(at: 1), in: html) {
             return String(html[r])

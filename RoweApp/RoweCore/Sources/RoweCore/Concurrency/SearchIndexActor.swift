@@ -280,23 +280,29 @@ public actor SearchIndexActor {
         guard !query.isEmpty else { return [] }
         var matches: [InDocumentMatch] = []
 
+        let compiledRegex: NSRegularExpression?
+        if options.useRegex {
+            var regexOpts: NSRegularExpression.Options = []
+            if options.caseInsensitive { regexOpts.insert(.caseInsensitive) }
+            compiledRegex = try? NSRegularExpression(pattern: query, options: regexOpts)
+            if compiledRegex == nil { return [] }
+        } else {
+            compiledRegex = nil
+        }
+
         func scanBlock(_ block: Block) {
             let text = block.content
             if !text.isEmpty {
                 let nsText = text as NSString
-                if options.useRegex {
-                    var regexOpts: NSRegularExpression.Options = []
-                    if options.caseInsensitive { regexOpts.insert(.caseInsensitive) }
-                    if let regex = try? NSRegularExpression(pattern: query, options: regexOpts) {
-                        let range = NSRange(location: 0, length: nsText.length)
-                        for m in regex.matches(in: text, range: range) where m.range.length > 0 {
-                            matches.append(InDocumentMatch(
-                                blockId: block.id,
-                                utf16Location: m.range.location,
-                                utf16Length: m.range.length,
-                                preview: text
-                            ))
-                        }
+                if let regex = compiledRegex {
+                    let range = NSRange(location: 0, length: nsText.length)
+                    for m in regex.matches(in: text, range: range) where m.range.length > 0 {
+                        matches.append(InDocumentMatch(
+                            blockId: block.id,
+                            utf16Location: m.range.location,
+                            utf16Length: m.range.length,
+                            preview: text
+                        ))
                     }
                 } else {
                     var compareOpts: NSString.CompareOptions = []
@@ -692,8 +698,22 @@ public actor SearchIndexActor {
     }
 
     private func tokenize(_ foldedText: String) -> [String] {
-        foldedText
-            .components(separatedBy: CharacterSet.alphanumerics.inverted)
-            .filter { !$0.isEmpty }
+        var tokens: [String] = []
+        var tokenStart: String.Index? = nil
+        var idx = foldedText.startIndex
+        while idx < foldedText.endIndex {
+            let ch = foldedText[idx]
+            if ch.isLetter || ch.isNumber {
+                if tokenStart == nil { tokenStart = idx }
+            } else if let start = tokenStart {
+                tokens.append(String(foldedText[start..<idx]))
+                tokenStart = nil
+            }
+            idx = foldedText.index(after: idx)
+        }
+        if let start = tokenStart {
+            tokens.append(String(foldedText[start..<foldedText.endIndex]))
+        }
+        return tokens
     }
 }

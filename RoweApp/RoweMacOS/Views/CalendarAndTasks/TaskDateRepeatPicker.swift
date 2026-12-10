@@ -193,10 +193,14 @@ struct TaskDateRepeatPicker: View {
         }
     }
 
-    private var monthTitle: String {
+    private static let monthFormatter: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "MMMM"
-        return f.string(from: displayedMonth)
+        return f
+    }()
+
+    private var monthTitle: String {
+        Self.monthFormatter.string(from: displayedMonth)
     }
 
     private func monthGridDates() -> [Date] {

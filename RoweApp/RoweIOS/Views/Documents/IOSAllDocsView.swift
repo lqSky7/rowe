@@ -113,14 +113,20 @@ struct IOSAllDocsView: View {
         return WorkspaceStore.sortedDocuments(list, by: sortOrder)
     }
 
-    private var groupedDocs: [(String, [RoweDocument])] {
-        let docs = filteredDocs
+    private func groupedDocs(for docs: [RoweDocument]) -> [(String, [RoweDocument])] {
         if sortOrder == .manual || sortOrder == .titleAsc {
             return docs.isEmpty ? [] : [(sortOrder == .manual ? "Custom Order · Hold & Drag to Rearrange" : "Alphabetical", docs)]
         }
         let cal = Calendar.current
-        let today = docs.filter { cal.isDateInToday($0.updatedAt) }
-        let rest = docs.filter { !cal.isDateInToday($0.updatedAt) }
+        var today: [RoweDocument] = []
+        var rest: [RoweDocument] = []
+        for doc in docs {
+            if cal.isDateInToday(doc.updatedAt) {
+                today.append(doc)
+            } else {
+                rest.append(doc)
+            }
+        }
         var groups: [(String, [RoweDocument])] = []
         if !today.isEmpty { groups.append(("Today", today)) }
         if !rest.isEmpty { groups.append(("Earlier", rest)) }
@@ -360,7 +366,7 @@ struct IOSAllDocsView: View {
                         .padding(.top, 36)
                     }
                 } else {
-                    ForEach(groupedDocs, id: \.0) { sectionTitle, sectionDocs in
+                    ForEach(groupedDocs(for: docs), id: \.0) { sectionTitle, sectionDocs in
                         VStack(alignment: .leading, spacing: 12) {
                             Text(sectionTitle)
                                 .font(.system(size: 14, weight: .medium))
@@ -680,7 +686,7 @@ struct IOSAllDocsView: View {
                         selectedIds.removeAll()
                         isSelecting = false
                     }
-                    ForEach(store.folders.sorted(by: { $0.sortOrder < $1.sortOrder })) { folder in
+                    ForEach(store.sortedFolders) { folder in
                         Button(folder.name, systemImage: folder.iconName) {
                             IOSHaptics.shared.tap()
                             store.moveDocuments(docIds: selectedIds, toFolderId: folder.id)
@@ -929,7 +935,7 @@ struct IOSAllDocsView: View {
                             store.moveDocument(docId: doc.id, toFolderId: nil)
                         }
                     }
-                    ForEach(store.folders.sorted(by: { $0.sortOrder < $1.sortOrder })) { folder in
+                    ForEach(store.sortedFolders) { folder in
                         Button(folder.name, systemImage: doc.folderId == folder.id ? "checkmark" : folder.iconName) {
                             withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
                                 store.moveDocument(docId: doc.id, toFolderId: folder.id)
