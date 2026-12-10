@@ -523,7 +523,7 @@ struct IOSDocumentEditorView: View {
     private func quickInsertBlock(
         kind: BlockKind = .text,
         textStyle: BlockTextStyle = .body,
-        listStyle: ListStyle = .none,
+        listStyle: BlockListStyle = .none,
         decoration: BlockDecoration = .none
     ) {
         let targetId = focusedBlockId ?? visibleBlocks.last?.id

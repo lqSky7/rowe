@@ -29,21 +29,27 @@ struct IOSHomeView: View {
 
     var body: some View {
         let visible = store.visibleDocuments
-        var unfiltered: [RoweDocument] = []
-        var trashedCount = 0
-        var folderDocCounts: [String: Int] = [:]
-        unfiltered.reserveCapacity(visible.count)
-        for doc in visible {
-            if doc.isTrashed {
-                trashedCount += 1
-            } else if !doc.isClassDocument {
-                unfiltered.append(doc)
-                if let fid = doc.folderId {
-                    folderDocCounts[fid, default: 0] += 1
+        let summary: (unfiltered: [RoweDocument], trashedCount: Int, folderDocCounts: [String: Int]) = {
+            var unfiltered: [RoweDocument] = []
+            var trashedCount = 0
+            var folderDocCounts: [String: Int] = [:]
+            unfiltered.reserveCapacity(visible.count)
+            for doc in visible {
+                if doc.isTrashed {
+                    trashedCount += 1
+                } else if !doc.isClassDocument {
+                    unfiltered.append(doc)
+                    if let fid = doc.folderId {
+                        folderDocCounts[fid, default: 0] += 1
+                    }
                 }
             }
-        }
-        unfiltered.sort { $0.updatedAt > $1.updatedAt }
+            unfiltered.sort { $0.updatedAt > $1.updatedAt }
+            return (unfiltered, trashedCount, folderDocCounts)
+        }()
+        let unfiltered = summary.unfiltered
+        let trashedCount = summary.trashedCount
+        let folderDocCounts = summary.folderDocCounts
 
         let trimmedQuery = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         let isSearching = !trimmedQuery.isEmpty

@@ -486,30 +486,111 @@ struct IOSDoodleSeparatorView: View {
     }
 }
 
+/// Shared coordinator driving the interactive pull-to-search & expandable glass search bar.
+@MainActor
+@Observable
+final class IOSExpandableSearchCoordinator {
+    static let shared = IOSExpandableSearchCoordinator()
+
+    var progress: CGFloat = 0
+    var isExpanded: Bool = false
+
+    private init() {}
+
+    static func expandAnimation(reduceMotion: Bool) -> Animation {
+        reduceMotion
+            ? .easeInOut(duration: 0.18)
+            : .interactiveSpring(response: 0.36, dampingFraction: 0.84)
+    }
+
+    func expand(store: WorkspaceStore, reduceMotion: Bool) {
+        withAnimation(Self.expandAnimation(reduceMotion: reduceMotion)) {
+            isExpanded = true
+            progress = 1
+        }
+        if !store.isQuickOpenPresented {
+            store.isQuickOpenPresented = true
+        }
+    }
+
+    func collapse(store: WorkspaceStore, reduceMotion: Bool) {
+        withAnimation(Self.expandAnimation(reduceMotion: reduceMotion)) {
+            isExpanded = false
+            progress = 0
+        }
+        if store.isQuickOpenPresented {
+            store.isQuickOpenPresented = false
+        }
+    }
+
+    func handlePullDown(
+        state: UIGestureRecognizer.State,
+        translation: CGFloat,
+        velocity: CGFloat,
+        reduceMotion: Bool,
+        onDidExpand: @escaping () -> Void
+    ) {
+        let threshold: CGFloat = 84
+        switch state {
+        case .began, .changed:
+            let p = max(0, min(1, translation / threshold))
+            progress = p
+        case .ended, .cancelled, .failed:
+            if translation >= threshold || (translation > 36 && velocity > 480) {
+                withAnimation(Self.expandAnimation(reduceMotion: reduceMotion)) {
+                    isExpanded = true
+                    progress = 1
+                }
+                onDidExpand()
+            } else {
+                withAnimation(Self.expandAnimation(reduceMotion: reduceMotion)) {
+                    isExpanded = false
+                    progress = 0
+                }
+            }
+        default:
+            break
+        }
+    }
+}
+
 /// Interactive Pull-to-Search modifier that bridges any scrollable screen to the shared
-/// `IOSExpandableSearchCoordinator` in `IOSRootShellView` via `iosPullDownGesture`.
+/// `IOSExpandableSearchCoordinator` in `IOSRootShellView`.
 struct IOSPullDownToSearchModifier: ViewModifier {
-    @Environment(IOSExpandableSearchCoordinator.self) private var searchCoordinator: IOSExpandableSearchCoordinator?
     @Binding var isPresented: Bool
     let reduceMotion: Bool
 
     func body(content: Content) -> some View {
+        let coordinator = IOSExpandableSearchCoordinator.shared
         content
-            .iosPullDownGesture(
-                allowOverScroll: true,
-                isEnabled: !isPresented && !(searchCoordinator?.isExpanded ?? false)
-            ) { state, translation, velocity in
-                guard let coord = searchCoordinator else { return }
-                coord.handlePullDown(
-                    state: state,
-                    translation: translation,
-                    velocity: velocity,
-                    reduceMotion: reduceMotion,
-                    onDidExpand: {
-                        isPresented = true
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 24, coordinateSpace: .local)
+                    .onChanged { value in
+                        guard !isPresented && !coordinator.isExpanded else { return }
+                        let dy = value.translation.height
+                        let dx = abs(value.translation.width)
+                        guard dy > 24, dy > dx * 1.6 else { return }
+                        coordinator.handlePullDown(
+                            state: .changed,
+                            translation: dy - 24,
+                            velocity: 0,
+                            reduceMotion: reduceMotion,
+                            onDidExpand: { isPresented = true }
+                        )
                     }
-                )
-            }
+                    .onEnded { value in
+                        guard !isPresented && !coordinator.isExpanded else { return }
+                        let dy = value.translation.height
+                        let velocity = value.predictedEndTranslation.height - dy
+                        coordinator.handlePullDown(
+                            state: .ended,
+                            translation: max(0, dy - 24),
+                            velocity: velocity,
+                            reduceMotion: reduceMotion,
+                            onDidExpand: { isPresented = true }
+                        )
+                    }
+            )
     }
 }
 
@@ -583,13 +664,13 @@ struct IOSProgressiveBlurEdge: View {
 /// - `0 -> 0.5 -> 1.0`: Gaussian blur loop (`0 -> 14pt -> 0`) creates the liquid glass morph
 struct IOSExpandableGlassMenu<Content: View, Label: View>: View, Animatable {
     var alignment: Alignment = .leading
-    var progress: CGFloat
+    nonisolated var progress: CGFloat
     var labelSize: CGSize
     var cornerRadius: CGFloat = 23
     @ViewBuilder var content: Content
     @ViewBuilder var label: Label
 
-    var animatableData: CGFloat {
+    nonisolated var animatableData: CGFloat {
         get { progress }
         set { progress = newValue }
     }

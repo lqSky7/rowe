@@ -349,33 +349,27 @@ struct IOSExpandableSearchBar: View {
             let doc = store.createDocument(title: title, openImmediately: false)
             onNavigateRoute(.document(doc.id), nil)
         case .createTask(let title):
-            _ = store.createTaskInInbox(content: title, scheduleDate: Date())
-            onNavigateRoute(.allTasks, .calendar)
+            _ = store.addInboxTask(title: title, scheduleDate: Date())
+            onNavigateRoute(.allDocs(folderId: nil, title: "All Docs", isTrash: false), .calendar)
         case .searchHit(let hit):
             switch hit.kind {
-            case .document, .block:
-                if let docId = hit.documentId {
-                    if let blockId = hit.blockId {
-                        store.activeBlockId = blockId
-                    }
-                    onNavigateRoute(.document(docId), nil)
-                }
-            case .task:
-                if let docId = hit.documentId {
+            case .document(let docId):
+                onNavigateRoute(.document(docId), nil)
+            case .block(let docId, let blockId):
+                store.activeBlockId = blockId
+                onNavigateRoute(.document(docId), nil)
+            case .task(let docId, _):
+                if let doc = store.document(for: docId), !doc.isHiddenTaskDocument {
                     onNavigateRoute(.document(docId), nil)
                 } else {
-                    onNavigateRoute(.allTasks, .calendar)
+                    onNavigateRoute(.allDocs(folderId: nil, title: "All Docs", isTrash: false), .calendar)
                 }
-            case .pin:
-                if let pinId = hit.pinId {
-                    onOpenPin(pinId)
-                }
-            case .folder:
-                if let folderId = hit.folderId {
-                    onNavigateRoute(.allDocs(folderId: folderId, title: hit.title, isTrash: false), .home)
-                }
-            case .tag:
-                onNavigateRoute(.tag(hit.title), .home)
+            case .pin(let pinId):
+                onOpenPin(pinId)
+            case .folder(let folderId):
+                onNavigateRoute(.allDocs(folderId: folderId, title: hit.title, isTrash: false), .home)
+            case .tag(let tagName):
+                onNavigateRoute(.allDocs(folderId: nil, title: "#\(tagName)", isTrash: false, initialSearch: "#\(tagName)"), .home)
             case .connection:
                 onNavigateRoute(.connections, .home)
             case .sharedDocument:
