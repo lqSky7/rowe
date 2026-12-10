@@ -930,19 +930,23 @@ private struct IOSDeveloperOptionsView: View {
                             .foregroundStyle(.secondary)
                             .padding(.vertical, 8)
                     } else {
-                        ScrollView(.horizontal, showsIndicators: true) {
+                        ScrollView([.horizontal, .vertical], showsIndicators: true) {
                             VStack(alignment: .leading, spacing: 4) {
                                 ForEach(Array(recentLines.enumerated()), id: \.offset) { _, line in
                                     Text(line)
                                         .font(.system(size: 10.5, design: .monospaced))
                                         .foregroundStyle(logLineColor(line))
                                         .textSelection(.enabled)
+                                        .fixedSize(horizontal: true, vertical: false)
                                 }
                             }
                             .padding(10)
                         }
-                        .frame(maxHeight: 280)
-                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.black.opacity(0.25)))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 280)
+                        .background(Color.black.opacity(0.25))
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .clipped()
                     }
                 }
                 .padding(16)
