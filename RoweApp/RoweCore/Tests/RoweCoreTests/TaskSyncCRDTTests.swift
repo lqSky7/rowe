@@ -283,11 +283,11 @@ struct TaskSyncCRDTTests {
         #expect(cal.isDate(stayedTask?.block.task?.scheduleDate ?? .distantFuture, inSameDayAs: yesterday))
     }
 
-    @Test("Graphite in Dark Mode requests dark checkmark foreground so ticks stay visible")
+    @Test("Graphite in Dark Mode and pastel Light Mode accents request dark checkmark foreground so ticks stay visible")
     func testAccentColorCheckmarkContrast() {
         #expect(AccentColorChoice.graphite.prefersDarkForeground(isDark: true) == true)
         #expect(AccentColorChoice.graphite.prefersDarkForeground(isDark: false) == false)
-        #expect(AccentColorChoice.slateSky.prefersDarkForeground(isDark: false) == false)
+        #expect(AccentColorChoice.slateSky.prefersDarkForeground(isDark: false) == true)
     }
 
     @Test("SearchIndexActor hides per-day task doc records while keeping individual tasks searchable")

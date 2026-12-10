@@ -144,6 +144,7 @@ struct PinboardView: View {
                                                     showUndoToast(for: [doc.id])
                                                 }
                                             )
+                                            .equatable()
                                             .opacity(isInFlight ? 0 : 1)
                                             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("pinboardCanvas")) } action: { rect in
                                                 pinFrames[doc.id] = rect
@@ -328,13 +329,11 @@ struct PinboardView: View {
     }
 
     private func toggleSelection(_ id: String) {
-        withAnimation(.spring(response: 0.24, dampingFraction: 0.84)) {
-            if selectedPinIds.contains(id) {
-                selectedPinIds.remove(id)
-            } else {
-                selectedPinIds.insert(id)
-                selectionAnchorPinId = id
-            }
+        if selectedPinIds.contains(id) {
+            selectedPinIds.remove(id)
+        } else {
+            selectedPinIds.insert(id)
+            selectionAnchorPinId = id
         }
     }
 
@@ -801,7 +800,7 @@ struct PinboardView: View {
 
 // MARK: - macOS Masonry Card (Zero Main-Thread Image Decode)
 
-private struct MacPinMasonryCard: View {
+private struct MacPinMasonryCard: View, Equatable {
     @Environment(\.colorScheme) private var colorScheme
     let doc: RoweDocument
     let pin: PinMetadata
@@ -815,6 +814,18 @@ private struct MacPinMasonryCard: View {
     let onToggleSelect: () -> Void
     let onConvertToDoc: () -> Void
     let onDelete: () -> Void
+
+    nonisolated static func == (lhs: MacPinMasonryCard, rhs: MacPinMasonryCard) -> Bool {
+        lhs.doc.id == rhs.doc.id
+            && lhs.doc.updatedAt == rhs.doc.updatedAt
+            && lhs.pin == rhs.pin
+            && lhs.isHighlighted == rhs.isHighlighted
+            && lhs.isSelecting == rhs.isSelecting
+            && lhs.isSelected == rhs.isSelected
+            && lhs.resolvedAccent == rhs.resolvedAccent
+            && lhs.onAccentForeground == rhs.onAccentForeground
+            && lhs.reduceMotion == rhs.reduceMotion
+    }
 
     @State private var isHovered: Bool = false
     @State private var isGlowRunning: Bool = false

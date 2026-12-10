@@ -126,6 +126,7 @@ struct IOSRootShellView: View {
     @State private var flightCoordinator = IOSTaskFlightCoordinator()
     @State private var downsyncWaveCoordinator = IOSDownsyncWaveCoordinator()
     @State private var pinBubbleCoordinator = IOSPinBubbleCoordinator()
+    @State private var taskBubbleCoordinator = IOSCalendarTaskBubbleCoordinator()
     @State private var showOnboarding: Bool = !UserDefaults.standard.bool(forKey: "rowe.hasCompletedOnboarding")
     @Namespace private var composerMorphNS
 
@@ -234,14 +235,24 @@ struct IOSRootShellView: View {
             .background(Color(uiColor: .systemBackground).ignoresSafeArea())
             .preferredColorScheme(preferredScheme)
             .tint(resolvedAccent)
+            .toggleStyle(SwitchToggleStyle(tint: Color(hex: store.settings.accentColor.toggleTintHex(isDark: isDarkMode))))
             .animation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations), value: shouldHideBottomControls)
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
                 handleKeyboardFrameChange(note)
             }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
                 if keyboardHeight > 0 {
-                    withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
-                        keyboardHeight = 0
+                    let isOverlayActive = showQuickAddSheet || showPinQuickAddSheet || store.isQuickOpenPresented || flightCoordinator.activeFlight != nil || pinBubbleCoordinator.isOverlayActive || taskBubbleCoordinator.isOverlayActive || taskBubbleCoordinator.isOverlayActive
+                    if isOverlayActive {
+                        withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
+                            keyboardHeight = 0
+                        }
+                    } else {
+                        var noAnim = Transaction()
+                        noAnim.disablesAnimations = true
+                        withTransaction(noAnim) {
+                            keyboardHeight = 0
+                        }
                     }
                 }
             }
@@ -365,7 +376,7 @@ struct IOSRootShellView: View {
         guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
         let screenH = currentWindowScreenHeight()
         let newHeight = max(0, screenH - frame.minY)
-        let isOverlayActive = showQuickAddSheet || showPinQuickAddSheet || store.isQuickOpenPresented || flightCoordinator.activeFlight != nil || pinBubbleCoordinator.isOverlayActive
+        let isOverlayActive = showQuickAddSheet || showPinQuickAddSheet || store.isQuickOpenPresented || flightCoordinator.activeFlight != nil || pinBubbleCoordinator.isOverlayActive || taskBubbleCoordinator.isOverlayActive || taskBubbleCoordinator.isOverlayActive
         guard isOverlayActive else {
             if newHeight <= 0.5 && keyboardHeight > 0 {
                 keyboardHeight = 0
@@ -410,6 +421,15 @@ struct IOSRootShellView: View {
                 downsyncWaveCoordinator: downsyncWaveCoordinator,
                 pinBubbleCoordinator: pinBubbleCoordinator,
                 onOpenQuickAdd: { targetDate in
+                    if store.settings.crazyCalendarTaskComposer {
+                        taskBubbleCoordinator.openFromExternal(
+                            date: targetDate,
+                            editing: nil,
+                            screenSize: UIScreen.main.bounds.size,
+                            reduceMotion: store.settings.reduceAnimations
+                        )
+                        return
+                    }
                     composerDragOffsetY = 0
                     composerDismissOpacity = 1.0
                     isDismissingComposerBySwipe = false
@@ -427,6 +447,15 @@ struct IOSRootShellView: View {
                     openPinComposerFromTap(screenSize: UIScreen.main.bounds.size)
                 },
                 onEditTask: { item in
+                    if store.settings.crazyCalendarTaskComposer {
+                        taskBubbleCoordinator.openFromExternal(
+                            date: item.block.task?.scheduleDate,
+                            editing: item,
+                            screenSize: UIScreen.main.bounds.size,
+                            reduceMotion: store.settings.reduceAnimations
+                        )
+                        return
+                    }
                     composerDragOffsetY = 0
                     composerDismissOpacity = 1.0
                     isDismissingComposerBySwipe = false
@@ -483,7 +512,7 @@ struct IOSRootShellView: View {
                                 .allowsHitTesting(false)
 
                             if !showQuickAddSheet && !showPinQuickAddSheet && !shouldHidePlusOnCurrentHomeRoute {
-                                if isPinboardRootOpen && store.settings.crazyPinboardComposer {
+                                if (isPinboardRootOpen && store.settings.crazyPinboardComposer) || (isCalendarPageOpen && store.settings.crazyCalendarTaskComposer) {
                                     Color.clear
                                         .frame(width: 1, height: 1)
                                         .allowsHitTesting(false)
@@ -719,6 +748,69 @@ struct IOSRootShellView: View {
                     coordinator: pinBubbleCoordinator,
                     keyboardHeight: keyboardHeight,
                     resolvedAccent: resolvedAccent
+                )
+            }
+
+            // Experimental Morphing Liquid Glass Calendar Task Bubble Overlay
+            if (isCalendarPageOpen && store.settings.crazyCalendarTaskComposer) || taskBubbleCoordinator.isOverlayActive {
+                IOSCalendarTaskComposerOverlay(
+                    store: store,
+                    coordinator: taskBubbleCoordinator,
+                    keyboardHeight: keyboardHeight,
+                    resolvedAccent: resolvedAccent,
+                    onCreatedTaskForFlight: { created, textFieldFrame, cardFrame in
+                        flightCoordinator.launchSettleToRow(
+                            blockId: created.block.id,
+                            title: created.block.content,
+                            scheduleDate: created.block.task?.scheduleDate ?? Date(),
+                            hasRepeat: created.block.task?.repeatRule != nil,
+                            imageCount: created.block.task?.attachedImagesBase64.count ?? 0,
+                            isInbox: created.isInbox,
+                            accentColor: resolvedAccent,
+                            isDarkMode: isDarkMode,
+                            textFieldFrame: textFieldFrame,
+                            composerCardFrame: cardFrame
+                        )
+                    },
+                    onOpenDayDocument: { docId in
+                        calendarPath.append(.document(docId))
+                    }
+                )
+            }
+
+            // Experimental Morphing Liquid Glass Calendar Task Bubble Overlay
+            if (isCalendarPageOpen && store.settings.crazyCalendarTaskComposer) || taskBubbleCoordinator.isOverlayActive {
+                IOSCalendarTaskComposerOverlay(
+                    store: store,
+                    coordinator: taskBubbleCoordinator,
+                    keyboardHeight: keyboardHeight,
+                    resolvedAccent: resolvedAccent,
+                    onCreatedTaskForFlight: { created, textFieldFrame, cardFrame in
+                        IOSKeyboard.dismiss()
+                        flightCoordinator.activeEditingBlockId = nil
+                        flightCoordinator.launchSettleToRow(
+                            blockId: created.block.id,
+                            title: created.block.content,
+                            scheduleDate: created.block.task?.scheduleDate ?? Date(),
+                            hasRepeat: created.block.task?.repeatRule != nil,
+                            imageCount: created.block.task?.attachedImagesBase64.count ?? 0,
+                            isInbox: created.isInbox,
+                            accentColor: resolvedAccent,
+                            isDarkMode: isDarkMode,
+                            textFieldFrame: textFieldFrame,
+                            composerCardFrame: cardFrame
+                        )
+                    },
+                    onOpenDayDocument: { docId in
+                        IOSKeyboard.dismiss()
+                        flightCoordinator.activeEditingBlockId = nil
+                        switch selectedTab {
+                        case .home: homePath.append(.document(docId))
+                        case .classes: classesPath.append(.document(docId))
+                        case .pinboard: pinboardPath.append(.document(docId))
+                        case .calendar: calendarPath.append(.document(docId))
+                        }
+                    }
                 )
             }
 

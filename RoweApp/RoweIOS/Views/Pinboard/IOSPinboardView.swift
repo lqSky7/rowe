@@ -36,6 +36,7 @@ struct IOSPinboardView: View {
     @State private var showBatchTagField: Bool = false
     @State private var batchTagDraft: String = ""
     @State private var batchCopyConfirmed: Bool = false
+    @State private var showTagFilterMenu: Bool = false
 
     private var isDark: Bool { colorScheme == .dark }
 
@@ -148,10 +149,8 @@ struct IOSPinboardView: View {
                                         },
                                         onSelectMultiple: {
                                             IOSHaptics.shared.tap()
-                                            withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
-                                                isSelectingPins = true
-                                                selectedPinIds.insert(doc.id)
-                                            }
+                                            isSelectingPins = true
+                                            selectedPinIds.insert(doc.id)
                                         },
                                         onDelete: {
                                             IOSHaptics.shared.destructive()
@@ -164,20 +163,19 @@ struct IOSPinboardView: View {
                                             }
                                         }
                                     )
+                                    .equatable()
                                     .opacity(isInFlight ? 0 : 1)
-                                    .onGeometryChange(for: CGRect.self) { proxy in
-                                        proxy.frame(in: .global)
-                                    } action: { rect in
-                                        if isInFlight && rect.width > 40 && rect.height > 20 {
+                                    .modifier(ConditionalInFlightGeometryModifier(enabled: isInFlight) { rect in
+                                        if rect.width > 40 && rect.height > 20 {
                                             bubbleCoordinator.inFlightCardRect = rect
                                         }
-                                    }
+                                    })
                                 }
                             }
                         }
                         .padding(.horizontal, 14)
                         .animation(
-                            store.settings.reduceAnimations ? .easeInOut(duration: 0.14) : bubbleCoordinator.launchSpring,
+                            isSelectingPins ? nil : (store.settings.reduceAnimations ? .easeInOut(duration: 0.14) : bubbleCoordinator.launchSpring),
                             value: layoutAnimationKey
                         )
                         .onGeometryChange(for: CGRect.self) { proxy in
@@ -202,17 +200,19 @@ struct IOSPinboardView: View {
             .scrollDismissesKeyboard(.interactively)
             .iosPullDownToSearch(isPresented: $store.isQuickOpenPresented, reduceMotion: store.settings.reduceAnimations)
 
-            if isSelectingPins {
-                batchActionDock(pins: pins)
-                    .padding(.bottom, 94)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            } else if !recentlyDeletedPinIds.isEmpty {
-                undoDeleteBanner(pinIds: recentlyDeletedPinIds)
-                    .padding(.bottom, 94)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            Group {
+                if isSelectingPins {
+                    batchActionDock(pins: pins)
+                        .padding(.bottom, 94)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                } else if !recentlyDeletedPinIds.isEmpty {
+                    undoDeleteBanner(pinIds: recentlyDeletedPinIds)
+                        .padding(.bottom, 94)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
             }
+            .animation(.spring(response: 0.28, dampingFraction: 0.86), value: isSelectingPins)
         }
-        .animation(.spring(response: 0.30, dampingFraction: 0.84), value: isSelectingPins)
         .navigationTitle("Pinboard")
         .navigationBarTitleDisplayMode(.large)
         .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search pins, #tags, or photo text")
@@ -334,50 +334,64 @@ struct IOSPinboardView: View {
     }
 
     private func toggleSelection(_ id: String) {
-        withAnimation(.spring(response: 0.24, dampingFraction: 0.84)) {
-            if selectedPinIds.contains(id) {
-                selectedPinIds.remove(id)
-            } else {
-                selectedPinIds.insert(id)
-            }
+        if selectedPinIds.contains(id) {
+            selectedPinIds.remove(id)
+        } else {
+            selectedPinIds.insert(id)
         }
     }
 
     private func batchActionDock(pins: [RoweDocument]) -> some View {
         let count = selectedPinIds.count
         let hasSelection = count > 0
+        let morphProgress: CGFloat = (showBatchTagField && hasSelection) ? 1 : 0
 
-        return VStack(spacing: 10) {
-            if showBatchTagField && hasSelection {
-                HStack(spacing: 8) {
-                    Image(systemName: "number")
+        return IOSExpandableGlassMenu(
+            alignment: .center,
+            progress: morphProgress,
+            labelSize: CGSize(width: 286, height: 54),
+            cornerRadius: 27
+        ) {
+            HStack(spacing: 8) {
+                Button {
+                    IOSHaptics.shared.tap()
+                    IOSKeyboard.dismiss()
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
+                        showBatchTagField = false
+                    }
+                } label: {
+                    Image(systemName: "chevron.left")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.secondary)
-                    TextField("Add tag to \(count) pins…", text: $batchTagDraft)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .submitLabel(.done)
-                        .font(.system(size: 14.5))
-                        .onSubmit(applyBatchTag)
-                    Button(action: applyBatchTag) {
-                        Text("Apply")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(onAccentForeground)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(Capsule().fill(resolvedAccent))
-                    }
-                    .buttonStyle(RowePressScaleStyle())
-                    .disabled(batchTagDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .frame(width: 30, height: 30)
+                        .background(Circle().fill(Color.primary.opacity(0.08)))
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-                .background(.regularMaterial, in: Capsule())
-                .roweIOSGlassCapsule(interactive: true)
-                .padding(.horizontal, 20)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
+                .buttonStyle(.plain)
 
+                Image(systemName: "number")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                TextField("Add tag to \(count) pins…", text: $batchTagDraft)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.done)
+                    .font(.system(size: 14.5))
+                    .onSubmit(applyBatchTag)
+                Button(action: applyBatchTag) {
+                    Text("Apply")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(onAccentForeground)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Capsule().fill(resolvedAccent))
+                }
+                .buttonStyle(RowePressScaleStyle())
+                .disabled(batchTagDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .frame(maxWidth: 336)
+        } label: {
             HStack(spacing: 12) {
                 Text("\(count)")
                     .font(.system(size: 13.5, weight: .bold, design: .rounded))
@@ -391,7 +405,7 @@ struct IOSPinboardView: View {
 
                 Button {
                     IOSHaptics.shared.tap()
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                    withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
                         showBatchTagField.toggle()
                     }
                 } label: {
@@ -447,12 +461,10 @@ struct IOSPinboardView: View {
             }
             .foregroundStyle(.primary)
             .padding(.horizontal, 16)
-            .padding(.vertical, 9)
-            .background(.regularMaterial, in: Capsule())
-            .roweIOSGlassCapsule(interactive: true)
-            .shadow(color: .black.opacity(0.20), radius: 16, y: 6)
-            .padding(.horizontal, 20)
+            .frame(width: 286, height: 54)
         }
+        .shadow(color: .black.opacity(0.16), radius: 14, y: 5)
+        .padding(.horizontal, 20)
     }
 
     private func applyBatchTag() {
@@ -503,7 +515,7 @@ struct IOSPinboardView: View {
     }
 
     private var filterBar: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(PinMediaFilter.allCases) { kind in
@@ -524,24 +536,85 @@ struct IOSPinboardView: View {
             .roweHorizontalEdgeFade()
 
             if !topTags.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(topTags, id: \.tag) { entry in
-                            let isActive = selectedTag == entry.tag
+                IOSExpandableGlassMenu(
+                    alignment: .topLeading,
+                    progress: showTagFilterMenu ? 1 : 0,
+                    labelSize: CGSize(width: selectedTag != nil ? 132 : 96, height: 34),
+                    cornerRadius: 18
+                ) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text("Filter by Tag")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            if selectedTag != nil {
+                                Button("Clear") {
+                                    IOSHaptics.shared.tap()
+                                    withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
+                                        selectedTag = nil
+                                        showTagFilterMenu = false
+                                    }
+                                }
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(resolvedAccent)
+                            }
                             Button {
-                                IOSHaptics.shared.toggle()
-                                withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                                    selectedTag = isActive ? nil : entry.tag
+                                IOSHaptics.shared.tap()
+                                withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
+                                    showTagFilterMenu = false
                                 }
                             } label: {
-                                tagPillLabel(tag: entry.tag, isActive: isActive)
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 24, height: 24)
+                                    .background(Circle().fill(Color.primary.opacity(0.08)))
                             }
-                            .buttonStyle(RowePressScaleStyle())
+                            .buttonStyle(.plain)
+                        }
+
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 6)], alignment: .leading, spacing: 6) {
+                            ForEach(topTags, id: \.tag) { entry in
+                                let isActive = selectedTag == entry.tag
+                                Button {
+                                    IOSHaptics.shared.toggle()
+                                    withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
+                                        selectedTag = isActive ? nil : entry.tag
+                                        showTagFilterMenu = false
+                                    }
+                                } label: {
+                                    tagPillLabel(tag: entry.tag, isActive: isActive)
+                                }
+                                .buttonStyle(RowePressScaleStyle())
+                            }
                         }
                     }
-                    .padding(.horizontal, 14)
+                    .padding(14)
+                    .frame(width: 310)
+                } label: {
+                    Button {
+                        IOSHaptics.shared.tap()
+                        withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
+                            showTagFilterMenu.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "number")
+                                .font(.system(size: 11.5, weight: .bold))
+                            Text(selectedTag ?? "Tags")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .lineLimit(1)
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 9.5, weight: .bold))
+                        }
+                        .foregroundStyle(selectedTag != nil ? resolvedAccent : .primary)
+                        .frame(width: selectedTag != nil ? 132 : 96, height: 34)
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
                 }
-                .roweHorizontalEdgeFade()
+                .padding(.horizontal, 14)
             }
         }
     }
@@ -647,7 +720,52 @@ struct IOSPinboardView: View {
 
 // MARK: - Masonry Card View (Zero Main-Thread Image Decode)
 
-private struct IOSPinMasonryCard: View {
+private struct ConditionalInFlightGeometryModifier: ViewModifier {
+    let enabled: Bool
+    let onChange: (CGRect) -> Void
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content.onGeometryChange(for: CGRect.self) { proxy in
+                proxy.frame(in: .global)
+            } action: { rect in
+                onChange(rect)
+            }
+        } else {
+            content
+        }
+    }
+}
+
+private struct ConditionalBlurModifier: ViewModifier {
+    let radius: CGFloat
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if radius > 0.01 {
+            content.blur(radius: radius)
+        } else {
+            content
+        }
+    }
+}
+
+private struct ConditionalPinContextMenuModifier<MenuItems: View>: ViewModifier {
+    let enabled: Bool
+    @ViewBuilder let menuItems: () -> MenuItems
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content.contextMenu(menuItems: menuItems)
+        } else {
+            content
+        }
+    }
+}
+
+private struct IOSPinMasonryCard: View, Equatable {
     @Environment(\.colorScheme) private var colorScheme
     let doc: RoweDocument
     let pin: PinMetadata
@@ -662,6 +780,16 @@ private struct IOSPinMasonryCard: View {
     let onSelectMultiple: () -> Void
     let onDelete: () -> Void
     let onConvertToDoc: () -> Void
+
+    nonisolated static func == (lhs: IOSPinMasonryCard, rhs: IOSPinMasonryCard) -> Bool {
+        lhs.doc.id == rhs.doc.id &&
+        lhs.pin == rhs.pin &&
+        lhs.isHighlighted == rhs.isHighlighted &&
+        lhs.isSelecting == rhs.isSelecting &&
+        lhs.isSelected == rhs.isSelected &&
+        lhs.reduceMotion == rhs.reduceMotion &&
+        lhs.isInFlight == rhs.isInFlight
+    }
 
     @State private var hasRevealed: Bool
     @State private var isGlowRunning: Bool
@@ -765,13 +893,17 @@ private struct IOSPinMasonryCard: View {
                 )
             }
         }
-        .shadow(color: .black.opacity(colorScheme == .dark ? 0.28 : 0.06), radius: 8, y: 3)
+        .shadow(
+            color: isSelecting ? .clear : .black.opacity(colorScheme == .dark ? 0.28 : 0.06),
+            radius: isSelecting ? 0 : 8,
+            y: isSelecting ? 0 : 3
+        )
         .opacity(hasRevealed ? 1 : 0)
-        .blur(radius: hasRevealed ? 0 : 12)
+        .modifier(ConditionalBlurModifier(radius: hasRevealed ? 0 : 12))
         .scaleEffect(hasRevealed ? (isSelected ? 0.975 : 1.0) : 0.93)
         .offset(y: hasRevealed ? 0 : 10)
-        .animation(reduceMotion ? .easeInOut(duration: 0.16) : .spring(response: 0.42, dampingFraction: 0.80), value: pin.effectiveTags)
-        .animation(.spring(response: 0.24, dampingFraction: 0.82), value: isSelected)
+        .animation(isSelecting ? nil : (reduceMotion ? .easeInOut(duration: 0.16) : .spring(response: 0.42, dampingFraction: 0.80)), value: pin.effectiveTags)
+        .animation(isSelecting ? .easeOut(duration: 0.14) : nil, value: isSelected)
         .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .onTapGesture(perform: onTap)
         .onAppear {
@@ -818,7 +950,7 @@ private struct IOSPinMasonryCard: View {
         .onDisappear {
             glowFadeTask?.cancel()
         }
-        .contextMenu {
+        .modifier(ConditionalPinContextMenuModifier(enabled: !isSelecting) {
             if let first = pin.attachments.first {
                 Button("Copy Image", systemImage: "photo.on.rectangle") {
                     if let data = Data(base64Encoded: first.imageBase64), let img = UIImage(data: data) {
@@ -846,7 +978,7 @@ private struct IOSPinMasonryCard: View {
             Button("Delete Pin", systemImage: "trash", role: .destructive) {
                 onDelete()
             }
-        }
+        })
     }
 
     private var cardSurface: Color {

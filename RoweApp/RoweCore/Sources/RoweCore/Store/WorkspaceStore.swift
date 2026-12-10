@@ -490,7 +490,7 @@ public final class WorkspaceStore {
     // MARK: - Document CRUD
 
     public func isDocumentEmpty(_ doc: RoweDocument) -> Bool {
-        guard !doc.isLocked, doc.encryptedPayload == nil, !doc.isTrashed, !doc.isClassDocument, !doc.isPinboardItem else { return false }
+        guard !doc.isLocked, doc.encryptedPayload == nil, !doc.isTrashed, !doc.isClassDocument, !doc.isPinboardItem, !doc.isHiddenPreferencesDocument else { return false }
         if !doc.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return false }
         return doc.blocks.allSatisfy { block in
             block.kind == .text &&
@@ -2133,9 +2133,9 @@ public final class WorkspaceStore {
         return created
     }
 
-    /// User-visible documents excluding hidden per-day calendar task documents and Pinboard items.
+    /// User-visible documents excluding hidden per-day calendar task documents, Pinboard items, and synced preferences.
     public var visibleDocuments: [RoweDocument] {
-        documents.filter { !$0.isHiddenTaskDocument && !$0.isPinboardItem }
+        documents.filter { !$0.isHiddenTaskDocument && !$0.isPinboardItem && !$0.isHiddenPreferencesDocument }
     }
 
     nonisolated public static func taskDayDateKey(for date: Date) -> String {
@@ -2799,11 +2799,65 @@ public final class WorkspaceStore {
         schedulePersistence()
     }
 
+    private struct SyncedPreferencesPayload: Codable {
+        var accentColor: AccentColorChoice
+    }
+
+    private func upsertPreferencesDocument(fastSync: Bool = true) {
+        let payload = SyncedPreferencesPayload(accentColor: settings.accentColor)
+        guard let data = try? JSONEncoder().encode(payload),
+              let json = String(data: data, encoding: .utf8) else { return }
+        let now = Date()
+        let block = Block(
+            id: "sys-pref-block-v1",
+            documentId: RoweDocument.preferencesDocumentId,
+            kind: .text,
+            content: json,
+            updatedAt: now
+        )
+        if let idx = documents.firstIndex(where: { $0.id == RoweDocument.preferencesDocumentId }) {
+            documents[idx].blocks = [block]
+            documents[idx].isTrashed = false
+            documents[idx].updatedAt = now
+            persistAndReindex(documents[idx], fastSync: fastSync)
+        } else {
+            let doc = RoweDocument(
+                id: RoweDocument.preferencesDocumentId,
+                spaceId: space.id,
+                title: "Preferences",
+                blocks: [block],
+                authorName: space.authorName,
+                createdAt: now,
+                updatedAt: now,
+                lastViewedAt: now
+            )
+            documents.append(doc)
+            persistAndReindex(doc, fastSync: fastSync)
+        }
+    }
+
+    @discardableResult
+    private func applySyncedPreferences(from blocks: [Block]) -> Bool {
+        guard let json = blocks.first?.content,
+              let data = json.data(using: .utf8),
+              let payload = try? JSONDecoder().decode(SyncedPreferencesPayload.self, from: data) else {
+            return false
+        }
+        guard settings.accentColor != payload.accentColor else { return false }
+        settings.accentColor = payload.accentColor
+        schedulePersistence()
+        return true
+    }
+
     public func updateSettings(_ mutate: (inout AppSettings) -> Void) {
         let prevLimit = settings.searchCacheLimit
+        let prevAccent = settings.accentColor
         mutate(&settings)
         UserDefaults.standard.set(settings.hasCompletedOnboarding, forKey: "rowe.hasCompletedOnboarding")
         UserDefaults.standard.set(settings.appearanceMode.rawValue, forKey: "rowe.appearanceMode")
+        if settings.accentColor != prevAccent {
+            upsertPreferencesDocument(fastSync: true)
+        }
         if settings.searchCacheLimit != prevLimit {
             let limit = settings.searchCacheLimit
             Task {
@@ -3818,7 +3872,7 @@ public final class WorkspaceStore {
     }
 
     @discardableResult
-    private func mergeRemoteDocuments(_ remoteDocs: [SyncDocumentDTO], localDirtyIds: Set<String>) -> Bool {
+    internal func mergeRemoteDocuments(_ remoteDocs: [SyncDocumentDTO], localDirtyIds: Set<String>) -> Bool {
         let decoder = Self.makeFractionalISO8601Decoder()
         var mergedAny = false
         for r in remoteDocs {
@@ -3855,6 +3909,21 @@ public final class WorkspaceStore {
                 }
                 let decodedRemoteBlocks = decodedEnv?.blocks
                 let decodedRemoteStyle = decodedEnv?.style
+
+                if r.id == RoweDocument.preferencesDocumentId {
+                    if let rTs = r.updatedAt {
+                        lastServerUpdatedAtByDoc[r.id] = rTs
+                    }
+                    if let remoteBlocks = decodedRemoteBlocks, (!isLocalDirty || remoteUpdated > localDoc.updatedAt) {
+                        documents[idx].blocks = remoteBlocks
+                        documents[idx].isTrashed = false
+                        documents[idx].updatedAt = max(localDoc.updatedAt, remoteUpdated)
+                        if applySyncedPreferences(from: remoteBlocks) {
+                            mergedAny = true
+                        }
+                    }
+                    continue
+                }
 
                 let isTaskContainer = localDoc.isHiddenTaskDocument || r.id.hasPrefix(RoweDocument.taskDayDocumentIdPrefix)
                     || r.title == "Tasks Inbox"
@@ -4083,6 +4152,9 @@ public final class WorkspaceStore {
                 documents.append(newDoc)
                 if let rTs = r.updatedAt {
                     lastServerUpdatedAtByDoc[r.id] = rTs
+                }
+                if newDoc.isHiddenPreferencesDocument {
+                    _ = applySyncedPreferences(from: newDoc.blocks)
                 }
                 mergedAny = true
             }

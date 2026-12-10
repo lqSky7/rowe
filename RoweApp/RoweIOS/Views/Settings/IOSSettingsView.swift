@@ -455,6 +455,29 @@ private struct IOSAppearanceSettingsView: View {
                                     .foregroundStyle(.secondary)
                             }
                         }
+                        Divider().opacity(0.25)
+                        Toggle(isOn: Binding(
+                            get: { store.settings.crazyCalendarTaskComposer },
+                            set: { val in
+                                IOSHaptics.shared.toggle()
+                                store.updateSettings { $0.crazyCalendarTaskComposer = val }
+                            }
+                        )) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    Text("Crazy Calendar Task Composer")
+                                    Text("Experimental")
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .foregroundStyle(.secondary)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 2)
+                                        .background(Capsule().fill(Color.primary.opacity(0.08)))
+                                }
+                                Text("Swipe-up Liquid Glass shader bubble for Calendar tasks with full date, repeat & photo controls.")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
                     }
                     .padding(16)
                     .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.primary.opacity(0.07)))

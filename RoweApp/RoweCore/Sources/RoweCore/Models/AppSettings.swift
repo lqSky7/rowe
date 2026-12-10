@@ -50,29 +50,46 @@ public enum AccentColorChoice: String, Codable, CaseIterable, Sendable {
         }
     }
 
-    /// Richer, high-contrast shade for Light Mode so accents remain crisp and legible on white surfaces.
+    /// Luminous, soft pastel shade for Light Mode so accents feel airy and refined on light surfaces.
     public var lightHex: String {
         switch self {
-        case .slateSky: "#2E628E"
-        case .babyPink: "#C2466D"
-        case .dustyPeach: "#C25B36"
-        case .sageMist: "#347555"
-        case .lavenderHaze: "#6A50A8"
-        case .periwinkle: "#445CB0"
-        case .buttercream: "#A67C18"
-        case .dustyRose: "#9E4661"
-        case .warmSand: "#826845"
-        case .graphite: "#2B2F36"
+        case .slateSky: "#78A7CE"
+        case .babyPink: "#EA9BB4"
+        case .dustyPeach: "#E9A384"
+        case .sageMist: "#7EB79A"
+        case .lavenderHaze: "#A996D8"
+        case .periwinkle: "#8A9FE2"
+        case .buttercream: "#DFC06E"
+        case .dustyRose: "#D38FA3"
+        case .warmSand: "#C1AC8E"
+        case .graphite: "#525864"
         }
     }
 
     public func resolvedHex(isDark: Bool) -> String {
-        if self == .graphite && isDark { return "#F3F4F6" }
+        if self == .graphite && isDark { return "#E5E7EB" }
         return isDark ? hex : lightHex
     }
 
+    /// Dedicated mid-tone track tint for Switch/Toggle controls so the white switch thumb
+    /// ALWAYS stays crisp and legible in both Light and Dark Mode (never white-on-white).
+    public func toggleTintHex(isDark: Bool) -> String {
+        switch self {
+        case .slateSky: isDark ? "#5E82A3" : "#6495BE"
+        case .babyPink: isDark ? "#C2768D" : "#D97E9B"
+        case .dustyPeach: isDark ? "#BF8063" : "#D88B68"
+        case .sageMist: isDark ? "#638F79" : "#6AA486"
+        case .lavenderHaze: isDark ? "#8372B0" : "#937EC9"
+        case .periwinkle: isDark ? "#697CB8" : "#748AD3"
+        case .buttercream: isDark ? "#B59B56" : "#C9A952"
+        case .dustyRose: isDark ? "#A86E7F" : "#BF7A8F"
+        case .warmSand: isDark ? "#96846C" : "#AC9678"
+        case .graphite: isDark ? "#6B7280" : "#525864"
+        }
+    }
+
     /// Returns true when the resolved accent fill is light enough that dark foreground
-    /// glyphs (such as task checkbox checkmarks) provide crisp contrast over white.
+    /// glyphs (such as task checkbox checkmarks or badge labels) provide crisp contrast over white.
     public func prefersDarkForeground(isDark: Bool) -> Bool {
         let cleaned = resolvedHex(isDark: isDark).trimmingCharacters(in: CharacterSet(charactersIn: "#"))
         guard cleaned.count == 6, let rgb = UInt32(cleaned, radix: 16) else {
@@ -82,7 +99,7 @@ public enum AccentColorChoice: String, Codable, CaseIterable, Sendable {
         let g = Double((rgb >> 8) & 0xFF) / 255.0
         let b = Double(rgb & 0xFF) / 255.0
         let luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
-        return luminance > 0.56
+        return luminance > 0.50
     }
 
     /// Muted, lower-saturation shade for calm surface fills like Calendar date cards.
@@ -149,6 +166,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
     public var crazyTaskComposeAnimation: Bool
     public var crazySyncAnimation: Bool
     public var crazyPinboardComposer: Bool
+    public var crazyCalendarTaskComposer: Bool
     public var selectedAppIconIndex: Int
     public var allDocsViewStyleRaw: String
     public var allDocsSortOrderRaw: String
@@ -185,6 +203,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
         crazyTaskComposeAnimation: Bool = true,
         crazySyncAnimation: Bool = true,
         crazyPinboardComposer: Bool = false,
+        crazyCalendarTaskComposer: Bool = false,
         selectedAppIconIndex: Int = 0,
         allDocsViewStyleRaw: String = "grid",
         allDocsSortOrderRaw: String = "Updated",
@@ -216,6 +235,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
         self.crazyTaskComposeAnimation = crazyTaskComposeAnimation
         self.crazySyncAnimation = crazySyncAnimation
         self.crazyPinboardComposer = crazyPinboardComposer
+        self.crazyCalendarTaskComposer = crazyCalendarTaskComposer
         self.selectedAppIconIndex = selectedAppIconIndex
         self.allDocsViewStyleRaw = allDocsViewStyleRaw
         self.allDocsSortOrderRaw = allDocsSortOrderRaw
@@ -250,6 +270,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
         crazyTaskComposeAnimation = try c.decodeIfPresent(Bool.self, forKey: .crazyTaskComposeAnimation) ?? true
         crazySyncAnimation = try c.decodeIfPresent(Bool.self, forKey: .crazySyncAnimation) ?? true
         crazyPinboardComposer = try c.decodeIfPresent(Bool.self, forKey: .crazyPinboardComposer) ?? false
+        crazyCalendarTaskComposer = try c.decodeIfPresent(Bool.self, forKey: .crazyCalendarTaskComposer) ?? false
         selectedAppIconIndex = try c.decodeIfPresent(Int.self, forKey: .selectedAppIconIndex) ?? 0
         allDocsViewStyleRaw = try c.decodeIfPresent(String.self, forKey: .allDocsViewStyleRaw) ?? "grid"
         allDocsSortOrderRaw = try c.decodeIfPresent(String.self, forKey: .allDocsSortOrderRaw) ?? "Updated"

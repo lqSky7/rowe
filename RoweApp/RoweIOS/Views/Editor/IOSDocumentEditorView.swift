@@ -48,6 +48,8 @@ struct IOSDocumentEditorView: View {
     @State private var expandKeyboardPhotoPicker = false
     @State private var showVoiceRecorder = false
     @State private var previewImageBase64: String? = nil
+    @State private var showEditorMoreGlassMenu = false
+    @State private var showQuickInsertGlassMenu = false
     @FocusState private var isTitleFocused: Bool
     @FocusState private var isFindFieldFocused: Bool
 
@@ -125,6 +127,34 @@ struct IOSDocumentEditorView: View {
         .background(IOSTabBarDismissRevealBridge())
         .toolbar {
             editorToolbarContent
+        }
+        .overlay(alignment: .topTrailing) {
+            if showEditorMoreGlassMenu {
+                Color.black.opacity(0.001)
+                    .ignoresSafeArea()
+                    .onTapGesture {
+                        withAnimation(reduceMotion ? .easeInOut(duration: 0.16) : .interactiveSpring(response: 0.42, dampingFraction: 0.82)) {
+                            showEditorMoreGlassMenu = false
+                        }
+                    }
+            }
+            editorMoreExpandableGlassMenu
+                .padding(.top, 8)
+                .padding(.trailing, 14)
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if showQuickInsertGlassMenu {
+                Color.black.opacity(0.001)
+                    .ignoresSafeArea()
+                    .onTapGesture {
+                        withAnimation(reduceMotion ? .easeInOut(duration: 0.16) : .interactiveSpring(response: 0.42, dampingFraction: 0.82)) {
+                            showQuickInsertGlassMenu = false
+                        }
+                    }
+            }
+            quickInsertExpandableGlassMenu
+                .padding(.trailing, 14)
+                .padding(.bottom, 68)
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             if showFindBar && store.isDocumentUnlocked(document.id) {
@@ -311,52 +341,191 @@ struct IOSDocumentEditorView: View {
     }
 
     private var editorMoreMenu: some View {
-        Menu {
-            Button("Document Style", systemImage: "paintbrush") {
-                IOSKeyboard.dismiss()
-                styleSheetHeight = 436
-                styleSheetDetent = .height(436)
-                showStyleSheet = true
-            }
-            Button("Table of Contents", systemImage: "list.bullet.indent") {
-                IOSKeyboard.dismiss()
-                showTOCSheet = true
-            }
-            Button("Find in Document", systemImage: "magnifyingglass") {
-                withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
-                    showFindBar = true
-                    isFindFieldFocused = true
-                }
-            }
-            Button("Select Blocks", systemImage: "checkmark.circle") {
-                IOSKeyboard.dismiss()
-                withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
-                    isBlockSelectionMode = true
-                    if let first = visibleBlocks.first { store.selectSingleBlock(first.id) }
-                }
-            }
-            Divider()
-            Button(document.isStarred ? "Unstar" : "Star Document", systemImage: document.isStarred ? "star.slash" : "star") {
-                store.toggleStarDocument(docId: document.id)
-            }
-            Button("Duplicate Document", systemImage: "plus.square.on.square") {
-                store.duplicateDocument(docId: document.id)
-            }
-            if document.isLocked && store.isDocumentUnlocked(document.id) {
-                Button("Remove Lock Permanently", systemImage: "lock.slash") {
-                    store.removeLockPermanently(docId: document.id)
-                }
-            }
-            Button("Move to Trash", systemImage: "trash", role: .destructive) {
-                IOSHaptics.shared.destructive()
-                store.moveDocumentToTrash(docId: document.id)
-                dismiss()
+        Button {
+            IOSHaptics.shared.tap()
+            IOSKeyboard.dismiss()
+            withAnimation(reduceMotion ? .easeInOut(duration: 0.18) : .interactiveSpring(response: 0.48, dampingFraction: 0.80)) {
+                showQuickInsertGlassMenu = false
+                showEditorMoreGlassMenu.toggle()
             }
         } label: {
             Image(systemName: "ellipsis")
                 .foregroundStyle(.primary)
         }
         .tint(.primary)
+    }
+
+    private var editorMoreExpandableGlassMenu: some View {
+        IOSExpandableGlassMenu(
+            alignment: .topTrailing,
+            progress: showEditorMoreGlassMenu ? 1 : 0,
+            labelSize: CGSize(width: 36, height: 36),
+            cornerRadius: 22
+        ) {
+            VStack(alignment: .leading, spacing: 4) {
+                editorGlassMenuRow("Document Style", icon: "paintbrush") {
+                    showEditorMoreGlassMenu = false
+                    IOSKeyboard.dismiss()
+                    styleSheetHeight = 436
+                    styleSheetDetent = .height(436)
+                    showStyleSheet = true
+                }
+                editorGlassMenuRow("Table of Contents", icon: "list.bullet.indent") {
+                    showEditorMoreGlassMenu = false
+                    IOSKeyboard.dismiss()
+                    showTOCSheet = true
+                }
+                editorGlassMenuRow("Find in Document", icon: "magnifyingglass") {
+                    showEditorMoreGlassMenu = false
+                    withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+                        showFindBar = true
+                        isFindFieldFocused = true
+                    }
+                }
+                editorGlassMenuRow("Select Blocks", icon: "checkmark.circle") {
+                    showEditorMoreGlassMenu = false
+                    IOSKeyboard.dismiss()
+                    withAnimation(reduceMotion ? .easeInOut(duration: 0.18) : .interactiveSpring(response: 0.52, dampingFraction: 0.80)) {
+                        isBlockSelectionMode = true
+                        if let first = visibleBlocks.first { store.selectSingleBlock(first.id) }
+                    }
+                }
+                Divider().opacity(0.2).padding(.vertical, 2)
+                editorGlassMenuRow("Export as PDF", icon: "doc.richtext") {
+                    showEditorMoreGlassMenu = false
+                    exportAndSharePDF()
+                }
+                editorGlassMenuRow("Export as Markdown", icon: "doc.text") {
+                    showEditorMoreGlassMenu = false
+                    exportAndShareMarkdown()
+                }
+                Divider().opacity(0.2).padding(.vertical, 2)
+                editorGlassMenuRow(document.isStarred ? "Unstar" : "Star Document", icon: document.isStarred ? "star.slash" : "star") {
+                    showEditorMoreGlassMenu = false
+                    store.toggleStarDocument(docId: document.id)
+                }
+                editorGlassMenuRow("Duplicate Document", icon: "plus.square.on.square") {
+                    showEditorMoreGlassMenu = false
+                    store.duplicateDocument(docId: document.id)
+                }
+                if document.isLocked && store.isDocumentUnlocked(document.id) {
+                    editorGlassMenuRow("Remove Lock Permanently", icon: "lock.slash") {
+                        showEditorMoreGlassMenu = false
+                        store.removeLockPermanently(docId: document.id)
+                    }
+                }
+                editorGlassMenuRow("Move to Trash", icon: "trash", isDestructive: true) {
+                    showEditorMoreGlassMenu = false
+                    IOSHaptics.shared.destructive()
+                    store.moveDocumentToTrash(docId: document.id)
+                    dismiss()
+                }
+            }
+            .padding(8)
+            .frame(width: 236)
+        } label: {
+            Color.clear.frame(width: 36, height: 36)
+        }
+        .opacity(showEditorMoreGlassMenu ? 1 : 0)
+        .allowsHitTesting(showEditorMoreGlassMenu)
+    }
+
+    private func editorGlassMenuRow(_ title: String, icon: String, isDestructive: Bool = false, action: @escaping () -> Void) -> some View {
+        Button {
+            IOSHaptics.shared.tap()
+            action()
+        } label: {
+            Label(title, systemImage: icon)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(isDestructive ? .red : .primary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var quickInsertExpandableGlassMenu: some View {
+        IOSExpandableGlassMenu(
+            alignment: .bottomTrailing,
+            progress: showQuickInsertGlassMenu ? 1 : 0,
+            labelSize: CGSize(width: 46, height: 46),
+            cornerRadius: 24
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("Quick Insert")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("All Blocks…") {
+                        IOSHaptics.shared.tap()
+                        showQuickInsertGlassMenu = false
+                        showInsertSheet = true
+                    }
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                }
+
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                    quickInsertGlassTile("Heading", icon: "textformat.size.larger") {
+                        quickInsertBlock(style: .title, listStyle: .none, decoration: .none)
+                    }
+                    quickInsertGlassTile("To-Do", icon: "checkmark.square") {
+                        quickInsertBlock(style: .body, listStyle: .todo, decoration: .none)
+                    }
+                    quickInsertGlassTile("Bullet", icon: "list.bullet") {
+                        quickInsertBlock(style: .body, listStyle: .bullet, decoration: .none)
+                    }
+                    quickInsertGlassTile("Quote", icon: "text.quote") {
+                        quickInsertBlock(style: .body, listStyle: .none, decoration: .focus)
+                    }
+                    quickInsertGlassTile("Code", icon: "chevron.left.forwardslash.chevron.right") {
+                        quickInsertBlock(style: .code, listStyle: .none, decoration: .none)
+                    }
+                    quickInsertGlassTile("Card", icon: "rectangle.portrait.on.rectangle.portrait") {
+                        quickInsertBlock(style: .body, listStyle: .none, decoration: .block)
+                    }
+                }
+            }
+            .padding(12)
+            .frame(width: 264)
+        } label: {
+            Color.clear.frame(width: 46, height: 46)
+        }
+        .opacity(showQuickInsertGlassMenu ? 1 : 0)
+        .allowsHitTesting(showQuickInsertGlassMenu)
+    }
+
+    private func quickInsertGlassTile(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button {
+            IOSHaptics.shared.tap()
+            withAnimation(reduceMotion ? .easeInOut(duration: 0.16) : .interactiveSpring(response: 0.42, dampingFraction: 0.82)) {
+                showQuickInsertGlassMenu = false
+            }
+            action()
+        } label: {
+            VStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: 15, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 11, weight: .medium))
+            }
+            .foregroundStyle(.primary)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 10)
+            .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Color.primary.opacity(0.07)))
+        }
+        .buttonStyle(RowePressScaleStyle())
+    }
+
+    private func quickInsertBlock(style: BlockStyle, listStyle: ListStyle, decoration: BlockDecoration) {
+        let newBlock = store.insertBlock(in: document.id, after: focusedBlockId ?? visibleBlocks.last?.id, style: style, listStyle: listStyle, content: "")
+        if decoration != .none {
+            store.updateBlock(in: document.id, blockId: newBlock.id) { $0.decoration = decoration }
+        }
+        focusedBlockId = newBlock.id
     }
 
     private func decodeCustomBackdropIfNeeded() {
@@ -1011,19 +1180,24 @@ struct IOSDocumentEditorView: View {
                         .padding(.horizontal, 12)
                         .padding(.bottom, 8)
                         .transition(.roweConvergeUnblur)
-                } else if isBlockSelectionMode {
-                    blockSelectionFormatSheet
-                        .padding(.horizontal, 12)
-                        .padding(.bottom, 8)
                 } else if showKeyboardPhotoPicker {
                     docInlinePhotoPickerCard
                         .padding(.horizontal, 12)
                         .padding(.bottom, 8)
                         .transition(.roweConvergeUnblur)
                 } else {
-                    morphingBottomBar
-                        .padding(.horizontal, isKeyboardVisible ? 12 : 16)
-                        .padding(.bottom, isKeyboardVisible ? 8 : 10)
+                    IOSExpandableGlassMenu(
+                        alignment: .bottomLeading,
+                        progress: isBlockSelectionMode ? 1 : 0,
+                        labelSize: CGSize(width: 320, height: 46),
+                        cornerRadius: isBlockSelectionMode ? 26 : 23
+                    ) {
+                        blockSelectionFormatSheet
+                    } label: {
+                        morphingBottomBar
+                    }
+                    .padding(.horizontal, isBlockSelectionMode ? 12 : (isKeyboardVisible ? 12 : 16))
+                    .padding(.bottom, isBlockSelectionMode ? 8 : (isKeyboardVisible ? 8 : 10))
                 }
             }
         }
@@ -1102,10 +1276,13 @@ struct IOSDocumentEditorView: View {
                         Button {
                             IOSHaptics.shared.tap()
                             IOSKeyboard.dismiss()
-                            showInsertSheet = true
+                            withAnimation(reduceMotion ? .easeInOut(duration: 0.18) : .interactiveSpring(response: 0.48, dampingFraction: 0.80)) {
+                                showEditorMoreGlassMenu = false
+                                showQuickInsertGlassMenu.toggle()
+                            }
                         } label: {
-                            Image(systemName: "plus")
-                                .font(.system(size: 19, weight: .semibold))
+                            Image(systemName: showQuickInsertGlassMenu ? "xmark" : "plus")
+                                .font(.system(size: showQuickInsertGlassMenu ? 15 : 19, weight: .semibold))
                                 .foregroundStyle(.primary)
                                 .frame(width: barHeight, height: barHeight)
                                 .contentShape(Circle())

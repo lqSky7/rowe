@@ -21,6 +21,7 @@ struct IOSTaskEditorSheet: View {
     @State private var repeatRule: RepeatRule?
     @State private var attachedImages: [String]
     @State private var expandedPicker: ActivePicker? = nil
+    @State private var showRepeatGlassMenu: Bool = false
     @State private var photoPickerItems: [PhotosPickerItem] = []
     @State private var previewImageBase64: String? = nil
 
@@ -166,65 +167,82 @@ struct IOSTaskEditorSheet: View {
                     }
                 }
 
-                // Action pills row matching macOS (Schedule Date, Deadline, Image)
-                HStack(spacing: 10) {
-                    Button {
-                        IOSHaptics.shared.tap()
-                        withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
-                            expandedPicker = (expandedPicker == .schedule) ? nil : .schedule
+                // Action pills row with Liquid Morphing Expandable Glass Menu for Schedule & Deadline
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 10) {
+                        Button {
+                            IOSHaptics.shared.tap()
+                            withAnimation(store.settings.reduceAnimations ? .easeInOut(duration: 0.18) : .interactiveSpring(response: 0.50, dampingFraction: 0.80)) {
+                                expandedPicker = (expandedPicker == .schedule) ? nil : .schedule
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: repeatRule != nil ? "repeat" : "calendar")
+                                    .font(.system(size: 13))
+                                Text(scheduleDate.map(shortDateLabel) ?? "Schedule")
+                                    .font(.system(size: 14, weight: .medium))
+                            }
+                            .foregroundStyle(expandedPicker == .schedule || scheduleDate != nil ? .primary : .secondary)
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 8)
+                            .roweIOSGlassCapsule(interactive: false)
                         }
+                        .buttonStyle(RowePressScaleStyle())
+
+                        Button {
+                            IOSHaptics.shared.tap()
+                            withAnimation(store.settings.reduceAnimations ? .easeInOut(duration: 0.18) : .interactiveSpring(response: 0.50, dampingFraction: 0.80)) {
+                                expandedPicker = (expandedPicker == .deadline) ? nil : .deadline
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "flag")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(deadlineDate != nil ? .orange : .secondary)
+                                Text(deadlineDate.map(shortDateLabel) ?? "Deadline")
+                                    .font(.system(size: 14, weight: .medium))
+                            }
+                            .foregroundStyle(expandedPicker == .deadline || deadlineDate != nil ? .primary : .secondary)
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 8)
+                            .roweIOSGlassCapsule(interactive: false)
+                        }
+                        .buttonStyle(RowePressScaleStyle())
+
+                        PhotosPicker(selection: $photoPickerItems, maxSelectionCount: 5, matching: .images) {
+                            Image(systemName: "photo.badge.plus")
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundStyle(.primary)
+                                .frame(width: 36, height: 36)
+                        }
+                        .roweIOSGlass(in: Circle(), interactive: false)
+
+                        Spacer()
+                    }
+
+                    // Liquid Morphing Schedule / Deadline Panel
+                    IOSExpandableGlassMenu(
+                        alignment: .topLeading,
+                        progress: expandedPicker != nil ? 1 : 0,
+                        labelSize: CGSize(width: 112, height: 1),
+                        cornerRadius: 22
+                    ) {
+                        Group {
+                            if expandedPicker == .schedule {
+                                schedulePickerPanel
+                            } else if expandedPicker == .deadline {
+                                deadlinePickerPanel
+                            } else {
+                                Color.clear.frame(height: 1)
+                            }
+                        }
+                        .padding(14)
+                        .frame(maxWidth: .infinity)
                     } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: repeatRule != nil ? "repeat" : "calendar")
-                                .font(.system(size: 13))
-                            Text(scheduleDate.map(shortDateLabel) ?? "Schedule")
-                                .font(.system(size: 14, weight: .medium))
-                        }
-                        .foregroundStyle(expandedPicker == .schedule || scheduleDate != nil ? .primary : .secondary)
-                        .padding(.horizontal, 13)
-                        .padding(.vertical, 8)
-                        .roweIOSGlassCapsule(interactive: false)
+                        Color.clear.frame(width: 112, height: 1)
                     }
-                    .buttonStyle(RowePressScaleStyle())
-
-                    Button {
-                        IOSHaptics.shared.tap()
-                        withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
-                            expandedPicker = (expandedPicker == .deadline) ? nil : .deadline
-                        }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "flag")
-                                .font(.system(size: 13))
-                                .foregroundStyle(deadlineDate != nil ? .orange : .secondary)
-                            Text(deadlineDate.map(shortDateLabel) ?? "Deadline")
-                                .font(.system(size: 14, weight: .medium))
-                        }
-                        .foregroundStyle(expandedPicker == .deadline || deadlineDate != nil ? .primary : .secondary)
-                        .padding(.horizontal, 13)
-                        .padding(.vertical, 8)
-                        .roweIOSGlassCapsule(interactive: false)
-                    }
-                    .buttonStyle(RowePressScaleStyle())
-
-                    PhotosPicker(selection: $photoPickerItems, maxSelectionCount: 5, matching: .images) {
-                        Image(systemName: "photo.badge.plus")
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundStyle(.primary)
-                            .frame(width: 36, height: 36)
-                    }
-                    .roweIOSGlass(in: Circle(), interactive: false)
-
-                    Spacer()
-                }
-
-                // Inline Calendar + Reminder + Repeat panel (matches macOS TaskDateRepeatPicker)
-                if expandedPicker == .schedule {
-                    schedulePickerPanel
-                        .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
-                } else if expandedPicker == .deadline {
-                    deadlinePickerPanel
-                        .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
+                    .opacity(expandedPicker != nil ? 1 : 0)
+                    .allowsHitTesting(expandedPicker != nil)
                 }
 
                 Divider().opacity(0.25)
@@ -377,45 +395,105 @@ struct IOSTaskEditorSheet: View {
                 }
             }
 
-            // Repeat Rule
-            HStack {
-                Image(systemName: "repeat")
-                    .font(.system(size: 14))
-                    .foregroundStyle(.secondary)
-                Text("Repeat")
-                    .font(.system(size: 14))
-                    .foregroundStyle(.secondary)
+            // Repeat Rule (Liquid Morphing ExpandableGlassMenu)
+            let repeatSpring: Animation = store.settings.reduceAnimations
+                ? .easeInOut(duration: 0.16)
+                : .interactiveSpring(response: 0.52, dampingFraction: 0.80)
+            HStack(alignment: .top) {
+                HStack(spacing: 8) {
+                    Image(systemName: "repeat")
+                        .font(.system(size: 14))
+                        .foregroundStyle(.secondary)
+                    Text("Repeat")
+                        .font(.system(size: 14))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.top, 7)
                 Spacer()
-                Menu {
-                    Button("None") {
-                        repeatRule = nil
-                        persistChanges()
-                    }
-                    ForEach(RepeatFrequency.allCases, id: \.self) { freq in
-                        Button(freq.rawValue) {
-                            let start = scheduleDate ?? Calendar.current.startOfDay(for: Date())
-                            let weekday = Calendar.current.component(.weekday, from: start)
-                            repeatRule = RepeatRule(
-                                frequency: freq,
-                                weekdayIndex: freq == .weekly ? weekday : nil,
-                                startDate: start
-                            )
-                            if scheduleDate == nil { scheduleDate = start }
+                IOSExpandableGlassMenu(
+                    alignment: .topTrailing,
+                    progress: showRepeatGlassMenu ? 1 : 0,
+                    labelSize: CGSize(width: 118, height: 34),
+                    cornerRadius: 17
+                ) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Button {
+                            IOSHaptics.shared.tap()
+                            repeatRule = nil
                             persistChanges()
+                            withAnimation(repeatSpring) { showRepeatGlassMenu = false }
+                        } label: {
+                            HStack {
+                                Text("None")
+                                    .font(.system(size: 13.5, weight: repeatRule == nil ? .semibold : .regular))
+                                Spacer()
+                                if repeatRule == nil {
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 11.5, weight: .bold))
+                                        .foregroundStyle(selectedAccent)
+                                }
+                            }
+                            .foregroundStyle(.primary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(repeatRule == nil ? Color.primary.opacity(0.08) : .clear))
+                        }
+                        .buttonStyle(.plain)
+
+                        ForEach(RepeatFrequency.allCases, id: \.self) { freq in
+                            let isCurrent = repeatRule?.frequency == freq
+                            Button {
+                                IOSHaptics.shared.tap()
+                                let start = scheduleDate ?? Calendar.current.startOfDay(for: Date())
+                                let weekday = Calendar.current.component(.weekday, from: start)
+                                repeatRule = RepeatRule(
+                                    frequency: freq,
+                                    weekdayIndex: freq == .weekly ? weekday : nil,
+                                    startDate: start
+                                )
+                                if scheduleDate == nil { scheduleDate = start }
+                                persistChanges()
+                                withAnimation(repeatSpring) { showRepeatGlassMenu = false }
+                            } label: {
+                                HStack {
+                                    Text(freq.rawValue)
+                                        .font(.system(size: 13.5, weight: isCurrent ? .semibold : .regular))
+                                    Spacer()
+                                    if isCurrent {
+                                        Image(systemName: "checkmark")
+                                            .font(.system(size: 11.5, weight: .bold))
+                                            .foregroundStyle(selectedAccent)
+                                    }
+                                }
+                                .foregroundStyle(.primary)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(isCurrent ? Color.primary.opacity(0.08) : .clear))
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
+                    .padding(8)
+                    .frame(width: 196)
                 } label: {
-                    HStack(spacing: 5) {
-                        Text(repeatRule?.displayLabel ?? "None")
-                            .font(.system(size: 13.5, weight: .medium))
-                        Image(systemName: "chevron.up.chevron.down")
-                            .font(.system(size: 10, weight: .semibold))
+                    Button {
+                        IOSHaptics.shared.tap()
+                        withAnimation(repeatSpring) { showRepeatGlassMenu.toggle() }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text(repeatRule?.displayLabel ?? "None")
+                                .font(.system(size: 13, weight: .medium))
+                                .lineLimit(1)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 9.5, weight: .semibold))
+                        }
+                        .foregroundStyle(.primary)
+                        .frame(width: 118, height: 34)
+                        .contentShape(Capsule())
                     }
-                    .foregroundStyle(.primary)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(Capsule().fill(Color.primary.opacity(0.10)))
+                    .buttonStyle(.plain)
                 }
+                .animation(repeatSpring, value: showRepeatGlassMenu)
             }
         }
         .padding(14)

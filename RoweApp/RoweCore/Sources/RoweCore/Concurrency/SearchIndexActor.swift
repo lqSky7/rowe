@@ -437,6 +437,7 @@ public actor SearchIndexActor {
     // MARK: - Record Builders
 
     private func makeDocumentRecords(_ doc: RoweDocument) -> [IndexedRecord] {
+        if doc.isHiddenPreferencesDocument { return [] }
         var result: [IndexedRecord] = []
         if doc.isPinboardItem, let pin = doc.pinMetadata {
             let tags = pin.effectiveTags

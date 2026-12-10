@@ -1017,6 +1017,7 @@ struct IOSQuickAddTaskCard: View {
                     if dy > 44 || predicted > 95 {
                         isDismissingBySwipe = true
                         IOSHaptics.shared.tap()
+                        isFocused = false
                         IOSKeyboard.dismiss()
                         if let onSwipeDismiss {
                             onSwipeDismiss()
@@ -1134,7 +1135,7 @@ struct IOSQuickAddTaskCard: View {
 
                 Button {
                     IOSHaptics.shared.tap()
-                    onClose()
+                    dismissCard()
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 12, weight: .bold))
@@ -1292,7 +1293,7 @@ struct IOSQuickAddTaskCard: View {
                     guard let item = editingItem else { return }
                     IOSHaptics.shared.errorBuzz()
                     store.deleteBlock(in: item.documentId, blockId: item.block.id)
-                    onClose()
+                    dismissCard()
                 } label: {
                     Text("Delete")
                         .font(.system(size: 15, weight: .semibold))
@@ -1594,6 +1595,12 @@ struct IOSQuickAddTaskCard: View {
         return resized.jpegData(compressionQuality: 0.78)?.base64EncodedString()
     }
 
+    private func dismissCard() {
+        isFocused = false
+        IOSKeyboard.dismiss()
+        onClose()
+    }
+
     private func saveAndClose() {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !attachedImagesBase64.isEmpty else { return }
@@ -1609,7 +1616,7 @@ struct IOSQuickAddTaskCard: View {
                 block.task = meta
             }
             IOSHaptics.shared.taskComplete()
-            onClose()
+            dismissCard()
         } else {
             let created = store.addInboxTask(
                 title: finalTitle,
@@ -1619,10 +1626,11 @@ struct IOSQuickAddTaskCard: View {
             )
             if !reduceMotion && store.settings.crazyTaskComposeAnimation, let onCreatedTaskForFlight {
                 IOSHaptics.shared.tap()
+                isFocused = false
                 onCreatedTaskForFlight(created, textFieldFrame, cardFrame)
             } else {
                 IOSHaptics.shared.taskComplete()
-                onClose()
+                dismissCard()
             }
         }
     }

@@ -223,6 +223,7 @@ struct CraftWindowShell: View {
             .coordinateSpace(name: "macWindowSpace")
         }
         .tint(resolvedAccentColor)
+        .toggleStyle(SwitchToggleStyle(tint: Color(hex: store.settings.accentColor.toggleTintHex(isDark: isDarkAppearance))))
         .onChange(of: store.activeTaskEditor) { _, newReq in
             if case .edit(let item) = newReq {
                 taskFlightCoordinator.activeEditingBlockId = item.block.id

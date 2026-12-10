@@ -498,6 +498,13 @@ public struct RoweDocument: Identifiable, Codable, Hashable, Sendable {
     public static let taskDayDocumentIdPrefix = "tasks-day-"
     /// Deterministic document ID prefix for Pinboard items.
     public static let pinboardDocumentIdPrefix = "pin-"
+    /// Deterministic document ID for hidden cross-device user preferences (accent color, etc.).
+    public static let preferencesDocumentId = "sys-preferences-v1"
+
+    /// Returns true if this document is an internal hidden preferences container synced across devices.
+    public var isHiddenPreferencesDocument: Bool {
+        id == Self.preferencesDocumentId
+    }
 
     /// Returns true if this document is an internal hidden task container (per-day task doc or legacy Tasks Inbox)
     /// that must not appear in All Docs, Home, Folders, Sidebar, Trash, or Quick Open search.
