@@ -1020,240 +1020,153 @@ struct IOSDocumentEditorView: View {
                         .padding(.horizontal, 12)
                         .padding(.bottom, 8)
                         .transition(.roweConvergeUnblur)
-                } else if isKeyboardVisible {
-                    keyboardFormattingBar
-                        .padding(.horizontal, 12)
-                        .padding(.bottom, 8)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
                 } else {
-                    normalBottomBar
-                        .padding(.horizontal, 18)
-                        .padding(.bottom, 10)
+                    morphingBottomBar
+                        .padding(.horizontal, isKeyboardVisible ? 12 : 16)
+                        .padding(.bottom, isKeyboardVisible ? 8 : 10)
                 }
             }
         }
     }
 
-    private var keyboardFormattingBar: some View {
-        let blockFormatDisabled = isTitleFocused
-        return HStack(spacing: 8) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 14) {
-                    Button {
-                        IOSHaptics.shared.tap()
-                        IOSKeyboard.dismiss()
-                        showInsertSheet = true
-                    } label: {
-                        Image(systemName: "plus.circle.fill")
-                            .font(.system(size: 17, weight: .semibold))
-                    }
+    /// Liquid-morphing bottom toolbar synchronized with keyboard open/close via `.safeAreaInset(edge: .bottom)`.
+    /// Morphs the resting 3-icon glass pill smoothly into the full-width scrollable formatting toolbar using
+    /// `IOSExpandableGlassMenu` (blur-loop + aspect-fit scale + interactive spring) while trailing controls cross-blur.
+    private var morphingBottomBar: some View {
+        let progress: CGFloat = isKeyboardVisible ? 1 : 0
+        let barHeight: CGFloat = 46
+        let labelSize = CGSize(width: 158, height: barHeight)
+        let morphSpring: Animation = reduceMotion
+            ? .easeInOut(duration: 0.18)
+            : .interactiveSpring(response: 0.6, dampingFraction: 0.75)
 
-                    Button {
-                        IOSHaptics.shared.tap()
-                        withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
-                            showKeyboardPhotoPicker = true
-                        }
-                    } label: {
-                        Image(systemName: "photo")
-                            .font(.system(size: 15, weight: .medium))
-                    }
+        return GeometryReader { geo in
+            let expandedWidth = max(labelSize.width, geo.size.width - 54)
 
-                    Button {
-                        IOSHaptics.shared.tap()
-                        IOSKeyboard.dismiss()
-                        withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
-                            showVoiceRecorder = true
-                        }
-                    } label: {
-                        Image(systemName: "waveform")
-                            .font(.system(size: 15, weight: .medium))
-                    }
-
-                    Button {
-                        IOSHaptics.shared.tap()
-                        store.toggleStyleFlagOnSelectionOrBlocks(in: document.id, flag: "bold")
-                    } label: {
-                        Text("B").font(.system(size: 15, weight: .bold))
-                    }
-                    .disabled(blockFormatDisabled)
-                    .opacity(blockFormatDisabled ? 0.35 : 1.0)
-
-                    Button {
-                        IOSHaptics.shared.tap()
-                        store.toggleStyleFlagOnSelectionOrBlocks(in: document.id, flag: "italic")
-                    } label: {
-                        Text("I").font(.system(size: 15, weight: .medium)).italic()
-                    }
-                    .disabled(blockFormatDisabled)
-                    .opacity(blockFormatDisabled ? 0.35 : 1.0)
-
-                    Button {
-                        IOSHaptics.shared.tap()
-                        store.toggleStyleFlagOnSelectionOrBlocks(in: document.id, flag: "strike")
-                    } label: {
-                        Text("S").font(.system(size: 15, weight: .medium)).strikethrough()
-                    }
-                    .disabled(blockFormatDisabled)
-                    .opacity(blockFormatDisabled ? 0.35 : 1.0)
-
-                    Button {
-                        IOSHaptics.shared.tap()
-                        store.toggleStyleFlagOnSelectionOrBlocks(in: document.id, flag: "code")
-                    } label: {
-                        Image(systemName: "chevron.left.forwardslash.chevron.right")
-                            .font(.system(size: 14, weight: .medium))
-                    }
-                    .disabled(blockFormatDisabled)
-                    .opacity(blockFormatDisabled ? 0.35 : 1.0)
-
-                    Button {
-                        IOSHaptics.shared.tap()
-                        updateTargetBlocks {
-                            $0.listStyle = ($0.listStyle == .todo) ? .none : .todo
-                            if $0.listStyle == .todo && $0.task == nil { $0.task = TaskMetadata() }
-                        }
-                    } label: {
-                        Image(systemName: "checkmark.square")
-                            .font(.system(size: 15, weight: .medium))
-                    }
-                    .disabled(blockFormatDisabled)
-                    .opacity(blockFormatDisabled ? 0.35 : 1.0)
-
-                    Button {
-                        IOSHaptics.shared.tap()
-                        updateTargetBlocks { $0.indentLevel = max(0, $0.indentLevel - 1) }
-                    } label: {
-                        Image(systemName: "decrease.indent")
-                            .font(.system(size: 15, weight: .medium))
-                    }
-                    .disabled(blockFormatDisabled)
-                    .opacity(blockFormatDisabled ? 0.35 : 1.0)
-
-                    Button {
-                        IOSHaptics.shared.tap()
-                        updateTargetBlocks { $0.indentLevel = min(8, $0.indentLevel + 1) }
-                    } label: {
-                        Image(systemName: "increase.indent")
-                            .font(.system(size: 15, weight: .medium))
-                    }
-                    .disabled(blockFormatDisabled)
-                    .opacity(blockFormatDisabled ? 0.35 : 1.0)
-
-                    Button {
-                        IOSHaptics.shared.tap()
-                        store.undo(in: document.id)
-                    } label: {
-                        Image(systemName: "arrow.uturn.backward")
-                            .font(.system(size: 15, weight: .medium))
-                    }
-
-                    Button {
-                        IOSHaptics.shared.tap()
-                        store.redo(in: document.id)
-                    } label: {
-                        Image(systemName: "arrow.uturn.forward")
-                            .font(.system(size: 15, weight: .medium))
-                    }
-                }
-                .foregroundStyle(.primary)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-            }
-            .roweIOSGlassCapsule(interactive: true)
-
-            Button {
-                IOSHaptics.shared.tap()
-                focusedBlockId = nil
-                isTitleFocused = false
-                IOSKeyboard.dismiss()
-            } label: {
-                Image(systemName: "keyboard.chevron.compact.down")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .frame(width: 42, height: 42)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(RowePressScaleStyle())
-            .roweIOSGlass(in: Circle(), interactive: true)
-        }
-    }
-
-    private var normalBottomBar: some View {
-        HStack(spacing: 12) {
-            HStack(spacing: 4) {
-                Button {
-                    IOSHaptics.shared.tap()
-                    IOSKeyboard.dismiss()
-                    styleSheetHeight = 436
-                    styleSheetDetent = .height(436)
-                    showStyleSheet = true
+            ZStack(alignment: .leading) {
+                IOSExpandableGlassMenu(
+                    alignment: .leading,
+                    progress: progress,
+                    labelSize: labelSize,
+                    cornerRadius: barHeight / 2
+                ) {
+                    keyboardFormattingScrollContent
+                        .frame(width: expandedWidth, height: barHeight)
                 } label: {
-                    Image(systemName: "paintbrush")
-                        .font(.system(size: 17, weight: .medium))
-                        .frame(width: 46, height: 46)
-                        .contentShape(Rectangle())
+                    restingDocActionPillContent
+                        .frame(width: labelSize.width, height: barHeight)
                 }
-                .buttonStyle(RowePressScaleStyle())
-                .matchedTransitionSource(id: "editor-style", in: editorSheetNS)
+                .roweIOSGlassMorphID("editorBlockFormatMorph", in: editorBottomMorphNS)
+                .zIndex(1)
 
-                Button {
-                    IOSHaptics.shared.tap()
-                    IOSKeyboard.dismiss()
-                    withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
-                        isBlockSelectionMode = true
-                        if let id = store.activeBlockId ?? visibleBlocks.first?.id {
-                            store.selectSingleBlock(id)
-                        }
-                    }
-                } label: {
-                    Image(systemName: "textformat")
-                        .font(.system(size: 17, weight: .medium))
-                        .frame(width: 46, height: 46)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(RowePressScaleStyle())
+                // Trailing controls: resting action circles blur & shrink out as keyboard dismiss circle blooms in
+                ZStack(alignment: .trailing) {
+                    HStack(spacing: 12) {
+                        IOSCompactImagePicker(
+                            clipShape: Circle(),
+                            isPresented: $showPhotoPopover,
+                            label: {
+                                Button {
+                                    IOSHaptics.shared.tap()
+                                    showPhotoPopover.toggle()
+                                } label: {
+                                    Image(systemName: "photo")
+                                        .font(.system(size: 16.5, weight: .medium))
+                                        .foregroundStyle(.primary)
+                                        .frame(width: barHeight, height: barHeight)
+                                        .contentShape(Circle())
+                                }
+                                .buttonStyle(RowePressScaleStyle())
+                            },
+                            onSelection: { item in
+                                handlePickedPhotoItem(item)
+                            }
+                        )
 
-                Button {
-                    IOSHaptics.shared.tap()
-                    IOSKeyboard.dismiss()
-                    showTOCSheet = true
-                } label: {
-                    Image(systemName: "list.bullet.indent")
-                        .font(.system(size: 17, weight: .medium))
-                        .frame(width: 46, height: 46)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(RowePressScaleStyle())
-                .matchedTransitionSource(id: "editor-toc", in: editorSheetNS)
-            }
-            .foregroundStyle(.primary)
-            .padding(.horizontal, 6)
-            .roweIOSGlassCapsule(interactive: true)
-            .roweIOSGlassMorphID("editorBlockFormatMorph", in: editorBottomMorphNS)
-
-            Spacer()
-
-            HStack(spacing: 14) {
-                IOSCompactImagePicker(
-                    clipShape: Circle(),
-                    isPresented: $showPhotoPopover,
-                    label: {
                         Button {
                             IOSHaptics.shared.tap()
-                            showPhotoPopover.toggle()
+                            IOSKeyboard.dismiss()
+                            withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+                                showVoiceRecorder = true
+                            }
                         } label: {
-                            Image(systemName: "photo")
-                                .font(.system(size: 16.5, weight: .medium))
+                            Image(systemName: "mic.fill")
+                                .font(.system(size: 16, weight: .medium))
                                 .foregroundStyle(.primary)
-                                .frame(width: 46, height: 46)
+                                .frame(width: barHeight, height: barHeight)
                                 .contentShape(Circle())
                         }
                         .buttonStyle(RowePressScaleStyle())
-                    },
-                    onSelection: { item in
-                        handlePickedPhotoItem(item)
+                        .roweIOSGlass(in: Circle(), interactive: true)
+
+                        Button {
+                            IOSHaptics.shared.tap()
+                            IOSKeyboard.dismiss()
+                            showInsertSheet = true
+                        } label: {
+                            Image(systemName: "plus")
+                                .font(.system(size: 19, weight: .semibold))
+                                .foregroundStyle(.primary)
+                                .frame(width: barHeight, height: barHeight)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(RowePressScaleStyle())
+                        .roweIOSGlass(in: Circle(), interactive: true)
+                        .matchedTransitionSource(id: "editor-insert", in: editorSheetNS)
                     }
-                )
+                    .opacity(isKeyboardVisible ? 0 : 1)
+                    .blur(radius: isKeyboardVisible ? 5 : 0)
+                    .scaleEffect(isKeyboardVisible ? 0.5 : 1)
+                    .allowsHitTesting(!isKeyboardVisible)
+
+                    Button {
+                        IOSHaptics.shared.tap()
+                        focusedBlockId = nil
+                        isTitleFocused = false
+                        IOSKeyboard.dismiss()
+                    } label: {
+                        Image(systemName: "keyboard.chevron.compact.down")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(RowePressScaleStyle())
+                    .roweIOSGlass(in: Circle(), interactive: true)
+                    .opacity(isKeyboardVisible ? 1 : 0)
+                    .blur(radius: isKeyboardVisible ? 0 : 5)
+                    .scaleEffect(isKeyboardVisible ? 1 : 0.5)
+                    .allowsHitTesting(isKeyboardVisible)
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            .animation(morphSpring, value: isKeyboardVisible)
+        }
+        .frame(height: barHeight)
+    }
+
+    private var keyboardFormattingScrollContent: some View {
+        let blockFormatDisabled = isTitleFocused
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 16) {
+                Button {
+                    IOSHaptics.shared.tap()
+                    IOSKeyboard.dismiss()
+                    showInsertSheet = true
+                } label: {
+                    Image(systemName: "plus.circle.fill")
+                        .font(.system(size: 17, weight: .semibold))
+                }
+
+                Button {
+                    IOSHaptics.shared.tap()
+                    withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+                        showKeyboardPhotoPicker = true
+                    }
+                } label: {
+                    Image(systemName: "photo")
+                        .font(.system(size: 15, weight: .medium))
+                }
 
                 Button {
                     IOSHaptics.shared.tap()
@@ -1262,31 +1175,152 @@ struct IOSDocumentEditorView: View {
                         showVoiceRecorder = true
                     }
                 } label: {
-                    Image(systemName: "mic.fill")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(.primary)
-                        .frame(width: 46, height: 46)
-                        .contentShape(Circle())
+                    Image(systemName: "waveform")
+                        .font(.system(size: 15, weight: .medium))
                 }
-                .buttonStyle(RowePressScaleStyle())
-                .roweIOSGlass(in: Circle(), interactive: true)
 
                 Button {
                     IOSHaptics.shared.tap()
-                    IOSKeyboard.dismiss()
-                    showInsertSheet = true
+                    store.toggleStyleFlagOnSelectionOrBlocks(in: document.id, flag: "bold")
                 } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 19, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .frame(width: 46, height: 46)
-                        .contentShape(Circle())
+                    Text("B").font(.system(size: 15, weight: .bold))
                 }
-                .buttonStyle(RowePressScaleStyle())
-                .roweIOSGlass(in: Circle(), interactive: true)
-                .matchedTransitionSource(id: "editor-insert", in: editorSheetNS)
+                .disabled(blockFormatDisabled)
+                .opacity(blockFormatDisabled ? 0.35 : 1.0)
+
+                Button {
+                    IOSHaptics.shared.tap()
+                    store.toggleStyleFlagOnSelectionOrBlocks(in: document.id, flag: "italic")
+                } label: {
+                    Text("I").font(.system(size: 15, weight: .medium)).italic()
+                }
+                .disabled(blockFormatDisabled)
+                .opacity(blockFormatDisabled ? 0.35 : 1.0)
+
+                Button {
+                    IOSHaptics.shared.tap()
+                    store.toggleStyleFlagOnSelectionOrBlocks(in: document.id, flag: "strike")
+                } label: {
+                    Text("S").font(.system(size: 15, weight: .medium)).strikethrough()
+                }
+                .disabled(blockFormatDisabled)
+                .opacity(blockFormatDisabled ? 0.35 : 1.0)
+
+                Button {
+                    IOSHaptics.shared.tap()
+                    store.toggleStyleFlagOnSelectionOrBlocks(in: document.id, flag: "code")
+                } label: {
+                    Image(systemName: "chevron.left.forwardslash.chevron.right")
+                        .font(.system(size: 14, weight: .medium))
+                }
+                .disabled(blockFormatDisabled)
+                .opacity(blockFormatDisabled ? 0.35 : 1.0)
+
+                Button {
+                    IOSHaptics.shared.tap()
+                    updateTargetBlocks {
+                        $0.listStyle = ($0.listStyle == .todo) ? .none : .todo
+                        if $0.listStyle == .todo && $0.task == nil { $0.task = TaskMetadata() }
+                    }
+                } label: {
+                    Image(systemName: "checkmark.square")
+                        .font(.system(size: 15, weight: .medium))
+                }
+                .disabled(blockFormatDisabled)
+                .opacity(blockFormatDisabled ? 0.35 : 1.0)
+
+                Button {
+                    IOSHaptics.shared.tap()
+                    updateTargetBlocks { $0.indentLevel = max(0, $0.indentLevel - 1) }
+                } label: {
+                    Image(systemName: "decrease.indent")
+                        .font(.system(size: 15, weight: .medium))
+                }
+                .disabled(blockFormatDisabled)
+                .opacity(blockFormatDisabled ? 0.35 : 1.0)
+
+                Button {
+                    IOSHaptics.shared.tap()
+                    updateTargetBlocks { $0.indentLevel = min(8, $0.indentLevel + 1) }
+                } label: {
+                    Image(systemName: "increase.indent")
+                        .font(.system(size: 15, weight: .medium))
+                }
+                .disabled(blockFormatDisabled)
+                .opacity(blockFormatDisabled ? 0.35 : 1.0)
+
+                Button {
+                    IOSHaptics.shared.tap()
+                    store.undo(in: document.id)
+                } label: {
+                    Image(systemName: "arrow.uturn.backward")
+                        .font(.system(size: 15, weight: .medium))
+                }
+
+                Button {
+                    IOSHaptics.shared.tap()
+                    store.redo(in: document.id)
+                } label: {
+                    Image(systemName: "arrow.uturn.forward")
+                        .font(.system(size: 15, weight: .medium))
+                }
             }
+            .foregroundStyle(.primary)
+            .scrollTargetLayout()
+            .padding(.horizontal, 15)
         }
+        .scrollTargetBehavior(.viewAligned)
+    }
+
+    private var restingDocActionPillContent: some View {
+        HStack(spacing: 4) {
+            Button {
+                IOSHaptics.shared.tap()
+                IOSKeyboard.dismiss()
+                styleSheetHeight = 436
+                styleSheetDetent = .height(436)
+                showStyleSheet = true
+            } label: {
+                Image(systemName: "paintbrush")
+                    .font(.system(size: 17, weight: .medium))
+                    .frame(width: 46, height: 46)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(RowePressScaleStyle())
+            .matchedTransitionSource(id: "editor-style", in: editorSheetNS)
+
+            Button {
+                IOSHaptics.shared.tap()
+                IOSKeyboard.dismiss()
+                withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+                    isBlockSelectionMode = true
+                    if let id = store.activeBlockId ?? visibleBlocks.first?.id {
+                        store.selectSingleBlock(id)
+                    }
+                }
+            } label: {
+                Image(systemName: "textformat")
+                    .font(.system(size: 17, weight: .medium))
+                    .frame(width: 46, height: 46)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(RowePressScaleStyle())
+
+            Button {
+                IOSHaptics.shared.tap()
+                IOSKeyboard.dismiss()
+                showTOCSheet = true
+            } label: {
+                Image(systemName: "list.bullet.indent")
+                    .font(.system(size: 17, weight: .medium))
+                    .frame(width: 46, height: 46)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(RowePressScaleStyle())
+            .matchedTransitionSource(id: "editor-toc", in: editorSheetNS)
+        }
+        .foregroundStyle(.primary)
+        .padding(.horizontal, 6)
     }
 
     private var docInlinePhotoPickerCard: some View {
