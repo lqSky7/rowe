@@ -554,43 +554,60 @@ final class IOSExpandableSearchCoordinator {
     }
 }
 
-/// Interactive Pull-to-Search modifier that bridges any scrollable screen to the shared
-/// `IOSExpandableSearchCoordinator` in `IOSRootShellView`.
+/// Top-overscroll-only Pull-to-Search modifier.
+/// Uses `onScrollGeometryChange` so normal scrolling or swiping inside a ScrollView NEVER
+/// triggers search — only a deliberate pull past the top edge (`>= 78pt` overscroll).
 struct IOSPullDownToSearchModifier: ViewModifier {
     @Binding var isPresented: Bool
     let reduceMotion: Bool
 
+    @State private var pullDistance: CGFloat = 0
+    @State private var hasTriggered = false
+
+    private let triggerThreshold: CGFloat = 78
+
     func body(content: Content) -> some View {
-        let coordinator = IOSExpandableSearchCoordinator.shared
+        let progress = min(1.0, max(0.0, pullDistance / triggerThreshold))
         content
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 24, coordinateSpace: .local)
-                    .onChanged { value in
-                        guard !isPresented && !coordinator.isExpanded else { return }
-                        let dy = value.translation.height
-                        let dx = abs(value.translation.width)
-                        guard dy > 24, dy > dx * 1.6 else { return }
-                        coordinator.handlePullDown(
-                            state: .changed,
-                            translation: dy - 24,
-                            velocity: 0,
-                            reduceMotion: reduceMotion,
-                            onDidExpand: { isPresented = true }
-                        )
+            .onScrollGeometryChange(for: CGFloat.self) { geo in
+                geo.contentOffset.y + geo.contentInsets.top
+            } action: { _, adjustedOffset in
+                let pulled = max(0, -adjustedOffset)
+                pullDistance = pulled
+                if pulled >= triggerThreshold && !hasTriggered && !isPresented {
+                    hasTriggered = true
+                    IOSHaptics.shared.snap()
+                    IOSKeyboard.dismiss()
+                    withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+                        isPresented = true
                     }
-                    .onEnded { value in
-                        guard !isPresented && !coordinator.isExpanded else { return }
-                        let dy = value.translation.height
-                        let velocity = value.predictedEndTranslation.height - dy
-                        coordinator.handlePullDown(
-                            state: .ended,
-                            translation: max(0, dy - 24),
-                            velocity: velocity,
-                            reduceMotion: reduceMotion,
-                            onDidExpand: { isPresented = true }
-                        )
+                } else if pulled < 8 && hasTriggered {
+                    hasTriggered = false
+                }
+            }
+            .overlay(alignment: .top) {
+                if progress > 0.18 && !isPresented {
+                    HStack(spacing: 6) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(progress >= 0.85 ? Color.accentColor : .primary)
+                        if progress > 0.55 {
+                            Text("Search")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(.primary)
+                                .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                        }
                     }
-            )
+                    .padding(.horizontal, progress > 0.55 ? 14 : 10)
+                    .frame(height: 34)
+                    .roweIOSGlassCapsule(interactive: false)
+                    .scaleEffect(0.68 + 0.32 * progress)
+                    .opacity(Double(min(1.0, progress * 1.4)))
+                    .padding(.top, 10)
+                    .allowsHitTesting(false)
+                    .animation(.interactiveSpring(response: 0.22, dampingFraction: 0.85), value: progress > 0.55)
+                }
+            }
     }
 }
 
@@ -749,106 +766,6 @@ private struct IOSExpandableGlassSurfaceModifier: ViewModifier {
         } else {
             content
                 .roweIOSGlassRoundedRect(radius: cornerRadius, interactive: true)
-        }
-    }
-}
-
-private struct IOSRoweAccentColorKey: EnvironmentKey {
-    static let defaultValue: Color = .accentColor
-}
-
-extension EnvironmentValues {
-    /// Resolved Rowe app accent color propagated from `IOSRootShellView` into popovers and sheets.
-    var roweAccentColor: Color {
-        get { self[IOSRoweAccentColorKey.self] }
-        set { self[IOSRoweAccentColorKey.self] = newValue }
-    }
-}
-
-/// Custom Liquid Glass dropdown picker for iOS (default replacement for SwiftUI's default popup `Picker`).
-/// Selection highlight and checkmark inherit `roweAccentColor`; popup item text stays `.primary`.
-struct IOSGlassMenuPicker<Item: Hashable>: View {
-    @Environment(\.roweAccentColor) private var roweAccentColor
-
-    let items: [Item]
-    @Binding var selection: Item
-    let titleForItem: (Item) -> String
-    var onSelect: ((Item) -> Void)?
-
-    @State private var isOpen = false
-
-    init(
-        items: [Item],
-        selection: Binding<Item>,
-        titleForItem: @escaping (Item) -> String,
-        onSelect: ((Item) -> Void)? = nil
-    ) {
-        self.items = items
-        self._selection = selection
-        self.titleForItem = titleForItem
-        self.onSelect = onSelect
-    }
-
-    var body: some View {
-        Button {
-            IOSHaptics.shared.tap()
-            withAnimation(.spring(response: 0.26, dampingFraction: 0.82)) {
-                isOpen.toggle()
-            }
-        } label: {
-            HStack(spacing: 6) {
-                Text(titleForItem(selection))
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(.primary)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .contentShape(Capsule())
-        }
-        .buttonStyle(RowePressScaleStyle())
-        .roweIOSGlassCapsule(interactive: true)
-        .popover(isPresented: $isOpen, arrowEdge: .bottom) {
-            VStack(alignment: .leading, spacing: 3) {
-                ForEach(items, id: \.self) { item in
-                    let isSelected = item == selection
-                    Button {
-                        IOSHaptics.shared.tap()
-                        selection = item
-                        onSelect?(item)
-                        isOpen = false
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(roweAccentColor)
-                                .opacity(isSelected ? 1 : 0)
-                                .frame(width: 16)
-
-                            Text(titleForItem(item))
-                                .font(.system(size: 14.5, weight: isSelected ? .semibold : .regular))
-                                .foregroundStyle(.primary)
-
-                            Spacer(minLength: 14)
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 9)
-                        .background(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(isSelected ? roweAccentColor.opacity(0.18) : Color.clear)
-                        )
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(6)
-            .frame(minWidth: 190)
-            .roweIOSGlassRoundedRect(radius: 16, interactive: false)
-            .presentationCompactAdaptation(.popover)
-            .presentationBackground(.clear)
         }
     }
 }

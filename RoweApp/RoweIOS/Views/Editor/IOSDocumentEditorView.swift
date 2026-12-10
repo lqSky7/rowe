@@ -1213,19 +1213,15 @@ struct IOSDocumentEditorView: View {
                         .padding(.horizontal, 12)
                         .padding(.bottom, 8)
                         .transition(.roweConvergeUnblur)
+                } else if isBlockSelectionMode {
+                    blockSelectionFormatSheet
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 8)
+                        .transition(.roweConvergeUnblur)
                 } else {
-                    IOSExpandableGlassMenu(
-                        alignment: .bottomLeading,
-                        progress: isBlockSelectionMode ? 1 : 0,
-                        labelSize: CGSize(width: 320, height: 46),
-                        cornerRadius: isBlockSelectionMode ? 26 : 23
-                    ) {
-                        blockSelectionFormatSheet
-                    } label: {
-                        morphingBottomBar
-                    }
-                    .padding(.horizontal, isBlockSelectionMode ? 12 : (isKeyboardVisible ? 12 : 16))
-                    .padding(.bottom, isBlockSelectionMode ? 8 : (isKeyboardVisible ? 8 : 10))
+                    morphingBottomBar
+                        .padding(.horizontal, isKeyboardVisible ? 12 : 16)
+                        .padding(.bottom, isKeyboardVisible ? 8 : 10)
                 }
             }
         }

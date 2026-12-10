@@ -539,35 +539,23 @@ private struct IOSConnectionEditorSheet: View {
     @ViewBuilder
     private var scopePermissionsSection: some View {
         Section {
-            HStack {
-                Text("Documents")
-                Spacer()
-                IOSGlassMenuPicker(
-                    items: ConnectionDocumentScope.allCases,
-                    selection: $connection.documentScope,
-                    titleForItem: \.rawValue
-                )
+            Picker("Documents", selection: $connection.documentScope) {
+                ForEach(ConnectionDocumentScope.allCases, id: \.self) { scope in
+                    Text(scope.rawValue).tag(scope)
+                }
             }
             if connection.documentScope == .selectedFolders {
                 selectedFoldersRows
             }
-            HStack {
-                Text("Permission")
-                Spacer()
-                IOSGlassMenuPicker(
-                    items: ConnectionPermission.allCases,
-                    selection: $connection.permission,
-                    titleForItem: \.rawValue
-                )
+            Picker("Permission", selection: $connection.permission) {
+                ForEach(ConnectionPermission.allCases, id: \.self) { perm in
+                    Text(perm.rawValue).tag(perm)
+                }
             }
-            HStack {
-                Text("Access Mode")
-                Spacer()
-                IOSGlassMenuPicker(
-                    items: ConnectionAccessMode.allCases,
-                    selection: $connection.accessMode,
-                    titleForItem: \.rawValue
-                )
+            Picker("Access Mode", selection: $connection.accessMode) {
+                ForEach(ConnectionAccessMode.allCases, id: \.self) { mode in
+                    Text(mode.rawValue).tag(mode)
+                }
             }
         } header: {
             Text("Scope & Permissions")
