@@ -80,9 +80,9 @@ struct IOSPinboardView: View {
             }
             if !q.isEmpty {
                 let matched = pin.text.localizedCaseInsensitiveContains(q)
-                    || (pin.link?.title.localizedCaseInsensitiveContains(q) ?? false)
+                    || (pin.link?.title?.localizedCaseInsensitiveContains(q) ?? false)
                     || (pin.link?.domain.localizedCaseInsensitiveContains(q) ?? false)
-                    || (pin.link?.summary.localizedCaseInsensitiveContains(q) ?? false)
+                    || (pin.link?.summary?.localizedCaseInsensitiveContains(q) ?? false)
                     || (pin.extractedOCRText?.localizedCaseInsensitiveContains(q) ?? false)
                     || pin.effectiveTags.contains(where: { $0.localizedCaseInsensitiveContains(q) || (q.hasPrefix("#") && $0.localizedCaseInsensitiveContains(String(q.dropFirst()))) })
                 if !matched { return false }
