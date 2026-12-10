@@ -53,15 +53,12 @@ struct IOSHomeView: View {
 
         let trimmedQuery = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         let isSearching = !trimmedQuery.isEmpty
-        let allActive: [RoweDocument]
-        if isSearching {
-            let q = trimmedQuery.lowercased()
-            allActive = unfiltered.filter {
+        let q = trimmedQuery.lowercased()
+        let allActive: [RoweDocument] = isSearching
+            ? unfiltered.filter {
                 $0.displayTitle.lowercased().contains(q) || $0.previewSnippet.lowercased().contains(q)
             }
-        } else {
-            allActive = unfiltered
-        }
+            : unfiltered
         let carousel = showStarredOnly ? allActive.filter(\.isStarred) : allActive
         let orderedFolders = store.sortedFolders
 
