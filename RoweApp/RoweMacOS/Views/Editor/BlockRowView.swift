@@ -23,6 +23,7 @@ struct BlockRowView: View, Equatable {
     let evaluatedTableCells: [[EvaluatedTableCell]]?
     let completedTaskStyle: CompletedTaskStyle
     let largeDocumentImages: Bool
+    let prefersDarkCheckmark: Bool
     let reduceMotion: Bool
     var onOpenSlashMenu: (_ blockId: String, _ caretWindowRect: CGRect?) -> Void
 
@@ -38,6 +39,7 @@ struct BlockRowView: View, Equatable {
         lhs.evaluatedTableCells == rhs.evaluatedTableCells &&
         lhs.completedTaskStyle == rhs.completedTaskStyle &&
         lhs.largeDocumentImages == rhs.largeDocumentImages &&
+        lhs.prefersDarkCheckmark == rhs.prefersDarkCheckmark &&
         lhs.reduceMotion == rhs.reduceMotion
     }
 
@@ -118,6 +120,7 @@ struct BlockRowView: View, Equatable {
                             evaluatedTableCells: nil,
                             completedTaskStyle: completedTaskStyle,
                             largeDocumentImages: largeDocumentImages,
+                            prefersDarkCheckmark: prefersDarkCheckmark,
                             reduceMotion: reduceMotion,
                             onOpenSlashMenu: onOpenSlashMenu
                         )
@@ -161,7 +164,7 @@ struct BlockRowView: View, Equatable {
 
     private var blockHandle: some View {
         let showSelector = isHovered || isBlockSelected || isBlockSelectionMode
-        let prefersDarkCheck = store.settings.accentColor.prefersDarkForeground(isDark: effectiveColorScheme == .dark)
+        let prefersDarkCheck = prefersDarkCheckmark
 
         return ZStack {
             if isBlockSelected {
@@ -237,59 +240,15 @@ struct BlockRowView: View, Equatable {
 
     @ViewBuilder
     private func inactiveLightweightTextView(shouldStrike: Bool) -> some View {
-        let attr = RoweBlockTextView.cachedDisplayAttributedString(
-            for: block,
+        RoweStaticBlockTextView(
+            block: block,
             fontFamily: effectiveFontFamily,
             textColor: resolvedNSColor,
-            isStruckCompletedTask: shouldStrike
+            isStruckCompletedTask: shouldStrike,
+            onTapCharacterIndex: { offset in
+                store.enterInlineEditing(blockId: block.id, utf16Offset: offset)
+            }
         )
-        let textAlignment: TextAlignment = {
-            switch block.alignment {
-            case .leading, .justified: return .leading
-            case .center: return .center
-            case .trailing: return .trailing
-            }
-        }()
-        let minHeight: CGFloat = {
-            switch block.textStyle {
-            case .title: return 34
-            case .subtitle: return 27
-            case .heading: return 24
-            case .strong: return 22
-            case .body: return 22
-            case .caption: return 18
-            default: return 22
-            }
-        }()
-
-        Text(block.content.isEmpty ? AttributedString(" ") : attr)
-            .font(CraftTheme.font(for: block.textStyle, family: effectiveFontFamily, isBold: block.isBold))
-            .lineSpacing(block.textStyle == .body ? 4 : 3)
-            .multilineTextAlignment(textAlignment)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 2)
-            .padding(.vertical, 2)
-            .frame(maxWidth: .infinity, minHeight: minHeight, alignment: blockFrameAlignment)
-            .overlay {
-                GeometryReader { geo in
-                    Color.clear
-                        .contentShape(Rectangle())
-                        .gesture(
-                            SpatialTapGesture()
-                                .onEnded { value in
-                                    let offset = RoweBlockTextView.characterIndex(
-                                        at: value.location,
-                                        width: geo.size.width,
-                                        block: block,
-                                        fontFamily: effectiveFontFamily,
-                                        textColor: resolvedNSColor,
-                                        isStruckCompletedTask: shouldStrike
-                                    )
-                                    store.enterInlineEditing(blockId: block.id, utf16Offset: offset)
-                                }
-                        )
-                }
-            }
     }
 
     private var blockFrameAlignment: Alignment {
@@ -350,18 +309,20 @@ struct BlockRowView: View, Equatable {
             listPrefixView
 
             VStack(alignment: .leading, spacing: 4) {
-                ZStack(alignment: .leading) {
+                ZStack(alignment: .topLeading) {
                     if block.content.isEmpty && isActiveBlock && block.textStyle == .body && block.listStyle == .none {
                         Text("Type '/' for commands…")
                             .font(CraftTheme.font(for: .body, family: effectiveFontFamily))
                             .foregroundStyle(.tertiary)
-                            .padding(.leading, 3)
+                            .padding(.top, 2)
+                            .padding(.leading, 2)
                             .allowsHitTesting(false)
                     } else if block.content.isEmpty && block.textStyle != .body {
                         Text(block.textStyle.displayName)
                             .font(CraftTheme.font(for: block.textStyle, family: effectiveFontFamily, isBold: block.isBold))
                             .foregroundStyle(.tertiary)
-                            .padding(.leading, 3)
+                            .padding(.top, 2)
+                            .padding(.leading, 2)
                             .allowsHitTesting(false)
                     }
 
@@ -469,6 +430,9 @@ struct BlockRowView: View, Equatable {
                                     HapticsManager.shared.tap()
                                     _ = store.insertImageBlock(in: documentId, after: block.id, imageBase64: b64)
                                 }
+                            },
+                            onRegisterPendingFlush: { handler in
+                                store.pendingTextFlushHandler = handler
                             }
                         )
                     } else {
@@ -573,7 +537,7 @@ struct BlockRowView: View, Equatable {
         case .todo:
             TaskCheckboxControl(
                 state: block.task?.state ?? .pending,
-                prefersDarkCheckmark: store.settings.accentColor.prefersDarkForeground(isDark: effectiveColorScheme == .dark)
+                prefersDarkCheckmark: prefersDarkCheckmark
             ) { newState in
                 store.setTaskState(docId: documentId, blockId: block.id, state: newState)
             }

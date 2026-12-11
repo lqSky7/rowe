@@ -21,7 +21,7 @@ struct PinboardView: View {
     @State private var selectedFilter: MacPinMediaFilter = .all
     @State private var selectedTag: String? = nil
     @State private var searchText: String = ""
-    @State private var bubbleCoordinator = MacPinBubbleCoordinator()
+    @State private var showPinComposer: Bool = false
     @State private var activeDetailPinId: String? = nil
     @State private var isDropTargeted: Bool = false
     @State private var keyMonitor: Any? = nil
@@ -119,7 +119,6 @@ struct PinboardView: View {
                                     ForEach(pins) { doc in
                                         if let pin = doc.pinMetadata {
                                             let isPicked = selectedPinIds.contains(doc.id)
-                                            let isInFlight = bubbleCoordinator.inFlightPinId == doc.id
                                             MacPinMasonryCard(
                                                 doc: doc,
                                                 pin: pin,
@@ -146,12 +145,8 @@ struct PinboardView: View {
                                                 }
                                             )
                                             .equatable()
-                                            .opacity(isInFlight ? 0 : 1)
                                             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("pinboardCanvas")) } action: { rect in
                                                 pinFrames[doc.id] = rect
-                                                if doc.id == pins.first?.id && rect.width > 40 {
-                                                    bubbleCoordinator.topLeftSlotRect = rect
-                                                }
                                             }
                                         }
                                     }
@@ -187,7 +182,7 @@ struct PinboardView: View {
                             .simultaneousGesture(
                                 DragGesture(minimumDistance: 8, coordinateSpace: .named("pinboardCanvas"))
                                     .onChanged { value in
-                                        guard !bubbleCoordinator.isExpanded && activeDetailPinId == nil else { return }
+                                        guard !showPinComposer && activeDetailPinId == nil else { return }
                                         if dragStartPoint == nil {
                                             dragStartPoint = value.startLocation
                                             let additive = NSEvent.modifierFlags.intersection([.command, .shift]).isEmpty == false
@@ -210,17 +205,6 @@ struct PinboardView: View {
                         }
                     }
                 }
-                .blur(radius: CGFloat(6.5 * max(0.0, min(1.0, bubbleCoordinator.settledBlurProgress))))
-
-                // Full-Bottom Liquid Glass Bubble Composer (lnreader-ios onboarding style)
-                MacPinComposerOverlay(
-                    store: store,
-                    coordinator: bubbleCoordinator,
-                    canvasSize: geo.size,
-                    resolvedAccent: resolvedAccent,
-                    onAccentForeground: onAccentForeground,
-                    isHiddenForSelection: !selectedPinIds.isEmpty || activeDetailPinId != nil
-                )
 
                 // Bottom Floating Batch Action Dock or Undo Banner
                 VStack {
@@ -231,11 +215,35 @@ struct PinboardView: View {
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     } else if !recentlyDeletedPinIds.isEmpty {
                         undoDeleteBanner(pinIds: recentlyDeletedPinIds)
-                            .padding(.bottom, 86)
+                            .padding(.bottom, 24)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                 }
                 .animation(.spring(response: 0.30, dampingFraction: 0.84), value: !selectedPinIds.isEmpty)
+
+                // Clean Task-Style Centered Pin Composer Popover
+                if showPinComposer {
+                    Color.black.opacity(isDark ? 0.36 : 0.16)
+                        .ignoresSafeArea()
+                        .onTapGesture {
+                            withAnimation(CraftTheme.microSpring(reduceMotion: store.settings.reduceAnimations)) {
+                                showPinComposer = false
+                            }
+                        }
+                        .transition(.opacity)
+
+                    MacPinComposerPopover(
+                        store: store,
+                        resolvedAccent: resolvedAccent,
+                        onAccentForeground: onAccentForeground,
+                        onClose: {
+                            withAnimation(CraftTheme.microSpring(reduceMotion: store.settings.reduceAnimations)) {
+                                showPinComposer = false
+                            }
+                        }
+                    )
+                    .transition(.roweConvergeUnblur)
+                }
 
                 // Sculptural Frosted-Glass Pin Detail Modal
                 if let id = activeDetailPinId,
@@ -388,6 +396,13 @@ struct PinboardView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
             .roweGlassCapsule(interactive: true)
+
+            GlassPillButton("Add Pin", systemImage: "plus", tint: resolvedAccent) {
+                withAnimation(CraftTheme.microSpring(reduceMotion: store.settings.reduceAnimations)) {
+                    showPinComposer = true
+                }
+            }
+            .help("New Pin (⌘N)")
 
             RoweGlassCircleMenu(
                 systemImage: "square.and.arrow.up",
@@ -674,7 +689,9 @@ struct PinboardView: View {
                 actionTitle: "Open Pin Bubble",
                 isPaused: store.settings.reduceAnimations
             ) {
-                bubbleCoordinator.open(reduceMotion: store.settings.reduceAnimations)
+                withAnimation(CraftTheme.microSpring(reduceMotion: store.settings.reduceAnimations)) {
+                    showPinComposer = true
+                }
             }
         }
     }
@@ -737,8 +754,10 @@ struct PinboardView: View {
                     closeDetailModal()
                     return nil
                 }
-                if bubbleCoordinator.isExpanded {
-                    bubbleCoordinator.closeAndReset(reduceMotion: store.settings.reduceAnimations)
+                if showPinComposer {
+                    withAnimation(CraftTheme.microSpring(reduceMotion: store.settings.reduceAnimations)) {
+                        showPinComposer = false
+                    }
                     return nil
                 }
                 if !selectedPinIds.isEmpty {
@@ -750,7 +769,7 @@ struct PinboardView: View {
             let key = event.charactersIgnoringModifiers?.lowercased()
             let isTypingInField = (NSApp.keyWindow?.firstResponder as? NSTextView) != nil
 
-            if mods == .command && key == "a" && !isTypingInField && activeDetailPinId == nil && !bubbleCoordinator.isExpanded {
+            if mods == .command && key == "a" && !isTypingInField && activeDetailPinId == nil && !showPinComposer {
                 selectedPinIds = Set(filteredPins.map(\.id))
                 return nil
             }
@@ -762,11 +781,13 @@ struct PinboardView: View {
                 showUndoToast(for: toDelete)
                 return nil
             }
-            if mods == .command && key == "n" && !bubbleCoordinator.isExpanded && activeDetailPinId == nil {
-                bubbleCoordinator.open(reduceMotion: store.settings.reduceAnimations)
+            if mods == .command && key == "n" && !showPinComposer && activeDetailPinId == nil {
+                withAnimation(CraftTheme.microSpring(reduceMotion: store.settings.reduceAnimations)) {
+                    showPinComposer = true
+                }
                 return nil
             }
-            if mods == .command && key == "v" && !isTypingInField && !bubbleCoordinator.isExpanded && activeDetailPinId == nil {
+            if mods == .command && key == "v" && !isTypingInField && !showPinComposer && activeDetailPinId == nil {
                 if handleClipboardPaste() {
                     return nil
                 }

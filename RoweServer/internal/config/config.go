@@ -6,19 +6,37 @@ import (
 	"log"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
+// Hardcoded allowlist of authorized Rowe cloud storage accounts.
+// Only these accounts are permitted to register, sign in, sync, or use cloud storage.
+var allowedCloudEmails = map[string]struct{}{
+	"cafkeemail@gmail.com":  {},
+	"achubadyal4@gmail.com": {},
+}
+
 // Config holds all runtime configuration loaded from environment variables.
 type Config struct {
-	Addr             string
-	DBPath           string
-	JWTSecret        []byte
-	AccessTokenTTL   time.Duration
-	RefreshTokenTTL  time.Duration
-	CORSAllowedOrigins string
-	RateLimitPerMin  int
-	AuthRatePerMin   int
+	Addr                          string
+	DBPath                        string
+	JWTSecret                     []byte
+	AccessTokenTTL                time.Duration
+	RefreshTokenTTL               time.Duration
+	CORSAllowedOrigins            string
+	RateLimitPerMin               int
+	AuthRatePerMin                int
+	DisableCloudAllowlistForTests bool
+}
+
+// IsCloudEmailAllowed returns true strictly for the hardcoded authorized Rowe cloud users.
+func (c Config) IsCloudEmailAllowed(email string) bool {
+	if c.DisableCloudAllowlistForTests {
+		return true
+	}
+	_, ok := allowedCloudEmails[strings.ToLower(strings.TrimSpace(email))]
+	return ok
 }
 
 func Load() Config {

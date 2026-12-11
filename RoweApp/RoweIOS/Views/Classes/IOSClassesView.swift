@@ -13,7 +13,6 @@ struct IOSClassesView: View {
 
     @State private var searchText: String = ""
     @State private var sortOption: ClassSortOption = .recent
-    @State private var showSortGlassMenu: Bool = false
     @State private var customizingClassDoc: RoweDocument? = nil
     @State private var renamingDocId: String? = nil
     @State private var renameDraft: String = ""
@@ -127,84 +126,6 @@ struct IOSClassesView: View {
         .navigationTitle("Classes")
         .navigationBarTitleDisplayMode(.large)
         .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search classes")
-        .overlay(alignment: .topTrailing) {
-            let menuSpring: Animation = store.settings.reduceAnimations
-                ? .easeInOut(duration: 0.16)
-                : .interactiveSpring(response: 0.52, dampingFraction: 0.78)
-            ZStack(alignment: .topTrailing) {
-                if showSortGlassMenu {
-                    Color.black.opacity(0.001)
-                        .ignoresSafeArea()
-                        .onTapGesture {
-                            withAnimation(menuSpring) { showSortGlassMenu = false }
-                        }
-                }
-                if showSortGlassMenu {
-                    IOSExpandableGlassMenu(
-                        alignment: .topTrailing,
-                        progress: showSortGlassMenu ? 1 : 0,
-                        labelSize: CGSize(width: 40, height: 40),
-                        cornerRadius: 20
-                    ) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Text("Sort Classes")
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .foregroundStyle(.secondary)
-                                Spacer()
-                                Button {
-                                    IOSHaptics.shared.tap()
-                                    withAnimation(menuSpring) { showSortGlassMenu = false }
-                                } label: {
-                                    Image(systemName: "xmark")
-                                        .font(.system(size: 10, weight: .bold))
-                                        .foregroundStyle(.secondary)
-                                        .frame(width: 22, height: 22)
-                                        .background(Circle().fill(Color.primary.opacity(0.08)))
-                                }
-                                .buttonStyle(.plain)
-                            }
-                            ForEach(ClassSortOption.allCases, id: \.self) { option in
-                                let isSelected = sortOption == option
-                                Button {
-                                    IOSHaptics.shared.tap()
-                                    withAnimation(menuSpring) {
-                                        sortOption = option
-                                        showSortGlassMenu = false
-                                    }
-                                } label: {
-                                    HStack {
-                                        Text(option.rawValue)
-                                            .font(.system(size: 14, weight: isSelected ? .semibold : .regular))
-                                        Spacer()
-                                        if isSelected {
-                                            Image(systemName: "checkmark")
-                                                .font(.system(size: 12, weight: .bold))
-                                                .foregroundStyle(Color(hex: store.settings.accentColor.resolvedHex(isDark: colorScheme == .dark)))
-                                        }
-                                    }
-                                    .foregroundStyle(.primary)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 8)
-                                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(isSelected ? Color.primary.opacity(0.08) : .clear))
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(12)
-                        .frame(width: 224)
-                    } label: {
-                        Image(systemName: "arrow.up.arrow.down")
-                            .font(.system(size: 15, weight: .semibold))
-                            .frame(width: 40, height: 40)
-                    }
-                    .padding(.top, 6)
-                    .padding(.trailing, 14)
-                    .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .topTrailing)))
-                }
-            }
-            .animation(menuSpring, value: showSortGlassMenu)
-        }
         .toolbar {
             iosSettingsAvatarToolbarItem(
                 space: store.space,
@@ -214,10 +135,11 @@ struct IOSClassesView: View {
                 action: onOpenSettings
             )
             ToolbarItemGroup(placement: .topBarTrailing) {
-                Button {
-                    IOSHaptics.shared.tap()
-                    withAnimation(store.settings.reduceAnimations ? .easeInOut(duration: 0.16) : .interactiveSpring(response: 0.52, dampingFraction: 0.78)) {
-                        showSortGlassMenu.toggle()
+                Menu {
+                    Picker("Sort Classes", selection: $sortOption) {
+                        ForEach(ClassSortOption.allCases, id: \.self) { option in
+                            Text(option.rawValue).tag(option)
+                        }
                     }
                 } label: {
                     Image(systemName: "arrow.up.arrow.down")

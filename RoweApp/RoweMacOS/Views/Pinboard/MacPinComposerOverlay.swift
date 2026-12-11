@@ -123,622 +123,371 @@ enum MacPinImageEncoder {
     }
 }
 
-// MARK: - macOS Full-Bottom Liquid Glass Bubble Coordinator
+// MARK: - Native AppKit Multi-Line Pin Input (Matching TaskEditorTextView)
 
-enum MacPinBubbleMode: Equatable {
-    case resting
-    case draggingUp
-    case composing
-    case launching
+private struct PinComposerTextView: NSViewRepresentable {
+    @Binding var text: String
+    var onSubmit: () -> Void
+    var onPasteImage: (NSImage) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeNSView(context: Context) -> PinInputNSTextView {
+        let tv = PinInputNSTextView()
+        tv.delegate = context.coordinator
+        tv.coordinator = context.coordinator
+        tv.drawsBackground = false
+        tv.isRichText = false
+        tv.allowsUndo = true
+        tv.font = NSFont.systemFont(ofSize: 15.5, weight: .regular)
+        tv.textColor = NSColor.labelColor
+        tv.insertionPointColor = NSColor.labelColor
+        tv.isHorizontallyResizable = false
+        tv.isVerticallyResizable = true
+        tv.textContainerInset = NSSize(width: 0, height: 2)
+        tv.textContainer?.lineFragmentPadding = 2
+        tv.textContainer?.widthTracksTextView = true
+        tv.textContainer?.containerSize = NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude)
+        tv.string = text
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) {
+            tv.window?.makeFirstResponder(tv)
+            tv.setSelectedRange(NSRange(location: (tv.string as NSString).length, length: 0))
+        }
+        return tv
+    }
+
+    func updateNSView(_ tv: PinInputNSTextView, context: Context) {
+        context.coordinator.parent = self
+        if tv.string != text {
+            let sel = tv.selectedRange()
+            tv.string = text
+            let len = (text as NSString).length
+            tv.setSelectedRange(NSRange(location: min(sel.location, len), length: 0))
+            tv.invalidateIntrinsicContentSize()
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: PinInputNSTextView, context: Context) -> CGSize? {
+        let width = proposal.width ?? 520
+        if abs(nsView.frame.width - width) > 0.5 {
+            nsView.frame.size.width = width
+        }
+        return CGSize(width: width, height: nsView.intrinsicContentSize.height)
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var parent: PinComposerTextView
+        init(parent: PinComposerTextView) { self.parent = parent }
+
+        func textDidChange(_ notification: Notification) {
+            guard let tv = notification.object as? PinInputNSTextView else { return }
+            parent.text = tv.string
+            tv.invalidateIntrinsicContentSize()
+        }
+    }
 }
 
-@MainActor
-@Observable
-final class MacPinBubbleCoordinator {
-    var mode: MacPinBubbleMode = .resting
-    var draftText: String = ""
-    var draftAttachments: [PinMediaAttachment] = []
-    var dragOffsetY: CGFloat = 0
-    var settledBlurProgress: Double = 0.0
-    var launchCenter: CGPoint = .zero
-    var launchSize: CGSize = .zero
-    var launchOpacity: Double = 1.0
-    var topLeftSlotRect: CGRect = CGRect(x: 24, y: 120, width: 240, height: 150)
-    var inFlightPinId: String? = nil
+private final class PinInputNSTextView: NSTextView {
+    weak var coordinator: PinComposerTextView.Coordinator?
 
-    /// Near-transparent backdrop frost used whenever the composer is open but the user is NOT typing.
-    static let idleBlurFloor: Double = 0.07
-
-    @ObservationIgnored private(set) var isTypingIntent: Bool = false
-    @ObservationIgnored var dragBlurCap: Double = 0
-    @ObservationIgnored var isDraggingComposer: Bool = false
-    @ObservationIgnored private var completionTask: Task<Void, Never>?
-    @ObservationIgnored private var settleBlurTask: Task<Void, Never>?
-
-    var settleBlurTarget: Double {
-        isTypingIntent ? 1.0 : Self.idleBlurFloor
+    override var intrinsicContentSize: NSSize {
+        guard let lm = layoutManager, let tc = textContainer else {
+            return NSSize(width: NSView.noIntrinsicMetric, height: 64)
+        }
+        lm.ensureLayout(for: tc)
+        let used = lm.usedRect(for: tc)
+        let h = min(200, max(64, ceil(used.height + textContainerInset.height * 2 + 4)))
+        return NSSize(width: NSView.noIntrinsicMetric, height: h)
     }
 
-    var isExpanded: Bool {
-        mode == .composing || mode == .launching
+    override func keyDown(with event: NSEvent) {
+        let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        if event.keyCode == 36 || event.keyCode == 76 {
+            if mods == .shift {
+                insertNewlineIgnoringFieldEditor(nil)
+                invalidateIntrinsicContentSize()
+                return
+            } else if mods.isEmpty || mods == .command {
+                coordinator?.parent.onSubmit()
+                return
+            }
+        }
+        super.keyDown(with: event)
     }
 
-    var hasReadyContent: Bool {
+    override var readablePasteboardTypes: [NSPasteboard.PasteboardType] {
+        super.readablePasteboardTypes + [.png, .tiff, .fileURL]
+    }
+
+    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(paste(_:)), MacPinImageEncoder.extractImageFromPasteboard(.general) != nil {
+            return true
+        }
+        return super.validateUserInterfaceItem(item)
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        if window?.firstResponder === self,
+           mods == .command,
+           event.charactersIgnoringModifiers?.lowercased() == "v",
+           let img = MacPinImageEncoder.extractImageFromPasteboard(.general) {
+            coordinator?.parent.onPasteImage(img)
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    override func paste(_ sender: Any?) {
+        if let img = MacPinImageEncoder.extractImageFromPasteboard(.general) {
+            coordinator?.parent.onPasteImage(img)
+            return
+        }
+        super.paste(sender)
+    }
+}
+
+// MARK: - Clean Normal Pin Composer Popover (Matching TaskEditorPopover)
+
+struct MacPinComposerPopover: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Bindable var store: WorkspaceStore
+    let resolvedAccent: Color
+    let onAccentForeground: Color
+    let onClose: () -> Void
+
+    @State private var draftText: String = ""
+    @State private var draftAttachments: [PinMediaAttachment] = []
+    @State private var isDropTargeted: Bool = false
+
+    private var hasReadyContent: Bool {
         !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !draftAttachments.isEmpty
     }
 
-    func cancelSettleBlur() {
-        settleBlurTask?.cancel()
-        settleBlurTask = nil
-    }
-
-    func scheduleSettleBlur(after delay: TimeInterval, reduceMotion: Bool) {
-        cancelSettleBlur()
-        settleBlurTask = Task { @MainActor in
-            if delay > 0 {
-                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-            }
-            guard !Task.isCancelled, self.mode == .composing else { return }
-            let bloom: Animation = reduceMotion
-                ? .easeInOut(duration: 0.22)
-                : .spring(response: 0.56, dampingFraction: 1.0)
-            withAnimation(bloom) {
-                self.settledBlurProgress = self.settleBlurTarget
-            }
-        }
-    }
-
-    /// Switches between full typing frost and near-transparent idle frost with the same calm bloom spring.
-    func setTypingIntent(_ typing: Bool, reduceMotion: Bool) {
-        guard isTypingIntent != typing else { return }
-        isTypingIntent = typing
-        guard mode == .composing else { return }
-        scheduleSettleBlur(after: 0, reduceMotion: reduceMotion)
-    }
-
-    func open(reduceMotion: Bool = false) {
-        HapticsManager.shared.tap()
-        withAnimation(reduceMotion ? .easeOut(duration: 0.16) : .spring(response: 0.42, dampingFraction: 0.80)) {
-            mode = .composing
-            dragOffsetY = 0
-            launchOpacity = 1.0
-        }
-    }
-
-    func closeAndReset(reduceMotion: Bool = false) {
-        completionTask?.cancel()
-        cancelSettleBlur()
-        isTypingIntent = false
-        dragBlurCap = 0
-        isDraggingComposer = false
-        withAnimation(reduceMotion ? .easeOut(duration: 0.14) : .spring(response: 0.36, dampingFraction: 0.84)) {
-            mode = .resting
-            dragOffsetY = 0
-            settledBlurProgress = 0
-            launchOpacity = 1.0
-        }
-        draftText = ""
-        draftAttachments = []
-    }
-
-    func launch(store: WorkspaceStore, canvasSize: CGSize, reduceMotion: Bool = false) {
-        guard hasReadyContent else { return }
-        HapticsManager.shared.boundarySnap()
-        cancelSettleBlur()
-        isTypingIntent = false
-        dragBlurCap = 0
-        isDraggingComposer = false
-        withAnimation(reduceMotion ? .easeOut(duration: 0.14) : .spring(response: 0.24, dampingFraction: 0.92)) {
-            settledBlurProgress = 0
-        }
-
-        let created = store.createPin(text: draftText, attachments: draftAttachments)
-        inFlightPinId = created.id
-
-        let targetRect = topLeftSlotRect.width > 40 ? topLeftSlotRect : CGRect(x: 24, y: 120, width: 240, height: 150)
-        launchCenter = CGPoint(x: canvasSize.width * 0.5, y: canvasSize.height * 0.50 + dragOffsetY)
-        launchSize = CGSize(width: min(500, canvasSize.width - 80), height: draftAttachments.isEmpty ? 188 : 268)
-        mode = .launching
-
-        let flightSpring: Animation = reduceMotion
-            ? .easeInOut(duration: 0.20)
-            : .spring(response: 0.46, dampingFraction: 0.84)
-
-        withAnimation(flightSpring) {
-            launchCenter = CGPoint(x: targetRect.midX, y: targetRect.midY)
-            launchSize = CGSize(width: targetRect.width, height: max(120, min(220, targetRect.height)))
-            dragOffsetY = 0
-        }
-
-        completionTask?.cancel()
-        completionTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: reduceMotion ? 180_000_000 : 340_000_000)
-            guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.18)) {
-                self.inFlightPinId = nil
-                self.launchOpacity = 0.0
-            }
-            try? await Task.sleep(nanoseconds: 190_000_000)
-            guard !Task.isCancelled else { return }
-            var tx = Transaction()
-            tx.disablesAnimations = true
-            withTransaction(tx) {
-                self.mode = .resting
-                self.draftText = ""
-                self.draftAttachments = []
-                self.launchOpacity = 1.0
-            }
-        }
-    }
-}
-
-// MARK: - Full-Bottom Liquid Glass Bubble Composer (lnreader-ios Onboarding Style)
-
-struct MacPinComposerOverlay: View {
-    @Environment(\.colorScheme) private var colorScheme
-    @Bindable var store: WorkspaceStore
-    @Bindable var coordinator: MacPinBubbleCoordinator
-    let canvasSize: CGSize
-    let resolvedAccent: Color
-    let onAccentForeground: Color
-    let isHiddenForSelection: Bool
-
-    @State private var isRestingHovered: Bool = false
-    @State private var isDropTargeted: Bool = false
-    @State private var pasteFeedbackMessage: String? = nil
-    @State private var pendingFocusTask: Task<Void, Never>?
-    @FocusState private var isTextFocused: Bool
-
-    private var isDark: Bool { colorScheme == .dark }
-    private var reduceMotion: Bool { store.settings.reduceAnimations }
-    private var flightSettleDelay: TimeInterval { reduceMotion ? 0.14 : 0.34 }
-
     var body: some View {
-        let veilAlpha = (isDark ? 0.24 : 0.12) * max(0.0, min(1.0, coordinator.settledBlurProgress))
-        ZStack(alignment: .bottomTrailing) {
-            // Soft ambient veil gated by settledBlurProgress (transparent while moving/idle, blooms when typing)
-            if coordinator.mode == .composing {
-                Color.black.opacity(veilAlpha)
-                    .ignoresSafeArea()
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        coordinator.closeAndReset(reduceMotion: reduceMotion)
-                    }
-            }
-
-            switch coordinator.mode {
-            case .resting, .draggingUp:
-                if !isHiddenForSelection {
-                    cornerGlassOrb
-                        .transition(.scale(scale: 0.72, anchor: .bottomTrailing).combined(with: .opacity))
-                }
-
-            case .composing:
-                expandedBubbleComposer
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-                    .transition(.scale(scale: 0.86, anchor: .bottomTrailing).combined(with: .opacity))
-
-            case .launching:
-                launchingBubbleGhost
-            }
-        }
-        .frame(width: canvasSize.width, height: canvasSize.height)
-        .onChange(of: coordinator.mode) { _, newMode in
-            if newMode == .composing {
-                let wantsKeyboard = coordinator.draftAttachments.isEmpty
-                coordinator.setTypingIntent(wantsKeyboard, reduceMotion: reduceMotion)
-                coordinator.scheduleSettleBlur(after: 0, reduceMotion: reduceMotion)
-                if wantsKeyboard {
-                    scheduleDeferredFocus(after: flightSettleDelay)
-                } else {
-                    cancelDeferredFocus()
-                }
-            } else {
-                cancelDeferredFocus()
-                isTextFocused = false
-                coordinator.setTypingIntent(false, reduceMotion: reduceMotion)
-            }
-        }
-        .onChange(of: isTextFocused) { _, focused in
-            guard coordinator.mode == .composing else { return }
-            if !focused {
-                cancelDeferredFocus()
-            }
-            coordinator.setTypingIntent(focused, reduceMotion: reduceMotion)
-        }
-        .onDisappear {
-            cancelDeferredFocus()
-            coordinator.cancelSettleBlur()
-        }
-    }
-
-    private func scheduleDeferredFocus(after delay: TimeInterval) {
-        pendingFocusTask?.cancel()
-        pendingFocusTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: UInt64(max(0, delay) * 1_000_000_000))
-            guard !Task.isCancelled, coordinator.mode == .composing, coordinator.isTypingIntent else { return }
-            isTextFocused = true
-        }
-    }
-
-    private func cancelDeferredFocus() {
-        pendingFocusTask?.cancel()
-        pendingFocusTask = nil
-    }
-
-    /// Sculptural iOS-inspired floating Liquid Glass corner orb (tucked bottom-right, pulls up into the big composer)
-    private var cornerGlassOrb: some View {
-        let orbDiameter: CGFloat = 156
-        let lift = max(0, -coordinator.dragOffsetY)
-        let hoverScale: CGFloat = isRestingHovered ? 1.06 : 1.0
-        let dragScale: CGFloat = 1.0 + min(0.14, lift / 420)
-
-        return ZStack {
-            Circle()
-                .fill(.ultraThinMaterial)
-                .overlay {
-                    Circle()
-                        .fill(
-                            RadialGradient(
-                                colors: [
-                                    Color.white.opacity(isDark ? 0.18 : 0.65),
-                                    resolvedAccent.opacity(isDark ? 0.14 : 0.10),
-                                    Color.clear
-                                ],
-                                center: .topLeading,
-                                startRadius: 6,
-                                endRadius: orbDiameter * 0.65
-                            )
-                        )
-                }
-                .overlay {
-                    Circle()
-                        .strokeBorder(
-                            LinearGradient(
-                                colors: [
-                                    Color.white.opacity(isDark ? 0.44 : 0.88),
-                                    Color.white.opacity(isDark ? 0.10 : 0.28),
-                                    resolvedAccent.opacity(isDark ? 0.20 : 0.16)
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            lineWidth: 1.35
-                        )
-                }
-                .shadow(color: .black.opacity(isDark ? 0.48 : 0.18), radius: 24, x: -4, y: 8)
-
-            Image(systemName: "pin.fill")
-                .font(.system(size: 26, weight: .semibold))
-                .foregroundStyle(.primary)
-                .offset(x: -24, y: -24)
-        }
-        .frame(width: orbDiameter, height: orbDiameter)
-        .scaleEffect(hoverScale * dragScale)
-        .offset(x: 42, y: 42 - min(44, lift * 0.45))
-        .contentShape(Circle())
-        .animation(.spring(response: 0.30, dampingFraction: 0.78), value: isRestingHovered)
-        .onHover { isRestingHovered = $0 }
-        .onTapGesture {
-            coordinator.open(reduceMotion: reduceMotion)
-        }
-        .gesture(
-            DragGesture(minimumDistance: 6)
-                .onChanged { value in
-                    if value.translation.height < 0 {
-                        coordinator.mode = .draggingUp
-                        coordinator.dragOffsetY = value.translation.height
-                    }
-                }
-                .onEnded { value in
-                    if value.translation.height < -32 || value.predictedEndTranslation.height < -80 {
-                        coordinator.open(reduceMotion: reduceMotion)
-                    } else {
-                        withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
-                            coordinator.mode = .resting
-                            coordinator.dragOffsetY = 0
-                        }
-                    }
-                }
-        )
-        .onDrop(of: [.image, .fileURL], isTargeted: $isDropTargeted) { providers in
-            coordinator.open(reduceMotion: reduceMotion)
-            handleDroppedProviders(providers)
-            return true
-        }
-        .help("Pin a thought, link, or photo")
-    }
-
-    /// Expanded floating Liquid Glass composer bubble — big, spacious, iOS-inspired desktop card
-    private var expandedBubbleComposer: some View {
-        let cardWidth = min(640, max(480, canvasSize.width - 96))
-
-        return VStack(alignment: .leading, spacing: 14) {
-            // Drag handle + header
+        VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Capsule()
-                    .fill(Color.primary.opacity(0.24))
-                    .frame(width: 40, height: 4)
-                    .frame(maxWidth: .infinity)
-                    .overlay(alignment: .leading) {
-                        HStack(spacing: 6) {
-                            Image(systemName: "pin.fill")
-                                .font(.system(size: 11.5, weight: .semibold))
-                                .foregroundStyle(resolvedAccent)
-                            Text("Pin to Board")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .overlay(alignment: .trailing) {
-                        Button {
-                            HapticsManager.shared.tap()
-                            coordinator.closeAndReset(reduceMotion: reduceMotion)
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundStyle(.secondary)
-                                .frame(width: 28, height: 28)
-                                .background(Circle().fill(Color.primary.opacity(0.08)))
-                                .contentShape(Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .keyboardShortcut(.escape, modifiers: [])
-                    }
+                HStack(spacing: 6) {
+                    Image(systemName: "pin.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(resolvedAccent)
+                    Text("New Pin")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button {
+                    HapticsManager.shared.tap()
+                    onClose()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 24, height: 24)
+                        .background(Circle().fill(Color.primary.opacity(0.08)))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help("Close (Esc)")
+                .keyboardShortcut(.escape, modifiers: [])
             }
 
-            // Visible photo thumbnails strip
-            if !coordinator.draftAttachments.isEmpty {
+            ZStack(alignment: .topLeading) {
+                if draftText.isEmpty {
+                    Text("Write a note, paste a URL or screenshot, or add #tags…")
+                        .font(.system(size: 15.5))
+                        .foregroundStyle(.tertiary)
+                        .padding(.top, 2)
+                        .padding(.leading, 3)
+                        .allowsHitTesting(false)
+                }
+                PinComposerTextView(
+                    text: $draftText,
+                    onSubmit: {
+                        submitPin()
+                    },
+                    onPasteImage: { image in
+                        if let att = MacPinImageEncoder.makeAttachment(from: image) {
+                            HapticsManager.shared.tap()
+                            draftAttachments.append(att)
+                        }
+                    }
+                )
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.vertical, 2)
+
+            if !draftAttachments.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 10) {
-                        ForEach(coordinator.draftAttachments) { att in
+                    HStack(spacing: 8) {
+                        ForEach(draftAttachments) { att in
                             ZStack(alignment: .topTrailing) {
-                                PinCachedCGImageView(
-                                    attachmentId: att.id,
-                                    base64: att.imageBase64,
-                                    dominantHex: att.dominantHex,
-                                    maxPixel: 320,
-                                    contentMode: .fill
-                                )
-                                .frame(width: 96, height: 96)
-                                .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 15, style: .continuous)
-                                        .stroke(Color.primary.opacity(0.14), lineWidth: 0.8)
-                                )
+                                MacPinComposerThumb(attachment: att)
+                                    .frame(width: 72, height: 72)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75)
+                                    )
 
                                 Button {
-                                    withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
-                                        coordinator.draftAttachments.removeAll { $0.id == att.id }
-                                    }
+                                    HapticsManager.shared.tap()
+                                    draftAttachments.removeAll { $0.id == att.id }
                                 } label: {
                                     Image(systemName: "xmark")
                                         .font(.system(size: 9, weight: .bold))
                                         .foregroundStyle(.white)
-                                        .frame(width: 21, height: 21)
-                                        .background(Circle().fill(.black.opacity(0.75)))
-                                        .contentShape(Circle())
+                                        .frame(width: 18, height: 18)
+                                        .background(Circle().fill(Color.black.opacity(0.72)))
                                 }
                                 .buttonStyle(.plain)
-                                .offset(x: 4, y: -4)
+                                .padding(4)
                             }
-                            .padding(.top, 5)
-                            .padding(.trailing, 5)
                         }
                     }
                 }
-                .frame(height: 108)
             }
 
-            // Spacious borderless editorial TextField with explicit .foregroundStyle(.primary)
-            ScrollView {
-                TextField("Pin a thought, link, or drop images…", text: $coordinator.draftText, axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 18, weight: .regular))
-                    .foregroundStyle(.primary)
-                    .focused($isTextFocused)
-                    .lineLimit(5...14)
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
-                    .padding(.vertical, 6)
-                    .padding(.horizontal, 2)
-            }
-            .frame(minHeight: 150, maxHeight: 300)
+            Divider().opacity(0.28)
 
-            if let msg = pasteFeedbackMessage {
-                Text(msg)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .transition(.opacity)
-            }
-
-            // Bottom action strip inside the bubble
             HStack(spacing: 10) {
                 Button {
+                    HapticsManager.shared.tap()
                     let picked = MacPinImageEncoder.pickImagesViaOpenPanel()
                     if !picked.isEmpty {
-                        HapticsManager.shared.tap()
-                        withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
-                            coordinator.draftAttachments.append(contentsOf: picked)
-                        }
+                        draftAttachments.append(contentsOf: picked)
                     }
                 } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "photo.on.rectangle.angled")
-                            .font(.system(size: 13.5, weight: .semibold))
-                        Text("Photos")
-                            .font(.system(size: 13.5, weight: .medium))
+                    HStack(spacing: 5) {
+                        Image(systemName: "photo.badge.plus")
+                            .font(.system(size: 12.5, weight: .medium))
+                        Text("Image")
+                            .font(.system(size: 13, weight: .medium))
                     }
-                    .foregroundStyle(.primary)
-                    .padding(.horizontal, 14)
-                    .frame(height: 38)
-                    .background(Capsule().fill(Color.primary.opacity(isDark ? 0.12 : 0.08)))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Capsule().fill(Color.primary.opacity(0.06)))
                     .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(RowePressScaleButtonStyle())
 
                 Button {
                     if let clipImg = MacPinImageEncoder.extractImageFromPasteboard(.general),
                        let att = MacPinImageEncoder.makeAttachment(from: clipImg) {
                         HapticsManager.shared.tap()
-                        pasteFeedbackMessage = nil
-                        withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
-                            coordinator.draftAttachments.append(att)
-                        }
-                    } else {
-                        withAnimation(.easeOut(duration: 0.18)) {
-                            pasteFeedbackMessage = "No image found in clipboard"
-                        }
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
-                            withAnimation(.easeOut(duration: 0.2)) {
-                                pasteFeedbackMessage = nil
-                            }
-                        }
+                        draftAttachments.append(att)
+                    } else if let str = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                              !str.isEmpty {
+                        HapticsManager.shared.tap()
+                        draftText = draftText.isEmpty ? str : "\(draftText)\n\(str)"
                     }
                 } label: {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 5) {
                         Image(systemName: "doc.on.clipboard")
-                            .font(.system(size: 13, weight: .semibold))
-                        Text("Paste Photo")
-                            .font(.system(size: 13.5, weight: .medium))
+                            .font(.system(size: 12, weight: .medium))
+                        Text("Paste")
+                            .font(.system(size: 13, weight: .medium))
                     }
-                    .foregroundStyle(.primary)
-                    .padding(.horizontal, 14)
-                    .frame(height: 38)
-                    .background(Capsule().fill(Color.primary.opacity(isDark ? 0.12 : 0.08)))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Capsule().fill(Color.primary.opacity(0.06)))
                     .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
-                .help("Paste photo from clipboard")
+                .buttonStyle(RowePressScaleButtonStyle())
 
                 Spacer()
 
-                Text("⌘↩ or swipe up")
-                    .font(.system(size: 11.5, weight: .medium))
+                Text("⏎ Save · ⇧⏎ Newline")
+                    .font(.system(size: 11))
                     .foregroundStyle(.tertiary)
 
                 Button {
-                    coordinator.launch(store: store, canvasSize: canvasSize, reduceMotion: reduceMotion)
+                    submitPin()
                 } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 13, weight: .bold))
-                        Text("Pin")
-                            .font(.system(size: 14, weight: .semibold))
-                    }
-                    .foregroundStyle(coordinator.hasReadyContent ? onAccentForeground : .secondary)
-                    .padding(.horizontal, 18)
-                    .frame(height: 38)
-                    .background(
-                        Capsule()
-                            .fill(coordinator.hasReadyContent ? resolvedAccent : Color.primary.opacity(0.08))
-                    )
-                    .contentShape(Capsule())
+                    Text("Add Pin")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(hasReadyContent ? onAccentForeground : .secondary)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .background(Capsule().fill(hasReadyContent ? resolvedAccent : Color.primary.opacity(0.08)))
+                        .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
-                .disabled(!coordinator.hasReadyContent)
-                .keyboardShortcut(.return, modifiers: .command)
+                .buttonStyle(RowePressScaleButtonStyle())
+                .disabled(!hasReadyContent)
             }
         }
-        .padding(28)
-        .frame(width: cardWidth)
-        .roweGlassRoundedRect(radius: 30, interactive: false)
-        .overlay(
-            RoundedRectangle(cornerRadius: 30, style: .continuous)
-                .strokeBorder(
-                    LinearGradient(
-                        colors: [
-                            Color.white.opacity(isDark ? 0.30 : 0.72),
-                            Color.white.opacity(isDark ? 0.08 : 0.20)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 1.0
+        .padding(20)
+        .frame(width: 560)
+        .background {
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(colorScheme == .dark ? Color(hex: "#1E1E22").opacity(0.96) : Color(nsColor: .windowBackgroundColor).opacity(0.98))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .strokeBorder(isDropTargeted ? resolvedAccent : Color.primary.opacity(0.12), lineWidth: isDropTargeted ? 2 : 1)
                 )
-        )
-        .shadow(color: .black.opacity(isDark ? 0.48 : 0.18), radius: 34, y: 14)
-        .offset(y: coordinator.dragOffsetY)
-        .gesture(
-            DragGesture(minimumDistance: 12)
-                .onChanged { value in
-                    if !coordinator.isDraggingComposer {
-                        coordinator.isDraggingComposer = true
-                        coordinator.dragBlurCap = coordinator.settledBlurProgress
-                        coordinator.cancelSettleBlur()
-                        cancelDeferredFocus()
-                    }
-                    coordinator.dragOffsetY = value.translation.height
-                    let dragDistance = abs(Double(value.translation.height))
-                    coordinator.settledBlurProgress = max(0.0, 1.0 - dragDistance / 64.0) * coordinator.dragBlurCap
-                }
-                .onEnded { value in
-                    coordinator.isDraggingComposer = false
-                    if value.translation.height < -70 && coordinator.hasReadyContent {
-                        coordinator.launch(store: store, canvasSize: canvasSize, reduceMotion: reduceMotion)
-                    } else if value.translation.height > 90 {
-                        coordinator.closeAndReset(reduceMotion: reduceMotion)
-                    } else {
-                        withAnimation(.spring(response: 0.34, dampingFraction: 0.80)) {
-                            coordinator.dragOffsetY = 0
-                        }
-                        coordinator.scheduleSettleBlur(after: 0, reduceMotion: reduceMotion)
-                    }
-                }
-        )
+        }
+        .shadow(color: .black.opacity(colorScheme == .dark ? 0.50 : 0.18), radius: 28, y: 12)
         .onDrop(of: [.image, .fileURL], isTargeted: $isDropTargeted) { providers in
-            handleDroppedProviders(providers)
+            handleDrop(providers)
             return true
         }
     }
 
-    private var launchingBubbleGhost: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let first = coordinator.draftAttachments.first {
-                PinCachedCGImageView(
-                    attachmentId: first.id,
-                    base64: first.imageBase64,
-                    dominantHex: first.dominantHex,
-                    maxPixel: 480,
-                    contentMode: .fill
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipped()
-            }
-            if !coordinator.draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Text(coordinator.draftText)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(.primary)
-                    .lineLimit(4)
-                    .padding(12)
-            }
-        }
-        .frame(width: max(80, coordinator.launchSize.width), height: max(80, coordinator.launchSize.height))
-        .roweGlassRoundedRect(radius: 18, interactive: false)
-        .opacity(coordinator.launchOpacity)
-        .position(coordinator.launchCenter)
-        .allowsHitTesting(false)
+    private func submitPin() {
+        guard hasReadyContent else { return }
+        HapticsManager.shared.tap()
+        _ = store.createPin(text: draftText, attachments: draftAttachments)
+        onClose()
     }
 
-    private func handleDroppedProviders(_ providers: [NSItemProvider]) {
+    private func handleDrop(_ providers: [NSItemProvider]) {
         for provider in providers {
             if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
                 provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
-                    guard let data = item as? Data, let url = URL(dataRepresentation: data, relativeTo: nil) else { return }
+                    guard let data = item as? Data,
+                          let url = URL(dataRepresentation: data, relativeTo: nil),
+                          let att = MacPinImageEncoder.makeAttachment(from: url) else { return }
                     Task { @MainActor in
-                        if let att = MacPinImageEncoder.makeAttachment(from: url) {
-                            coordinator.draftAttachments.append(att)
-                        }
+                        draftAttachments.append(att)
                     }
                 }
-            } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
-                provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
-                    guard let data, let nsImg = NSImage(data: data) else { return }
+            } else if provider.canLoadObject(ofClass: NSImage.self) {
+                provider.loadObject(ofClass: NSImage.self) { obj, _ in
+                    guard let nsImg = obj as? NSImage,
+                          let att = MacPinImageEncoder.makeAttachment(from: nsImg) else { return }
                     Task { @MainActor in
-                        if let att = MacPinImageEncoder.makeAttachment(from: nsImg) {
-                            coordinator.draftAttachments.append(att)
-                        }
+                        draftAttachments.append(att)
                     }
                 }
+            }
+        }
+    }
+}
+
+private struct MacPinComposerThumb: View {
+    let attachment: PinMediaAttachment
+    @State private var cgImage: CGImage? = nil
+
+    var body: some View {
+        let resolved = cgImage ?? PinDecodedImageCache.shared.cachedCGImage(id: attachment.id, maxPixel: 320)
+        Group {
+            if let cg = resolved {
+                Image(decorative: cg, scale: 1.0)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                Rectangle()
+                    .fill(Color.primary.opacity(0.08))
+            }
+        }
+        .task(id: attachment.id) {
+            if cgImage == nil {
+                cgImage = await PinDecodedImageCache.shared.decodeIfNeeded(id: attachment.id, base64: attachment.imageBase64, maxPixel: 320)
             }
         }
     }

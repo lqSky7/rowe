@@ -26,8 +26,9 @@ func newTestServer(t *testing.T) (http.Handler, func()) {
 		AccessTokenTTL:     15 * time.Minute,
 		RefreshTokenTTL:    24 * time.Hour,
 		CORSAllowedOrigins: "*",
-		RateLimitPerMin:    500,
-		AuthRatePerMin:     100,
+		RateLimitPerMin:               500,
+		AuthRatePerMin:                100,
+		DisableCloudAllowlistForTests: true,
 	}
 	return httpapi.NewRouter(st, cfg), func() { _ = st.Close() }
 }
@@ -204,5 +205,56 @@ func TestEndToEndAuthVaultAndZeroKnowledgeSync(t *testing.T) {
 	}
 	if focusResp.StateJSON != sampleFocusJSON || focusResp.UpdatedAt == 0 {
 		t.Fatalf("unexpected focus state response: %+v", focusResp)
+	}
+}
+
+func TestCloudStorageHardcodedAllowlist(t *testing.T) {
+	st, err := store.NewSQLiteStore(":memory:")
+	if err != nil {
+		t.Fatalf("open in-memory sqlite: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	// Production default config (DisableCloudAllowlistForTests == false)
+	cfg := config.Config{
+		Addr:               ":0",
+		DBPath:             ":memory:",
+		JWTSecret:          []byte("0123456789abcdef0123456789abcdef_test_secret"),
+		AccessTokenTTL:     15 * time.Minute,
+		RefreshTokenTTL:    24 * time.Hour,
+		CORSAllowedOrigins: "*",
+		RateLimitPerMin:    500,
+		AuthRatePerMin:     100,
+	}
+	handler := httpapi.NewRouter(st, cfg)
+
+	// Unauthorized email cannot register
+	blocked := doJSON(t, handler, http.MethodPost, "/api/v1/auth/register", "", map[string]any{
+		"email":       "stranger@example.com",
+		"password":    "SuperSecurePass123",
+		"displayName": "Stranger",
+	})
+	if blocked.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for unauthorized register, got %d: %s", blocked.Code, blocked.Body.String())
+	}
+
+	// Both hardcoded authorized accounts succeed
+	for _, allowed := range []string{"cafkeemail@gmail.com", "achubadyal4@gmail.com"} {
+		res := doJSON(t, handler, http.MethodPost, "/api/v1/auth/register", "", map[string]any{
+			"email":       allowed,
+			"password":    "SuperSecurePass123",
+			"displayName": "Allowed",
+		})
+		if res.Code != http.StatusCreated {
+			t.Fatalf("expected 201 for %s, got %d: %s", allowed, res.Code, res.Body.String())
+		}
+		var reg struct {
+			AccessToken string `json:"accessToken"`
+		}
+		_ = json.Unmarshal(res.Body.Bytes(), &reg)
+		pull := doJSON(t, handler, http.MethodGet, "/api/v1/sync/pull?since=0", reg.AccessToken, nil)
+		if pull.Code != http.StatusOK {
+			t.Fatalf("expected 200 sync pull for %s, got %d", allowed, pull.Code)
+		}
 	}
 }

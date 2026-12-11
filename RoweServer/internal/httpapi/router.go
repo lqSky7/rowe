@@ -23,7 +23,20 @@ func NewRouter(st store.Store, cfg config.Config) http.Handler {
 	mcpH := NewMCPHandler(st, hub, cfg)
 	connH := NewConnectionsHandler(st, hub, cfg)
 
-	requireAuth := middleware.RequireAuth(cfg.JWTSecret)
+	baseAuth := middleware.RequireAuth(cfg.JWTSecret)
+	requireAuth := func(next http.Handler) http.Handler {
+		return baseAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !cfg.DisableCloudAllowlistForTests {
+				userID := middleware.UserIDFromContext(r.Context())
+				user, err := st.GetUserByID(r.Context(), userID)
+				if err != nil || !cfg.IsCloudEmailAllowed(user.Email) {
+					writeError(w, http.StatusForbidden, "cloud storage is restricted to authorized Rowe accounts")
+					return
+				}
+			}
+			next.ServeHTTP(w, r)
+		}))
+	}
 	globalLimiter := middleware.NewRateLimiter(cfg.RateLimitPerMin)
 	authLimiter := middleware.NewRateLimiter(cfg.AuthRatePerMin)
 

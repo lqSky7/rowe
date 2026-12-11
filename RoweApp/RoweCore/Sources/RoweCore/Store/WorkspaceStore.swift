@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Observation
 
@@ -138,6 +139,16 @@ public final class WorkspaceStore {
     @ObservationIgnored private var _cachedAllPins: (version: UInt64, value: [RoweDocument])? = nil
     @ObservationIgnored private var _cachedAllPinTags: (version: UInt64, value: [(tag: String, count: Int)])? = nil
     @ObservationIgnored private var _cachedAllTasks: (version: UInt64, value: [ResolvedTaskItem])? = nil
+    @ObservationIgnored private var _cachedVisibleBlocks: [String: (version: UInt64, value: [Block])] = [:]
+    @ObservationIgnored public var pendingTextFlushHandler: (() -> Void)? = nil
+    @ObservationIgnored private var isFlushingPendingText: Bool = false
+
+    public func flushPendingTextEdit() {
+        guard !isFlushingPendingText, let handler = pendingTextFlushHandler else { return }
+        isFlushingPendingText = true
+        defer { isFlushingPendingText = false }
+        handler()
+    }
 
     private func documentIndex(for id: String) -> Int? {
         let docs = self.documents
@@ -779,7 +790,7 @@ public final class WorkspaceStore {
         mutate(&style)
         documents[idx].classCardStyle = style
         documents[idx].isClassDocument = true
-        documents[idx].updatedAt = Date()
+        documents[idx].updatedAt = max(Date(), documents[idx].updatedAt.addingTimeInterval(0.005))
         persistAndReindex(documents[idx])
     }
 
@@ -819,21 +830,21 @@ public final class WorkspaceStore {
     public func updateDocumentTitle(docId: String, title: String) {
         guard let idx = documentIndex(for: docId) else { return }
         documents[idx].title = title
-        documents[idx].updatedAt = Date()
+        documents[idx].updatedAt = max(Date(), documents[idx].updatedAt.addingTimeInterval(0.005))
         persistAndReindex(documents[idx])
     }
 
     public func updateDocumentStyle(docId: String, _ mutate: (inout DocumentStyle) -> Void) {
         guard let idx = documentIndex(for: docId) else { return }
         mutate(&documents[idx].style)
-        documents[idx].updatedAt = Date()
+        documents[idx].updatedAt = max(Date(), documents[idx].updatedAt.addingTimeInterval(0.005))
         persistAndReindex(documents[idx])
     }
 
     public func toggleStarDocument(docId: String) {
         guard let idx = documentIndex(for: docId) else { return }
         documents[idx].isStarred.toggle()
-        documents[idx].updatedAt = Date()
+        documents[idx].updatedAt = max(Date(), documents[idx].updatedAt.addingTimeInterval(0.005))
         persistAndReindex(documents[idx])
     }
 
@@ -859,7 +870,7 @@ public final class WorkspaceStore {
     public func moveDocumentToTrash(docId: String) {
         guard let idx = documentIndex(for: docId) else { return }
         documents[idx].isTrashed = true
-        documents[idx].updatedAt = Date()
+        documents[idx].updatedAt = max(Date(), documents[idx].updatedAt.addingTimeInterval(0.005))
         persistAndReindex(documents[idx], fastSync: true)
         if case .document(let currentId) = currentDestination, currentId == docId {
             navigate(to: .allDocs)
@@ -869,7 +880,7 @@ public final class WorkspaceStore {
     public func restoreDocument(docId: String) {
         guard let idx = documentIndex(for: docId) else { return }
         documents[idx].isTrashed = false
-        documents[idx].updatedAt = Date()
+        documents[idx].updatedAt = max(Date(), documents[idx].updatedAt.addingTimeInterval(0.005))
         persistAndReindex(documents[idx], fastSync: true)
     }
 
@@ -894,7 +905,7 @@ public final class WorkspaceStore {
     public func moveDocument(docId: String, toFolderId folderId: String?) {
         guard let idx = documentIndex(for: docId) else { return }
         documents[idx].folderId = folderId
-        documents[idx].updatedAt = Date()
+        documents[idx].updatedAt = max(Date(), documents[idx].updatedAt.addingTimeInterval(0.005))
         persistAndReindex(documents[idx])
     }
 
@@ -1125,7 +1136,12 @@ public final class WorkspaceStore {
     /// Returns flat visible blocks respecting Craft's flat-indentation toggle folding.
     public func visibleBlocks(in docId: String) -> [Block] {
         guard let doc = document(for: docId) else { return [] }
+        let ver = _documentsVersion
+        if let cached = _cachedVisibleBlocks[docId], cached.version == ver {
+            return cached.value
+        }
         var visible: [Block] = []
+        visible.reserveCapacity(doc.blocks.count)
         var collapsedIndentFloor: Int? = nil
 
         for block in doc.blocks where block.deletedAt == nil {
@@ -1141,30 +1157,52 @@ public final class WorkspaceStore {
                 collapsedIndentFloor = block.indentLevel
             }
         }
+        if _cachedVisibleBlocks.count > 12 {
+            _cachedVisibleBlocks.removeAll(keepingCapacity: true)
+        }
+        _cachedVisibleBlocks[docId] = (ver, visible)
         return visible
     }
 
-    public func mutateBlocks(in docId: String, coalesceUndo: Bool = false, _ transform: (inout [Block]) -> Void) {
+    public func mutateBlocks(
+        in docId: String,
+        coalesceUndo: Bool = false,
+        recomputeTables shouldRecomputeTables: Bool = true,
+        _ transform: (inout [Block]) -> Void
+    ) {
+        if !isFlushingPendingText {
+            flushPendingTextEdit()
+        }
         guard let idx = documentIndex(for: docId) else { return }
-        let beforeSnapshot = EditorUndoSnapshot(
-            blocks: documents[idx].blocks,
-            activeBlockId: activeBlockId,
-            selectedBlockIds: selectedBlockIds,
-            caretUTF16Offset: activeCaretUTF16Offset
-        )
-        undoStack(for: docId).record(before: beforeSnapshot, coalesceWindow: coalesceUndo ? 1.0 : 0.0)
+        let stack = undoStack(for: docId)
+        let window: TimeInterval = coalesceUndo ? 1.0 : 0.0
+        if !stack.shouldCoalesce(window: window) {
+            let beforeSnapshot = EditorUndoSnapshot(
+                blocks: documents[idx].blocks,
+                activeBlockId: activeBlockId,
+                selectedBlockIds: selectedBlockIds,
+                caretUTF16Offset: activeCaretUTF16Offset
+            )
+            stack.record(before: beforeSnapshot, coalesceWindow: window)
+        } else {
+            // Refresh coalesce timestamp & clear redo stack in O(1) without cloning/comparing blocks
+            stack.record(before: EditorUndoSnapshot(blocks: [], activeBlockId: nil, selectedBlockIds: []), coalesceWindow: window)
+        }
         transform(&documents[idx].blocks)
         if documents[idx].blocks.isEmpty {
             let fresh = Block(documentId: docId, content: "")
             documents[idx].blocks.append(fresh)
             activeBlockId = fresh.id
         }
-        documents[idx].updatedAt = Date()
-        recomputeTables(in: documents[idx])
+        documents[idx].updatedAt = max(Date(), documents[idx].updatedAt.addingTimeInterval(0.005))
+        if shouldRecomputeTables {
+            recomputeTables(in: documents[idx])
+        }
         persistAndReindex(documents[idx])
     }
 
     public func undo(in docId: String) {
+        flushPendingTextEdit()
         guard let idx = documentIndex(for: docId) else { return }
         let currentSnapshot = EditorUndoSnapshot(
             blocks: documents[idx].blocks,
@@ -1177,6 +1215,7 @@ public final class WorkspaceStore {
     }
 
     public func redo(in docId: String) {
+        flushPendingTextEdit()
         guard let idx = documentIndex(for: docId) else { return }
         let currentSnapshot = EditorUndoSnapshot(
             blocks: documents[idx].blocks,
@@ -1378,6 +1417,7 @@ public final class WorkspaceStore {
 
     /// Craft Spec 02 §2.1 Return handler: handles empty-list outdent/exit, decoration exit, and mid-text UTF-16 split.
     public func splitBlock(in docId: String, blockId: String, atUTF16Offset offset: Int) {
+        flushPendingTextEdit()
         guard let doc = document(for: docId),
               let idx = doc.blocks.firstIndex(where: { $0.id == blockId }) else { return }
         let block = doc.blocks[idx]
@@ -1457,6 +1497,7 @@ public final class WorkspaceStore {
 
     /// Craft Spec 02 §2.2 Backspace at offset 0 strict 5-step precedence.
     public func backspaceAtStart(in docId: String, blockId: String) {
+        flushPendingTextEdit()
         guard let doc = document(for: docId),
               let idx = doc.blocks.firstIndex(where: { $0.id == blockId }) else { return }
         let block = doc.blocks[idx]
@@ -1532,6 +1573,7 @@ public final class WorkspaceStore {
 
     /// Craft Spec 02 §2.2 Forward Delete at end of block.
     public func forwardDeleteAtEnd(in docId: String, blockId: String) {
+        flushPendingTextEdit()
         let visible = visibleBlocks(in: docId)
         guard let visIdx = visible.firstIndex(where: { $0.id == blockId }), visIdx + 1 < visible.count else { return }
         let current = visible[visIdx]
@@ -1561,14 +1603,22 @@ public final class WorkspaceStore {
     public func updateBlock(in docId: String, blockId: String, coalesceUndo: Bool = false, _ mutate: (inout Block) -> Void) {
         var mutatedTaskTitle: String? = nil
         var updatedScheduleDate: Date? = nil
-        mutateBlocks(in: docId, coalesceUndo: coalesceUndo) { blocks in
+        var mutatedTableBlock = false
+        mutateBlocks(in: docId, coalesceUndo: coalesceUndo, recomputeTables: false) { blocks in
             _ = Self.mutateBlockRecursive(in: &blocks, id: blockId) { block in
+                let wasTable = block.kind == .table
                 mutate(&block)
+                if wasTable || block.kind == .table {
+                    mutatedTableBlock = true
+                }
                 if block.isTask {
                     mutatedTaskTitle = block.content.trimmingCharacters(in: .whitespacesAndNewlines)
                     updatedScheduleDate = block.task?.scheduleDate
                 }
             }
+        }
+        if mutatedTableBlock, let doc = document(for: docId) {
+            recomputeTables(in: doc)
         }
         if let newDate = updatedScheduleDate,
            let doc = document(for: docId),
@@ -1705,6 +1755,7 @@ public final class WorkspaceStore {
 
     /// Applies a color to the active inline text selection if text is selected, otherwise to the whole active/selected block(s).
     public func applyColorToSelectionOrBlocks(in docId: String, color: BlockColor) {
+        flushPendingTextEdit()
         if editorSelectionMode == .inlineSelection,
            let blockId = activeBlockId,
            let loc = activeCaretUTF16Offset,
@@ -1738,6 +1789,7 @@ public final class WorkspaceStore {
 
     /// Toggles bold/italic/strikethrough/code on selected UTF-16 range if non-empty, else on whole active/selected block(s).
     public func toggleStyleFlagOnSelectionOrBlocks(in docId: String, flag: String) {
+        flushPendingTextEdit()
         if editorSelectionMode == .inlineSelection,
            let blockId = activeBlockId,
            let loc = activeCaretUTF16Offset,
@@ -1812,6 +1864,7 @@ public final class WorkspaceStore {
         text: String,
         html: String? = nil
     ) {
+        flushPendingTextEdit()
         let convertedHTML = html.flatMap { HTMLToMarkdownConverter.convert($0) }
         let sourceText = (convertedHTML?.isEmpty == false ? convertedHTML! : text)
             .replacingOccurrences(of: "\r\n", with: "\n")
@@ -2071,14 +2124,14 @@ public final class WorkspaceStore {
         mutate(&meta)
         documents[idx].pinMetadata = meta
         documents[idx].title = meta.displayTitle
-        documents[idx].updatedAt = Date()
+        documents[idx].updatedAt = max(Date(), documents[idx].updatedAt.addingTimeInterval(0.005))
         persistAndReindex(documents[idx], fastSync: true)
     }
 
     public func deletePin(id: String) {
         guard let idx = documentIndex(for: id), documents[idx].isPinboardItem else { return }
         documents[idx].isTrashed = true
-        documents[idx].updatedAt = Date()
+        documents[idx].updatedAt = max(Date(), documents[idx].updatedAt.addingTimeInterval(0.005))
         if highlightedPinId == id { highlightedPinId = nil }
         persistAndReindex(documents[idx], fastSync: true)
     }
@@ -2104,7 +2157,7 @@ public final class WorkspaceStore {
     public func restorePin(id: String) {
         guard let idx = documentIndex(for: id), documents[idx].isPinboardItem else { return }
         documents[idx].isTrashed = false
-        documents[idx].updatedAt = Date()
+        documents[idx].updatedAt = max(Date(), documents[idx].updatedAt.addingTimeInterval(0.005))
         persistAndReindex(documents[idx], fastSync: true)
     }
 
@@ -2287,7 +2340,15 @@ public final class WorkspaceStore {
 
     /// Moves a task block from one hidden day doc to another, leaving a CRDT tombstone in the old day doc
     /// so offline sync cleanly propagates cross-day reschedules without duplicating tasks.
-    private func moveTaskBlock(blockId: String, fromDocId: String, toDay targetDay: Date, newSortOrder: Double? = nil) {
+    /// When `preserveTimestamp` is true (used by automatic overdue rollover), the block's original `updatedAt`
+    /// is preserved so an offline device's automatic rollover NEVER overrides a real completion on another device.
+    private func moveTaskBlock(
+        blockId: String,
+        fromDocId: String,
+        toDay targetDay: Date,
+        newSortOrder: Double? = nil,
+        preserveTimestamp: Bool = false
+    ) {
         guard let sourceIdx = documentIndex(for: fromDocId),
               let blockIdx = documents[sourceIdx].blocks.firstIndex(where: { $0.id == blockId }) else {
             return
@@ -2300,10 +2361,11 @@ public final class WorkspaceStore {
         }
         let now = Date()
         var moved = documents[sourceIdx].blocks[blockIdx]
+        let effectiveStamp = preserveTimestamp ? moved.updatedAt : max(now, moved.updatedAt.addingTimeInterval(0.005))
         moved.documentId = targetDoc.id
         moved.deletedAt = nil
         if let newSortOrder { moved.sortOrder = newSortOrder }
-        moved.updatedAt = now
+        moved.updatedAt = effectiveStamp
         var meta = moved.task ?? TaskMetadata(state: .pending, isInbox: true)
         meta.scheduleDate = normalizedDay
         moved.task = meta
@@ -2313,22 +2375,26 @@ public final class WorkspaceStore {
         for docIdx in documents.indices where documents[docIdx].id != targetDoc.id {
             var touched = false
             for bIdx in documents[docIdx].blocks.indices where documents[docIdx].blocks[bIdx].id == blockId && documents[docIdx].blocks[bIdx].deletedAt == nil {
-                documents[docIdx].blocks[bIdx].stripPayloadForTombstone(deletedAt: now)
+                documents[docIdx].blocks[bIdx].stripPayloadForTombstone(deletedAt: effectiveStamp)
                 touched = true
             }
             if touched {
-                documents[docIdx].updatedAt = now
+                documents[docIdx].updatedAt = max(now, documents[docIdx].updatedAt.addingTimeInterval(0.005))
                 persistAndReindex(documents[docIdx], fastSync: true)
             }
         }
 
         if let existingTargetIdx = documents[targetIdx].blocks.firstIndex(where: { $0.id == moved.id }) {
-            documents[targetIdx].blocks[existingTargetIdx] = moved
+            let existing = documents[targetIdx].blocks[existingTargetIdx]
+            // Never let a preserved-timestamp rollover overwrite a newer/completed state in the target day doc.
+            if !preserveTimestamp || effectiveStamp > existing.updatedAt {
+                documents[targetIdx].blocks[existingTargetIdx] = moved
+            }
         } else {
             documents[targetIdx].blocks.append(moved)
         }
         documents[targetIdx].blocks.sort(by: Block.canonicalTaskOrderComparator)
-        documents[targetIdx].updatedAt = now
+        documents[targetIdx].updatedAt = max(now, documents[targetIdx].updatedAt.addingTimeInterval(0.005))
 
         persistAndReindex(documents[sourceIdx], fastSync: true)
         persistAndReindex(documents[targetIdx], fastSync: true)
@@ -2357,22 +2423,106 @@ public final class WorkspaceStore {
         for entry in moves {
             if entry.isHiddenDoc {
                 if entry.docId != todayDocId {
-                    moveTaskBlock(blockId: entry.blockId, fromDocId: entry.docId, toDay: today)
+                    moveTaskBlock(blockId: entry.blockId, fromDocId: entry.docId, toDay: today, preserveTimestamp: true)
                 } else if let idx = documentIndex(for: entry.docId),
                           let bIdx = documents[idx].blocks.firstIndex(where: { $0.id == entry.blockId }) {
                     documents[idx].blocks[bIdx].task?.scheduleDate = today
-                    documents[idx].blocks[bIdx].updatedAt = now
-                    documents[idx].updatedAt = now
+                    documents[idx].updatedAt = max(now, documents[idx].updatedAt.addingTimeInterval(0.005))
                     persistAndReindex(documents[idx], fastSync: true)
                 }
             } else if let idx = documentIndex(for: entry.docId),
                       let bIdx = documents[idx].blocks.firstIndex(where: { $0.id == entry.blockId }) {
                 documents[idx].blocks[bIdx].task?.scheduleDate = today
-                documents[idx].blocks[bIdx].updatedAt = now
-                documents[idx].updatedAt = now
+                documents[idx].updatedAt = max(now, documents[idx].updatedAt.addingTimeInterval(0.005))
                 persistAndReindex(documents[idx], fastSync: true)
             }
         }
+    }
+
+    /// Post-merge task reconciliation across day documents:
+    /// 1. If the same task `block.id` exists live in multiple hidden day docs (e.g. completed on Device A
+    ///    while rolled over offline on Device B), keeps ONLY the single winner (newest `updatedAt`, tie-breaking
+    ///    toward `.completed`/`.canceled` over `.pending`) and tombstones stale copies in other day docs.
+    /// 2. If two distinct pending repeating tasks in the same day doc represent the same `(content, frequency)`
+    ///    occurrence (e.g. legacy random-UUID double-spawns), keeps one canonical copy and tombstones duplicates.
+    public func reconcileCrossDayTasks(now: Date = Date()) {
+        // Pass 1: Same block ID live across multiple hidden task documents
+        var occurrencesByBlockId: [String: [(docIdx: Int, blockIdx: Int, block: Block)]] = [:]
+        for docIdx in documents.indices where !documents[docIdx].isTrashed && documents[docIdx].isHiddenTaskDocument {
+            for bIdx in documents[docIdx].blocks.indices {
+                let blk = documents[docIdx].blocks[bIdx]
+                guard blk.isTask else { continue }
+                occurrencesByBlockId[blk.id, default: []].append((docIdx, bIdx, blk))
+            }
+        }
+
+        var touchedDocIndices: Set<Int> = []
+        for (_, entries) in occurrencesByBlockId where entries.count > 1 {
+            let winner = entries.max { a, b in
+                let delta = a.block.updatedAt.timeIntervalSince(b.block.updatedAt)
+                if abs(delta) > 0.002 {
+                    return delta < 0
+                }
+                let aState = a.block.task?.state.rawValue ?? 0
+                let bState = b.block.task?.state.rawValue ?? 0
+                if aState != bState {
+                    return aState < bState
+                }
+                return documents[a.docIdx].id < documents[b.docIdx].id
+            }
+            guard let winner else { continue }
+            let stamp = max(now, winner.block.updatedAt.addingTimeInterval(0.005))
+            for entry in entries where !(entry.docIdx == winner.docIdx && entry.blockIdx == winner.blockIdx) {
+                documents[entry.docIdx].blocks[entry.blockIdx].stripPayloadForTombstone(deletedAt: stamp)
+                touchedDocIndices.insert(entry.docIdx)
+            }
+        }
+
+        // Pass 2: Duplicate pending repeating occurrences in the SAME hidden day document
+        for docIdx in documents.indices where !documents[docIdx].isTrashed && documents[docIdx].isHiddenTaskDocument {
+            var groups: [String: [Int]] = [:]
+            for bIdx in documents[docIdx].blocks.indices {
+                let blk = documents[docIdx].blocks[bIdx]
+                guard blk.isTask,
+                      let task = blk.task,
+                      task.state == .pending,
+                      let freq = task.repeatRule?.frequency else { continue }
+                let norm = blk.content.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                guard !norm.isEmpty else { continue }
+                let key = "\(norm)|\(freq.rawValue)"
+                groups[key, default: []].append(bIdx)
+            }
+            for (_, indices) in groups where indices.count > 1 {
+                let keeperIdx = indices.max { a, b in
+                    let ba = documents[docIdx].blocks[a]
+                    let bb = documents[docIdx].blocks[b]
+                    let aDet = ba.id.hasPrefix("repeat-")
+                    let bDet = bb.id.hasPrefix("repeat-")
+                    if aDet != bDet { return !aDet && bDet }
+                    let delta = ba.updatedAt.timeIntervalSince(bb.updatedAt)
+                    if abs(delta) > 0.002 { return delta < 0 }
+                    return ba.id < bb.id
+                } ?? indices[0]
+                for idx in indices where idx != keeperIdx {
+                    let stamp = max(now, documents[docIdx].blocks[idx].updatedAt.addingTimeInterval(0.005))
+                    documents[docIdx].blocks[idx].stripPayloadForTombstone(deletedAt: stamp)
+                    touchedDocIndices.insert(docIdx)
+                }
+            }
+        }
+
+        for docIdx in touchedDocIndices {
+            documents[docIdx].updatedAt = max(now, documents[docIdx].updatedAt.addingTimeInterval(0.005))
+            persistAndReindex(documents[docIdx], fastSync: true)
+        }
+    }
+
+    public static func deterministicRecurringBlockId(content: String, frequency: RepeatFrequency, targetDocId: String) -> String {
+        let norm = content.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let seed = "repeat|\(norm)|\(frequency.rawValue)|\(targetDocId)"
+        let digest = SHA256.hash(data: Data(seed.utf8))
+        let hex = digest.prefix(12).map { String(format: "%02x", $0) }.joined()
+        return "repeat-\(hex)"
     }
 
     public func allTasks() -> [ResolvedTaskItem] {
@@ -2505,7 +2655,12 @@ public final class WorkspaceStore {
             .max()
         let nextSortOrder = max(now.timeIntervalSince1970, (maxExistingOrder ?? (now.timeIntervalSince1970 - 1.0)) + 1.0)
 
+        let nextBlockId: String = (sourceDoc.isHiddenTaskDocument || task.isInbox)
+            ? Self.deterministicRecurringBlockId(content: sourceBlock.content, frequency: rule.frequency, targetDocId: targetDocId)
+            : UUID().uuidString
+
         let nextBlock = Block(
+            id: nextBlockId,
             documentId: targetDocId,
             content: sourceBlock.content,
             runs: sourceBlock.runs,
@@ -2519,6 +2674,12 @@ public final class WorkspaceStore {
         mutateBlocks(in: targetDocId) { blocks in
             if sourceDoc.id == targetDocId, let srcPos = blocks.firstIndex(where: { $0.id == sourceBlock.id }) {
                 blocks.insert(nextBlock, at: min(srcPos + 1, blocks.count))
+            } else if let existingIdx = blocks.firstIndex(where: { $0.id == nextBlockId }) {
+                // If an earlier tombstone with the deterministic ID existed, revive cleanly with newer timestamp
+                var revived = nextBlock
+                revived.updatedAt = max(now, blocks[existingIdx].updatedAt.addingTimeInterval(0.005))
+                blocks[existingIdx] = revived
+                blocks.sort(by: Block.canonicalTaskOrderComparator)
             } else {
                 blocks.append(nextBlock)
                 blocks.sort(by: Block.canonicalTaskOrderComparator)
@@ -3304,7 +3465,7 @@ public final class WorkspaceStore {
             )
         }
         scheduleDebouncedCloudSync(delayOverride: fastSync ? 0.08 : nil)
-        schedulePersistence(debounceMs: fastSync ? 120 : 450)
+        schedulePersistence(debounceMs: fastSync ? 120 : 900)
     }
 
     /// Coalesces rapid typing into a single delta sync (4.0s trailing debounce, 20s max-wait ceiling).
@@ -3337,14 +3498,28 @@ public final class WorkspaceStore {
     }
 
     public func flushPendingPersistenceNow() async {
+        flushPendingTextEdit()
         persistenceFlushTask?.cancel()
         persistenceFlushTask = nil
         await performCoalescedPersistenceFlush()
     }
 
     private func performCoalescedPersistenceFlush() async {
-        let snapshot = makeSnapshot()
         let docs = self.documents
+        let unlockedIds = self.unlockedDocumentIds
+        let vaultKey = self.unlockedVaultKey
+        let hasUnlockedLockedDocs = vaultKey != nil && docs.contains { $0.isLocked && unlockedIds.contains($0.id) }
+
+        let sealedDocs: [RoweDocument]
+        if hasUnlockedLockedDocs {
+            sealedDocs = await Task.detached(priority: .utility) {
+                Self.sealDocumentsForPersistenceOffMain(docs, unlockedIds: unlockedIds, vaultKey: vaultKey)
+            }.value
+        } else {
+            sealedDocs = Self.sealDocumentsForPersistenceOffMain(docs, unlockedIds: unlockedIds, vaultKey: nil)
+        }
+
+        let snapshot = makeSnapshot(sealedDocuments: sealedDocs)
         let idsToReindex = self.pendingReindexDocIds
         self.pendingReindexDocIds.removeAll()
         let docsToReindex = idsToReindex.isEmpty ? [] : docs.filter { idsToReindex.contains($0.id) }
@@ -3743,6 +3918,7 @@ public final class WorkspaceStore {
     /// aligns local updatedAt with server timestamps (preventing clock-skew merge drops),
     /// preserves `(Sync Conflict)` copies instead of clobbering unpushed edits, and syncs focus state.
     public func syncWithBackend(forceFullPull: Bool = false) async {
+        flushPendingTextEdit()
         guard authSession != nil else { return }
         if isSyncing {
             // Never drop a concurrent task edit or SSE wakeup — queue one immediate follow-up pass.
@@ -4321,6 +4497,7 @@ public final class WorkspaceStore {
         }
         if mergedAny {
             deduplicateInboxAndSeedDocuments()
+            reconcileCrossDayTasks()
             rolloverOverduePendingTasksToToday()
         }
         return mergedAny
@@ -4576,7 +4753,7 @@ public final class WorkspaceStore {
                 if let idx = documentIndex(for: targetDoc.id) {
                     let merged = Self.mergeTaskBlocksCRDT(local: documents[idx].blocks, remote: dayBlocks, documentId: targetDoc.id)
                     documents[idx].blocks = merged
-                    documents[idx].updatedAt = Date()
+                    documents[idx].updatedAt = max(Date(), documents[idx].updatedAt.addingTimeInterval(0.005))
                     dirtyDocumentIds.insert(targetDoc.id)
                     dirtyDocumentVersions[targetDoc.id, default: 0] &+= 1
                 }
@@ -4680,6 +4857,7 @@ public final class WorkspaceStore {
     // MARK: - Zero-Knowledge PIN-Locked Notes
 
     public func requestToggleLock(for docId: String) {
+        flushPendingTextEdit()
         guard let doc = document(for: docId) else { return }
         if !hasVaultPin {
             pinPromptRequest = .setupPin(lockDocumentId: docId)
@@ -4767,7 +4945,7 @@ public final class WorkspaceStore {
         documents[idx].encryptedPayload = cipher
         documents[idx].isLocked = true
         documents[idx].blocks = []
-        documents[idx].updatedAt = Date()
+        documents[idx].updatedAt = max(Date(), documents[idx].updatedAt.addingTimeInterval(0.005))
         unlockedDocumentIds.remove(docId)
         persistAndReindex(documents[idx])
     }
@@ -4780,7 +4958,7 @@ public final class WorkspaceStore {
             documents[idx].encryptedPayload = cipher
         }
         documents[idx].blocks = []
-        documents[idx].updatedAt = Date()
+        documents[idx].updatedAt = max(Date(), documents[idx].updatedAt.addingTimeInterval(0.005))
         unlockedDocumentIds.remove(docId)
         persistAndReindex(documents[idx])
     }
@@ -4791,7 +4969,7 @@ public final class WorkspaceStore {
               unlockedDocumentIds.contains(docId) else { return }
         documents[idx].isLocked = false
         documents[idx].encryptedPayload = nil
-        documents[idx].updatedAt = Date()
+        documents[idx].updatedAt = max(Date(), documents[idx].updatedAt.addingTimeInterval(0.005))
         unlockedDocumentIds.remove(docId)
         persistAndReindex(documents[idx])
     }
@@ -4806,18 +4984,40 @@ public final class WorkspaceStore {
 
     /// Guarantees locked documents NEVER write plaintext blocks to disk or sync payloads, even while unlocked in RAM,
     /// and ensures completely blank untitled notes are never persisted or synced.
-    private func sealedDocumentsForPersistence() -> [RoweDocument] {
-        documents.compactMap { doc in
-            if isDocumentEmpty(doc) { return nil }
+    private nonisolated static func isDocumentEmptyStatic(_ doc: RoweDocument) -> Bool {
+        guard !doc.isLocked, doc.encryptedPayload == nil, !doc.isTrashed, !doc.isClassDocument, !doc.isPinboardItem, !doc.isHiddenPreferencesDocument else { return false }
+        if !doc.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return false }
+        return doc.blocks.allSatisfy { block in
+            block.kind == .text &&
+            block.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+            block.subblocks.isEmpty &&
+            block.tableData == nil &&
+            block.collectionData == nil &&
+            block.imageBase64 == nil &&
+            block.audioBase64 == nil
+        }
+    }
+
+    private nonisolated static func sealDocumentsForPersistenceOffMain(
+        _ docs: [RoweDocument],
+        unlockedIds: Set<String>,
+        vaultKey: Data?
+    ) -> [RoweDocument] {
+        docs.compactMap { doc in
+            if isDocumentEmptyStatic(doc) { return nil }
             guard doc.isLocked else { return doc }
             var copy = doc
-            if unlockedDocumentIds.contains(doc.id), let key = unlockedVaultKey,
+            if unlockedIds.contains(doc.id), let key = vaultKey,
                let freshCipher = try? NoteCryptoService.encryptBlocks(doc.blocks, with: key) {
                 copy.encryptedPayload = freshCipher
             }
             copy.blocks = []
             return copy
         }
+    }
+
+    private func sealedDocumentsForPersistence() -> [RoweDocument] {
+        Self.sealDocumentsForPersistenceOffMain(documents, unlockedIds: unlockedDocumentIds, vaultKey: unlockedVaultKey)
     }
 
     // MARK: - Adaptive Focus & Behavioral Nudge Engine (Zero Blocking)
@@ -5042,13 +5242,13 @@ public final class WorkspaceStore {
         }
     }
 
-    private func makeSnapshot() -> WorkspaceSnapshot {
+    private func makeSnapshot(sealedDocuments: [RoweDocument]? = nil) -> WorkspaceSnapshot {
         WorkspaceSnapshot(
             space: space,
             folders: folders,
             tags: tags,
             sidebarSections: sidebarSections,
-            documents: sealedDocumentsForPersistence(),
+            documents: sealedDocuments ?? sealedDocumentsForPersistence(),
             sharedDocuments: sharedDocuments,
             connections: connections,
             settings: settings,
@@ -5081,7 +5281,8 @@ public final class WorkspaceStore {
                     blocks[idx].sortOrder = blocks[idx].updatedAt.timeIntervalSince1970
                 }
                 mutate(&blocks[idx])
-                blocks[idx].updatedAt = Date()
+                let now = Date()
+                blocks[idx].updatedAt = max(now, blocks[idx].updatedAt.addingTimeInterval(0.005))
                 return true
             }
             if mutateBlockRecursive(in: &blocks[idx].subblocks, id: id, mutate) {

@@ -53,7 +53,6 @@ struct IOSAllDocsView: View {
     @State private var showDeleteSelectedForeverDialog: Bool = false
     @State private var docPendingPermanentDelete: RoweDocument? = nil
     @State private var showDeleteFolderDialog: Bool = false
-    @State private var showOptionsGlassMenu: Bool = false
 
     init(
         store: WorkspaceStore,
@@ -181,29 +180,8 @@ struct IOSAllDocsView: View {
                         .fontWeight(.semibold)
                     }
 
-                    Button {
-                        IOSHaptics.shared.tap()
-                        withAnimation(store.settings.reduceAnimations ? .easeInOut(duration: 0.18) : .interactiveSpring(response: 0.48, dampingFraction: 0.80)) {
-                            showOptionsGlassMenu.toggle()
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
-                    }
+                    optionsMenu(docs: docs, allIds: allIds)
                 }
-            }
-            .overlay(alignment: .topTrailing) {
-                if showOptionsGlassMenu {
-                    Color.black.opacity(0.001)
-                        .ignoresSafeArea()
-                        .onTapGesture {
-                            withAnimation(store.settings.reduceAnimations ? .easeInOut(duration: 0.16) : .interactiveSpring(response: 0.42, dampingFraction: 0.82)) {
-                                showOptionsGlassMenu = false
-                            }
-                        }
-                }
-                allDocsExpandableGlassMenu(docs: docs)
-                    .padding(.top, 8)
-                    .padding(.trailing, 14)
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if isSelecting {
@@ -407,138 +385,6 @@ struct IOSAllDocsView: View {
             .padding(.top, 6)
             .padding(.bottom, 100)
         }
-    }
-
-    @ViewBuilder
-    private func allDocsExpandableGlassMenu(docs: [RoweDocument]) -> some View {
-        IOSExpandableGlassMenu(
-            alignment: .topTrailing,
-            progress: showOptionsGlassMenu ? 1 : 0,
-            labelSize: CGSize(width: 36, height: 36),
-            cornerRadius: 22
-        ) {
-            VStack(alignment: .leading, spacing: 6) {
-                if !isTrashMode {
-                    Button {
-                        IOSHaptics.shared.tap()
-                        showOptionsGlassMenu = false
-                        let doc = store.createDocument(folderId: folderId, openImmediately: false)
-                        onOpenDoc(doc.id)
-                    } label: {
-                        Label("New Document", systemImage: "doc.badge.plus")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(.primary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 7)
-                    }
-                    .buttonStyle(.plain)
-                    Divider().opacity(0.2)
-                }
-
-                Text("Display Style")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 10)
-                HStack(spacing: 6) {
-                    ForEach(IOSDocsDisplayStyle.allCases, id: \.self) { style in
-                        let active = displayStyle == style
-                        Button {
-                            IOSHaptics.shared.tap()
-                            let rawValue: String = switch style {
-                            case .waterfall: "gallery"
-                            case .list: "list"
-                            case .grid: "grid"
-                            }
-                            store.updateSettings { $0.allDocsViewStyleRaw = rawValue }
-                            withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
-                                showOptionsGlassMenu = false
-                            }
-                        } label: {
-                            VStack(spacing: 3) {
-                                Image(systemName: style.icon)
-                                    .font(.system(size: 13.5, weight: .semibold))
-                                Text(style.rawValue)
-                                    .font(.system(size: 10.5, weight: .medium))
-                            }
-                            .foregroundStyle(active ? Color.accentColor : .primary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 7)
-                            .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(active ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.06)))
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, 6)
-
-                Divider().opacity(0.2).padding(.vertical, 2)
-
-                Text("Sort By")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 10)
-                ForEach(AllDocsSortOrder.allCases, id: \.self) { order in
-                    Button {
-                        IOSHaptics.shared.tap()
-                        store.updateSettings { $0.allDocsSortOrderRaw = order.rawValue }
-                        withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
-                            showOptionsGlassMenu = false
-                        }
-                    } label: {
-                        HStack {
-                            Text(order == .manual ? "Custom (Drag Order)" : order.rawValue)
-                                .font(.system(size: 13.5, weight: .medium))
-                            Spacer()
-                            if sortOrder == order {
-                                Image(systemName: "checkmark")
-                                    .font(.system(size: 11.5, weight: .bold))
-                                    .foregroundStyle(Color.accentColor)
-                            }
-                        }
-                        .foregroundStyle(.primary)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                if let folderId, let folder = store.folders.first(where: { $0.id == folderId }) {
-                    Divider().opacity(0.2)
-                    Button {
-                        showOptionsGlassMenu = false
-                        renameFolderDraft = folder.name
-                        isRenamingFolder = true
-                    } label: {
-                        Label("Rename Folder…", systemImage: "pencil")
-                            .font(.system(size: 13.5, weight: .medium))
-                            .foregroundStyle(.primary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                    }
-                    .buttonStyle(.plain)
-                    Button(role: .destructive) {
-                        showOptionsGlassMenu = false
-                        showDeleteFolderDialog = true
-                    } label: {
-                        Label("Delete Folder…", systemImage: "trash")
-                            .font(.system(size: 13.5, weight: .medium))
-                            .foregroundStyle(.red)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(10)
-            .frame(width: 244)
-        } label: {
-            Color.clear.frame(width: 36, height: 36)
-        }
-        .opacity(showOptionsGlassMenu ? 1 : 0)
-        .allowsHitTesting(showOptionsGlassMenu)
     }
 
     @ViewBuilder

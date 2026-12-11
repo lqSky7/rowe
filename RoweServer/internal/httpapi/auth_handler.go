@@ -60,6 +60,10 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "valid email is required")
 		return
 	}
+	if !h.cfg.IsCloudEmailAllowed(email) {
+		writeError(w, http.StatusForbidden, "cloud storage is restricted to authorized Rowe accounts")
+		return
+	}
 	if len(req.Password) < 8 {
 		writeError(w, http.StatusBadRequest, "password must be at least 8 characters")
 		return
@@ -105,6 +109,10 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	email := strings.ToLower(strings.TrimSpace(req.Email))
+	if !h.cfg.IsCloudEmailAllowed(email) {
+		writeError(w, http.StatusForbidden, "cloud storage is restricted to authorized Rowe accounts")
+		return
+	}
 	user, err := h.store.GetUserByEmail(r.Context(), email)
 	if err != nil || !crypto.VerifyPassword(req.Password, user.PasswordHash) {
 		writeError(w, http.StatusUnauthorized, "invalid email or password")
@@ -139,6 +147,10 @@ func (h *AuthHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 	user, err := h.store.GetUserByID(r.Context(), sess.UserID)
 	if err != nil {
 		writeError(w, http.StatusUnauthorized, "account not found")
+		return
+	}
+	if !h.cfg.IsCloudEmailAllowed(user.Email) {
+		writeError(w, http.StatusForbidden, "cloud storage is restricted to authorized Rowe accounts")
 		return
 	}
 

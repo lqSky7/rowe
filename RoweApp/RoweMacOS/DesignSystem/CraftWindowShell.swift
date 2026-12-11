@@ -358,7 +358,7 @@ struct CraftWindowShell: View {
     @ViewBuilder
     private var leftSidebarContent: some View {
         if case .document(let docId) = store.currentDestination,
-           let doc = store.documents.first(where: { $0.id == docId }) {
+           let doc = store.document(for: docId) {
             ZStack(alignment: .bottom) {
                 Group {
                     if sidebarPage == 0 {
@@ -462,7 +462,7 @@ struct CraftWindowShell: View {
         case .settings:
             SettingsView(store: store)
         case .document(let docId):
-            if let doc = store.documents.first(where: { $0.id == docId }) {
+            if let doc = store.document(for: docId) {
                 DocumentEditorView(
                     store: store,
                     document: doc,

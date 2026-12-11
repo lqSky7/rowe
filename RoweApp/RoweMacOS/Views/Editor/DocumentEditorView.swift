@@ -23,7 +23,7 @@ struct DocumentEditorView: View {
     @State private var slashTargetBlockId: String?
     @State private var slashCaretWindowRect: CGRect?
     @State private var frameStore = BlockFrameStore()
-    @State private var scrollPosition = ScrollPosition(edge: .top)
+    @State private var scrollPosition = ScrollPosition()
     @State private var isSharePopoverOpen = false
     @State private var isVoiceRecorderOpen = false
     @State private var voiceTargetBlockId: String? = nil
@@ -88,6 +88,7 @@ struct DocumentEditorView: View {
                                     let caretReq = store.caretRequest
                                      let taskStyle = store.settings.completedTaskStyle
                                     let largeImages = store.settings.largeDocumentImages
+                                    let prefersDarkCheck = store.settings.accentColor.prefersDarkForeground(isDark: paperColorScheme == .dark)
 
                                     ZStack(alignment: .topLeading) {
                                         VStack(spacing: 20) {
@@ -162,6 +163,7 @@ struct DocumentEditorView: View {
                                                                 evaluatedTableCells: block.kind == .table ? store.evaluatedTables[block.id] : nil,
                                                                 completedTaskStyle: taskStyle,
                                                                 largeDocumentImages: largeImages,
+                                                                prefersDarkCheckmark: prefersDarkCheck,
                                                                 reduceMotion: reduceMotion,
                                                                 onOpenSlashMenu: { blockId, caretWindowRect in
                                                                     slashTargetBlockId = blockId
@@ -179,7 +181,7 @@ struct DocumentEditorView: View {
                                                                 frameStore.frames[block.id] = rect
                                                             }
                                                         }
-                                                        if segment.blocks.count <= 80 {
+                                                        if segment.blocks.count <= 40 {
                                                             VStack(alignment: .leading, spacing: 1.5) {
                                                                 rows
                                                             }
@@ -298,10 +300,12 @@ struct DocumentEditorView: View {
                                     restoreScrollPosition(for: document.id)
                                 }
                                 .onChange(of: document.id) { oldId, newId in
+                                    store.flushPendingTextEdit()
                                     DocumentScrollPositionStore.shared.save(offset: frameStore.currentScrollY, for: oldId, immediate: true)
                                     restoreScrollPosition(for: newId)
                                 }
                                 .onDisappear {
+                                    store.flushPendingTextEdit()
                                     DocumentScrollPositionStore.shared.save(offset: frameStore.currentScrollY, for: document.id, immediate: true)
                                 }
                                 .onChange(of: scrollTargetBlockId) { _, target in

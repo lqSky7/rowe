@@ -34,6 +34,7 @@ struct RoweBlockTextView: NSViewRepresentable {
     var onApplyPrefixTransform: (_ transform: BlockPrefixTransform) -> Void
     var onPasteContent: (_ utf16Offset: Int, _ selectionLength: Int, _ text: String, _ html: String?) -> Void
     var onPasteImage: (_ image: NSImage) -> Void = { _ in }
+    var onRegisterPendingFlush: ((() -> Void)?) -> Void = { _ in }
 
     enum BlockPrefixTransform {
         case textStyle(BlockTextStyle)
@@ -51,6 +52,7 @@ struct RoweBlockTextView: NSViewRepresentable {
         let textView = RoweNSTextView()
         textView.delegate = context.coordinator
         textView.coordinator = context.coordinator
+        textView.blockTextStyle = block.textStyle
         textView.drawsBackground = false
         textView.isRichText = true
         textView.importsGraphics = false
@@ -73,6 +75,7 @@ struct RoweBlockTextView: NSViewRepresentable {
 
     func updateNSView(_ textView: RoweNSTextView, context: Context) {
         context.coordinator.parent = self
+        textView.blockTextStyle = block.textStyle
         context.coordinator.syncFromModel(textView: textView, block: block, force: false)
 
         if let req = caretRequest, req.blockId == block.id, context.coordinator.lastHandledRequestId != req.id {
@@ -83,12 +86,32 @@ struct RoweBlockTextView: NSViewRepresentable {
         }
     }
 
+    static func dismantleNSView(_ nsView: RoweNSTextView, coordinator: Coordinator) {
+        coordinator.flushPendingCommitIfNeeded()
+    }
+
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: RoweNSTextView, context: Context) -> CGSize? {
         guard let proposedWidth = proposal.width, proposedWidth.isFinite, proposedWidth > 0 else {
             return nil
         }
         let height = nsView.measuredHeight(forWidth: proposedWidth)
         return CGSize(width: proposedWidth, height: height)
+    }
+
+    static func lineHeightMultiple(for style: BlockTextStyle) -> CGFloat {
+        style == .body ? 1.25 : 1.15
+    }
+
+    static func computeMeasuredHeight(
+        usedHeight: CGFloat,
+        font: NSFont?,
+        textStyle: BlockTextStyle,
+        insetHeight: CGFloat = 2
+    ) -> CGFloat {
+        let f = font ?? NSFont.systemFont(ofSize: CraftTheme.bodyFontSize)
+        let lineMult = lineHeightMultiple(for: textStyle)
+        let singleLine = (f.ascender - f.descender + f.leading) * lineMult
+        return ceil(max(singleLine, usedHeight) + insetHeight * 2)
     }
 
     // MARK: - Lightweight Display Rendering & Click Hit-Testing for Inactive Blocks
@@ -223,7 +246,7 @@ struct RoweBlockTextView: NSViewRepresentable {
         if useSwiftUILineSpacing {
             paragraph.lineSpacing = block.textStyle == .body ? 4 : 3
         } else {
-            paragraph.lineHeightMultiple = block.textStyle == .body ? 1.25 : 1.22
+            paragraph.lineHeightMultiple = lineHeightMultiple(for: block.textStyle)
         }
         switch block.alignment {
         case .leading: paragraph.alignment = .left
@@ -321,6 +344,9 @@ struct RoweBlockTextView: NSViewRepresentable {
         var lastStruckState: Bool
         var strikeSweepTask: Task<Void, Never>?
         var stickyDesiredX: CGFloat?
+        private var pendingCommitWork: DispatchWorkItem?
+        private var pendingEdit: (blockId: String, content: String, runs: [TextRunAttributes], caret: Int)?
+        private var lastWasEmpty: Bool = false
 
         static let hashtagRegex = try? NSRegularExpression(pattern: #"(?<!#)(?<=^|\s|\p{P})#([A-Za-z0-9_/\-]+)(?=\s|\p{P}|$)"#)
 
@@ -391,9 +417,37 @@ struct RoweBlockTextView: NSViewRepresentable {
             return hasher.finalize()
         }
 
+        func flushPendingCommitIfNeeded() {
+            pendingCommitWork?.cancel()
+            pendingCommitWork = nil
+            guard let edit = pendingEdit else { return }
+            pendingEdit = nil
+            parent.onRegisterPendingFlush(nil)
+            if edit.blockId == parent.block.id {
+                parent.onContentChange(edit.content, edit.runs, edit.caret)
+            }
+        }
+
+        private func scheduleDebouncedCommit(content: String, runs: [TextRunAttributes], caret: Int) {
+            pendingEdit = (parent.block.id, content, runs, caret)
+            parent.onRegisterPendingFlush { [weak self] in
+                self?.flushPendingCommitIfNeeded()
+            }
+            pendingCommitWork?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                self?.flushPendingCommitIfNeeded()
+            }
+            pendingCommitWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.14, execute: work)
+        }
+
         func syncFromModel(textView: RoweNSTextView, block: Block, force: Bool) {
             // Never interrupt active IME / dead-key composition
             if !force && textView.hasMarkedText() { return }
+            // Never overwrite an uncommitted local keystroke burst with a slightly older store snapshot
+            if !force, let pending = pendingEdit, pending.blockId == block.id {
+                return
+            }
 
             let styleSig = styleOnlySignature(for: block)
             let textMatches = (textView.string == block.content)
@@ -408,6 +462,7 @@ struct RoweBlockTextView: NSViewRepresentable {
                 return
             }
             lastStyleSignature = styleSig
+            lastWasEmpty = block.content.isEmpty
 
             let strikeChanged = !force && (lastStruckState != parent.isStruckCompletedTask)
             lastStruckState = parent.isStruckCompletedTask
@@ -431,7 +486,7 @@ struct RoweBlockTextView: NSViewRepresentable {
             if textView.selectedRange() != NSRange(location: clampedLoc, length: clampedLen) {
                 textView.setSelectedRange(NSRange(location: clampedLoc, length: clampedLen))
             }
-            textView.markHeightDirty()
+            textView.invalidateHeightIfNeeded()
         }
 
         private func refreshHashtagAttributesInPlace(in textView: RoweNSTextView, block: Block) {
@@ -473,7 +528,7 @@ struct RoweBlockTextView: NSViewRepresentable {
 
         func baseTypingAttributes(for block: Block) -> [NSAttributedString.Key: Any] {
             let paragraph = NSMutableParagraphStyle()
-            paragraph.lineHeightMultiple = block.textStyle == .body ? 1.25 : 1.12
+            paragraph.lineHeightMultiple = RoweBlockTextView.lineHeightMultiple(for: block.textStyle)
             switch block.alignment {
             case .leading: paragraph.alignment = .left
             case .center: paragraph.alignment = .center
@@ -587,6 +642,10 @@ struct RoweBlockTextView: NSViewRepresentable {
             parent.onFocusGained()
         }
 
+        func textDidEndEditing(_ notification: Notification) {
+            flushPendingCommitIfNeeded()
+        }
+
         func textViewDidChangeSelection(_ notification: Notification) {
             guard !isApplyingModelSync, let tv = notification.object as? NSTextView else { return }
             let r = tv.selectedRange()
@@ -677,18 +736,60 @@ struct RoweBlockTextView: NSViewRepresentable {
             let caret = tv.selectedRange().location
             stickyDesiredX = nil
 
+            let existingRuns = pendingEdit?.runs ?? parent.block.runs
+
             // Check live inline markdown delimiters (Spec 02 §3.2) — fast-exits on non-delimiter chars
-            if let (transformedText, updatedRuns, newCaret) = applyInlineMarkdownIfMatched(text: newText, existingRuns: parent.block.runs, caretOffset: caret) {
+            if let (transformedText, updatedRuns, newCaret) = applyInlineMarkdownIfMatched(text: newText, existingRuns: existingRuns, caretOffset: caret) {
+                pendingCommitWork?.cancel()
+                pendingCommitWork = nil
+                pendingEdit = nil
+                parent.onRegisterPendingFlush(nil)
+                lastWasEmpty = transformedText.isEmpty
                 parent.onContentChange(transformedText, updatedRuns, newCaret)
                 DispatchQueue.main.async {
                     tv.setSelectedRange(NSRange(location: newCaret, length: 0))
                     tv.typingAttributes = self.baseTypingAttributes(for: self.parent.block)
                 }
             } else {
-                let normalized = parent.block.runs.isEmpty
+                let normalized = existingRuns.isEmpty
                     ? []
-                    : TextRunAttributes.normalize(parent.block.runs, utf16Length: newText.utf16.count)
-                parent.onContentChange(newText, normalized, caret)
+                    : TextRunAttributes.normalize(existingRuns, utf16Length: newText.utf16.count)
+                let nowEmpty = newText.isEmpty
+                let emptyToggled = (nowEmpty != lastWasEmpty)
+                lastWasEmpty = nowEmpty
+
+                // Slash menu trigger check
+                var openedSlash = false
+                if caret > 0 {
+                    let ns = newText as NSString
+                    if caret <= ns.length && ns.character(at: caret - 1) == 47 { // '/'
+                        let isAtStart = (caret == 1)
+                        let afterSpace = caret >= 2 && ns.substring(with: NSRange(location: caret - 2, length: 1)).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        if isAtStart || afterSpace {
+                            openedSlash = true
+                        }
+                    }
+                }
+
+                // Commit immediately on structural/visual boundaries (empty toggle, formula $, slash /, hashtag #),
+                // otherwise coalesce rapid plain-text typing so 500-block docs stay 120fps without re-diffing every keystroke.
+                if emptyToggled || openedSlash || newText.contains("$") {
+                    pendingCommitWork?.cancel()
+                    pendingCommitWork = nil
+                    pendingEdit = nil
+                    parent.onRegisterPendingFlush(nil)
+                    parent.onContentChange(newText, normalized, caret)
+                } else {
+                    if newText.contains("#") {
+                        refreshHashtagAttributesInPlace(in: tv, block: Block(documentId: parent.block.documentId, content: newText))
+                    }
+                    scheduleDebouncedCommit(content: newText, runs: normalized, caret: caret)
+                }
+
+                if openedSlash {
+                    parent.onOpenSlashMenu(tv.caretRectInWindow())
+                }
+                return
             }
 
             // Trigger Slash Menu if user typed '/' at offset 0 or right after whitespace (Spec 03 §1.2)
@@ -830,11 +931,25 @@ struct RoweBlockTextView: NSViewRepresentable {
 /// Custom NSTextView subclass with cached intrinsic height measurement and keyboard handlers.
 final class RoweNSTextView: NSTextView {
     weak var coordinator: RoweBlockTextView.Coordinator?
+    var blockTextStyle: BlockTextStyle = .body
     private var cachedHeight: CGFloat?
     private var cachedMeasuredWidth: CGFloat = -1
 
     func markHeightDirty() {
         cachedHeight = nil
+        invalidateIntrinsicContentSize()
+    }
+
+    func invalidateHeightIfNeeded() {
+        let prev = cachedHeight
+        let w = bounds.width > 0 ? bounds.width : cachedMeasuredWidth
+        cachedHeight = nil
+        if w > 0 {
+            let next = measuredHeight(forWidth: w)
+            if let prev, abs(next - prev) < 0.5 {
+                return
+            }
+        }
         invalidateIntrinsicContentSize()
     }
 
@@ -991,8 +1106,13 @@ final class RoweNSTextView: NSTextView {
         }
         lm.ensureLayout(for: tc)
         let used = lm.usedRect(for: tc)
-        let minLineHeight = (font?.ascender ?? 15) - (font?.descender ?? -4) + (font?.leading ?? 2) + 6
-        let height = max(minLineHeight, ceil(used.height + textContainerInset.height * 2 + 4))
+        let effectiveFont = (typingAttributes[.font] as? NSFont) ?? font
+        let height = RoweBlockTextView.computeMeasuredHeight(
+            usedHeight: used.height,
+            font: effectiveFont,
+            textStyle: blockTextStyle,
+            insetHeight: textContainerInset.height
+        )
         cachedHeight = height
         cachedMeasuredWidth = width
         return height
@@ -1008,14 +1128,19 @@ final class RoweNSTextView: NSTextView {
         }
         lm.ensureLayout(for: tc)
         let used = lm.usedRect(for: tc)
-        let minLineHeight = (font?.ascender ?? 15) - (font?.descender ?? -4) + (font?.leading ?? 2) + 6
-        let height = max(minLineHeight, ceil(used.height + textContainerInset.height * 2 + 4))
+        let effectiveFont = (typingAttributes[.font] as? NSFont) ?? font
+        let height = RoweBlockTextView.computeMeasuredHeight(
+            usedHeight: used.height,
+            font: effectiveFont,
+            textStyle: blockTextStyle,
+            insetHeight: textContainerInset.height
+        )
         return NSSize(width: NSView.noIntrinsicMetric, height: height)
     }
 
     override func didChangeText() {
         super.didChangeText()
-        markHeightDirty()
+        invalidateHeightIfNeeded()
     }
 
     override func setFrameSize(_ newSize: NSSize) {
@@ -1209,5 +1334,227 @@ final class RoweNSTextView: NSTextView {
         }
 
         super.keyDown(with: event)
+    }
+}
+
+/// Zero-overhead static TextKit block renderer for inactive macOS blocks.
+/// Uses the EXACT same `NSLayoutManager`, `NSTextContainer`, `lineFragmentPadding`, `textContainerInset`,
+/// `paragraphStyle.lineHeightMultiple`, and height calculation as `RoweNSTextView`, eliminating 100% of
+/// vertical/horizontal shift when entering or leaving inline editing while avoiding NSTextView overhead.
+struct RoweStaticBlockTextView: NSViewRepresentable {
+    let block: Block
+    let fontFamily: FontFamily
+    let textColor: NSColor
+    let isStruckCompletedTask: Bool
+    var onTapCharacterIndex: (Int) -> Void
+
+    func makeNSView(context: Context) -> RoweStaticTextNSView {
+        let v = RoweStaticTextNSView()
+        v.onTapCharacterIndex = onTapCharacterIndex
+        v.updateContent(
+            block: block,
+            fontFamily: fontFamily,
+            textColor: textColor,
+            isStruckCompletedTask: isStruckCompletedTask
+        )
+        return v
+    }
+
+    func updateNSView(_ nsView: RoweStaticTextNSView, context: Context) {
+        nsView.onTapCharacterIndex = onTapCharacterIndex
+        nsView.updateContent(
+            block: block,
+            fontFamily: fontFamily,
+            textColor: textColor,
+            isStruckCompletedTask: isStruckCompletedTask
+        )
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: RoweStaticTextNSView, context: Context) -> CGSize? {
+        guard let proposedWidth = proposal.width, proposedWidth.isFinite, proposedWidth > 0 else {
+            return nil
+        }
+        let h = nsView.measuredHeight(forWidth: proposedWidth)
+        return CGSize(width: proposedWidth, height: h)
+    }
+}
+
+final class RoweStaticTextNSView: NSView {
+    private let textStorage = NSTextStorage()
+    private let layoutManager = NSLayoutManager()
+    private let textContainer = NSTextContainer(size: NSSize(width: 400, height: CGFloat.greatestFiniteMagnitude))
+    private let insetHeight: CGFloat = 2
+    private var lastSignature: Int = 0
+    private var blockTextStyle: BlockTextStyle = .body
+    private var baseFont: NSFont = NSFont.systemFont(ofSize: CraftTheme.bodyFontSize)
+    private var cachedWidth: CGFloat = -1
+    private var cachedHeight: CGFloat?
+    private var mouseDownPoint: NSPoint?
+
+    var onTapCharacterIndex: ((Int) -> Void)?
+
+    override var isFlipped: Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        textContainer.lineFragmentPadding = 2
+        layoutManager.addTextContainer(textContainer)
+        textStorage.addLayoutManager(layoutManager)
+        setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        setContentHuggingPriority(.required, for: .vertical)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .iBeam)
+    }
+
+    func updateContent(
+        block: Block,
+        fontFamily: FontFamily,
+        textColor: NSColor,
+        isStruckCompletedTask: Bool
+    ) {
+        var hasher = Hasher()
+        hasher.combine(block.content)
+        hasher.combine(block.runs)
+        hasher.combine(block.textStyle)
+        hasher.combine(block.alignment)
+        hasher.combine(block.isBold)
+        hasher.combine(block.isItalic)
+        hasher.combine(block.isStrikethrough)
+        hasher.combine(block.isInlineCode)
+        hasher.combine(fontFamily)
+        hasher.combine(textColor.hash)
+        hasher.combine(isStruckCompletedTask)
+        let sig = hasher.finalize()
+        guard sig != lastSignature else { return }
+        lastSignature = sig
+        blockTextStyle = block.textStyle
+        baseFont = CraftTheme.nsFont(
+            for: block.textStyle,
+            family: fontFamily,
+            isBold: block.isBold,
+            isItalic: block.isItalic,
+            isCode: block.isInlineCode
+        )
+
+        let attributed = RoweBlockTextView.buildSharedAttributedString(
+            for: block,
+            fontFamily: fontFamily,
+            textColor: textColor,
+            isStruckCompletedTask: isStruckCompletedTask,
+            strikeFraction: isStruckCompletedTask ? 1.0 : 0.0,
+            omitParagraphStyle: false,
+            useSwiftUILineSpacing: false
+        )
+        let prevHeight = cachedHeight
+        textStorage.setAttributedString(attributed)
+        cachedHeight = nil
+        if bounds.width > 0 {
+            let nextH = measuredHeight(forWidth: bounds.width)
+            if prevHeight == nil || abs(nextH - (prevHeight ?? 0)) >= 0.5 {
+                invalidateIntrinsicContentSize()
+            }
+        } else {
+            invalidateIntrinsicContentSize()
+        }
+        needsDisplay = true
+    }
+
+    func measuredHeight(forWidth width: CGFloat) -> CGFloat {
+        if let h = cachedHeight, width > 0, abs(width - cachedWidth) < 0.5 {
+            return h
+        }
+        let targetWidth = max(20, width)
+        if abs(textContainer.containerSize.width - targetWidth) > 0.5 {
+            textContainer.containerSize = NSSize(width: targetWidth, height: CGFloat.greatestFiniteMagnitude)
+        }
+        layoutManager.ensureLayout(for: textContainer)
+        let used = layoutManager.usedRect(for: textContainer)
+        let h = RoweBlockTextView.computeMeasuredHeight(
+            usedHeight: used.height,
+            font: baseFont,
+            textStyle: blockTextStyle,
+            insetHeight: insetHeight
+        )
+        cachedWidth = width
+        cachedHeight = h
+        return h
+    }
+
+    override var intrinsicContentSize: NSSize {
+        let w = bounds.width > 0 ? bounds.width : cachedWidth
+        if w > 0 {
+            return NSSize(width: NSView.noIntrinsicMetric, height: measuredHeight(forWidth: w))
+        }
+        return NSSize(width: NSView.noIntrinsicMetric, height: RoweBlockTextView.computeMeasuredHeight(usedHeight: 0, font: baseFont, textStyle: blockTextStyle, insetHeight: insetHeight))
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        let widthChanged = abs(newSize.width - frame.size.width) > 0.5
+        super.setFrameSize(newSize)
+        if widthChanged {
+            cachedHeight = nil
+            cachedWidth = -1
+            needsDisplay = true
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard textStorage.length > 0 else { return }
+        let targetWidth = max(20, bounds.width)
+        if abs(textContainer.containerSize.width - targetWidth) > 0.5 {
+            textContainer.containerSize = NSSize(width: targetWidth, height: CGFloat.greatestFiniteMagnitude)
+        }
+        layoutManager.ensureLayout(for: textContainer)
+        let glyphRange = layoutManager.glyphRange(for: textContainer)
+        guard glyphRange.length > 0 else { return }
+        let origin = NSPoint(x: 0, y: insetHeight)
+        layoutManager.drawBackground(forGlyphRange: glyphRange, at: origin)
+        layoutManager.drawGlyphs(forGlyphRange: glyphRange, at: origin)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        mouseDownPoint = convert(event.locationInWindow, from: nil)
+        super.mouseDown(with: event)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        let upPoint = convert(event.locationInWindow, from: nil)
+        defer { mouseDownPoint = nil }
+        if let down = mouseDownPoint, hypot(upPoint.x - down.x, upPoint.y - down.y) > 6 {
+            super.mouseUp(with: event)
+            return
+        }
+        let len = textStorage.length
+        if len == 0 {
+            onTapCharacterIndex?(0)
+            return
+        }
+        let targetWidth = max(20, bounds.width)
+        if abs(textContainer.containerSize.width - targetWidth) > 0.5 {
+            textContainer.containerSize = NSSize(width: targetWidth, height: CGFloat.greatestFiniteMagnitude)
+        }
+        layoutManager.ensureLayout(for: textContainer)
+        let containerPt = NSPoint(x: max(0, upPoint.x), y: max(0, upPoint.y - insetHeight))
+        var fraction: CGFloat = 0
+        let glyphIdx = layoutManager.glyphIndex(for: containerPt, in: textContainer, fractionOfDistanceThroughGlyph: &fraction)
+        var charIdx = layoutManager.characterIndexForGlyph(at: glyphIdx)
+        if event.modifierFlags.contains(.command),
+           charIdx < len,
+           let url = textStorage.attribute(.link, at: charIdx, effectiveRange: nil) as? URL {
+            NSWorkspace.shared.open(url)
+            return
+        }
+        if fraction > 0.5 && charIdx < len {
+            charIdx += 1
+        }
+        onTapCharacterIndex?(max(0, min(charIdx, len)))
     }
 }

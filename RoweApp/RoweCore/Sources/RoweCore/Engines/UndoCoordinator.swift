@@ -35,21 +35,28 @@ public final class UndoCoordinator<Snapshot: Equatable> {
     public var canUndo: Bool { !undoStack.isEmpty }
     public var canRedo: Bool { !redoStack.isEmpty }
 
+    public func shouldCoalesce(window: TimeInterval) -> Bool {
+        guard window > 0, !undoStack.isEmpty else { return false }
+        return Date().timeIntervalSince(lastPushTime) < window
+    }
+
     public func record(before snapshot: Snapshot, coalesceWindow: TimeInterval = 1.0) {
         let now = Date()
         if let last = undoStack.last {
-            if last == snapshot { return }
+            // Check coalesce window FIRST so rapid typing in large documents is O(1)
+            // instead of deep-comparing every block (including media payloads) on every keystroke.
             if coalesceWindow > 0 && now.timeIntervalSince(lastPushTime) < coalesceWindow {
                 lastPushTime = now
-                redoStack.removeAll()
+                if !redoStack.isEmpty { redoStack.removeAll() }
                 return
             }
+            if last == snapshot { return }
         }
         undoStack.append(snapshot)
         if undoStack.count > maxDepth {
             undoStack.removeFirst()
         }
-        redoStack.removeAll()
+        if !redoStack.isEmpty { redoStack.removeAll() }
         lastPushTime = now
     }
 

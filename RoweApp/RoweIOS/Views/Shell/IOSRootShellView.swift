@@ -1151,7 +1151,7 @@ private struct IOSRouteDestinationView: View {
             .navigationTransition(.zoom(sourceID: srcId, in: zoomNS))
         case .document(let docId):
             Group {
-                if let doc = store.documents.first(where: { $0.id == docId }) {
+                if let doc = store.document(for: docId) {
                     IOSDocumentEditorView(store: store, document: doc)
                         .onAppear {
                             store.ensureDailyClassPageIfNeeded(docId: docId)

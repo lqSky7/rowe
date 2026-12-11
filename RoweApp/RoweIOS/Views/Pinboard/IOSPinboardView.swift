@@ -36,7 +36,6 @@ struct IOSPinboardView: View {
     @State private var showBatchTagField: Bool = false
     @State private var batchTagDraft: String = ""
     @State private var batchCopyConfirmed: Bool = false
-    @State private var showTagFilterMenu: Bool = false
 
     private var isDark: Bool { colorScheme == .dark }
 
@@ -345,124 +344,122 @@ struct IOSPinboardView: View {
     private func batchActionDock(pins: [RoweDocument]) -> some View {
         let count = selectedPinIds.count
         let hasSelection = count > 0
-        let morphProgress: CGFloat = (showBatchTagField && hasSelection) ? 1 : 0
 
-        return IOSExpandableGlassMenu(
-            alignment: .center,
-            progress: morphProgress,
-            labelSize: CGSize(width: 286, height: 54),
-            cornerRadius: 27
-        ) {
-            HStack(spacing: 8) {
-                Button {
-                    IOSHaptics.shared.tap()
-                    IOSKeyboard.dismiss()
-                    withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
-                        showBatchTagField = false
+        return Group {
+            if showBatchTagField && hasSelection {
+                HStack(spacing: 8) {
+                    Button {
+                        IOSHaptics.shared.tap()
+                        IOSKeyboard.dismiss()
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
+                            showBatchTagField = false
+                        }
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 30, height: 30)
+                            .background(Circle().fill(Color.primary.opacity(0.08)))
                     }
-                } label: {
-                    Image(systemName: "chevron.left")
+                    .buttonStyle(.plain)
+
+                    Image(systemName: "number")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.secondary)
-                        .frame(width: 30, height: 30)
-                        .background(Circle().fill(Color.primary.opacity(0.08)))
-                }
-                .buttonStyle(.plain)
-
-                Image(systemName: "number")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                TextField("Add tag to \(count) pins…", text: $batchTagDraft)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .submitLabel(.done)
-                    .font(.system(size: 14.5))
-                    .onSubmit(applyBatchTag)
-                Button(action: applyBatchTag) {
-                    Text("Apply")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(onAccentForeground)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(Capsule().fill(resolvedAccent))
-                }
-                .buttonStyle(RowePressScaleStyle())
-                .disabled(batchTagDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 9)
-            .frame(maxWidth: 336)
-        } label: {
-            HStack(spacing: 12) {
-                Text("\(count)")
-                    .font(.system(size: 13.5, weight: .bold, design: .rounded))
-                    .foregroundStyle(hasSelection ? onAccentForeground : .secondary)
-                    .frame(minWidth: 26, minHeight: 26)
-                    .padding(.horizontal, 4)
-                    .background(Circle().fill(hasSelection ? resolvedAccent : Color.primary.opacity(0.12)))
-                    .contentTransition(.numericText())
-
-                Spacer(minLength: 4)
-
-                Button {
-                    IOSHaptics.shared.tap()
-                    withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
-                        showBatchTagField.toggle()
+                    TextField("Add tag to \(count) pins…", text: $batchTagDraft)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .submitLabel(.done)
+                        .font(.system(size: 14.5))
+                        .onSubmit(applyBatchTag)
+                    Button(action: applyBatchTag) {
+                        Text("Apply")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(onAccentForeground)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(Capsule().fill(resolvedAccent))
                     }
-                } label: {
-                    Image(systemName: showBatchTagField ? "tag.fill" : "tag")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(showBatchTagField ? resolvedAccent : .primary)
-                        .frame(width: 38, height: 36)
-                        .contentShape(Circle())
+                    .buttonStyle(RowePressScaleStyle())
+                    .disabled(batchTagDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
-                .disabled(!hasSelection)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .frame(maxWidth: 336)
+                .roweIOSGlassCapsule(interactive: true)
+            } else {
+                HStack(spacing: 12) {
+                    Text("\(count)")
+                        .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(hasSelection ? onAccentForeground : .secondary)
+                        .frame(minWidth: 26, minHeight: 26)
+                        .padding(.horizontal, 4)
+                        .background(Circle().fill(hasSelection ? resolvedAccent : Color.primary.opacity(0.12)))
+                        .contentTransition(.numericText())
 
-                Button {
-                    IOSHaptics.shared.tap()
-                    let ordered = pins.filter { selectedPinIds.contains($0.id) }.map(\.id)
-                    if let created = store.convertPinsToDocument(pinIds: ordered, openImmediately: false) {
+                    Spacer(minLength: 4)
+
+                    Button {
+                        IOSHaptics.shared.tap()
+                        withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
+                            showBatchTagField.toggle()
+                        }
+                    } label: {
+                        Image(systemName: showBatchTagField ? "tag.fill" : "tag")
+                            .font(.system(size: 16, weight: .medium))
+                            .foregroundStyle(showBatchTagField ? resolvedAccent : .primary)
+                            .frame(width: 38, height: 36)
+                            .contentShape(Circle())
+                    }
+                    .disabled(!hasSelection)
+
+                    Button {
+                        IOSHaptics.shared.tap()
+                        let ordered = pins.filter { selectedPinIds.contains($0.id) }.map(\.id)
+                        if let created = store.convertPinsToDocument(pinIds: ordered, openImmediately: false) {
+                            exitSelectionMode()
+                            onOpenDoc(created.id)
+                        }
+                    } label: {
+                        Image(systemName: "doc.text")
+                            .font(.system(size: 16, weight: .medium))
+                            .frame(width: 38, height: 36)
+                            .contentShape(Circle())
+                    }
+                    .disabled(!hasSelection)
+
+                    Button {
+                        IOSHaptics.shared.tap()
+                        copySelectedPins(pins: pins)
+                    } label: {
+                        Image(systemName: batchCopyConfirmed ? "checkmark" : "doc.on.doc")
+                            .font(.system(size: 16, weight: .medium))
+                            .foregroundStyle(batchCopyConfirmed ? .green : .primary)
+                            .frame(width: 38, height: 36)
+                            .contentShape(Circle())
+                    }
+                    .disabled(!hasSelection)
+
+                    Button(role: .destructive) {
+                        IOSHaptics.shared.destructive()
+                        let toDelete = Array(selectedPinIds)
+                        store.deletePins(ids: selectedPinIds)
                         exitSelectionMode()
-                        onOpenDoc(created.id)
+                        showUndoToast(for: toDelete)
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.system(size: 16, weight: .medium))
+                            .foregroundStyle(hasSelection ? .red : .secondary)
+                            .frame(width: 38, height: 36)
+                            .contentShape(Circle())
                     }
-                } label: {
-                    Image(systemName: "doc.text")
-                        .font(.system(size: 16, weight: .medium))
-                        .frame(width: 38, height: 36)
-                        .contentShape(Circle())
+                    .disabled(!hasSelection)
                 }
-                .disabled(!hasSelection)
-
-                Button {
-                    IOSHaptics.shared.tap()
-                    copySelectedPins(pins: pins)
-                } label: {
-                    Image(systemName: batchCopyConfirmed ? "checkmark" : "doc.on.doc")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(batchCopyConfirmed ? .green : .primary)
-                        .frame(width: 38, height: 36)
-                        .contentShape(Circle())
-                }
-                .disabled(!hasSelection)
-
-                Button(role: .destructive) {
-                    IOSHaptics.shared.destructive()
-                    let toDelete = Array(selectedPinIds)
-                    store.deletePins(ids: selectedPinIds)
-                    exitSelectionMode()
-                    showUndoToast(for: toDelete)
-                } label: {
-                    Image(systemName: "trash")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(hasSelection ? .red : .secondary)
-                        .frame(width: 38, height: 36)
-                        .contentShape(Circle())
-                }
-                .disabled(!hasSelection)
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 16)
+                .frame(width: 286, height: 54)
+                .roweIOSGlassCapsule(interactive: true)
             }
-            .foregroundStyle(.primary)
-            .padding(.horizontal, 16)
-            .frame(width: 286, height: 54)
         }
         .shadow(color: .black.opacity(0.16), radius: 14, y: 5)
         .padding(.horizontal, 20)
@@ -537,83 +534,41 @@ struct IOSPinboardView: View {
             .roweHorizontalEdgeFade()
 
             if !topTags.isEmpty {
-                IOSExpandableGlassMenu(
-                    alignment: .topLeading,
-                    progress: showTagFilterMenu ? 1 : 0,
-                    labelSize: CGSize(width: selectedTag != nil ? 132 : 96, height: 34),
-                    cornerRadius: 18
-                ) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack {
-                            Text("Filter by Tag")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            if selectedTag != nil {
-                                Button("Clear") {
-                                    IOSHaptics.shared.tap()
-                                    withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
-                                        selectedTag = nil
-                                        showTagFilterMenu = false
-                                    }
-                                }
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .foregroundStyle(resolvedAccent)
+                Menu {
+                    if selectedTag != nil {
+                        Button("All Tags", systemImage: "xmark.circle") {
+                            IOSHaptics.shared.tap()
+                            withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
+                                selectedTag = nil
                             }
-                            Button {
-                                IOSHaptics.shared.tap()
-                                withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
-                                    showTagFilterMenu = false
-                                }
-                            } label: {
-                                Image(systemName: "xmark")
-                                    .font(.system(size: 11, weight: .bold))
-                                    .foregroundStyle(.secondary)
-                                    .frame(width: 24, height: 24)
-                                    .background(Circle().fill(Color.primary.opacity(0.08)))
-                            }
-                            .buttonStyle(.plain)
                         }
-
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 6)], alignment: .leading, spacing: 6) {
-                            ForEach(topTags, id: \.tag) { entry in
-                                let isActive = selectedTag == entry.tag
-                                Button {
-                                    IOSHaptics.shared.toggle()
-                                    withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
-                                        selectedTag = isActive ? nil : entry.tag
-                                        showTagFilterMenu = false
-                                    }
-                                } label: {
-                                    tagPillLabel(tag: entry.tag, isActive: isActive)
-                                }
-                                .buttonStyle(RowePressScaleStyle())
+                        Divider()
+                    }
+                    ForEach(topTags, id: \.tag) { entry in
+                        let isActive = selectedTag == entry.tag
+                        Button {
+                            IOSHaptics.shared.toggle()
+                            withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
+                                selectedTag = isActive ? nil : entry.tag
                             }
+                        } label: {
+                            Label("#\(entry.tag) (\(entry.count))", systemImage: isActive ? "checkmark" : "")
                         }
                     }
-                    .padding(14)
-                    .frame(width: 310)
                 } label: {
-                    Button {
-                        IOSHaptics.shared.tap()
-                        withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
-                            showTagFilterMenu.toggle()
-                        }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "number")
-                                .font(.system(size: 11.5, weight: .bold))
-                            Text(selectedTag ?? "Tags")
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .lineLimit(1)
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 9.5, weight: .bold))
-                        }
-                        .foregroundStyle(selectedTag != nil ? resolvedAccent : .primary)
-                        .frame(width: selectedTag != nil ? 132 : 96, height: 34)
-                        .contentShape(Capsule())
+                    HStack(spacing: 5) {
+                        Image(systemName: "number")
+                            .font(.system(size: 11.5, weight: .bold))
+                        Text(selectedTag ?? "Tags")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .lineLimit(1)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 9.5, weight: .bold))
                     }
-                    .buttonStyle(.plain)
+                    .foregroundStyle(selectedTag != nil ? resolvedAccent : .primary)
+                    .padding(.horizontal, 12)
+                    .frame(height: 34)
+                    .roweIOSGlassCapsule(interactive: true)
                 }
                 .padding(.horizontal, 14)
             }

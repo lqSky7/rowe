@@ -189,6 +189,10 @@ func (h *MCPOAuthHandler) AuthorizePost(w http.ResponseWriter, r *http.Request) 
 	}
 
 	email := strings.ToLower(params.Email)
+	if !h.cfg.IsCloudEmailAllowed(email) {
+		h.renderAuthorizePage(w, params, "Cloud storage is restricted to authorized Rowe accounts.")
+		return
+	}
 	password := r.FormValue("password")
 	user, err := h.store.GetUserByEmail(r.Context(), email)
 	if err != nil || !crypto.VerifyPassword(password, user.PasswordHash) {
@@ -291,8 +295,8 @@ func (h *MCPOAuthHandler) Token(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		user, err := h.store.GetUserByID(r.Context(), rec.UserID)
-		if err != nil {
-			writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "user not found")
+		if err != nil || !h.cfg.IsCloudEmailAllowed(user.Email) {
+			writeOAuthError(w, http.StatusForbidden, "access_denied", "cloud storage is restricted to authorized Rowe accounts")
 			return
 		}
 		h.issueOAuthTokens(w, r, user, rec.Scope)
@@ -310,8 +314,8 @@ func (h *MCPOAuthHandler) Token(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = h.store.DeleteRefreshSessionByHash(r.Context(), hash)
 		user, err := h.store.GetUserByID(r.Context(), sess.UserID)
-		if err != nil {
-			writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "user not found")
+		if err != nil || !h.cfg.IsCloudEmailAllowed(user.Email) {
+			writeOAuthError(w, http.StatusForbidden, "access_denied", "cloud storage is restricted to authorized Rowe accounts")
 			return
 		}
 		h.issueOAuthTokens(w, r, user, "rowe:read rowe:write")

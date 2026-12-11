@@ -22,9 +22,8 @@ struct IOSDocumentEditorView: View {
     }
 
     @Namespace private var editorSheetNS
-    @Namespace private var editorBottomMorphNS
     @State private var scrollState = IOSScrollStateBox()
-    @State private var scrollPosition = ScrollPosition(edge: .top)
+    @State private var scrollPosition = ScrollPosition()
     @State private var isBlockSelectionMode = false
     @State private var showStyleSheet = false
     @State private var styleSheetHeight: CGFloat = 436
@@ -40,6 +39,7 @@ struct IOSDocumentEditorView: View {
     @State private var slashTargetBlockId: String? = nil
     @State private var slashQuery: String = ""
     @State private var focusedBlockId: String?
+    @State private var retiringFocusedBlockId: String? = nil
     @State private var pendingScrollBlockId: String? = nil
     @State private var cachedCustomBackdropImage: UIImage? = nil
     @State private var showPhotoPopover = false
@@ -48,8 +48,6 @@ struct IOSDocumentEditorView: View {
     @State private var expandKeyboardPhotoPicker = false
     @State private var showVoiceRecorder = false
     @State private var previewImageBase64: String? = nil
-    @State private var showEditorMoreGlassMenu = false
-    @State private var showQuickInsertGlassMenu = false
     @FocusState private var isTitleFocused: Bool
     @FocusState private var isFindFieldFocused: Bool
 
@@ -116,9 +114,6 @@ struct IOSDocumentEditorView: View {
             }
         }
         .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: store.isDocumentUnlocked(document.id))
-        .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: isBlockSelectionMode)
-        .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: isSlashMenuOpen)
-        .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: isKeyboardVisible)
         .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: showFindBar)
         .navigationTitle(isBlockSelectionMode ? "\(store.selectedBlockIds.count) selected" : "")
         .navigationBarTitleDisplayMode(.inline)
@@ -127,34 +122,6 @@ struct IOSDocumentEditorView: View {
         .background(IOSTabBarDismissRevealBridge())
         .toolbar {
             editorToolbarContent
-        }
-        .overlay(alignment: .topTrailing) {
-            if showEditorMoreGlassMenu {
-                Color.black.opacity(0.001)
-                    .ignoresSafeArea()
-                    .onTapGesture {
-                        withAnimation(reduceMotion ? .easeInOut(duration: 0.16) : .interactiveSpring(response: 0.42, dampingFraction: 0.82)) {
-                            showEditorMoreGlassMenu = false
-                        }
-                    }
-            }
-            editorMoreExpandableGlassMenu
-                .padding(.top, 8)
-                .padding(.trailing, 14)
-        }
-        .overlay(alignment: .bottomTrailing) {
-            if showQuickInsertGlassMenu {
-                Color.black.opacity(0.001)
-                    .ignoresSafeArea()
-                    .onTapGesture {
-                        withAnimation(reduceMotion ? .easeInOut(duration: 0.16) : .interactiveSpring(response: 0.42, dampingFraction: 0.82)) {
-                            showQuickInsertGlassMenu = false
-                        }
-                    }
-            }
-            quickInsertExpandableGlassMenu
-                .padding(.trailing, 14)
-                .padding(.bottom, 68)
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             if showFindBar && store.isDocumentUnlocked(document.id) {
@@ -249,17 +216,51 @@ struct IOSDocumentEditorView: View {
                 store.performInDocumentFind(docId: document.id, query: query, options: SearchOptions())
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-            isKeyboardVisible = true
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { note in
+            if let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect {
+                let visible = isKeyboardFrameExpanded(frame)
+                if isKeyboardVisible != visible { isKeyboardVisible = visible }
+            } else if !isKeyboardVisible {
+                isKeyboardVisible = true
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
-            isKeyboardVisible = false
+            if isKeyboardVisible { isKeyboardVisible = false }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
             guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
-            let screenH = (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.screen.bounds.height ?? 900
-            isKeyboardVisible = frame.minY < screenH - 20 && frame.height > 40
+            let visible = isKeyboardFrameExpanded(frame)
+            if isKeyboardVisible != visible { isKeyboardVisible = visible }
         }
+        .onDisappear {
+            store.flushPendingTextEdit()
+            isKeyboardVisible = false
+        }
+    }
+
+    private func isKeyboardFrameExpanded(_ frame: CGRect) -> Bool {
+        let activeScene = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first(where: { $0.activationState == .foregroundActive })
+            ?? (UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let containerBounds = activeScene?.windows.first(where: \.isKeyWindow)?.bounds
+            ?? activeScene?.screen.bounds
+            ?? CGRect(x: 0, y: 0, width: 400, height: 900)
+        let overlap = frame.intersection(containerBounds)
+        return !overlap.isNull && overlap.height > 80
+    }
+
+    private func focusBlock(_ blockId: String, utf16Offset: Int? = nil) {
+        if let prev = focusedBlockId, prev != blockId {
+            retiringFocusedBlockId = prev
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                if retiringFocusedBlockId == prev {
+                    retiringFocusedBlockId = nil
+                }
+            }
+        }
+        focusedBlockId = blockId
+        store.enterInlineEditing(blockId: blockId, utf16Offset: utf16Offset)
     }
 
     @ToolbarContentBuilder
@@ -341,183 +342,67 @@ struct IOSDocumentEditorView: View {
     }
 
     private var editorMoreMenu: some View {
-        Button {
-            IOSHaptics.shared.tap()
-            IOSKeyboard.dismiss()
-            withAnimation(reduceMotion ? .easeInOut(duration: 0.18) : .interactiveSpring(response: 0.48, dampingFraction: 0.80)) {
-                showQuickInsertGlassMenu = false
-                showEditorMoreGlassMenu.toggle()
+        Menu {
+            Button("Document Style", systemImage: "paintbrush") {
+                IOSHaptics.shared.tap()
+                IOSKeyboard.dismiss()
+                styleSheetHeight = 436
+                styleSheetDetent = .height(436)
+                showStyleSheet = true
+            }
+            Button("Table of Contents", systemImage: "list.bullet.indent") {
+                IOSHaptics.shared.tap()
+                IOSKeyboard.dismiss()
+                showTOCSheet = true
+            }
+            Button("Find in Document", systemImage: "magnifyingglass") {
+                IOSHaptics.shared.tap()
+                withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+                    showFindBar = true
+                    isFindFieldFocused = true
+                }
+            }
+            Button("Select Blocks", systemImage: "checkmark.circle") {
+                IOSHaptics.shared.tap()
+                IOSKeyboard.dismiss()
+                focusedBlockId = nil
+                retiringFocusedBlockId = nil
+                isBlockSelectionMode = true
+                if let first = visibleBlocks.first { store.selectSingleBlock(first.id) }
+            }
+            Divider()
+            Button("Export as PDF", systemImage: "doc.richtext") {
+                exportAndSharePDF()
+            }
+            Button("Export as Markdown", systemImage: "doc.text") {
+                exportAndShareMarkdown()
+            }
+            Divider()
+            Button(document.isStarred ? "Unstar" : "Star Document", systemImage: document.isStarred ? "star.slash" : "star") {
+                IOSHaptics.shared.tap()
+                store.toggleStarDocument(docId: document.id)
+            }
+            Button("Duplicate Document", systemImage: "plus.square.on.square") {
+                IOSHaptics.shared.tap()
+                store.duplicateDocument(docId: document.id)
+            }
+            if document.isLocked && store.isDocumentUnlocked(document.id) {
+                Button("Remove Lock Permanently", systemImage: "lock.slash") {
+                    IOSHaptics.shared.tap()
+                    store.removeLockPermanently(docId: document.id)
+                }
+            }
+            Divider()
+            Button("Move to Trash", systemImage: "trash", role: .destructive) {
+                IOSHaptics.shared.destructive()
+                store.moveDocumentToTrash(docId: document.id)
+                dismiss()
             }
         } label: {
             Image(systemName: "ellipsis")
                 .foregroundStyle(.primary)
         }
         .tint(.primary)
-    }
-
-    private var editorMoreExpandableGlassMenu: some View {
-        IOSExpandableGlassMenu(
-            alignment: .topTrailing,
-            progress: showEditorMoreGlassMenu ? 1 : 0,
-            labelSize: CGSize(width: 36, height: 36),
-            cornerRadius: 22
-        ) {
-            VStack(alignment: .leading, spacing: 4) {
-                editorGlassMenuRow("Document Style", icon: "paintbrush") {
-                    showEditorMoreGlassMenu = false
-                    IOSKeyboard.dismiss()
-                    styleSheetHeight = 436
-                    styleSheetDetent = .height(436)
-                    showStyleSheet = true
-                }
-                editorGlassMenuRow("Table of Contents", icon: "list.bullet.indent") {
-                    showEditorMoreGlassMenu = false
-                    IOSKeyboard.dismiss()
-                    showTOCSheet = true
-                }
-                editorGlassMenuRow("Find in Document", icon: "magnifyingglass") {
-                    showEditorMoreGlassMenu = false
-                    withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
-                        showFindBar = true
-                        isFindFieldFocused = true
-                    }
-                }
-                editorGlassMenuRow("Select Blocks", icon: "checkmark.circle") {
-                    showEditorMoreGlassMenu = false
-                    IOSKeyboard.dismiss()
-                    withAnimation(reduceMotion ? .easeInOut(duration: 0.18) : .interactiveSpring(response: 0.52, dampingFraction: 0.80)) {
-                        isBlockSelectionMode = true
-                        if let first = visibleBlocks.first { store.selectSingleBlock(first.id) }
-                    }
-                }
-                Divider().opacity(0.2).padding(.vertical, 2)
-                editorGlassMenuRow("Export as PDF", icon: "doc.richtext") {
-                    showEditorMoreGlassMenu = false
-                    exportAndSharePDF()
-                }
-                editorGlassMenuRow("Export as Markdown", icon: "doc.text") {
-                    showEditorMoreGlassMenu = false
-                    exportAndShareMarkdown()
-                }
-                Divider().opacity(0.2).padding(.vertical, 2)
-                editorGlassMenuRow(document.isStarred ? "Unstar" : "Star Document", icon: document.isStarred ? "star.slash" : "star") {
-                    showEditorMoreGlassMenu = false
-                    store.toggleStarDocument(docId: document.id)
-                }
-                editorGlassMenuRow("Duplicate Document", icon: "plus.square.on.square") {
-                    showEditorMoreGlassMenu = false
-                    store.duplicateDocument(docId: document.id)
-                }
-                if document.isLocked && store.isDocumentUnlocked(document.id) {
-                    editorGlassMenuRow("Remove Lock Permanently", icon: "lock.slash") {
-                        showEditorMoreGlassMenu = false
-                        store.removeLockPermanently(docId: document.id)
-                    }
-                }
-                editorGlassMenuRow("Move to Trash", icon: "trash", isDestructive: true) {
-                    showEditorMoreGlassMenu = false
-                    IOSHaptics.shared.destructive()
-                    store.moveDocumentToTrash(docId: document.id)
-                    dismiss()
-                }
-            }
-            .padding(8)
-            .frame(width: 236)
-        } label: {
-            Color.clear.frame(width: 36, height: 36)
-        }
-        .opacity(showEditorMoreGlassMenu ? 1 : 0)
-        .allowsHitTesting(showEditorMoreGlassMenu)
-    }
-
-    private func editorGlassMenuRow(_ title: String, icon: String, isDestructive: Bool = false, action: @escaping () -> Void) -> some View {
-        Button {
-            IOSHaptics.shared.tap()
-            action()
-        } label: {
-            Label(title, systemImage: icon)
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(isDestructive ? .red : .primary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var quickInsertExpandableGlassMenu: some View {
-        IOSExpandableGlassMenu(
-            alignment: .bottomTrailing,
-            progress: showQuickInsertGlassMenu ? 1 : 0,
-            labelSize: CGSize(width: 46, height: 46),
-            cornerRadius: 24
-        ) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text("Quick Insert")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button("All Blocks…") {
-                        IOSHaptics.shared.tap()
-                        showQuickInsertGlassMenu = false
-                        showInsertSheet = true
-                    }
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
-                }
-
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                    quickInsertGlassTile("Heading", icon: "textformat.size.larger") {
-                        quickInsertBlock(textStyle: .heading)
-                    }
-                    quickInsertGlassTile("To-Do", icon: "checkmark.square") {
-                        quickInsertBlock(listStyle: .todo)
-                    }
-                    quickInsertGlassTile("Bullet", icon: "list.bullet") {
-                        quickInsertBlock(listStyle: .bullet)
-                    }
-                    quickInsertGlassTile("Quote", icon: "text.quote") {
-                        quickInsertBlock(decoration: .focus)
-                    }
-                    quickInsertGlassTile("Code", icon: "chevron.left.forwardslash.chevron.right") {
-                        quickInsertBlock(kind: .code)
-                    }
-                    quickInsertGlassTile("Card", icon: "rectangle.portrait.on.rectangle.portrait") {
-                        quickInsertBlock(decoration: .block)
-                    }
-                }
-            }
-            .padding(12)
-            .frame(width: 264)
-        } label: {
-            Color.clear.frame(width: 46, height: 46)
-        }
-        .opacity(showQuickInsertGlassMenu ? 1 : 0)
-        .allowsHitTesting(showQuickInsertGlassMenu)
-    }
-
-    private func quickInsertGlassTile(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
-        Button {
-            IOSHaptics.shared.tap()
-            withAnimation(reduceMotion ? .easeInOut(duration: 0.16) : .interactiveSpring(response: 0.42, dampingFraction: 0.82)) {
-                showQuickInsertGlassMenu = false
-            }
-            action()
-        } label: {
-            VStack(spacing: 5) {
-                Image(systemName: icon)
-                    .font(.system(size: 15, weight: .semibold))
-                Text(title)
-                    .font(.system(size: 11, weight: .medium))
-            }
-            .foregroundStyle(.primary)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 10)
-            .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Color.primary.opacity(0.07)))
-        }
-        .buttonStyle(RowePressScaleStyle())
     }
 
     private func quickInsertBlock(
@@ -541,7 +426,7 @@ struct IOSDocumentEditorView: View {
                 task: listStyle == .todo ? TaskMetadata() : nil
             )
             let inserted = store.insertBlock(in: document.id, after: targetId, block: newBlock)
-            focusedBlockId = inserted.id
+            focusBlock(inserted.id, utf16Offset: 0)
         }
     }
 
@@ -734,11 +619,10 @@ struct IOSDocumentEditorView: View {
                                                 store.updateDocumentTitle(docId: document.id, title: cleaned)
                                                 isTitleFocused = false
                                                 if let first = blocks.first {
-                                                    store.enterInlineEditing(blockId: first.id, utf16Offset: 0)
-                                                    focusedBlockId = first.id
+                                                    focusBlock(first.id, utf16Offset: 0)
                                                 } else {
                                                     let b = store.insertBlock(in: document.id, after: nil)
-                                                    focusedBlockId = b.id
+                                                    focusBlock(b.id, utf16Offset: 0)
                                                 }
                                             } else {
                                                 store.updateDocumentTitle(docId: document.id, title: newVal)
@@ -765,6 +649,7 @@ struct IOSDocumentEditorView: View {
                                         isSingleBlockDoc: isSingleBlockDoc,
                                         isSelected: selectedIds.contains(block.id),
                                         isFocused: focusedBlockId == block.id,
+                                        isRetiringFocused: retiringFocusedBlockId == block.id,
                                         isBlockSelectionMode: isBlockSelectionMode,
                                         targetedCaretRequest: (caretReq?.blockId == block.id) ? caretReq : nil,
                                         evaluatedTableCells: block.kind == .table ? store.evaluatedTables[block.id] : nil,
@@ -776,21 +661,32 @@ struct IOSDocumentEditorView: View {
                                             IOSHaptics.shared.snap()
                                             IOSKeyboard.dismiss()
                                             focusedBlockId = nil
-                                            withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
-                                                isBlockSelectionMode = true
-                                                store.selectSingleBlock(block.id)
-                                            }
+                                            retiringFocusedBlockId = nil
+                                            isBlockSelectionMode = true
+                                            store.selectSingleBlock(block.id)
                                         },
                                         onExitBlockSelection: { exitBlockSelection() },
+                                        onTapToEdit: { utf16Offset in
+                                            focusBlock(block.id, utf16Offset: utf16Offset)
+                                        },
                                         onFocusChanged: { gained in
                                             if gained {
-                                                focusedBlockId = block.id
+                                                if focusedBlockId != block.id {
+                                                    focusedBlockId = block.id
+                                                }
+                                                if retiringFocusedBlockId != nil && retiringFocusedBlockId != block.id {
+                                                    retiringFocusedBlockId = nil
+                                                }
                                             } else if focusedBlockId == block.id {
                                                 focusedBlockId = nil
                                             }
                                         },
                                         onSyncFocusedToStoreActive: {
-                                            focusedBlockId = store.activeBlockId
+                                            if let active = store.activeBlockId {
+                                                focusBlock(active, utf16Offset: store.caretRequest?.utf16Offset)
+                                            } else {
+                                                focusedBlockId = nil
+                                            }
                                         },
                                         onSlashCheck: { text in
                                             updateSlashTrigger(for: text, blockId: block.id)
@@ -818,21 +714,18 @@ struct IOSDocumentEditorView: View {
                                             exitBlockSelection()
                                         } else if focusedBlockId != nil || isTitleFocused {
                                             focusedBlockId = nil
+                                            retiringFocusedBlockId = nil
                                             isTitleFocused = false
                                             IOSKeyboard.dismiss()
                                         } else if let last = blocks.last, last.isEditableTextBlock && last.content.isEmpty {
-                                            focusedBlockId = last.id
-                                            store.activeBlockId = last.id
+                                            focusBlock(last.id, utf16Offset: 0)
                                         } else {
-                                            withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
-                                                let b = store.insertBlock(in: document.id, after: blocks.last?.id)
-                                                focusedBlockId = b.id
-                                            }
+                                            let b = store.insertBlock(in: document.id, after: blocks.last?.id)
+                                            focusBlock(b.id, utf16Offset: 0)
                                         }
                                     }
                             }
                         }
-                        .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: segment.blocks.count)
                         .padding(.horizontal, hasCardSurface ? 20 : 18)
                         .padding(.vertical, hasCardSurface ? 22 : 10)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -869,10 +762,14 @@ struct IOSDocumentEditorView: View {
                 restoreIOSScrollPosition(for: document.id)
             }
             .onChange(of: document.id) { oldId, newId in
+                store.flushPendingTextEdit()
+                focusedBlockId = nil
+                retiringFocusedBlockId = nil
                 DocumentScrollPositionStore.shared.save(offset: scrollState.currentScrollY, for: oldId, immediate: true)
                 restoreIOSScrollPosition(for: newId)
             }
             .onDisappear {
+                store.flushPendingTextEdit()
                 DocumentScrollPositionStore.shared.save(offset: scrollState.currentScrollY, for: document.id, immediate: true)
             }
             .scrollDismissesKeyboard(.interactively)
@@ -883,9 +780,10 @@ struct IOSDocumentEditorView: View {
                     proxy.scrollTo(target, anchor: .center)
                 }
                 if let blk = visibleBlocks.first(where: { $0.id == target }), blk.isEditableTextBlock {
-                    focusedBlockId = target
+                    focusBlock(target, utf16Offset: blk.content.utf16.count)
+                } else {
+                    store.activeBlockId = target
                 }
-                store.activeBlockId = target
                 pendingScrollBlockId = nil
             }
         }
@@ -915,10 +813,7 @@ struct IOSDocumentEditorView: View {
                 }
             }
         } else {
-            DispatchQueue.main.async {
-                scrollPosition.scrollTo(edge: .top)
-                scrollState.isRestoringScroll = false
-            }
+            scrollState.isRestoringScroll = false
         }
     }
 
@@ -1177,173 +1072,183 @@ struct IOSDocumentEditorView: View {
     @ViewBuilder
     private var editorBottomChrome: some View {
         ZStack(alignment: .bottom) {
-            IOSGlassMorphContainer(spacing: 10) {
-                if showVoiceRecorder {
-                    RoweCompactVoiceRecorderView(
-                        onSave: { clip in
-                            IOSHaptics.shared.tap()
-                            let b = store.insertVoiceBlock(
-                                in: document.id,
-                                after: store.activeBlockId ?? visibleBlocks.last?.id,
-                                audioBase64: clip.base64,
-                                durationSeconds: clip.durationSeconds,
-                                waveformSamples: clip.waveformSamples
-                            )
-                            withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
-                                showVoiceRecorder = false
-                            }
-                            pendingScrollBlockId = b.id
-                        },
-                        onCancel: {
-                            withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
-                                showVoiceRecorder = false
-                            }
+            if showVoiceRecorder {
+                RoweCompactVoiceRecorderView(
+                    onSave: { clip in
+                        IOSHaptics.shared.tap()
+                        let b = store.insertVoiceBlock(
+                            in: document.id,
+                            after: store.activeBlockId ?? visibleBlocks.last?.id,
+                            audioBase64: clip.base64,
+                            durationSeconds: clip.durationSeconds,
+                            waveformSamples: clip.waveformSamples
+                        )
+                        withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+                            showVoiceRecorder = false
                         }
-                    )
+                        pendingScrollBlockId = b.id
+                    },
+                    onCancel: {
+                        withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+                            showVoiceRecorder = false
+                        }
+                    }
+                )
+                .padding(.horizontal, 12)
+                .padding(.bottom, 10)
+                .transition(.roweConvergeUnblur)
+            } else if isSlashMenuOpen {
+                iosSlashCommandMenu
                     .padding(.horizontal, 12)
-                    .padding(.bottom, 10)
+                    .padding(.bottom, 8)
                     .transition(.roweConvergeUnblur)
-                } else if isSlashMenuOpen {
-                    iosSlashCommandMenu
-                        .padding(.horizontal, 12)
-                        .padding(.bottom, 8)
-                        .transition(.roweConvergeUnblur)
-                } else if showKeyboardPhotoPicker {
-                    docInlinePhotoPickerCard
-                        .padding(.horizontal, 12)
-                        .padding(.bottom, 8)
-                        .transition(.roweConvergeUnblur)
-                } else if isBlockSelectionMode {
-                    blockSelectionFormatSheet
-                        .padding(.horizontal, 12)
-                        .padding(.bottom, 8)
-                        .transition(.roweConvergeUnblur)
-                } else {
-                    morphingBottomBar
-                        .padding(.horizontal, isKeyboardVisible ? 12 : 16)
-                        .padding(.bottom, isKeyboardVisible ? 8 : 10)
-                }
+            } else if showKeyboardPhotoPicker {
+                docInlinePhotoPickerCard
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 8)
+                    .transition(.roweConvergeUnblur)
+            } else if isBlockSelectionMode {
+                blockSelectionFormatSheet
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 8)
+                    .transition(.roweConvergeUnblur)
+            } else {
+                morphingBottomBar
+                    .padding(.horizontal, isKeyboardVisible ? 12 : 16)
+                    .padding(.bottom, isKeyboardVisible ? 8 : 10)
             }
         }
+        .animation(IOSTheme.microSpring(reduceMotion: reduceMotion), value: isKeyboardVisible)
+        .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: isSlashMenuOpen)
+        .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: isBlockSelectionMode)
+        .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: showVoiceRecorder)
+        .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: showKeyboardPhotoPicker)
     }
 
-    /// Liquid-morphing bottom toolbar synchronized with keyboard open/close via `.safeAreaInset(edge: .bottom)`.
-    /// Morphs the resting 3-icon glass pill smoothly into the full-width scrollable formatting toolbar using
-    /// `IOSExpandableGlassMenu` (blur-loop + aspect-fit scale + interactive spring) while trailing controls cross-blur.
+    /// Clean, mutually-exclusive bottom toolbar:
+    /// - When keyboard is expanded: ONLY the scrollable formatting pill + keyboard dismiss circle are mounted.
+    /// - When keyboard is hidden: ONLY the 3-icon resting pill + photo/mic/insert circular buttons are mounted.
+    /// Strictly conditional rendering prevents iOS 26 Liquid Glass from ghost-rendering hidden opacity(0) circles.
+    @ViewBuilder
     private var morphingBottomBar: some View {
-        let progress: CGFloat = isKeyboardVisible ? 1 : 0
         let barHeight: CGFloat = 46
-        let labelSize = CGSize(width: 158, height: barHeight)
-        let morphSpring: Animation = reduceMotion
-            ? .easeInOut(duration: 0.18)
-            : .interactiveSpring(response: 0.6, dampingFraction: 0.75)
 
-        return GeometryReader { geo in
-            let expandedWidth = max(labelSize.width, geo.size.width - 54)
+        if isKeyboardVisible {
+            HStack(spacing: 10) {
+                keyboardFormattingScrollContent
+                    .frame(height: barHeight)
+                    .frame(maxWidth: .infinity)
+                    .roweIOSGlassCapsule(interactive: true)
 
-            ZStack(alignment: .leading) {
-                IOSExpandableGlassMenu(
-                    alignment: .leading,
-                    progress: progress,
-                    labelSize: labelSize,
-                    cornerRadius: barHeight / 2
-                ) {
-                    keyboardFormattingScrollContent
-                        .frame(width: expandedWidth, height: barHeight)
+                Button {
+                    IOSHaptics.shared.tap()
+                    focusedBlockId = nil
+                    retiringFocusedBlockId = nil
+                    isTitleFocused = false
+                    isKeyboardVisible = false
+                    IOSKeyboard.dismiss()
                 } label: {
-                    restingDocActionPillContent
-                        .frame(width: labelSize.width, height: barHeight)
+                    Image(systemName: "keyboard.chevron.compact.down")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .frame(width: barHeight, height: barHeight)
+                        .contentShape(Circle())
                 }
-                .roweIOSGlassMorphID("editorBlockFormatMorph", in: editorBottomMorphNS)
-                .zIndex(1)
+                .buttonStyle(RowePressScaleStyle())
+                .roweIOSGlass(in: Circle(), interactive: true)
+            }
+            .frame(height: barHeight)
+            .transition(.opacity)
+        } else {
+            HStack(spacing: 10) {
+                restingDocActionPillContent
+                    .frame(height: barHeight)
+                    .roweIOSGlassCapsule(interactive: true)
 
-                // Trailing controls: resting action circles blur & shrink out as keyboard dismiss circle blooms in
-                ZStack(alignment: .trailing) {
-                    HStack(spacing: 12) {
-                        IOSCompactImagePicker(
-                            clipShape: Circle(),
-                            isPresented: $showPhotoPopover,
-                            label: {
-                                Button {
-                                    IOSHaptics.shared.tap()
-                                    showPhotoPopover.toggle()
-                                } label: {
-                                    Image(systemName: "photo")
-                                        .font(.system(size: 16.5, weight: .medium))
-                                        .foregroundStyle(.primary)
-                                        .frame(width: barHeight, height: barHeight)
-                                        .contentShape(Circle())
-                                }
-                                .buttonStyle(RowePressScaleStyle())
-                            },
-                            onSelection: { item in
-                                handlePickedPhotoItem(item)
-                            }
-                        )
+                Spacer(minLength: 0)
 
-                        Button {
-                            IOSHaptics.shared.tap()
-                            IOSKeyboard.dismiss()
-                            withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
-                                showVoiceRecorder = true
+                HStack(spacing: 10) {
+                    IOSCompactImagePicker(
+                        clipShape: Circle(),
+                        isPresented: $showPhotoPopover,
+                        label: {
+                            Button {
+                                IOSHaptics.shared.tap()
+                                showPhotoPopover.toggle()
+                            } label: {
+                                Image(systemName: "photo")
+                                    .font(.system(size: 16.5, weight: .medium))
+                                    .foregroundStyle(.primary)
+                                    .frame(width: barHeight, height: barHeight)
+                                    .contentShape(Circle())
                             }
-                        } label: {
-                            Image(systemName: "mic.fill")
-                                .font(.system(size: 16, weight: .medium))
-                                .foregroundStyle(.primary)
-                                .frame(width: barHeight, height: barHeight)
-                                .contentShape(Circle())
+                            .buttonStyle(RowePressScaleStyle())
+                        },
+                        onSelection: { item in
+                            handlePickedPhotoItem(item)
                         }
-                        .buttonStyle(RowePressScaleStyle())
-                        .roweIOSGlass(in: Circle(), interactive: true)
-
-                        Button {
-                            IOSHaptics.shared.tap()
-                            IOSKeyboard.dismiss()
-                            withAnimation(reduceMotion ? .easeInOut(duration: 0.18) : .interactiveSpring(response: 0.48, dampingFraction: 0.80)) {
-                                showEditorMoreGlassMenu = false
-                                showQuickInsertGlassMenu.toggle()
-                            }
-                        } label: {
-                            Image(systemName: showQuickInsertGlassMenu ? "xmark" : "plus")
-                                .font(.system(size: showQuickInsertGlassMenu ? 15 : 19, weight: .semibold))
-                                .foregroundStyle(.primary)
-                                .frame(width: barHeight, height: barHeight)
-                                .contentShape(Circle())
-                        }
-                        .buttonStyle(RowePressScaleStyle())
-                        .roweIOSGlass(in: Circle(), interactive: true)
-                        .matchedTransitionSource(id: "editor-insert", in: editorSheetNS)
-                    }
-                    .opacity(isKeyboardVisible ? 0 : 1)
-                    .blur(radius: isKeyboardVisible ? 5 : 0)
-                    .scaleEffect(isKeyboardVisible ? 0.5 : 1)
-                    .allowsHitTesting(!isKeyboardVisible)
+                    )
 
                     Button {
                         IOSHaptics.shared.tap()
-                        focusedBlockId = nil
-                        isTitleFocused = false
                         IOSKeyboard.dismiss()
+                        withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+                            showVoiceRecorder = true
+                        }
                     } label: {
-                        Image(systemName: "keyboard.chevron.compact.down")
-                            .font(.system(size: 16, weight: .semibold))
+                        Image(systemName: "mic.fill")
+                            .font(.system(size: 16, weight: .medium))
                             .foregroundStyle(.primary)
-                            .frame(width: 44, height: 44)
+                            .frame(width: barHeight, height: barHeight)
                             .contentShape(Circle())
                     }
                     .buttonStyle(RowePressScaleStyle())
                     .roweIOSGlass(in: Circle(), interactive: true)
-                    .opacity(isKeyboardVisible ? 1 : 0)
-                    .blur(radius: isKeyboardVisible ? 0 : 5)
-                    .scaleEffect(isKeyboardVisible ? 1 : 0.5)
-                    .allowsHitTesting(isKeyboardVisible)
+
+                    Menu {
+                        Button("Heading", systemImage: "textformat.size.larger") {
+                            IOSHaptics.shared.tap()
+                            quickInsertBlock(textStyle: .heading)
+                        }
+                        Button("To-Do", systemImage: "checkmark.square") {
+                            IOSHaptics.shared.tap()
+                            quickInsertBlock(listStyle: .todo)
+                        }
+                        Button("Bullet List", systemImage: "list.bullet") {
+                            IOSHaptics.shared.tap()
+                            quickInsertBlock(listStyle: .bullet)
+                        }
+                        Button("Quote", systemImage: "text.quote") {
+                            IOSHaptics.shared.tap()
+                            quickInsertBlock(decoration: .focus)
+                        }
+                        Button("Code Block", systemImage: "chevron.left.forwardslash.chevron.right") {
+                            IOSHaptics.shared.tap()
+                            quickInsertBlock(kind: .code)
+                        }
+                        Button("Card", systemImage: "rectangle.portrait.on.rectangle.portrait") {
+                            IOSHaptics.shared.tap()
+                            quickInsertBlock(decoration: .block)
+                        }
+                        Divider()
+                        Button("All Blocks…", systemImage: "square.grid.2x2") {
+                            IOSHaptics.shared.tap()
+                            showInsertSheet = true
+                        }
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 19, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .frame(width: barHeight, height: barHeight)
+                            .contentShape(Circle())
+                    }
+                    .roweIOSGlass(in: Circle(), interactive: true)
+                    .matchedTransitionSource(id: "editor-insert", in: editorSheetNS)
                 }
-                .frame(maxWidth: .infinity, alignment: .trailing)
             }
-            .animation(morphSpring, value: isKeyboardVisible)
+            .frame(height: barHeight)
+            .transition(.opacity)
         }
-        .frame(height: barHeight)
     }
 
     private var keyboardFormattingScrollContent: some View {
@@ -1934,7 +1839,6 @@ struct IOSDocumentEditorView: View {
         }
         .padding(14)
         .roweIOSGlassRoundedRect(radius: 26, interactive: false)
-        .roweIOSGlassMorphID("editorBlockFormatMorph", in: editorBottomMorphNS)
         .iosDragToDismiss { exitBlockSelection() }
     }
 
@@ -2267,6 +2171,7 @@ private struct IOSBlockRowView: View, Equatable {
     let isSingleBlockDoc: Bool
     let isSelected: Bool
     let isFocused: Bool
+    let isRetiringFocused: Bool
     let isBlockSelectionMode: Bool
     let targetedCaretRequest: BlockCaretRequest?
     let evaluatedTableCells: [[EvaluatedTableCell]]?
@@ -2282,6 +2187,7 @@ private struct IOSBlockRowView: View, Equatable {
         lhs.isSingleBlockDoc == rhs.isSingleBlockDoc &&
         lhs.isSelected == rhs.isSelected &&
         lhs.isFocused == rhs.isFocused &&
+        lhs.isRetiringFocused == rhs.isRetiringFocused &&
         lhs.isBlockSelectionMode == rhs.isBlockSelectionMode &&
         lhs.targetedCaretRequest?.id == rhs.targetedCaretRequest?.id &&
         lhs.evaluatedTableCells == rhs.evaluatedTableCells &&
@@ -2292,6 +2198,7 @@ private struct IOSBlockRowView: View, Equatable {
     var onToggleSelection: () -> Void
     var onEnterBlockSelection: () -> Void
     var onExitBlockSelection: () -> Void
+    var onTapToEdit: (Int) -> Void
     var onFocusChanged: (Bool) -> Void
     var onSyncFocusedToStoreActive: () -> Void
     var onSlashCheck: (String) -> Void
@@ -2326,49 +2233,25 @@ private struct IOSBlockRowView: View, Equatable {
     }
 
     var body: some View {
-        HStack(alignment: .center, spacing: 10) {
-            Group {
-                switch block.kind {
-                case .line:
-                    iosSeparatorView
-                case .code:
-                    iosCodeBlockView
-                case .image:
-                    iosImageBlockView
-                case .audio:
-                    iosAudioBlockView
-                case .table:
-                    iosTableBlockView
-                case .objectList:
-                    iosCollectionBlockView
-                default:
-                    iosTextBlockView
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            if isBlockSelectionMode {
-                Button {
-                    onToggleSelection()
-                } label: {
-                    ZStack {
-                        Circle()
-                            .strokeBorder(isSelected ? Color.accentColor : pageInkColor.opacity(0.28), lineWidth: 1.8)
-                            .frame(width: 24, height: 24)
-                        if isSelected {
-                            Circle()
-                                .fill(Color.accentColor)
-                                .frame(width: 24, height: 24)
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundStyle(.white)
-                        }
-                    }
-                }
-                .buttonStyle(RowePressScaleStyle())
-                .transition(.move(edge: .trailing).combined(with: .opacity))
+        Group {
+            switch block.kind {
+            case .line:
+                iosSeparatorView
+            case .code:
+                iosCodeBlockView
+            case .image:
+                iosImageBlockView
+            case .audio:
+                iosAudioBlockView
+            case .table:
+                iosTableBlockView
+            case .objectList:
+                iosCollectionBlockView
+            default:
+                iosTextBlockView
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.leading, CGFloat(block.indentLevel) * 18)
         .padding(.horizontal, 8)
         .padding(.top, 1.5 + iosBlockTopSpacing)
@@ -2385,6 +2268,32 @@ private struct IOSBlockRowView: View, Equatable {
                     .onTapGesture {
                         onToggleSelection()
                     }
+            }
+        }
+        .overlay(alignment: .trailing) {
+            if isBlockSelectionMode {
+                Button {
+                    onToggleSelection()
+                } label: {
+                    ZStack {
+                        Circle()
+                            .fill(.ultraThinMaterial)
+                            .frame(width: 26, height: 26)
+                        Circle()
+                            .strokeBorder(isSelected ? Color.accentColor : pageInkColor.opacity(0.32), lineWidth: 1.8)
+                            .frame(width: 24, height: 24)
+                        if isSelected {
+                            Circle()
+                                .fill(Color.accentColor)
+                                .frame(width: 24, height: 24)
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(.white)
+                        }
+                    }
+                }
+                .buttonStyle(RowePressScaleStyle())
+                .padding(.trailing, 8)
             }
         }
         .onChange(of: isCodeFocused) { _, focused in
@@ -2461,6 +2370,16 @@ private struct IOSBlockRowView: View, Equatable {
                         .padding(.top, 3)
                 }
 
+                let resolvedUIFont = IOSTheme.uiFont(
+                    for: block.textStyle,
+                    family: block.fontOverride ?? documentStyle.fontFamily,
+                    isBold: block.isBold,
+                    isItalic: block.isItalic,
+                    isCode: block.isInlineCode
+                )
+                let resolvedStrike = block.isStrikethrough || (block.listStyle == .todo && (block.task?.state ?? .pending) != .pending)
+                let shouldMountTextView = !isBlockSelectionMode && (isFocused || isRetiringFocused || targetedCaretRequest != nil)
+
                 ZStack(alignment: .topLeading) {
                     if block.content.isEmpty && ((isSingleBlockDoc && block.listStyle == .none) || block.textStyle != .body) {
                         Text(block.textStyle == .body ? "Start writing…" : block.textStyle.displayName)
@@ -2469,58 +2388,48 @@ private struct IOSBlockRowView: View, Equatable {
                             .padding(.top, 3)
                             .allowsHitTesting(false)
                     }
-                    IOSBlockTextView(
-                        block: block,
-                        fontFamily: block.fontOverride ?? documentStyle.fontFamily,
-                        font: IOSTheme.uiFont(
-                            for: block.textStyle,
-                            family: block.fontOverride ?? documentStyle.fontFamily,
-                            isBold: block.isBold,
-                            isItalic: block.isItalic,
-                            isCode: block.isInlineCode
-                        ),
-                        inkColor: UIColor(ink),
-                        isStrikethrough: block.isStrikethrough || (block.listStyle == .todo && (block.task?.state ?? .pending) != .pending),
-                        isFocused: isFocused,
-                        isDisabled: isBlockSelectionMode,
-                        caretRequest: targetedCaretRequest,
-                        onContentChange: { val in
-                            if store.activeBlockId != block.id {
-                                store.activeBlockId = block.id
-                            }
-                            store.updateBlock(in: documentId, blockId: block.id, coalesceUndo: true) { $0.content = val }
-                            onSlashCheck(val)
-                        },
-                        onFocusGained: {
-                            if isBlockSelectionMode {
-                                onToggleSelection()
-                            } else {
+                    if shouldMountTextView {
+                        IOSBlockTextView(
+                            block: block,
+                            fontFamily: block.fontOverride ?? documentStyle.fontFamily,
+                            font: resolvedUIFont,
+                            inkColor: UIColor(ink),
+                            isStrikethrough: resolvedStrike,
+                            isFocused: isFocused,
+                            isDisabled: isBlockSelectionMode,
+                            caretRequest: targetedCaretRequest,
+                            onContentChange: { val in
                                 if store.activeBlockId != block.id {
                                     store.activeBlockId = block.id
                                 }
-                                onFocusChanged(true)
-                            }
-                        },
-                        onFocusLost: {
-                            onFocusChanged(false)
-                        },
-                        onReturnSplit: { utf16Offset in
-                            IOSHaptics.shared.tap()
-                            withAnimation(IOSTheme.microSpring(reduceMotion: reduceMotion)) {
+                                store.updateBlock(in: documentId, blockId: block.id, coalesceUndo: true) { $0.content = val }
+                                onSlashCheck(val)
+                            },
+                            onFocusGained: {
+                                if isBlockSelectionMode {
+                                    onToggleSelection()
+                                } else {
+                                    if store.activeBlockId != block.id {
+                                        store.activeBlockId = block.id
+                                    }
+                                    onFocusChanged(true)
+                                }
+                            },
+                            onFocusLost: {
+                                onFocusChanged(false)
+                            },
+                            onReturnSplit: { utf16Offset in
+                                IOSHaptics.shared.tap()
                                 store.splitBlock(in: documentId, blockId: block.id, atUTF16Offset: utf16Offset)
-                            }
-                            onSyncFocusedToStoreActive()
-                        },
-                        onBackspaceAtStart: {
-                            IOSHaptics.shared.tap()
-                            withAnimation(IOSTheme.microSpring(reduceMotion: reduceMotion)) {
+                                onSyncFocusedToStoreActive()
+                            },
+                            onBackspaceAtStart: {
+                                IOSHaptics.shared.tap()
                                 store.backspaceAtStart(in: documentId, blockId: block.id)
-                            }
-                            onSyncFocusedToStoreActive()
-                        },
-                        onPasteContent: { utf16Offset, selectionLength, pastedText, pastedHTML in
-                            IOSHaptics.shared.tap()
-                            withAnimation(IOSTheme.microSpring(reduceMotion: reduceMotion)) {
+                                onSyncFocusedToStoreActive()
+                            },
+                            onPasteContent: { utf16Offset, selectionLength, pastedText, pastedHTML in
+                                IOSHaptics.shared.tap()
                                 store.pasteContent(
                                     in: documentId,
                                     blockId: block.id,
@@ -2529,22 +2438,44 @@ private struct IOSBlockRowView: View, Equatable {
                                     text: pastedText,
                                     html: pastedHTML
                                 )
+                                onSyncFocusedToStoreActive()
+                            },
+                            onPasteImage: { pastedImg in
+                                if let encoded = Self.encodePastedImageBase64(pastedImg) {
+                                    IOSHaptics.shared.tap()
+                                    _ = store.insertImageBlock(in: documentId, after: block.id, imageBase64: encoded)
+                                }
+                            },
+                            onSelectionChange: { location, length in
+                                if store.activeBlockId != block.id {
+                                    store.activeBlockId = block.id
+                                }
+                                store.activeCaretUTF16Offset = location
+                                store.activeSelectionLength = length
+                                if store.editorSelectionMode != .inlineSelection {
+                                    store.editorSelectionMode = .inlineSelection
+                                }
+                            },
+                            onRegisterPendingFlush: { handler in
+                                store.pendingTextFlushHandler = handler
                             }
-                            onSyncFocusedToStoreActive()
-                        },
-                        onPasteImage: { pastedImg in
-                            if let encoded = Self.encodePastedImageBase64(pastedImg) {
-                                IOSHaptics.shared.tap()
-                                _ = store.insertImageBlock(in: documentId, after: block.id, imageBase64: encoded)
+                        )
+                    } else {
+                        RoweIOSStaticTextView(
+                            block: block,
+                            fontFamily: block.fontOverride ?? documentStyle.fontFamily,
+                            font: resolvedUIFont,
+                            inkColor: UIColor(ink),
+                            isStrikethrough: resolvedStrike,
+                            onTapCharacterIndex: { offset in
+                                if isBlockSelectionMode {
+                                    onToggleSelection()
+                                } else {
+                                    onTapToEdit(offset)
+                                }
                             }
-                        },
-                        onSelectionChange: { location, length in
-                            store.activeBlockId = block.id
-                            store.activeCaretUTF16Offset = location
-                            store.activeSelectionLength = length
-                            store.editorSelectionMode = .inlineSelection
-                        }
-                    )
+                        )
+                    }
                 }
             }
             .padding(.leading, block.decoration == .focus ? 12 : (block.decoration == .block ? 12 : 0))
@@ -3361,7 +3292,252 @@ private struct IOSBlockRowView: View, Equatable {
     }
 }
 
-// MARK: - UIKit Block TextView (Cached Intrinsic Height + Zero Redundant TextStorage Rebuilds)
+// MARK: - Shared TextKit-1 Attribution & Metrics (0.0px shift between static and editable blocks)
+
+private enum IOSBlockTextStyleHelper {
+    static let verticalInset: CGFloat = 3
+
+    static func lineHeightMultiple(for style: BlockTextStyle) -> CGFloat {
+        style == .body ? 1.2 : 1.18
+    }
+
+    static func baseAttributes(
+        block: Block,
+        font: UIFont,
+        inkColor: UIColor,
+        isStrikethrough: Bool
+    ) -> [NSAttributedString.Key: Any] {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineHeightMultiple = lineHeightMultiple(for: block.textStyle)
+        var attrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: inkColor,
+            .paragraphStyle: paragraph
+        ]
+        if isStrikethrough {
+            attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
+        }
+        if block.isInlineCode {
+            attrs[.backgroundColor] = UIColor.label.withAlphaComponent(0.08)
+        }
+        return attrs
+    }
+
+    static func buildAttributedString(
+        block: Block,
+        fontFamily: FontFamily,
+        font: UIFont,
+        inkColor: UIColor,
+        isStrikethrough: Bool
+    ) -> NSAttributedString {
+        let baseAttrs = baseAttributes(block: block, font: font, inkColor: inkColor, isStrikethrough: isStrikethrough)
+        let result = NSMutableAttributedString(string: block.content, attributes: baseAttrs)
+        let utf16Len = result.length
+        guard utf16Len > 0, !block.runs.isEmpty else { return result }
+
+        for run in block.runs {
+            let loc = max(0, min(run.location, utf16Len))
+            let len = max(0, min(run.length, utf16Len - loc))
+            guard len > 0 else { continue }
+            let range = NSRange(location: loc, length: len)
+
+            if run.isBold || run.isItalic || run.isCode {
+                let runFont = IOSTheme.uiFont(
+                    for: block.textStyle,
+                    family: fontFamily,
+                    isBold: block.isBold || run.isBold,
+                    isItalic: block.isItalic || run.isItalic,
+                    isCode: block.isInlineCode || run.isCode
+                )
+                result.addAttribute(.font, value: runFont, range: range)
+            }
+            if run.isStrikethrough {
+                result.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: range)
+            }
+            if run.isCode {
+                result.addAttribute(.backgroundColor, value: UIColor.label.withAlphaComponent(0.09), range: range)
+            }
+            if let hlHex = run.highlightColor {
+                result.addAttribute(.backgroundColor, value: UIColor(Color(hex: hlHex)).withAlphaComponent(0.32), range: range)
+            }
+            if let colorHex = run.textColorHex {
+                result.addAttribute(.foregroundColor, value: UIColor(Color(hex: colorHex)), range: range)
+            }
+            if let urlStr = run.linkURL, let url = URL(string: urlStr) {
+                result.addAttribute(.link, value: url, range: range)
+                result.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: range)
+            }
+        }
+        return result
+    }
+
+    static func measuredHeight(usedHeight: CGFloat, font: UIFont, textStyle: BlockTextStyle) -> CGFloat {
+        let singleLine = font.lineHeight * lineHeightMultiple(for: textStyle)
+        return max(26, ceil(max(singleLine, usedHeight) + verticalInset * 2))
+    }
+}
+
+// MARK: - Lightweight TextKit-1 Static Block Renderer (Inactive iOS Blocks — Zero UITextView Overhead)
+
+private struct RoweIOSStaticTextView: UIViewRepresentable {
+    let block: Block
+    let fontFamily: FontFamily
+    let font: UIFont
+    let inkColor: UIColor
+    let isStrikethrough: Bool
+    var onTapCharacterIndex: (Int) -> Void
+
+    func makeUIView(context: Context) -> RoweIOSStaticTextUIView {
+        let v = RoweIOSStaticTextUIView()
+        v.onTapCharacterIndex = onTapCharacterIndex
+        v.update(block: block, fontFamily: fontFamily, font: font, inkColor: inkColor, isStrikethrough: isStrikethrough)
+        return v
+    }
+
+    func updateUIView(_ uiView: RoweIOSStaticTextUIView, context: Context) {
+        uiView.onTapCharacterIndex = onTapCharacterIndex
+        uiView.update(block: block, fontFamily: fontFamily, font: font, inkColor: inkColor, isStrikethrough: isStrikethrough)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: RoweIOSStaticTextUIView, context: Context) -> CGSize? {
+        let targetWidth = proposal.width ?? uiView.bounds.width
+        guard targetWidth > 0 else { return nil }
+        return uiView.measuredSize(forWidth: targetWidth)
+    }
+}
+
+private final class RoweIOSStaticTextUIView: UIView {
+    private let textStorage = NSTextStorage()
+    private let layoutManager = NSLayoutManager()
+    private let textContainer = NSTextContainer(size: CGSize(width: 300, height: CGFloat.greatestFiniteMagnitude))
+    private var lastSignature: Int = 0
+    private var currentFont: UIFont = UIFont.systemFont(ofSize: 15.5)
+    private var currentTextStyle: BlockTextStyle = .body
+    private var cachedWidth: CGFloat = -1
+    private var cachedHeight: CGFloat?
+
+    var onTapCharacterIndex: ((Int) -> Void)?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isOpaque = false
+        contentMode = .redraw
+        textContainer.lineFragmentPadding = 0
+        layoutManager.addTextContainer(textContainer)
+        textStorage.addLayoutManager(layoutManager)
+        setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        setContentHuggingPriority(.required, for: .vertical)
+
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
+        addGestureRecognizer(tap)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func update(block: Block, fontFamily: FontFamily, font: UIFont, inkColor: UIColor, isStrikethrough: Bool) {
+        var hasher = Hasher()
+        hasher.combine(block.content)
+        hasher.combine(block.runs)
+        hasher.combine(block.textStyle)
+        hasher.combine(block.isInlineCode)
+        hasher.combine(font.fontName)
+        hasher.combine(font.pointSize)
+        hasher.combine(inkColor)
+        hasher.combine(isStrikethrough)
+        let sig = hasher.finalize()
+        guard sig != lastSignature else { return }
+        lastSignature = sig
+        currentFont = font
+        currentTextStyle = block.textStyle
+
+        let attributed = IOSBlockTextStyleHelper.buildAttributedString(
+            block: block,
+            fontFamily: fontFamily,
+            font: font,
+            inkColor: inkColor,
+            isStrikethrough: isStrikethrough
+        )
+        let prevHeight = cachedHeight
+        textStorage.setAttributedString(attributed)
+        cachedHeight = nil
+        if bounds.width > 0 {
+            let nextH = measuredSize(forWidth: bounds.width).height
+            if prevHeight == nil || abs(nextH - (prevHeight ?? 0)) >= 0.5 {
+                invalidateIntrinsicContentSize()
+            }
+        } else {
+            invalidateIntrinsicContentSize()
+        }
+        setNeedsDisplay()
+    }
+
+    func measuredSize(forWidth width: CGFloat) -> CGSize {
+        if let h = cachedHeight, abs(width - cachedWidth) < 0.5 {
+            return CGSize(width: width, height: h)
+        }
+        let targetWidth = max(20, width)
+        if abs(textContainer.size.width - targetWidth) > 0.5 {
+            textContainer.size = CGSize(width: targetWidth, height: CGFloat.greatestFiniteMagnitude)
+        }
+        layoutManager.ensureLayout(for: textContainer)
+        let used = layoutManager.usedRect(for: textContainer)
+        let h = IOSBlockTextStyleHelper.measuredHeight(usedHeight: used.height, font: currentFont, textStyle: currentTextStyle)
+        cachedWidth = width
+        cachedHeight = h
+        return CGSize(width: width, height: h)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if bounds.width > 0, cachedWidth > 0, abs(bounds.width - cachedWidth) >= 0.5 {
+            cachedHeight = nil
+            cachedWidth = -1
+            invalidateIntrinsicContentSize()
+            setNeedsDisplay()
+        }
+    }
+
+    override func draw(_ rect: CGRect) {
+        guard textStorage.length > 0 else { return }
+        let targetWidth = max(20, bounds.width)
+        if abs(textContainer.size.width - targetWidth) > 0.5 {
+            textContainer.size = CGSize(width: targetWidth, height: CGFloat.greatestFiniteMagnitude)
+        }
+        layoutManager.ensureLayout(for: textContainer)
+        let glyphRange = layoutManager.glyphRange(for: textContainer)
+        guard glyphRange.length > 0 else { return }
+        let origin = CGPoint(x: 0, y: IOSBlockTextStyleHelper.verticalInset)
+        layoutManager.drawBackground(forGlyphRange: glyphRange, at: origin)
+        layoutManager.drawGlyphs(forGlyphRange: glyphRange, at: origin)
+    }
+
+    @objc private func handleTap(_ recognizer: UITapGestureRecognizer) {
+        let len = textStorage.length
+        if len == 0 {
+            onTapCharacterIndex?(0)
+            return
+        }
+        let pt = recognizer.location(in: self)
+        let targetWidth = max(20, bounds.width)
+        if abs(textContainer.size.width - targetWidth) > 0.5 {
+            textContainer.size = CGSize(width: targetWidth, height: CGFloat.greatestFiniteMagnitude)
+        }
+        layoutManager.ensureLayout(for: textContainer)
+        let containerPt = CGPoint(x: max(0, pt.x), y: max(0, pt.y - IOSBlockTextStyleHelper.verticalInset))
+        var fraction: CGFloat = 0
+        let glyphIdx = layoutManager.glyphIndex(for: containerPt, in: textContainer, fractionOfDistanceThroughGlyph: &fraction)
+        var charIdx = layoutManager.characterIndexForGlyph(at: glyphIdx)
+        if fraction > 0.5 && charIdx < len {
+            charIdx += 1
+        }
+        onTapCharacterIndex?(max(0, min(charIdx, len)))
+    }
+}
+
+// MARK: - UIKit Block TextView (TextKit-1 Exact Parity + Conditional Height Invalidation + Debounced Typing)
 
 private struct IOSBlockTextView: UIViewRepresentable {
     let block: Block
@@ -3381,6 +3557,7 @@ private struct IOSBlockTextView: UIViewRepresentable {
     var onPasteContent: (_ utf16Offset: Int, _ selectionLength: Int, _ text: String, _ html: String?) -> Void
     var onPasteImage: (UIImage) -> Void = { _ in }
     var onSelectionChange: (_ location: Int, _ length: Int) -> Void
+    var onRegisterPendingFlush: ((() -> Void)?) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -3390,18 +3567,30 @@ private struct IOSBlockTextView: UIViewRepresentable {
         let tv = RoweIOSUITextView()
         tv.delegate = context.coordinator
         tv.coordinator = context.coordinator
+        tv.currentFont = font
+        tv.currentTextStyle = block.textStyle
         tv.backgroundColor = .clear
         tv.isScrollEnabled = false
         tv.textContainer.lineFragmentPadding = 0
-        tv.textContainerInset = UIEdgeInsets(top: 3, left: 0, bottom: 3, right: 0)
+        tv.textContainerInset = UIEdgeInsets(top: IOSBlockTextStyleHelper.verticalInset, left: 0, bottom: IOSBlockTextStyleHelper.verticalInset, right: 0)
         tv.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         tv.setContentHuggingPriority(.required, for: .vertical)
         context.coordinator.syncFromModel(tv, force: true)
+
+        if let req = caretRequest, req.blockId == block.id {
+            context.coordinator.lastHandledRequestId = req.id
+            tv.pendingFocusOnAttach = !isDisabled
+            tv.pendingCaretOffset = req.utf16Offset
+        } else if isFocused && !isDisabled {
+            tv.pendingFocusOnAttach = true
+        }
         return tv
     }
 
     func updateUIView(_ uiView: RoweIOSUITextView, context: Context) {
         context.coordinator.parent = self
+        uiView.currentFont = font
+        uiView.currentTextStyle = block.textStyle
         if uiView.isEditable == isDisabled {
             uiView.isEditable = !isDisabled
         }
@@ -3409,23 +3598,30 @@ private struct IOSBlockTextView: UIViewRepresentable {
 
         if let req = caretRequest, req.blockId == block.id, context.coordinator.lastHandledRequestId != req.id {
             context.coordinator.lastHandledRequestId = req.id
-            DispatchQueue.main.async {
-                if !uiView.isFirstResponder {
+            if uiView.window != nil {
+                if !uiView.isFirstResponder && !isDisabled {
                     uiView.becomeFirstResponder()
                 }
                 let len = (uiView.text as NSString).length
                 let targetOffset = min(max(0, req.utf16Offset ?? len), len)
                 uiView.selectedRange = NSRange(location: targetOffset, length: 0)
+            } else {
+                uiView.pendingFocusOnAttach = !isDisabled
+                uiView.pendingCaretOffset = req.utf16Offset
             }
         } else if isFocused && !uiView.isFirstResponder && !isDisabled {
-            DispatchQueue.main.async {
+            if uiView.window != nil {
                 uiView.becomeFirstResponder()
+            } else {
+                uiView.pendingFocusOnAttach = true
             }
-        } else if !isFocused && uiView.isFirstResponder {
-            DispatchQueue.main.async {
-                uiView.resignFirstResponder()
-            }
+        } else if isDisabled && uiView.isFirstResponder {
+            uiView.resignFirstResponder()
         }
+    }
+
+    static func dismantleUIView(_ uiView: RoweIOSUITextView, coordinator: Coordinator) {
+        coordinator.flushPendingCommitIfNeeded()
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: RoweIOSUITextView, context: Context) -> CGSize? {
@@ -3440,13 +3636,43 @@ private struct IOSBlockTextView: UIViewRepresentable {
         var isApplyingModelSync = false
         var lastHandledRequestId: UUID?
         var lastStyleSignature: Int = 0
+        private var pendingCommitWork: DispatchWorkItem?
+        private var pendingEdit: (blockId: String, content: String)?
+        private var lastWasEmpty: Bool = false
 
         init(parent: IOSBlockTextView) {
             self.parent = parent
         }
 
+        func flushPendingCommitIfNeeded() {
+            pendingCommitWork?.cancel()
+            pendingCommitWork = nil
+            guard let edit = pendingEdit else { return }
+            pendingEdit = nil
+            parent.onRegisterPendingFlush(nil)
+            if edit.blockId == parent.block.id {
+                parent.onContentChange(edit.content)
+            }
+        }
+
+        private func scheduleDebouncedCommit(_ content: String) {
+            pendingEdit = (parent.block.id, content)
+            parent.onRegisterPendingFlush { [weak self] in
+                self?.flushPendingCommitIfNeeded()
+            }
+            pendingCommitWork?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                self?.flushPendingCommitIfNeeded()
+            }
+            pendingCommitWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.14, execute: work)
+        }
+
         func syncFromModel(_ tv: RoweIOSUITextView, force: Bool) {
             if !force && tv.markedTextRange != nil { return }
+            if !force, let pending = pendingEdit, pending.blockId == parent.block.id {
+                return
+            }
 
             var hasher = Hasher()
             hasher.combine(parent.font.fontName)
@@ -3461,32 +3687,32 @@ private struct IOSBlockTextView: UIViewRepresentable {
 
             if !force && textMatches && styleMatches { return }
             lastStyleSignature = styleSig
+            lastWasEmpty = parent.block.content.isEmpty
 
             isApplyingModelSync = true
             defer { isApplyingModelSync = false }
 
-            let paragraph = NSMutableParagraphStyle()
-            paragraph.lineHeightMultiple = parent.block.textStyle == .body ? 1.2 : 1.18
-            var baseAttrs: [NSAttributedString.Key: Any] = [
-                .font: parent.font,
-                .foregroundColor: parent.inkColor,
-                .paragraphStyle: paragraph
-            ]
-            if parent.isStrikethrough {
-                baseAttrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
-            }
-            if parent.block.isInlineCode {
-                baseAttrs[.backgroundColor] = UIColor.label.withAlphaComponent(0.08)
-            }
+            let baseAttrs = IOSBlockTextStyleHelper.baseAttributes(
+                block: parent.block,
+                font: parent.font,
+                inkColor: parent.inkColor,
+                isStrikethrough: parent.isStrikethrough
+            )
             tv.typingAttributes = baseAttrs
 
-            let attributed = buildAttributedString(baseAttrs: baseAttrs)
+            let attributed = IOSBlockTextStyleHelper.buildAttributedString(
+                block: parent.block,
+                fontFamily: parent.fontFamily,
+                font: parent.font,
+                inkColor: parent.inkColor,
+                isStrikethrough: parent.isStrikethrough
+            )
 
             if textMatches && !force {
                 tv.textStorage.beginEditing()
                 tv.textStorage.setAttributedString(attributed)
                 tv.textStorage.endEditing()
-                tv.markHeightDirty()
+                tv.invalidateHeightIfNeeded()
                 return
             }
 
@@ -3496,60 +3722,17 @@ private struct IOSBlockTextView: UIViewRepresentable {
             let loc = min(saved.location, len)
             let selLen = min(saved.length, max(0, len - loc))
             tv.selectedRange = NSRange(location: loc, length: selLen)
-            tv.markHeightDirty()
-        }
-
-        private func buildAttributedString(baseAttrs: [NSAttributedString.Key: Any]) -> NSAttributedString {
-            let result = NSMutableAttributedString(string: parent.block.content, attributes: baseAttrs)
-            let utf16Len = result.length
-            guard utf16Len > 0, !parent.block.runs.isEmpty else { return result }
-
-            for run in parent.block.runs {
-                let loc = max(0, min(run.location, utf16Len))
-                let len = max(0, min(run.length, utf16Len - loc))
-                guard len > 0 else { continue }
-                let range = NSRange(location: loc, length: len)
-
-                if run.isBold || run.isItalic || run.isCode {
-                    let runFont = IOSTheme.uiFont(
-                        for: parent.block.textStyle,
-                        family: parent.fontFamily,
-                        isBold: parent.block.isBold || run.isBold,
-                        isItalic: parent.block.isItalic || run.isItalic,
-                        isCode: parent.block.isInlineCode || run.isCode
-                    )
-                    result.addAttribute(.font, value: runFont, range: range)
-                }
-
-                if run.isStrikethrough {
-                    result.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: range)
-                }
-                if run.isCode {
-                    result.addAttribute(.backgroundColor, value: UIColor.label.withAlphaComponent(0.09), range: range)
-                }
-                if let hlHex = run.highlightColor {
-                    result.addAttribute(.backgroundColor, value: UIColor(Color(hex: hlHex)).withAlphaComponent(0.32), range: range)
-                }
-                if let colorHex = run.textColorHex {
-                    result.addAttribute(.foregroundColor, value: UIColor(Color(hex: colorHex)), range: range)
-                }
-                if let urlStr = run.linkURL, let url = URL(string: urlStr) {
-                    result.addAttribute(.link, value: url, range: range)
-                    result.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: range)
-                }
-            }
-
-            return result
+            tv.invalidateHeightIfNeeded()
         }
 
         func textViewDidBeginEditing(_ textView: UITextView) {
             parent.onFocusGained()
             let sel = textView.selectedRange
             parent.onSelectionChange(sel.location, sel.length)
-            scrollCaretIntoView(textView)
         }
 
         func textViewDidEndEditing(_ textView: UITextView) {
+            flushPendingCommitIfNeeded()
             parent.onFocusLost()
         }
 
@@ -3567,16 +3750,22 @@ private struct IOSBlockTextView: UIViewRepresentable {
                     let updated = ns.replacingCharacters(in: replaceRange, with: "→")
                     textView.text = updated
                     textView.selectedRange = NSRange(location: range.location, length: 0)
-                    (textView as? RoweIOSUITextView)?.markHeightDirty()
+                    (textView as? RoweIOSUITextView)?.invalidateHeightIfNeeded()
+                    pendingCommitWork?.cancel()
+                    pendingCommitWork = nil
+                    pendingEdit = nil
+                    parent.onRegisterPendingFlush(nil)
                     parent.onContentChange(updated)
                     return false
                 }
             }
             if text.count > 1 && MarkdownBlockParser.containsMarkdownSyntax(text) {
+                flushPendingCommitIfNeeded()
                 parent.onPasteContent(range.location, range.length, text, nil)
                 return false
             }
             if text == "\n" {
+                flushPendingCommitIfNeeded()
                 parent.onReturnSplit(range.location)
                 return false
             }
@@ -3585,25 +3774,22 @@ private struct IOSBlockTextView: UIViewRepresentable {
 
         func textViewDidChange(_ textView: UITextView) {
             guard !isApplyingModelSync else { return }
-            (textView as? RoweIOSUITextView)?.markHeightDirty()
-            parent.onContentChange(textView.text ?? "")
-            scrollCaretIntoView(textView)
-        }
+            (textView as? RoweIOSUITextView)?.invalidateHeightIfNeeded()
+            let text = textView.text ?? ""
+            let nowEmpty = text.isEmpty
+            let emptyToggled = (nowEmpty != lastWasEmpty)
+            lastWasEmpty = nowEmpty
 
-        private func scrollCaretIntoView(_ textView: UITextView) {
-            DispatchQueue.main.async {
-                guard let selectedRange = textView.selectedTextRange else { return }
-                let caretRect = textView.caretRect(for: selectedRange.end)
-                guard !caretRect.isNull && !caretRect.isInfinite else { return }
-                var ancestor: UIView? = textView.superview
-                while let current = ancestor {
-                    if let scrollView = current as? UIScrollView, scrollView.isScrollEnabled {
-                        let converted = textView.convert(caretRect, to: scrollView)
-                        scrollView.scrollRectToVisible(converted.insetBy(dx: 0, dy: -36), animated: true)
-                        return
-                    }
-                    ancestor = current.superview
-                }
+            // Commit immediately when empty toggles, slash menu could trigger, or LaTeX formula '$' is present;
+            // coalesce continuous plain-text keystrokes so large docs stay butter-smooth without full re-diffs.
+            if emptyToggled || text.contains("/") || text.contains("$") {
+                pendingCommitWork?.cancel()
+                pendingCommitWork = nil
+                pendingEdit = nil
+                parent.onRegisterPendingFlush(nil)
+                parent.onContentChange(text)
+            } else {
+                scheduleDebouncedCommit(text)
             }
         }
     }
@@ -3611,11 +3797,52 @@ private struct IOSBlockTextView: UIViewRepresentable {
 
 private final class RoweIOSUITextView: UITextView {
     weak var coordinator: IOSBlockTextView.Coordinator?
+    var currentFont: UIFont = UIFont.systemFont(ofSize: 15.5)
+    var currentTextStyle: BlockTextStyle = .body
+    var pendingFocusOnAttach: Bool = false
+    var pendingCaretOffset: Int? = nil
     private var cachedWidth: CGFloat = -1
     private var cachedHeight: CGFloat?
 
+    convenience init() {
+        // Explicit TextKit-1 stack so layout & glyph metrics are 100% identical to RoweIOSStaticTextUIView.
+        let storage = NSTextStorage()
+        let lm = NSLayoutManager()
+        let tc = NSTextContainer(size: CGSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
+        tc.widthTracksTextView = true
+        tc.lineFragmentPadding = 0
+        lm.addTextContainer(tc)
+        storage.addLayoutManager(lm)
+        self.init(frame: .zero, textContainer: tc)
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window != nil, pendingFocusOnAttach, isEditable else { return }
+        pendingFocusOnAttach = false
+        let target = pendingCaretOffset
+        pendingCaretOffset = nil
+        becomeFirstResponder()
+        let len = (text as NSString).length
+        let clamped = min(max(0, target ?? len), len)
+        selectedRange = NSRange(location: clamped, length: 0)
+    }
+
     func markHeightDirty() {
         cachedHeight = nil
+        invalidateIntrinsicContentSize()
+    }
+
+    func invalidateHeightIfNeeded() {
+        let prev = cachedHeight
+        let w = bounds.width > 0 ? bounds.width : cachedWidth
+        cachedHeight = nil
+        if w > 0 {
+            let next = measuredSize(forWidth: w).height
+            if let prev, abs(next - prev) < 0.5 {
+                return
+            }
+        }
         invalidateIntrinsicContentSize()
     }
 
@@ -3623,11 +3850,25 @@ private final class RoweIOSUITextView: UITextView {
         if let h = cachedHeight, abs(width - cachedWidth) < 0.5 {
             return CGSize(width: width, height: h)
         }
-        let fitting = sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
-        let h = max(26, ceil(fitting.height))
+        let targetWidth = max(20, width)
+        if abs(textContainer.size.width - targetWidth) > 0.5 {
+            textContainer.size = CGSize(width: targetWidth, height: CGFloat.greatestFiniteMagnitude)
+        }
+        layoutManager.ensureLayout(for: textContainer)
+        let used = layoutManager.usedRect(for: textContainer)
+        let h = IOSBlockTextStyleHelper.measuredHeight(usedHeight: used.height, font: currentFont, textStyle: currentTextStyle)
         cachedWidth = width
         cachedHeight = h
         return CGSize(width: width, height: h)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if bounds.width > 0, cachedWidth > 0, abs(bounds.width - cachedWidth) >= 0.5 {
+            cachedHeight = nil
+            cachedWidth = -1
+            invalidateIntrinsicContentSize()
+        }
     }
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
