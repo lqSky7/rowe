@@ -347,7 +347,7 @@ private struct IOSDistortionSyncPass: View {
 /// Calendar-page-only `DistortionWavesKit` sync overlay.
 struct IOSDownsyncWaveOverlay: View {
     @Bindable var waveCoordinator: IOSDownsyncWaveCoordinator
-    @Bindable var flightCoordinator: IOSTaskBubbleFlightCoordinator
+    @Bindable var flightCoordinator: IOSTaskFlightCoordinator
 
     var body: some View {
         if let phase = waveCoordinator.activePhase, flightCoordinator.activeFlight == nil {

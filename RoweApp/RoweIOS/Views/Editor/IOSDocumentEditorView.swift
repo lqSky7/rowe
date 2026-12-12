@@ -2276,7 +2276,7 @@ private struct IOSBlockRowView: View, Equatable {
                 } label: {
                     ZStack {
                         Circle()
-                            .fill(pageSurfaceColor.opacity(0.92))
+                            .fill(Color(uiColor: .systemBackground).opacity(0.92))
                             .frame(width: 26, height: 26)
                         Circle()
                             .strokeBorder(isSelected ? Color.accentColor : pageInkColor.opacity(0.32), lineWidth: 1.8)
