@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.54",
+          "buildVersion": "50",
+          "date": "2026-12-12",
+          "localizedDescription": "Fix invisible Menu toggles (Show Completed / Show Previous Days / Auto-Deepen), slower cinematic Crazy Sync wave, remove pull-to-search background blur, and smooth search bar collapse animation",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.54/Rowe-1.0.54.ipa",
+          "size": 9942131,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.53",
           "buildVersion": "49",
           "date": "2026-12-12",
