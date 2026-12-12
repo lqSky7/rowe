@@ -1,4 +1,5 @@
 import ImageIO
+import Portal
 import SwiftUI
 import UIKit
 import Vision
@@ -36,6 +37,8 @@ struct IOSPinboardView: View {
     @State private var showBatchTagField: Bool = false
     @State private var batchTagDraft: String = ""
     @State private var batchCopyConfirmed: Bool = false
+    @State private var isTagLiftPresented: Bool = false
+    @Namespace private var pinSharedNS
 
     private var isDark: Bool { colorScheme == .dark }
 
@@ -164,6 +167,7 @@ struct IOSPinboardView: View {
                                         }
                                     )
                                     .equatable()
+                                    .sharedElementSource(id: "pin-hero-\(doc.id)", in: pinSharedNS)
                                     .opacity(isInFlight ? 0 : 1)
                                     .modifier(ConditionalInFlightGeometryModifier(enabled: isInFlight) { rect in
                                         if rect.width > 40 && rect.height > 20 {
@@ -294,6 +298,7 @@ struct IOSPinboardView: View {
                     doc: doc,
                     resolvedAccent: resolvedAccent,
                     onAccentForeground: onAccentForeground,
+                    sharedNamespace: pinSharedNS,
                     onMeasuredHeight: { measured in
                         let maxH = UIScreen.main.bounds.height * 0.86
                         let clamped = min(max(measured, 230), maxH)
@@ -534,42 +539,101 @@ struct IOSPinboardView: View {
             .roweHorizontalEdgeFade()
 
             if !topTags.isEmpty {
-                Menu {
-                    if selectedTag != nil {
-                        Button("All Tags", systemImage: "xmark.circle") {
-                            IOSHaptics.shared.tap()
-                            withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
-                                selectedTag = nil
-                            }
-                        }
-                        Divider()
-                    }
-                    ForEach(topTags, id: \.tag) { entry in
-                        let isActive = selectedTag == entry.tag
+                Lift(isPresented: $isTagLiftPresented) {
+                    VStack(alignment: .leading, spacing: isTagLiftPresented ? 10 : 0) {
                         Button {
-                            IOSHaptics.shared.toggle()
-                            withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
-                                selectedTag = isActive ? nil : entry.tag
+                            IOSHaptics.shared.tap()
+                            withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
+                                isTagLiftPresented.toggle()
                             }
                         } label: {
-                            Label("#\(entry.tag) (\(entry.count))", systemImage: isActive ? "checkmark" : "")
+                            HStack(spacing: 5) {
+                                Image(systemName: "number")
+                                    .font(.system(size: 11.5, weight: .bold))
+                                Text(selectedTag ?? "Tags")
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .lineLimit(1)
+                                if isTagLiftPresented {
+                                    Spacer()
+                                }
+                                Image(systemName: isTagLiftPresented ? "chevron.up" : "chevron.down")
+                                    .font(.system(size: 9.5, weight: .bold))
+                            }
+                            .foregroundStyle(selectedTag != nil ? resolvedAccent : .primary)
+                            .padding(.horizontal, 12)
+                            .frame(height: 34)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+
+                        if isTagLiftPresented {
+                            Divider().opacity(0.22)
+
+                            ScrollView(.vertical, showsIndicators: false) {
+                                LazyVGrid(columns: [GridItem(.adaptive(minimum: 88), spacing: 8)], alignment: .leading, spacing: 8) {
+                                    if selectedTag != nil {
+                                        Button {
+                                            IOSHaptics.shared.tap()
+                                            withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
+                                                selectedTag = nil
+                                                isTagLiftPresented = false
+                                            }
+                                        } label: {
+                                            Label("All Tags", systemImage: "xmark.circle")
+                                                .font(.system(size: 12.5, weight: .semibold))
+                                                .foregroundStyle(.secondary)
+                                                .padding(.horizontal, 10)
+                                                .padding(.vertical, 6)
+                                                .frame(maxWidth: .infinity)
+                                                .background(Capsule().fill(Color.primary.opacity(0.08)))
+                                        }
+                                        .buttonStyle(RowePressScaleStyle())
+                                    }
+
+                                    ForEach(topTags, id: \.tag) { entry in
+                                        let isActive = selectedTag == entry.tag
+                                        Button {
+                                            IOSHaptics.shared.toggle()
+                                            withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
+                                                selectedTag = isActive ? nil : entry.tag
+                                                isTagLiftPresented = false
+                                            }
+                                        } label: {
+                                            Text("#\(entry.tag) · \(entry.count)")
+                                                .font(.system(size: 12.5, weight: isActive ? .semibold : .medium))
+                                                .foregroundStyle(isActive ? onAccentForeground : .primary)
+                                                .lineLimit(1)
+                                                .padding(.horizontal, 10)
+                                                .padding(.vertical, 6)
+                                                .frame(maxWidth: .infinity)
+                                                .background(
+                                                    Capsule().fill(isActive ? resolvedAccent : Color.primary.opacity(isDark ? 0.14 : 0.07))
+                                                )
+                                        }
+                                        .buttonStyle(RowePressScaleStyle())
+                                    }
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.bottom, 10)
+                            }
+                            .frame(maxHeight: 200)
                         }
                     }
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "number")
-                            .font(.system(size: 11.5, weight: .bold))
-                        Text(selectedTag ?? "Tags")
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .lineLimit(1)
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 9.5, weight: .bold))
-                    }
-                    .foregroundStyle(selectedTag != nil ? resolvedAccent : .primary)
-                    .padding(.horizontal, 12)
-                    .frame(height: 34)
-                    .roweIOSGlassCapsule(interactive: true)
+                    .frame(width: isTagLiftPresented ? 276 : nil, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: isTagLiftPresented ? 22 : 17, style: .continuous)
+                            .fill(.regularMaterial)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: isTagLiftPresented ? 22 : 17, style: .continuous)
+                                    .strokeBorder(Color.primary.opacity(isDark ? 0.14 : 0.08), lineWidth: 0.75)
+                            )
+                            .shadow(color: .black.opacity(isTagLiftPresented ? 0.18 : 0.0), radius: isTagLiftPresented ? 18 : 0, y: isTagLiftPresented ? 8 : 0)
+                    )
                 }
+                .animation(.spring(response: 0.34, dampingFraction: 0.84), value: isTagLiftPresented)
+                .liftPlacement(.source(anchor: .topLeading))
+                .liftDismissal(.outsideInteraction)
+                .liftAvoidance(.automatic, .tabBar)
                 .padding(.horizontal, 14)
             }
         }
@@ -1050,6 +1114,7 @@ private struct IOSPinDetailSheet: View {
     let doc: RoweDocument
     let resolvedAccent: Color
     let onAccentForeground: Color
+    let sharedNamespace: Namespace.ID
     let onMeasuredHeight: (CGFloat) -> Void
     let onOpenConvertedDoc: (String) -> Void
     let onDeleted: () -> Void
@@ -1123,11 +1188,13 @@ private struct IOSPinDetailSheet: View {
                     // 2. Hero Photo Stage (aspect-hugging height, zero dead space)
                     if !pin.attachments.isEmpty {
                         photoHeroStage(pin.attachments)
+                            .sharedElementDestination(id: "pin-hero-\(doc.id)", in: sharedNamespace)
                     }
 
                     // 3. Compact Link Banner (only for link pins)
                     if let link = pin.link {
                         linkBanner(link)
+                            .modifier(ConditionalPinSharedDestinationModifier(enabled: pin.attachments.isEmpty, id: "pin-hero-\(doc.id)", namespace: sharedNamespace))
                     }
 
                     // 4. Borderless Editorial Note directly on frosted surface (zero clunky box)
@@ -1136,6 +1203,7 @@ private struct IOSPinDetailSheet: View {
                         .foregroundStyle(.primary)
                         .lineLimit(1...8)
                         .padding(.horizontal, 2)
+                        .modifier(ConditionalPinSharedDestinationModifier(enabled: pin.attachments.isEmpty && pin.link == nil, id: "pin-hero-\(doc.id)", namespace: sharedNamespace))
                         .onChange(of: noteDraft) { _, updated in
                             store.updatePin(id: doc.id) { $0.text = updated }
                         }
@@ -1636,6 +1704,20 @@ private struct IOSPinCardAppleGlowOverlay: View {
             .offset(x: -pad, y: -pad)
         }
         .allowsHitTesting(false)
+    }
+}
+
+private struct ConditionalPinSharedDestinationModifier: ViewModifier {
+    let enabled: Bool
+    let id: String
+    let namespace: Namespace.ID
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.sharedElementDestination(id: id, in: namespace)
+        } else {
+            content
+        }
     }
 }
 

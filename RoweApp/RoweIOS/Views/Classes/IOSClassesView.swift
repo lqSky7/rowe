@@ -1,3 +1,4 @@
+import Portal
 import SwiftUI
 import RoweCore
 
@@ -46,6 +47,12 @@ struct IOSClassesView: View {
 
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                CollapsingHeader(
+                    "Classes",
+                    subtitle: classes.isEmpty ? "Living course notebooks" : "\(classes.count) \(classes.count == 1 ? "course" : "courses")",
+                    snapping: .nearest
+                )
+                .padding(.horizontal, 18)
                 if classes.isEmpty {
                     if isSearching {
                         RoweIsometricEmptyStateView(
@@ -123,8 +130,7 @@ struct IOSClassesView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .iosPullDownToSearch(isPresented: $store.isQuickOpenPresented, reduceMotion: store.settings.reduceAnimations)
-        .navigationTitle("Classes")
-        .navigationBarTitleDisplayMode(.large)
+        .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search classes")
         .toolbar {
             iosSettingsAvatarToolbarItem(

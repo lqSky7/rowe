@@ -10,6 +10,9 @@ packages:
   LibrariesDev:
     url: https://github.com/Jakubantalik/Libraries.dev
     branch: main
+  Portal:
+    url: https://github.com/Aeastr/Portal.git
+    from: "7.0.0"
 targets:
   RoweIOSDev:
     type: application
@@ -41,6 +44,8 @@ targets:
       - package: RoweCore
       - package: LibrariesDev
         product: DistortionWavesKit
+      - package: Portal
+        product: Portal
       - sdk: ActivityKit.framework
       - sdk: FamilyControls.framework
       - sdk: DeviceActivity.framework

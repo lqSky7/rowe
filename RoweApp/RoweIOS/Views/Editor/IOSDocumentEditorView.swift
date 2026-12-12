@@ -1,4 +1,5 @@
 import PhotosUI
+import Portal
 import SwiftUI
 import UIKit
 import RoweCore
@@ -48,6 +49,8 @@ struct IOSDocumentEditorView: View {
     @State private var expandKeyboardPhotoPicker = false
     @State private var showVoiceRecorder = false
     @State private var previewImageBase64: String? = nil
+    @State private var previewImageBlockId: String? = nil
+    @Namespace private var imageSharedNS
     @FocusState private var isTitleFocused: Bool
     @FocusState private var isFindFieldFocused: Bool
 
@@ -190,10 +193,15 @@ struct IOSDocumentEditorView: View {
                 showKeyboardPhotoPicker = false
             }
         }
-        .fullScreenCover(isPresented: Binding(get: { previewImageBase64 != nil }, set: { if !$0 { previewImageBase64 = nil } })) {
+        .fullScreenCover(isPresented: Binding(get: { previewImageBase64 != nil }, set: { if !$0 { previewImageBase64 = nil; previewImageBlockId = nil } })) {
             if let b64 = previewImageBase64 {
-                IOSDocumentPhotoViewer(base64: b64) {
+                IOSDocumentPhotoViewer(
+                    base64: b64,
+                    sharedId: previewImageBlockId.map { "doc-img-\($0)" },
+                    sharedNamespace: imageSharedNS
+                ) {
                     previewImageBase64 = nil
+                    previewImageBlockId = nil
                 }
             }
         }
@@ -692,8 +700,10 @@ struct IOSDocumentEditorView: View {
                                             updateSlashTrigger(for: text, blockId: block.id)
                                         },
                                         onPreviewImage: { b64 in
+                                            previewImageBlockId = block.id
                                             previewImageBase64 = b64
-                                        }
+                                        },
+                                        imageSharedNamespace: imageSharedNS
                                     )
                                     .equatable()
                                     .id(block.id)
@@ -2202,6 +2212,7 @@ private struct IOSBlockRowView: View, Equatable {
     var onSyncFocusedToStoreActive: () -> Void
     var onSlashCheck: (String) -> Void
     var onPreviewImage: (String) -> Void
+    var imageSharedNamespace: Namespace.ID
 
     @State private var activeTableCell: IOSTableCellCoord?
     @State private var renamingColId: String?
@@ -2552,6 +2563,7 @@ private struct IOSBlockRowView: View, Equatable {
                     onPreview: { onPreviewImage(b64) },
                     onDelete: { store.deleteBlock(in: documentId, blockId: block.id) }
                 )
+                .sharedElementSource(id: "doc-img-\(block.id)", in: imageSharedNamespace)
             } else {
                 HStack(spacing: 8) {
                     Image(systemName: "photo")
@@ -4175,6 +4187,8 @@ private struct IOSCachedDocumentImageView: View {
 /// Full-screen interactive document photo viewer with pinch/double-tap zoom, pan, Copy Image, and Save to Photos.
 private struct IOSDocumentPhotoViewer: View {
     let base64: String
+    let sharedId: String?
+    let sharedNamespace: Namespace.ID
     let onDismiss: () -> Void
 
     @State private var decodedImage: UIImage?
@@ -4195,12 +4209,19 @@ private struct IOSDocumentPhotoViewer: View {
                 Color.black.ignoresSafeArea()
 
                 if let image = resolvedImage {
-                    Image(uiImage: image)
+                    let photoView = Image(uiImage: image)
                         .resizable()
                         .aspectRatio(contentMode: .fit)
                         .scaleEffect(scale)
                         .offset(offset)
                         .frame(width: geo.size.width, height: geo.size.height)
+                    Group {
+                        if let sharedId {
+                            photoView.sharedElementDestination(id: sharedId, in: sharedNamespace)
+                        } else {
+                            photoView
+                        }
+                    }
                         .gesture(
                             MagnifyGesture()
                                 .onChanged { value in

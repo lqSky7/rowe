@@ -30,6 +30,7 @@
 		561792B04F13D9CBB1F26933 /* IOSTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6DFD8E835BD4711769A0F7B1 /* IOSTheme.swift */; };
 		624BD0F3DE810D0DC817C2C1 /* Metal.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AA04C7FC4C732955BA3CA1E9 /* Metal.framework */; };
 		66D9DF3DD7013F558E8D26BE /* DistortionWavesKit in Frameworks */ = {isa = PBXBuildFile; productRef = 5545E9ADCECB4885C5342666 /* DistortionWavesKit */; };
+		69241107316A21FE9EA2F804 /* Portal in Frameworks */ = {isa = PBXBuildFile; productRef = D5D8C79ADBA35D59960CB737 /* Portal */; };
 		69A07A72B7B8F573EC28B2F3 /* RoweOnboardingArtwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD6B0311D4DB982D27E3CF02 /* RoweOnboardingArtwork.swift */; };
 		6A129E9C4F8A803BEB18F7D1 /* GlassGlowStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = B04B015C02E37F5071C3F41F /* GlassGlowStyle.swift */; };
 		6B2F104365FD47C87BC97DDA /* IOSRootShellView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90D79DC0C4BED1E2F02DF418 /* IOSRootShellView.swift */; };
@@ -135,6 +136,7 @@
 			files = (
 				9D312B2E44880CE73CCAE57B /* RoweCore in Frameworks */,
 				66D9DF3DD7013F558E8D26BE /* DistortionWavesKit in Frameworks */,
+				69241107316A21FE9EA2F804 /* Portal in Frameworks */,
 				24E8DA922A8C420BE9C4958A /* ActivityKit.framework in Frameworks */,
 				7494BEE071EBB1B142564A82 /* FamilyControls.framework in Frameworks */,
 				95B16D291E119C2730DFABDD /* DeviceActivity.framework in Frameworks */,
@@ -451,6 +453,7 @@
 			packageProductDependencies = (
 				9DD3858C0C08D0F8BC968E8D /* RoweCore */,
 				5545E9ADCECB4885C5342666 /* DistortionWavesKit */,
+				D5D8C79ADBA35D59960CB737 /* Portal */,
 			);
 			productName = RoweIOSDev;
 			productReference = 419F592D9267886055792244 /* RoweIOSDev.app */;
@@ -478,6 +481,7 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				8AE27EA2416E93148E7F5D16 /* XCRemoteSwiftPackageReference "Libraries.dev" */,
+				43EF84B7246B8B856E19EFA3 /* XCRemoteSwiftPackageReference "Portal" */,
 				96B633476B3E98C15545A7F0 /* XCLocalSwiftPackageReference "../RoweCore" */,
 			);
 			preferredProjectObjectVersion = 77;
@@ -746,6 +750,14 @@
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCRemoteSwiftPackageReference section */
+		43EF84B7246B8B856E19EFA3 /* XCRemoteSwiftPackageReference "Portal" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/Aeastr/Portal.git";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 7.0.0;
+			};
+		};
 		8AE27EA2416E93148E7F5D16 /* XCRemoteSwiftPackageReference "Libraries.dev" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/Jakubantalik/Libraries.dev";
@@ -765,6 +777,11 @@
 		9DD3858C0C08D0F8BC968E8D /* RoweCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = RoweCore;
+		};
+		D5D8C79ADBA35D59960CB737 /* Portal */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 43EF84B7246B8B856E19EFA3 /* XCRemoteSwiftPackageReference "Portal" */;
+			productName = Portal;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

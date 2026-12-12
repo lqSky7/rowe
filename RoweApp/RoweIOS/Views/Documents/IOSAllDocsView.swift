@@ -1,3 +1,4 @@
+import Portal
 import SwiftUI
 import UIKit
 import RoweCore
@@ -150,8 +151,7 @@ struct IOSAllDocsView: View {
         let base = docsScrollContent(docs: docs, isSearching: isSearching)
             .scrollDismissesKeyboard(.interactively)
             .iosPullDownToSearch(isPresented: $store.isQuickOpenPresented, reduceMotion: store.settings.reduceAnimations)
-            .navigationTitle(resolvedTitle)
-            .navigationBarTitleDisplayMode(.large)
+            .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search")
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
@@ -289,6 +289,12 @@ struct IOSAllDocsView: View {
     private func docsScrollContent(docs: [RoweDocument], isSearching: Bool) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                CollapsingHeader(
+                    resolvedTitle,
+                    subtitle: "\(docs.count) \(docs.count == 1 ? "document" : "documents")",
+                    snapping: .nearest
+                )
+                .padding(.horizontal, 18)
                 if isTrashMode && !docs.isEmpty && !isSelecting {
                     HStack {
                         Text("\(docs.count) \(docs.count == 1 ? "document" : "documents") in Trash")

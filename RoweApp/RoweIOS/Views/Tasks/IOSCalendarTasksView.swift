@@ -1,5 +1,6 @@
 import Photos
 import PhotosUI
+import Portal
 import SwiftUI
 import UIKit
 import RoweCore
@@ -584,6 +585,7 @@ struct IOSTaskRow: View, Equatable {
     @State private var popScale: CGFloat = 1.0
     @State private var lastTapDate: Date = .distantPast
     @State private var lastLocalToggleDate: Date = .distantPast
+    @State private var isRescheduleLiftOpen: Bool = false
 
     private var state: TaskCompletionState {
         item.block.task?.state ?? .pending
@@ -699,7 +701,9 @@ struct IOSTaskRow: View, Equatable {
                         .transition(.scale(scale: 0.78).combined(with: .opacity))
                 }
 
-
+                if state == .pending {
+                    taskQuickRescheduleLift
+                }
             }
             .opacity(holdContentForUnfurl ? 0 : 1)
             .blur(radius: holdContentForUnfurl ? 7 : 0)
@@ -766,6 +770,108 @@ struct IOSTaskRow: View, Equatable {
                     store.deleteBlock(in: item.documentId, blockId: item.block.id)
                 }
             }
+        }
+    }
+
+    private var taskQuickRescheduleLift: some View {
+        let currentSchedule = item.block.task?.scheduleDate ?? Calendar.current.startOfDay(for: Date())
+        return Lift(isPresented: $isRescheduleLiftOpen) {
+            VStack(alignment: .leading, spacing: isRescheduleLiftOpen ? 10 : 0) {
+                Button {
+                    IOSHaptics.shared.tap()
+                    withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
+                        isRescheduleLiftOpen.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "calendar")
+                            .font(.system(size: isRescheduleLiftOpen ? 13 : 11.5, weight: .semibold))
+                        if isRescheduleLiftOpen {
+                            Text("Reschedule")
+                                .font(.system(size: 13.5, weight: .semibold))
+                            Spacer()
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 15))
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                    .foregroundStyle(isRescheduleLiftOpen ? .primary : .secondary)
+                    .padding(isRescheduleLiftOpen ? 10 : 5)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                if isRescheduleLiftOpen {
+                    Divider().opacity(0.22)
+
+                    HStack(spacing: 6) {
+                        quickRescheduleChip("Today", icon: "sun.max") {
+                            rescheduleTask(to: Calendar.current.startOfDay(for: Date()))
+                        }
+                        quickRescheduleChip("Tomorrow", icon: "sunrise") {
+                            let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: Date())) ?? Date()
+                            rescheduleTask(to: tomorrow)
+                        }
+                        quickRescheduleChip("+1 Wk", icon: "calendar.badge.plus") {
+                            let nextWeek = Calendar.current.date(byAdding: .day, value: 7, to: Calendar.current.startOfDay(for: Date())) ?? Date()
+                            rescheduleTask(to: nextWeek)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+
+                    DatePicker(
+                        "Date",
+                        selection: Binding(
+                            get: { currentSchedule },
+                            set: { newDate in
+                                rescheduleTask(to: Calendar.current.startOfDay(for: newDate))
+                            }
+                        ),
+                        displayedComponents: [.date]
+                    )
+                    .datePickerStyle(.compact)
+                    .labelsHidden()
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 10)
+                }
+            }
+            .frame(width: isRescheduleLiftOpen ? 256 : nil)
+            .background(
+                RoundedRectangle(cornerRadius: isRescheduleLiftOpen ? 20 : 6, style: .continuous)
+                    .fill(isRescheduleLiftOpen ? AnyShapeStyle(.regularMaterial) : AnyShapeStyle(Color.primary.opacity(0.06)))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: isRescheduleLiftOpen ? 20 : 6, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(isRescheduleLiftOpen ? 0.12 : 0.0), lineWidth: 0.75)
+                    )
+                    .shadow(color: .black.opacity(isRescheduleLiftOpen ? 0.18 : 0.0), radius: isRescheduleLiftOpen ? 18 : 0, y: isRescheduleLiftOpen ? 8 : 0)
+            )
+        }
+        .animation(.spring(response: 0.34, dampingFraction: 0.84), value: isRescheduleLiftOpen)
+        .liftPlacement(.source(anchor: .trailing))
+        .liftDismissal(.outsideInteraction)
+        .liftAvoidance(.automatic, .tabBar)
+    }
+
+    private func quickRescheduleChip(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button {
+            IOSHaptics.shared.tap()
+            action()
+        } label: {
+            Label(title, systemImage: icon)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .background(Capsule().fill(Color.primary.opacity(0.08)))
+        }
+        .buttonStyle(RowePressScaleStyle())
+    }
+
+    private func rescheduleTask(to date: Date) {
+        updateTaskMeta { $0.scheduleDate = date }
+        withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
+            isRescheduleLiftOpen = false
         }
     }
 

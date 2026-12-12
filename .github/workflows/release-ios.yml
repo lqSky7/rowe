@@ -9,7 +9,7 @@ on:
       runner:
         description: "Runner label (macos-latest or xcode-27)"
         required: false
-        default: "macos-latest"
+        default: "xcode-27"
 
 permissions:
   contents: write
@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   release-ios:
-    runs-on: ${{ inputs.runner || 'macos-latest' }}
+    runs-on: ${{ inputs.runner || 'xcode-27' }}
     timeout-minutes: 45
     steps:
       - name: Checkout repository
