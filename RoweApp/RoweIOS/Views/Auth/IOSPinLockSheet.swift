@@ -66,8 +66,10 @@ struct IOSPinLockSheet: View {
 
     private var successHeadline: String {
         switch request {
-        case .setupPin: "Vault PIN Created"
-        case .changePin: "Vault PIN Updated"
+        case .setupPin:
+            return "Vault PIN Created"
+        case .changePin:
+            return "Vault PIN Updated"
         case .unlockDocument(let docId):
             let locked = store.documents.first(where: { $0.id == docId })?.isLocked ?? true
             return locked ? "Note Locked" : "Note Unlocked"
