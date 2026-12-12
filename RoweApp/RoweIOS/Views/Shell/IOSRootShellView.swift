@@ -406,7 +406,8 @@ struct IOSRootShellView: View {
     }
 
     private var shellZStack: some View {
-        ZStack(alignment: .bottomTrailing) {
+        let searchBlurProgress = max(0, min(1, searchCoordinator.progress))
+        return ZStack(alignment: .bottomTrailing) {
             CompactTabBarContainer(
                 store: store,
                 selectedTab: $selectedTab,
@@ -484,6 +485,7 @@ struct IOSRootShellView: View {
                 }
             )
             .ignoresSafeArea()
+            .blur(radius: store.settings.reduceAnimations ? 0 : 12 * searchBlurProgress)
             .accessibilityHidden(showQuickAddSheet || showPinQuickAddSheet || store.isQuickOpenPresented)
 
             // Smooth scrim behind expanded Task / Pin Composer (close via swipe-down or X)
@@ -732,6 +734,8 @@ struct IOSRootShellView: View {
                     .frame(width: geo.size.width, height: geo.size.height)
                 }
                 .ignoresSafeArea()
+                .opacity(Double(max(0, 1 - searchBlurProgress * 1.6)))
+                .allowsHitTesting(searchBlurProgress < 0.05)
             }
 
             // Pure SwiftUI refracting Liquid Glass Bubble flight overlay (zero UIKit layerEffect conflicts)
@@ -798,8 +802,8 @@ struct IOSRootShellView: View {
 
             // Floating Pull-to-Search Liquid Glass Expandable Search Bar
             if searchCoordinator.progress > 0.005 || searchCoordinator.isExpanded {
-                let progress = max(0, min(1, searchCoordinator.progress))
-                Color.black.opacity(0.24 * progress)
+                let clampedProgress = max(0, min(1, searchCoordinator.progress))
+                Color.black.opacity(0.28 * clampedProgress)
                     .ignoresSafeArea()
                     .allowsHitTesting(searchCoordinator.isExpanded)
                     .onTapGesture {
@@ -841,7 +845,9 @@ struct IOSRootShellView: View {
                         }
                     )
                     .padding(.top, 10)
-                    .opacity(searchCoordinator.isExpanded ? 1.0 : Double(min(1.0, progress * 2.4)))
+                    .scaleEffect(searchCoordinator.isExpanded ? 1.0 : (0.94 + 0.06 * clampedProgress), anchor: .top)
+                    .offset(y: searchCoordinator.isExpanded ? 0 : (-12 * (1 - clampedProgress)))
+                    .opacity(searchCoordinator.isExpanded ? 1.0 : Double(min(1.0, clampedProgress * 3.0)))
                     .frame(width: quickGeo.size.width, height: quickGeo.size.height, alignment: .top)
                 }
             }
@@ -1492,6 +1498,7 @@ private struct IOSSharedPlaceholderView: View {
                 }
             }
         }
+        .iosPullDownToSearch(isPresented: $store.isQuickOpenPresented, reduceMotion: store.settings.reduceAnimations)
         .navigationTitle("Shared with Me")
     }
 }

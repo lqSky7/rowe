@@ -492,8 +492,14 @@ struct IOSDoodleSeparatorView: View {
 final class IOSExpandableSearchCoordinator {
     static let shared = IOSExpandableSearchCoordinator()
 
+    /// Continuous interactive progress:
+    /// - `0.0`: hidden/collapsed
+    /// - `0.0..<1.0`: actively pulling down to expand the glass search card
+    /// - `1.0`: fully expanded (locked open when `isExpanded == true`)
+    /// - `> 1.0`: elastic rubber-band stretch during deep pull (up to ~1.18)
     var progress: CGFloat = 0
     var isExpanded: Bool = false
+    var isPulling: Bool = false
 
     private init() {}
 
@@ -503,7 +509,41 @@ final class IOSExpandableSearchCoordinator {
             : .interactiveSpring(response: 0.36, dampingFraction: 0.84)
     }
 
+    static func collapseAnimation(reduceMotion: Bool) -> Animation {
+        reduceMotion
+            ? .easeInOut(duration: 0.16)
+            : .interactiveSpring(response: 0.34, dampingFraction: 0.86)
+    }
+
+    func updatePullProgress(_ rawProgress: CGFloat) {
+        guard !isExpanded else { return }
+        if rawProgress > 0.001 {
+            isPulling = true
+            progress = rawProgress
+        } else if isPulling || progress > 0 {
+            isPulling = false
+            progress = 0
+        }
+    }
+
+    func commitPullExpand(reduceMotion: Bool) {
+        isPulling = false
+        withAnimation(Self.expandAnimation(reduceMotion: reduceMotion)) {
+            isExpanded = true
+            progress = 1
+        }
+    }
+
+    func cancelPull(reduceMotion: Bool) {
+        guard !isExpanded else { return }
+        isPulling = false
+        withAnimation(Self.collapseAnimation(reduceMotion: reduceMotion)) {
+            progress = 0
+        }
+    }
+
     func expand(store: WorkspaceStore, reduceMotion: Bool) {
+        isPulling = false
         withAnimation(Self.expandAnimation(reduceMotion: reduceMotion)) {
             isExpanded = true
             progress = 1
@@ -514,7 +554,8 @@ final class IOSExpandableSearchCoordinator {
     }
 
     func collapse(store: WorkspaceStore, reduceMotion: Bool) {
-        withAnimation(Self.expandAnimation(reduceMotion: reduceMotion)) {
+        isPulling = false
+        withAnimation(Self.collapseAnimation(reduceMotion: reduceMotion)) {
             isExpanded = false
             progress = 0
         }
@@ -522,90 +563,104 @@ final class IOSExpandableSearchCoordinator {
             store.isQuickOpenPresented = false
         }
     }
-
-    func handlePullDown(
-        state: UIGestureRecognizer.State,
-        translation: CGFloat,
-        velocity: CGFloat,
-        reduceMotion: Bool,
-        onDidExpand: @escaping () -> Void
-    ) {
-        let threshold: CGFloat = 84
-        switch state {
-        case .began, .changed:
-            let p = max(0, min(1, translation / threshold))
-            progress = p
-        case .ended, .cancelled, .failed:
-            if translation >= threshold || (translation > 36 && velocity > 480) {
-                withAnimation(Self.expandAnimation(reduceMotion: reduceMotion)) {
-                    isExpanded = true
-                    progress = 1
-                }
-                onDidExpand()
-            } else {
-                withAnimation(Self.expandAnimation(reduceMotion: reduceMotion)) {
-                    isExpanded = false
-                    progress = 0
-                }
-            }
-        default:
-            break
-        }
-    }
 }
 
-/// Top-overscroll-only Pull-to-Search modifier.
-/// Uses `onScrollGeometryChange` so normal scrolling or swiping inside a ScrollView NEVER
-/// triggers search — only a deliberate pull past the top edge (`>= 78pt` overscroll).
+/// Interactive Top-Overscroll Pull-to-Search modifier (Kavsoft-style expanding search bar).
+/// Uses `onScrollPhaseChange` + `onScrollGeometryChange` so:
+/// - Normal scrolling or momentum bounce at the top NEVER triggers or flashes search.
+/// - Deliberately pulling past the top edge interactively expands the floating Liquid Glass
+///   search card and blurs the background 1:1 with the finger.
+/// - Releasing past the commit threshold snaps open & focuses the search bar; releasing early
+///   or sliding back up smoothly collapses it without opening.
 struct IOSPullDownToSearchModifier: ViewModifier {
     @Binding var isPresented: Bool
     let reduceMotion: Bool
 
-    @State private var pullDistance: CGFloat = 0
-    @State private var hasTriggered = false
+    @State private var isInteracting = false
+    @State private var currentOverscroll: CGFloat = 0
+    @State private var hasTriggeredDetent = false
 
-    private let triggerThreshold: CGFloat = 78
+    private let deadzone: CGFloat = 10
+    private let expandDistance: CGFloat = 112
+    private let commitThreshold: CGFloat = 58
 
     func body(content: Content) -> some View {
-        let progress = min(1.0, max(0.0, pullDistance / triggerThreshold))
+        let coordinator = IOSExpandableSearchCoordinator.shared
         content
+            .onScrollPhaseChange { oldPhase, newPhase in
+                let nowInteracting = (newPhase == .interacting)
+                if nowInteracting {
+                    isInteracting = true
+                } else if oldPhase == .interacting {
+                    isInteracting = false
+                    let effectivePull = max(0, currentOverscroll - deadzone)
+                    if coordinator.isPulling && !coordinator.isExpanded {
+                        if effectivePull >= commitThreshold {
+                            IOSHaptics.shared.snap()
+                            IOSKeyboard.dismiss()
+                            coordinator.commitPullExpand(reduceMotion: reduceMotion)
+                            if !isPresented {
+                                isPresented = true
+                            }
+                        } else {
+                            coordinator.cancelPull(reduceMotion: reduceMotion)
+                        }
+                    }
+                    currentOverscroll = 0
+                    hasTriggeredDetent = false
+                }
+            }
             .onScrollGeometryChange(for: CGFloat.self) { geo in
                 geo.contentOffset.y + geo.contentInsets.top
             } action: { _, adjustedOffset in
-                let pulled = max(0, -adjustedOffset)
-                pullDistance = pulled
-                if pulled >= triggerThreshold && !hasTriggered && !isPresented {
-                    hasTriggered = true
-                    IOSHaptics.shared.snap()
-                    IOSKeyboard.dismiss()
-                    withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
-                        isPresented = true
+                guard !isPresented && !coordinator.isExpanded else { return }
+                let overscroll = max(0, -adjustedOffset)
+
+                // Only respond while the user is actively dragging with their finger,
+                // never on momentum deceleration bounce at the top edge.
+                guard isInteracting else {
+                    if coordinator.isPulling && overscroll < 2 {
+                        coordinator.cancelPull(reduceMotion: reduceMotion)
+                        currentOverscroll = 0
+                        hasTriggeredDetent = false
                     }
-                } else if pulled < 8 && hasTriggered {
-                    hasTriggered = false
+                    return
+                }
+
+                currentOverscroll = overscroll
+                let effectivePull = max(0, overscroll - deadzone)
+
+                if effectivePull > 0 {
+                    let linear = effectivePull / expandDistance
+                    let mappedProgress: CGFloat
+                    if linear <= 1.0 {
+                        mappedProgress = linear
+                    } else {
+                        // Gentle elastic rubber-band stretch on deep over-pull
+                        let extra = effectivePull - expandDistance
+                        mappedProgress = 1.0 + 0.18 * (1.0 - exp(-extra / 85.0))
+                    }
+                    coordinator.updatePullProgress(mappedProgress)
+
+                    if effectivePull >= commitThreshold && !hasTriggeredDetent {
+                        hasTriggeredDetent = true
+                        IOSHaptics.shared.tap()
+                    } else if effectivePull < commitThreshold * 0.78 && hasTriggeredDetent {
+                        hasTriggeredDetent = false
+                    }
+                } else if coordinator.isPulling {
+                    coordinator.updatePullProgress(0)
+                    hasTriggeredDetent = false
                 }
             }
-            .overlay(alignment: .top) {
-                if progress > 0.18 && !isPresented {
-                    HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(progress >= 0.85 ? Color.accentColor : .primary)
-                        if progress > 0.55 {
-                            Text("Search")
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .foregroundStyle(.primary)
-                                .transition(.opacity.combined(with: .scale(scale: 0.9)))
-                        }
+            .onDisappear {
+                if isInteracting {
+                    isInteracting = false
+                    currentOverscroll = 0
+                    hasTriggeredDetent = false
+                    if coordinator.isPulling && !coordinator.isExpanded {
+                        coordinator.cancelPull(reduceMotion: reduceMotion)
                     }
-                    .padding(.horizontal, progress > 0.55 ? 14 : 10)
-                    .frame(height: 34)
-                    .roweIOSGlassCapsule(interactive: false)
-                    .scaleEffect(0.68 + 0.32 * progress)
-                    .opacity(Double(min(1.0, progress * 1.4)))
-                    .padding(.top, 10)
-                    .allowsHitTesting(false)
-                    .animation(.interactiveSpring(response: 0.22, dampingFraction: 0.85), value: progress > 0.55)
                 }
             }
     }

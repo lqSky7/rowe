@@ -132,6 +132,7 @@ struct IOSConnectionsView: View {
             .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: store.connections.map(\.id))
             .padding(.bottom, 100)
         }
+        .iosPullDownToSearch(isPresented: $store.isQuickOpenPresented, reduceMotion: reduceMotion)
         .navigationTitle("Connections")
         .navigationBarTitleDisplayMode(.large)
         .task {

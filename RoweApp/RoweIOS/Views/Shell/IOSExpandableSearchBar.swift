@@ -43,7 +43,11 @@ struct IOSExpandableSearchBar: View {
 
     var body: some View {
         let clamped = max(0, min(1, progress))
-        let height: CGFloat = searchBarHeight + (max(searchBarHeight + 80, contentHeight) - searchBarHeight) * clamped
+        let overPull = max(0, progress - 1)
+        let expandedHeight = max(searchBarHeight + 80, contentHeight)
+        let height: CGFloat = searchBarHeight
+            + (expandedHeight - searchBarHeight) * clamped
+            + overPull * 72
 
         resultsContainer
             .frame(height: height)
@@ -71,13 +75,15 @@ struct IOSExpandableSearchBar: View {
                 if expanded {
                     // Slight delay so keyboard presentation doesn't stall the bouncy expansion spring
                     focusTask = Task { @MainActor in
-                        try? await Task.sleep(nanoseconds: reduceMotion ? 80_000_000 : 180_000_000)
+                        try? await Task.sleep(nanoseconds: reduceMotion ? 70_000_000 : 150_000_000)
                         guard !Task.isCancelled, isExpanded else { return }
                         isFocused = true
                     }
                 } else {
                     isFocused = false
-                    searchText = ""
+                    if !searchText.isEmpty {
+                        searchText = ""
+                    }
                 }
             }
             .onChange(of: searchText) { _, newValue in
@@ -104,15 +110,18 @@ struct IOSExpandableSearchBar: View {
         } else {
             VStack(spacing: 0) {
                 searchBarHeader
-                if progress > 0.12 {
+                if isExpanded {
                     Divider().opacity(0.2)
                     ScrollView(.vertical) {
                         resultsListContent
                     }
                     .scrollIndicators(.hidden)
                     .scrollDismissesKeyboard(.interactively)
+                } else {
+                    Spacer(minLength: 0)
                 }
             }
+            .frame(maxHeight: .infinity, alignment: .top)
         }
     }
 
@@ -127,7 +136,13 @@ struct IOSExpandableSearchBar: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
-        .opacity(Double(max(0, min(1, (progress - 0.25) / 0.55))))
+        // Stay clean frosted glass while pulling; reveal rows smoothly once locked open
+        .opacity(isExpanded ? 1.0 : 0.0)
+        .offset(y: isExpanded ? 0 : 10)
+        .animation(
+            reduceMotion ? .easeInOut(duration: 0.14) : .spring(response: 0.30, dampingFraction: 0.86),
+            value: isExpanded
+        )
     }
 
     private var searchBarHeader: some View {
