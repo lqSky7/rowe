@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.60",
+          "buildVersion": "56",
+          "date": "2026-12-12",
+          "localizedDescription": "Fix iOS tab bar expanding to full width when returning from Settings or documents, and keep clean clearance from both the + button and corner composer orb",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.60/Rowe-1.0.60.ipa",
+          "size": 10490076,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.59",
           "buildVersion": "55",
           "date": "2026-12-12",
