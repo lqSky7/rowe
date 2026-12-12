@@ -3072,10 +3072,11 @@ public final class WorkspaceStore {
 
     private struct SyncedPreferencesPayload: Codable {
         var accentColor: AccentColorChoice
+        var iconPack: IconPackChoice?
     }
 
     private func upsertPreferencesDocument(fastSync: Bool = true) {
-        let payload = SyncedPreferencesPayload(accentColor: settings.accentColor)
+        let payload = SyncedPreferencesPayload(accentColor: settings.accentColor, iconPack: settings.iconPack)
         guard let data = try? JSONEncoder().encode(payload),
               let json = String(data: data, encoding: .utf8) else { return }
         let now = Date()
@@ -3114,8 +3115,16 @@ public final class WorkspaceStore {
               let payload = try? JSONDecoder().decode(SyncedPreferencesPayload.self, from: data) else {
             return false
         }
-        guard settings.accentColor != payload.accentColor else { return false }
-        settings.accentColor = payload.accentColor
+        var changed = false
+        if settings.accentColor != payload.accentColor {
+            settings.accentColor = payload.accentColor
+            changed = true
+        }
+        if let syncedPack = payload.iconPack, settings.iconPack != syncedPack {
+            settings.iconPack = syncedPack
+            changed = true
+        }
+        guard changed else { return false }
         schedulePersistence()
         return true
     }
@@ -3123,10 +3132,11 @@ public final class WorkspaceStore {
     public func updateSettings(_ mutate: (inout AppSettings) -> Void) {
         let prevLimit = settings.searchCacheLimit
         let prevAccent = settings.accentColor
+        let prevIconPack = settings.iconPack
         mutate(&settings)
         UserDefaults.standard.set(settings.hasCompletedOnboarding, forKey: "rowe.hasCompletedOnboarding")
         UserDefaults.standard.set(settings.appearanceMode.rawValue, forKey: "rowe.appearanceMode")
-        if settings.accentColor != prevAccent {
+        if settings.accentColor != prevAccent || settings.iconPack != prevIconPack {
             upsertPreferencesDocument(fastSync: true)
         }
         if settings.searchCacheLimit != prevLimit {

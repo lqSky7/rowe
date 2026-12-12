@@ -148,8 +148,7 @@ struct IOSExpandableSearchBar: View {
     private var searchBarHeader: some View {
         let clamped = max(0, min(1, progress))
         return HStack(spacing: 10) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 15.5, weight: .semibold))
+            RoweIcon("magnifyingglass", size: 15.5, weight: .semibold)
                 .foregroundStyle(isExpanded ? resolvedAccent : .secondary)
 
             TextField("Search \(contextDisplayName)…", text: $searchText)
@@ -305,8 +304,7 @@ struct IOSExpandableSearchBar: View {
             action()
         } label: {
             HStack(spacing: 12) {
-                Image(systemName: icon)
-                    .font(.system(size: 14, weight: .medium))
+                RoweIcon(icon, size: 14, weight: .medium)
                     .foregroundStyle(isPrimaryScope ? resolvedAccent : .secondary)
                     .frame(width: 28, height: 28)
                     .background(

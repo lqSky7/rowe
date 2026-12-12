@@ -28,6 +28,7 @@ enum SettingsCategory: String, CaseIterable {
 }
 
 struct SettingsView: View {
+    @Environment(\.colorScheme) private var colorScheme
     @Bindable var store: WorkspaceStore
     @State private var editedSpaceName: String = ""
 
@@ -363,6 +364,26 @@ struct SettingsView: View {
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.05)))
+        }
+
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Icon Pack")
+                .font(.system(size: 13, weight: .semibold))
+            Text("Choose between SF Symbols and Rune Icons (Outline, Duotone, Fill, Pixelated). Syncs across Mac & iOS.")
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+            RoweIconPackPickerView(
+                selection: Binding(
+                    get: { store.settings.iconPack },
+                    set: { pack in
+                        HapticsManager.shared.tap()
+                        store.updateSettings { $0.iconPack = pack }
+                    }
+                ),
+                accentColor: Color(hex: store.settings.accentColor.resolvedHex(isDark: colorScheme == .dark))
+            )
+            .padding(12)
             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.05)))
         }
 

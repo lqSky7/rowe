@@ -460,8 +460,7 @@ struct IOSHomeView: View {
             action()
         } label: {
             HStack(spacing: 14) {
-                Image(systemName: icon)
-                    .font(.system(size: 17))
+                RoweIcon(icon, size: 17, weight: .medium)
                     .foregroundStyle(.secondary)
                     .frame(width: 24)
                 Text(title)

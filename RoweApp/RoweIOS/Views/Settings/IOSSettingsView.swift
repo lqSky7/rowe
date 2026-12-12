@@ -366,6 +366,25 @@ private struct IOSAppearanceSettingsView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 10) {
+                    Text("Icon Pack").font(.system(size: 16, weight: .bold))
+                    Text("Switch between Apple SF Symbols and Rune Icons across iOS & macOS.")
+                        .font(.system(size: 13)).foregroundStyle(.secondary)
+
+                    RoweIconPackPickerView(
+                        selection: Binding(
+                            get: { store.settings.iconPack },
+                            set: { pack in
+                                IOSHaptics.shared.tap()
+                                store.updateSettings { $0.iconPack = pack }
+                            }
+                        ),
+                        accentColor: Color(hex: store.settings.accentColor.resolvedHex(isDark: colorScheme == .dark))
+                    )
+                    .padding(12)
+                    .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.primary.opacity(0.07)))
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
                     Text("Sound & Haptics").font(.system(size: 16, weight: .bold))
                     VStack(spacing: 12) {
                         Toggle("Enable Sound", isOn: Binding(

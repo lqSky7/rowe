@@ -63,7 +63,7 @@ final class IOSEventKitManager {
         refreshAuthorizationStatus()
     }
 
-    func startObserving(onChanged: @escaping @MainActor () -> Void) {
+    func startObserving(onChanged: @escaping @MainActor @Sendable () -> Void) {
         stopObserving()
         storeChangeObserver = NotificationCenter.default.addObserver(
             forName: .EKEventStoreChanged,
@@ -319,7 +319,7 @@ struct IOSDayCalendarView: View {
             if eventManager.hasAccess {
                 eventManager.loadEvents(for: selectedDate)
             }
-            eventManager.startObserving {
+            eventManager.startObserving { [eventManager] in
                 eventManager.loadEvents(for: selectedDate)
             }
         }

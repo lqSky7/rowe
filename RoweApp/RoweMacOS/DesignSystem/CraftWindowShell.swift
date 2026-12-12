@@ -224,6 +224,7 @@ struct CraftWindowShell: View {
         }
         .tint(resolvedAccentColor)
         .environment(\.roweAccentColor, resolvedAccentColor)
+        .environment(\.roweIconPack, store.settings.iconPack)
         .toggleStyle(SwitchToggleStyle(tint: Color(hex: store.settings.accentColor.toggleTintHex(isDark: isDarkAppearance))))
         .onChange(of: store.activeTaskEditor) { _, newReq in
             if case .edit(let item) = newReq {

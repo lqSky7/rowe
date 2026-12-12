@@ -245,6 +245,7 @@ struct IOSRootShellView: View {
             .background(Color(uiColor: .systemBackground).ignoresSafeArea())
             .preferredColorScheme(preferredScheme)
             .tint(resolvedAccent)
+            .environment(\.roweIconPack, store.settings.iconPack)
             .animation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations), value: shouldHideBottomControls)
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
                 handleKeyboardFrameChange(note)
@@ -556,8 +557,7 @@ struct IOSRootShellView: View {
                                             homePath.append(.document(doc.id))
                                         }
                                     } label: {
-                                        Image(systemName: "plus")
-                                            .font(.system(size: 23, weight: .semibold))
+                                        RoweIcon("plus", size: 22, weight: .semibold)
                                             .foregroundStyle(.primary)
                                             .frame(width: buttonSize, height: buttonSize)
                                             .contentShape(Circle())
@@ -1416,6 +1416,7 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
         applyAppearanceStyle(to: controller)
         context.coordinator.lastInterfaceStyle = uiInterfaceStyle
         context.coordinator.lastAccentKey = resolvedAccentKey
+        context.coordinator.lastIconPack = store.settings.iconPack
         flightCoordinator.snapshotSourceView = controller.view
         return controller
     }
@@ -1451,6 +1452,17 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
             applyAppearanceStyle(to: uiViewController)
         }
 
+        if coord.lastIconPack != store.settings.iconPack {
+            coord.lastIconPack = store.settings.iconPack
+            if let vcs = uiViewController.viewControllers {
+                for (idx, vc) in vcs.enumerated() {
+                    if let tab = IOSTab(rawValue: idx) {
+                        vc.tabBarItem.image = RoweIconRenderer.uiImage(systemName: tab.icon, size: 22, pack: store.settings.iconPack)
+                    }
+                }
+            }
+        }
+
         if flightCoordinator.snapshotSourceView !== uiViewController.view {
             flightCoordinator.snapshotSourceView = uiViewController.view
         }
@@ -1460,7 +1472,8 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
         let vc = UIHostingController(rootView: rootView)
         vc.overrideUserInterfaceStyle = uiInterfaceStyle
         vc.view.backgroundColor = .systemBackground
-        let item = UITabBarItem(title: nil, image: UIImage(systemName: tab.icon), tag: tab.rawValue)
+        let tabImg = RoweIconRenderer.uiImage(systemName: tab.icon, size: 22, pack: store.settings.iconPack)
+        let item = UITabBarItem(title: nil, image: tabImg, tag: tab.rawValue)
         item.accessibilityLabel = tab.label
         if #unavailable(iOS 26.0) {
             item.imageInsets = UIEdgeInsets(top: 6, left: 0, bottom: -6, right: 0)
@@ -1475,6 +1488,7 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
         let bridge: IOSTabShellBridge
         var lastInterfaceStyle: UIUserInterfaceStyle?
         var lastAccentKey: String = ""
+        var lastIconPack: IconPackChoice = .sfSymbols
 
         init(parent: CompactTabBarContainer) {
             self.parent = parent

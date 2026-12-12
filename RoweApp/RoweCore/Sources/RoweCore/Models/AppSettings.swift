@@ -155,9 +155,50 @@ public enum SearchMaxDepth: Int, Codable, CaseIterable, Comparable, Sendable {
     }
 }
 
+public enum IconPackChoice: String, Codable, CaseIterable, Hashable, Sendable, Identifiable {
+    case sfSymbols = "sf_symbols"
+    case runeOutline = "rune_outline"
+    case runeDuotone = "rune_duotone"
+    case runeFill = "rune_fill"
+    case runePixelated = "rune_pixelated"
+
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .sfSymbols: return "SF Symbols"
+        case .runeOutline: return "Rune Outline"
+        case .runeDuotone: return "Rune Duotone"
+        case .runeFill: return "Rune Fill"
+        case .runePixelated: return "Rune Pixelated"
+        }
+    }
+
+    public var subtitle: String {
+        switch self {
+        case .sfSymbols: return "Apple native"
+        case .runeOutline: return "Crisp 2px stroke"
+        case .runeDuotone: return "Two-tone layered"
+        case .runeFill: return "Soft filled body"
+        case .runePixelated: return "Retro pixel grid"
+        }
+    }
+
+    public var runeStyleKey: String? {
+        switch self {
+        case .sfSymbols: return nil
+        case .runeOutline: return "normal"
+        case .runeDuotone: return "duotone"
+        case .runeFill: return "fill"
+        case .runePixelated: return "pixelated"
+        }
+    }
+}
+
 public struct AppSettings: Codable, Hashable, Sendable {
     public var appearanceMode: AppearanceMode
     public var accentColor: AccentColorChoice
+    public var iconPack: IconPackChoice
     public var enableSound: Bool
     public var enableHaptics: Bool
     public var applyDocumentStyleToApp: Bool
@@ -195,6 +236,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
     public init(
         appearanceMode: AppearanceMode = .system,
         accentColor: AccentColorChoice = .graphite,
+        iconPack: IconPackChoice = .sfSymbols,
         enableSound: Bool = false,
         enableHaptics: Bool = true,
         applyDocumentStyleToApp: Bool = true,
@@ -227,6 +269,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
     ) {
         self.appearanceMode = appearanceMode
         self.accentColor = accentColor
+        self.iconPack = iconPack
         self.enableSound = enableSound
         self.enableHaptics = enableHaptics
         self.applyDocumentStyleToApp = applyDocumentStyleToApp
@@ -262,6 +305,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         appearanceMode = try c.decodeIfPresent(AppearanceMode.self, forKey: .appearanceMode) ?? .system
         accentColor = try c.decodeIfPresent(AccentColorChoice.self, forKey: .accentColor) ?? .graphite
+        iconPack = try c.decodeIfPresent(IconPackChoice.self, forKey: .iconPack) ?? .sfSymbols
         enableSound = try c.decodeIfPresent(Bool.self, forKey: .enableSound) ?? false
         enableHaptics = try c.decodeIfPresent(Bool.self, forKey: .enableHaptics) ?? true
         applyDocumentStyleToApp = try c.decodeIfPresent(Bool.self, forKey: .applyDocumentStyleToApp) ?? true

@@ -18,6 +18,7 @@
 		27222CD69DDC8199123E32FF /* IOSLoginSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F67D6362A8F48AF7FB33F49 /* IOSLoginSheet.swift */; };
 		28FDB6D06DEBB40E74F515C3 /* Wallpapers in Resources */ = {isa = PBXBuildFile; fileRef = 3D7E4382BFBCA609C41B9F0F /* Wallpapers */; };
 		32887B99F7F5E384FCEC43AC /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = C4C9E47577330B0076FB5E8B /* Assets.xcassets */; };
+		33E6F785F3AD51033B65493F /* RoweRuneIconCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70A72071E086A2F2FC1D6F1A /* RoweRuneIconCatalog.swift */; };
 		3418B1ABEDB820A37518C4C1 /* IOSPinLockSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CDFB0EF9C3099748AE7683B /* IOSPinLockSheet.swift */; };
 		351DEB74983E5769865010C3 /* GlassGlowRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3352407FD3E0F906873C2BCF /* GlassGlowRenderer.swift */; };
 		40C00EBF42175576B3796CBC /* PinboardMasonryLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4EC5EF8B7D811D6DBDFF169 /* PinboardMasonryLayout.swift */; };
@@ -26,6 +27,7 @@
 		46835AF55C3C46EF675F5416 /* GlassGlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 096CADD7926DDBAF77E13A62 /* GlassGlow.swift */; };
 		4BB40CA31B67C662ABE26A47 /* IOSStyleGallerySheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F13A5ECFB702D81C8295980 /* IOSStyleGallerySheet.swift */; };
 		4C7CCA66E7E0B8474F362BF5 /* IOSFocusManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF433FFFAA523ECB1F8CB6A8 /* IOSFocusManager.swift */; };
+		5042A16F980FB5BC46207AA8 /* RoweIcon.swift in Sources */ = {isa = PBXBuildFile; fileRef = A63E69428C4976D63D9C0918 /* RoweIcon.swift */; };
 		5298DBE02F6A292F8BCF7F8B /* RoweOnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3CC6E30D00506509DA992C7C /* RoweOnboardingView.swift */; };
 		561792B04F13D9CBB1F26933 /* IOSTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6DFD8E835BD4711769A0F7B1 /* IOSTheme.swift */; };
 		624BD0F3DE810D0DC817C2C1 /* Metal.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AA04C7FC4C732955BA3CA1E9 /* Metal.framework */; };
@@ -94,6 +96,7 @@
 		6CAF87CE04AF5E2D01E5A5B9 /* IOSDocumentEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSDocumentEditorView.swift; sourceTree = "<group>"; };
 		6DFD8E835BD4711769A0F7B1 /* IOSTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSTheme.swift; sourceTree = "<group>"; };
 		6F13A5ECFB702D81C8295980 /* IOSStyleGallerySheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSStyleGallerySheet.swift; sourceTree = "<group>"; };
+		70A72071E086A2F2FC1D6F1A /* RoweRuneIconCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoweRuneIconCatalog.swift; sourceTree = "<group>"; };
 		70B77D8CC939492D1725423F /* RoweIsometricArtwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoweIsometricArtwork.swift; sourceTree = "<group>"; };
 		77D23FB4E1E99D45C6B836E9 /* IOSCalendarTaskComposerOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSCalendarTaskComposerOverlay.swift; sourceTree = "<group>"; };
 		77DFEA8A553A42EA6B16B795 /* DeviceActivity.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = DeviceActivity.framework; path = System/Library/Frameworks/DeviceActivity.framework; sourceTree = SDKROOT; };
@@ -107,6 +110,7 @@
 		97BF7C0760ACA1B0B3F31333 /* IOSSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSSettingsView.swift; sourceTree = "<group>"; };
 		A1B058169AE76E08A2FE8283 /* ConnectionsVectorArtwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionsVectorArtwork.swift; sourceTree = "<group>"; };
 		A4EC5EF8B7D811D6DBDFF169 /* PinboardMasonryLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PinboardMasonryLayout.swift; sourceTree = "<group>"; };
+		A63E69428C4976D63D9C0918 /* RoweIcon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoweIcon.swift; sourceTree = "<group>"; };
 		AA04C7FC4C732955BA3CA1E9 /* Metal.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Metal.framework; path = System/Library/Frameworks/Metal.framework; sourceTree = SDKROOT; };
 		AFADA0126FE47224CBD71DEE /* TaskBubbleLens.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = TaskBubbleLens.metal; sourceTree = "<group>"; };
 		B04B015C02E37F5071C3F41F /* GlassGlowStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlassGlowStyle.swift; sourceTree = "<group>"; };
@@ -255,6 +259,15 @@
 			path = Math;
 			sourceTree = "<group>";
 		};
+		7133E9A4636E1B0E785013F2 /* Icons */ = {
+			isa = PBXGroup;
+			children = (
+				A63E69428C4976D63D9C0918 /* RoweIcon.swift */,
+				70A72071E086A2F2FC1D6F1A /* RoweRuneIconCatalog.swift */,
+			);
+			path = Icons;
+			sourceTree = "<group>";
+		};
 		81993C9DB17A4FF7FEA4C1F7 /* DesignSystem */ = {
 			isa = PBXGroup;
 			children = (
@@ -397,6 +410,7 @@
 			children = (
 				A2E80E057A02F5AB734825C9 /* Artwork */,
 				CFD3E901E887F9F6091463CA /* GlassGlow */,
+				7133E9A4636E1B0E785013F2 /* Icons */,
 				FE89C1A409E39D8FD6D4B4BD /* Layouts */,
 				6A594A130C32E84A0BA90D90 /* Math */,
 				549C55B1DBFDD1B1FC3863A6 /* Media */,
@@ -566,10 +580,12 @@
 				798C5960C02578B6658D7995 /* RoweAudioService.swift in Sources */,
 				CDB09A67F59B2A2CB3E5D5E6 /* RoweClassCardArtwork.swift in Sources */,
 				C80316F18C066A590F7A60B5 /* RoweIOSApp.swift in Sources */,
+				5042A16F980FB5BC46207AA8 /* RoweIcon.swift in Sources */,
 				AFB11AD3742CF7ACBC4186DE /* RoweIsometricArtwork.swift in Sources */,
 				B5D90EEF863A6C9DF707CCB1 /* RoweMathView.swift in Sources */,
 				69A07A72B7B8F573EC28B2F3 /* RoweOnboardingArtwork.swift in Sources */,
 				5298DBE02F6A292F8BCF7F8B /* RoweOnboardingView.swift in Sources */,
+				33E6F785F3AD51033B65493F /* RoweRuneIconCatalog.swift in Sources */,
 				A430A478921786BF68FA1F81 /* RoweSyncActivityAttributes.swift in Sources */,
 				94BF921D9F7FBBB7135DCCA1 /* TaskBubbleLens.metal in Sources */,
 			);

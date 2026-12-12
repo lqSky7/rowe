@@ -401,8 +401,7 @@ struct WorkspaceSidebarView: View {
             action()
         } label: {
             HStack(spacing: 9) {
-                Image(systemName: icon)
-                    .font(.system(size: 13, weight: .regular))
+                RoweIcon(icon, size: 13.5, weight: .regular)
                     .foregroundStyle(isSelected ? Color.primary : iconColor)
                     .frame(width: 18)
                 Text(title)
@@ -444,8 +443,7 @@ struct WorkspaceSidebarView: View {
                     .font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(.tertiary)
                     .frame(width: 10)
-                Image(systemName: folder.iconName)
-                    .font(.system(size: 13))
+                RoweIcon(folder.iconName, size: 13.5, weight: .regular)
                     .foregroundStyle(.secondary)
                     .frame(width: 18)
                 Text(folder.name)
@@ -482,8 +480,7 @@ struct WorkspaceSidebarView: View {
                 HapticsManager.shared.tap()
                 store.navigate(to: .trash)
             } label: {
-                Image(systemName: isTrashDrop ? "trash.fill" : "trash")
-                    .font(.system(size: 13))
+                RoweIcon(isTrashDrop ? "trash.fill" : "trash", size: 13.5, weight: .regular)
                     .foregroundStyle(isTrashDrop ? .red : (store.currentDestination == .trash ? .primary : .secondary))
                     .padding(4)
                     .background(Circle().fill(isTrashDrop ? Color.red.opacity(0.15) : Color.clear))
