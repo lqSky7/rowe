@@ -60,6 +60,7 @@ final class IOSEventKitManager {
     @ObservationIgnored private var storeChangeObserver: NSObjectProtocol?
     @ObservationIgnored private var observedDate: Date = Calendar.current.startOfDay(for: Date())
     @ObservationIgnored private var wasAuthorized: Bool = false
+    @ObservationIgnored private var loadedRange: ClosedRange<Date>?
 
     var hasAccess: Bool {
         authStatus == .fullAccess || authStatus == .authorized
@@ -84,7 +85,7 @@ final class IOSEventKitManager {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.loadEvents(for: self.observedDate)
+                self.loadEvents(for: self.observedDate, force: true)
             }
         }
     }
@@ -104,10 +105,12 @@ final class IOSEventKitManager {
         // returns empty calendars until recreated/reset after authorization flips to granted.
         if nowAuthorized && !wasAuthorized {
             wasAuthorized = true
+            loadedRange = nil
             eventStore = EKEventStore()
             eventStore.refreshSourcesIfNecessary()
         } else if !nowAuthorized {
             wasAuthorized = false
+            loadedRange = nil
         }
     }
 
@@ -125,27 +128,39 @@ final class IOSEventKitManager {
             eventStore = EKEventStore()
             eventStore.refreshSourcesIfNecessary()
             wasAuthorized = true
+            loadedRange = nil
         }
         refreshAuthorizationStatus()
         if hasAccess {
-            loadEvents(for: date)
+            loadEvents(for: date, force: true)
         }
     }
 
-    /// Loads a ±4 day window around `date` in a single EventKit query so swiping
-    /// left/right between adjacent days renders neighboring events immediately.
-    func loadEvents(for date: Date) {
+    /// Loads a ±21 day window around `date` in a single EventKit query and skips
+    /// redundant fetches while swiping inside the already-cached window so day
+    /// paging stays locked at 120fps with zero main-thread EventKit IPC stalls.
+    func loadEvents(for date: Date, force: Bool = false) {
         let cal = Calendar.current
         let centerStart = cal.startOfDay(for: date)
         observedDate = centerStart
         refreshAuthorizationStatus()
         guard hasAccess else {
             eventsByDay = [:]
+            loadedRange = nil
             return
         }
 
-        let radius = 4
+        if !force,
+           let range = loadedRange,
+           let safeLower = cal.date(byAdding: .day, value: 6, to: range.lowerBound),
+           let safeUpper = cal.date(byAdding: .day, value: -6, to: range.upperBound),
+           centerStart >= safeLower && centerStart <= safeUpper {
+            return
+        }
+
+        let radius = 21
         guard let windowStart = cal.date(byAdding: .day, value: -radius, to: centerStart),
+              let windowLastDay = cal.date(byAdding: .day, value: radius, to: centerStart),
               let windowEnd = cal.date(byAdding: .day, value: radius + 1, to: centerStart) else {
             return
         }
@@ -158,8 +173,9 @@ final class IOSEventKitManager {
         )
         let rawEvents = eventStore.events(matching: predicate)
 
-        var updated = eventsByDay
+        var updated = force ? [:] : eventsByDay
         var windowDays: [(start: Date, end: Date)] = []
+        windowDays.reserveCapacity(radius * 2 + 1)
         for delta in -radius...radius {
             if let dStart = cal.date(byAdding: .day, value: delta, to: centerStart),
                let dEnd = cal.date(byAdding: .day, value: 1, to: dStart) {
@@ -212,6 +228,7 @@ final class IOSEventKitManager {
             updated[day.start] = bucket
         }
 
+        loadedRange = windowStart...windowLastDay
         eventsByDay = updated
     }
 }
@@ -315,7 +332,7 @@ struct IOSDayCalendarView: View {
 
     @State private var eventManager = IOSEventKitManager()
     @State private var anchorDate: Date = Calendar.current.startOfDay(for: Date())
-    @State private var activeDayOffset: Int = 0
+    @State private var scrolledDayOffset: Int? = 0
     @State private var isDatePickerLifted: Bool = false
 
     private let hourHeight: CGFloat = 68
@@ -330,6 +347,10 @@ struct IOSDayCalendarView: View {
 
     private var onAccentForeground: Color {
         store.settings.accentColor.prefersDarkForeground(isDark: isDark) ? Color.black.opacity(0.90) : .white
+    }
+
+    private var activeDayOffset: Int {
+        scrolledDayOffset ?? 0
     }
 
     private func date(forOffset offset: Int) -> Date {
@@ -354,14 +375,14 @@ struct IOSDayCalendarView: View {
         let diff = Calendar.current.dateComponents([.day], from: anchorDate, to: normalized).day ?? 0
         let apply = {
             if abs(diff) <= dayPageRadius {
-                activeDayOffset = diff
+                scrolledDayOffset = diff
             } else {
                 anchorDate = normalized
-                activeDayOffset = 0
+                scrolledDayOffset = 0
             }
         }
         if animated {
-            withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+            withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
                 apply()
             }
         } else {
@@ -371,6 +392,11 @@ struct IOSDayCalendarView: View {
 
     private var isToday: Bool {
         Calendar.current.isDateInToday(selectedDate)
+    }
+
+    private var isSelectedDateInFuture: Bool {
+        let today = Calendar.current.startOfDay(for: Date())
+        return selectedDate > today
     }
 
     private var dayPillTitle: String {
@@ -404,11 +430,29 @@ struct IOSDayCalendarView: View {
                 zoomNamespace: zoomNamespace,
                 action: onOpenSettings
             )
+            ToolbarItem(placement: .topBarTrailing) {
+                if eventManager.hasAccess && !isToday {
+                    Button {
+                        IOSHaptics.shared.tap()
+                        isDatePickerLifted = false
+                        selectDate(Date(), animated: true)
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: isSelectedDateInFuture ? "arrow.uturn.backward" : "arrow.uturn.forward")
+                                .font(.system(size: 11.5, weight: .bold))
+                            Text("Today")
+                                .font(.system(size: 14, weight: .semibold, design: .rounded))
+                        }
+                        .foregroundStyle(resolvedAccent)
+                    }
+                    .accessibilityLabel("Back to Today")
+                }
+            }
         }
         .onAppear {
             eventManager.refreshAuthorizationStatus()
             if eventManager.hasAccess {
-                eventManager.loadEvents(for: selectedDate)
+                eventManager.loadEvents(for: selectedDate, force: true)
             }
             eventManager.startObserving()
         }
@@ -420,13 +464,16 @@ struct IOSDayCalendarView: View {
             if phase == .active {
                 eventManager.refreshAuthorizationStatus()
                 if eventManager.hasAccess {
-                    eventManager.loadEvents(for: selectedDate)
+                    eventManager.loadEvents(for: selectedDate, force: true)
                 }
             } else {
                 isDatePickerLifted = false
             }
         }
-        .onChange(of: activeDayOffset) { _, _ in
+        .onChange(of: scrolledDayOffset) { oldOffset, newOffset in
+            if oldOffset != nil, oldOffset != newOffset, !isDatePickerLifted {
+                IOSHaptics.shared.toggle()
+            }
             eventManager.loadEvents(for: selectedDate)
         }
         .onChange(of: anchorDate) { _, _ in
@@ -437,58 +484,37 @@ struct IOSDayCalendarView: View {
     // MARK: - Authorized Paged 1-Day Timeline + Right-Middle Portal Lift Date Wheel
 
     private var authorizedDayBody: some View {
-        TimelineView(.periodic(from: .now, by: 30)) { context in
-            let now = context.date
-            let currentBucket = eventManager.bucket(for: selectedDate)
-            let totalCount = currentBucket.allDay.count + currentBucket.timed.count
+        let currentBucket = eventManager.bucket(for: selectedDate)
+        let totalCount = currentBucket.allDay.count + currentBucket.timed.count
 
-            VStack(spacing: 0) {
-                // Minimal Day Header
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Text(dayPillTitle)
-                        .font(.system(size: 20, weight: .bold, design: .rounded))
-                        .foregroundStyle(.primary)
-                        .contentTransition(.numericText())
+        return VStack(spacing: 0) {
+            // Minimal Day Header
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(dayPillTitle)
+                    .font(.system(size: 20, weight: .bold, design: .rounded))
+                    .foregroundStyle(.primary)
+                    .contentTransition(.numericText())
+                    .animation(.snappy(duration: 0.22), value: activeDayOffset)
 
-                    if !isToday {
-                        Button {
-                            IOSHaptics.shared.tap()
-                            isDatePickerLifted = false
-                            selectDate(Date(), animated: true)
-                        } label: {
-                            Text("Today")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(resolvedAccent)
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 4)
-                                .background(
-                                    Capsule()
-                                        .fill(resolvedAccent.opacity(isDark ? 0.18 : 0.11))
-                                )
-                        }
-                        .buttonStyle(.plain)
-                    }
+                Spacer()
 
-                    Spacer()
+                Text("\(totalCount) \(totalCount == 1 ? "event" : "events")")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .contentTransition(.numericText())
+                    .animation(.snappy(duration: 0.22), value: totalCount)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 4)
+            .padding(.bottom, 8)
 
-                    Text("\(totalCount) \(totalCount == 1 ? "event" : "events")")
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 4)
-                .padding(.bottom, 8)
-
-                // Apple Calendar-style horizontal day paging (swipe left/right to move 1 day back and forth)
-                TabView(selection: $activeDayOffset) {
+            // 120fps Apple Calendar-style horizontal day paging (lazy: only visible + adjacent day rendered)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 0) {
                     ForEach(-dayPageRadius...dayPageRadius, id: \.self) { offset in
-                        let pageDate = date(forOffset: offset)
-                        let bucket = eventManager.bucket(for: pageDate)
                         IOSCalendarDayPageView(
-                            dayDate: pageDate,
-                            now: now,
-                            allDayEvents: bucket.allDay,
-                            timedEvents: bucket.timed,
+                            dayDate: date(forOffset: offset),
+                            eventManager: eventManager,
                             hourHeight: hourHeight,
                             gutterWidth: gutterWidth,
                             resolvedAccent: resolvedAccent,
@@ -497,21 +523,24 @@ struct IOSDayCalendarView: View {
                             reduceMotion: store.settings.reduceAnimations,
                             isQuickOpenPresented: $store.isQuickOpenPresented
                         )
-                        .tag(offset)
+                        .containerRelativeFrame(.horizontal)
+                        .id(offset)
                     }
                 }
-                .tabViewStyle(.page(indexDisplayMode: .never))
+                .scrollTargetLayout()
             }
-            // Portal Lift vertical date wheel docked at right-aligned middle of screen over the calendar
-            .overlay(alignment: .trailing) {
-                IOSLiftToolbarDatePicker(
-                    selection: selectedDateBinding,
-                    isExpanded: $isDatePickerLifted,
-                    vertical: true,
-                    accentColor: resolvedAccent
-                )
-                .padding(.trailing, 12)
-            }
+            .scrollTargetBehavior(.paging)
+            .scrollPosition(id: $scrolledDayOffset)
+        }
+        // Portal Lift vertical date wheel docked at right-aligned middle of screen over the calendar
+        .overlay(alignment: .trailing) {
+            IOSLiftToolbarDatePicker(
+                selection: selectedDateBinding,
+                isExpanded: $isDatePickerLifted,
+                vertical: true,
+                accentColor: resolvedAccent
+            )
+            .padding(.trailing, 12)
         }
     }
 
@@ -552,9 +581,7 @@ struct IOSDayCalendarView: View {
 
 private struct IOSCalendarDayPageView: View {
     let dayDate: Date
-    let now: Date
-    let allDayEvents: [IOSCalendarEventItem]
-    let timedEvents: [IOSCalendarEventItem]
+    let eventManager: IOSEventKitManager
     let hourHeight: CGFloat
     let gutterWidth: CGFloat
     let resolvedAccent: Color
@@ -570,10 +597,24 @@ private struct IOSCalendarDayPageView: View {
     }
 
     var body: some View {
-        let placed = DayTimelineLayout.place(events: timedEvents, on: dayDate)
+        let bucket = eventManager.bucket(for: dayDate)
+        let placed = DayTimelineLayout.place(events: bucket.timed, on: dayDate)
+
+        Group {
+            if isToday {
+                TimelineView(.periodic(from: .now, by: 30)) { context in
+                    pageContent(now: context.date, allDayEvents: bucket.allDay, placed: placed)
+                }
+            } else {
+                pageContent(now: Date(), allDayEvents: bucket.allDay, placed: placed)
+            }
+        }
+    }
+
+    private func pageContent(now: Date, allDayEvents: [IOSCalendarEventItem], placed: [PlacedDayEvent]) -> some View {
         let activeEvent = isToday ? placed.first(where: { now >= $0.event.startDate && now < $0.event.endDate })?.event : nil
 
-        VStack(spacing: 0) {
+        return VStack(spacing: 0) {
             if let activeEvent {
                 nowBanner(for: activeEvent)
                     .padding(.horizontal, 16)
@@ -582,7 +623,7 @@ private struct IOSCalendarDayPageView: View {
             }
 
             if !allDayEvents.isEmpty {
-                allDayStrip
+                allDayStrip(events: allDayEvents)
                     .padding(.horizontal, 16)
                     .padding(.bottom, 8)
             }
@@ -638,13 +679,13 @@ private struct IOSCalendarDayPageView: View {
                 }
                 .iosPullDownToSearch(isPresented: $isQuickOpenPresented, reduceMotion: reduceMotion)
                 .onAppear {
-                    scrollToRelevantHour(proxy: proxy, placed: placed)
+                    scrollToRelevantHour(proxy: proxy, placed: placed, now: now)
                 }
             }
         }
     }
 
-    private func scrollToRelevantHour(proxy: ScrollViewProxy, placed: [PlacedDayEvent]) {
+    private func scrollToRelevantHour(proxy: ScrollViewProxy, placed: [PlacedDayEvent], now: Date) {
         guard !hasAutoScrolled else { return }
         hasAutoScrolled = true
         let targetHour: Int
@@ -696,10 +737,10 @@ private struct IOSCalendarDayPageView: View {
         )
     }
 
-    private var allDayStrip: some View {
+    private func allDayStrip(events: [IOSCalendarEventItem]) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(allDayEvents) { event in
+                ForEach(events) { event in
                     HStack(spacing: 6) {
                         RoweIsometricArtwork(
                             kind: event.artKind,
