@@ -140,7 +140,7 @@ private struct IOSDateWheelRepresentable: UIViewRepresentable {
     @Environment(\.liftGeometry) private var liftGeometry
 
     func makeUIView(context: Context) -> IOSDateWheelView {
-        IOSDateWheelView(selection: selection)
+        IOSDateWheelView(selection: selection, vertical: vertical)
     }
 
     func updateUIView(_ view: IOSDateWheelView, context: Context) {
@@ -254,8 +254,10 @@ private final class IOSDateWheelView: UIView, UIScrollViewDelegate, UIGestureRec
         vertical ? geometry.selectionCenter.y : geometry.selectionCenter.x
     }
 
-    init(selection: Date) {
+    init(selection: Date, vertical: Bool = false) {
         baseDate = Calendar.current.startOfDay(for: selection)
+        self.vertical = vertical
+        self.geometry = IOSDateWheelGeometry(vertical: vertical, progress: 0)
         if #available(iOS 26.0, *) {
             let effect = UIGlassEffect(style: .regular)
             effect.isInteractive = true
@@ -283,15 +285,16 @@ private final class IOSDateWheelView: UIView, UIScrollViewDelegate, UIGestureRec
             UIColor.clear.cgColor
         ]
         fade.locations = [0, 0.06, 0.94, 1]
-        fade.startPoint = CGPoint(x: 0, y: 0.5)
-        fade.endPoint = CGPoint(x: 1, y: 0.5)
+        fade.startPoint = vertical ? CGPoint(x: 0.5, y: 0) : CGPoint(x: 0, y: 0.5)
+        fade.endPoint = vertical ? CGPoint(x: 0.5, y: 1) : CGPoint(x: 1, y: 0.5)
         addSubview(scroll)
         scroll.delegate = self
         scroll.contentInsetAdjustmentBehavior = .never
         scroll.showsHorizontalScrollIndicator = false
         scroll.showsVerticalScrollIndicator = false
         scroll.decelerationRate = .fast
-        scroll.alwaysBounceHorizontal = true
+        scroll.alwaysBounceHorizontal = !vertical
+        scroll.alwaysBounceVertical = vertical
         scroll.accessibilityElementsHidden = true
         press.minimumPressDuration = 0
         press.cancelsTouchesInView = false
