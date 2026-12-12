@@ -665,18 +665,27 @@ struct BlockRowView: View, Equatable {
                 }
                 .buttonStyle(RowePressScaleButtonStyle())
             }
-            RoweCodeTextView(
-                code: block.content,
-                language: block.codeLanguage,
-                isLightPaper: isLightPaper,
-                baseInkColor: codeBaseInk,
-                onCodeChange: { newVal in
-                    store.updateBlock(in: documentId, blockId: block.id, coalesceUndo: true) { $0.content = newVal }
-                },
-                onFocusGained: {
-                    store.activeBlockId = block.id
-                }
-            )
+            if isActiveBlock {
+                RoweCodeTextView(
+                    code: block.content,
+                    language: block.codeLanguage,
+                    isLightPaper: isLightPaper,
+                    baseInkColor: codeBaseInk,
+                    onCodeChange: { newVal in
+                        store.updateBlock(in: documentId, blockId: block.id, coalesceUndo: true) { $0.content = newVal }
+                    },
+                    onFocusGained: {
+                        store.activeBlockId = block.id
+                    }
+                )
+            } else {
+                Text(block.content.isEmpty ? "Code…" : block.content)
+                    .font(.system(size: 13, design: .monospaced))
+                    .foregroundStyle(block.content.isEmpty ? Color(nsColor: codeBaseInk).opacity(0.42) : Color(nsColor: codeBaseInk))
+                    .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
+                    .padding(.vertical, 2)
+                    .contentShape(Rectangle())
+            }
         }
         .padding(12)
         .background(
@@ -826,8 +835,33 @@ struct BlockRowView: View, Equatable {
         }
     }
 
+    private static let tableWidthCache: NSCache<NSString, NSArray> = {
+        let c = NSCache<NSString, NSArray>()
+        c.countLimit = 256
+        return c
+    }()
+
     private func computedTableColumnWidths(table: TableData, evaluated: [[EvaluatedTableCell]]?) -> [CGFloat] {
         let colCount = table.cells.first?.count ?? 1
+        var hasher = Hasher()
+        hasher.combine(table.hasHeaderRow)
+        hasher.combine(table.hasHeaderColumn)
+        hasher.combine(table.cells.count)
+        hasher.combine(colCount)
+        for rowIdx in 0..<table.cells.count {
+            let row = table.cells[rowIdx]
+            for colIdx in 0..<min(colCount, row.count) {
+                hasher.combine(row[colIdx].rawContent)
+                if let ev = evaluated, rowIdx < ev.count, colIdx < ev[rowIdx].count {
+                    hasher.combine(ev[rowIdx][colIdx].displayText)
+                }
+            }
+        }
+        let cacheKey = "\(block.id)-\(hasher.finalize())" as NSString
+        if let cached = Self.tableWidthCache.object(forKey: cacheKey) as? [CGFloat], cached.count == colCount {
+            return cached
+        }
+
         let baseMin: CGFloat = colCount <= 2 ? 220 : (colCount == 3 ? 180 : 148)
         let maxColWidth: CGFloat = 460
         let regularFont = NSFont.systemFont(ofSize: 13, weight: .regular)
@@ -849,6 +883,7 @@ struct BlockRowView: View, Equatable {
                 widths[colIdx] = min(maxColWidth, max(widths[colIdx], needed))
             }
         }
+        Self.tableWidthCache.setObject(widths as NSArray, forKey: cacheKey)
         return widths
     }
 
@@ -1669,6 +1704,13 @@ struct BlockRowView: View, Equatable {
     }
 }
 
+private final class MacDocumentImageAspectCache: @unchecked Sendable {
+    static let shared = MacDocumentImageAspectCache()
+    private let cache = NSCache<NSString, NSNumber>()
+    func aspect(for key: String) -> CGFloat? { cache.object(forKey: key as NSString).map { CGFloat($0.doubleValue) } }
+    func store(_ aspect: CGFloat, for key: String) { cache.setObject(NSNumber(value: Double(aspect)), forKey: key as NSString) }
+}
+
 /// Off-main-thread cached image renderer for macOS document image blocks.
 private struct MacCachedDocumentImageView: View {
     let blockId: String
@@ -1727,20 +1769,31 @@ private struct MacCachedDocumentImageView: View {
                 .frame(maxWidth: 360, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(pageInkColor.opacity(0.05)))
             } else {
+                let knownAspect = MacDocumentImageAspectCache.shared.aspect(for: cacheId)
+                let maxH: CGFloat = largeDocumentImages ? 820 : 320
+                let maxW: CGFloat = largeDocumentImages ? 680 : 440
+                let placeholderW = knownAspect.map { min(maxW, maxH * $0) } ?? (largeDocumentImages ? 520 : 320)
+                let placeholderH = knownAspect.map { min(maxH, placeholderW / max(0.2, $0)) } ?? 200
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(pageInkColor.opacity(0.06))
-                    .frame(maxWidth: largeDocumentImages ? 520 : 320, minHeight: 160, maxHeight: 160)
+                    .frame(maxWidth: placeholderW, minHeight: placeholderH, maxHeight: placeholderH)
                     .overlay(ProgressView().controlSize(.small))
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .task(id: cacheId) {
             if let cached = PinDecodedImageCache.shared.cachedCGImage(id: cacheId, maxPixel: maxPixel) {
+                let aspect = max(1, CGFloat(cached.width)) / max(1, CGFloat(cached.height))
+                MacDocumentImageAspectCache.shared.store(aspect, for: cacheId)
                 cgImage = cached
                 failedToDecode = false
                 return
             }
             let decoded = await PinDecodedImageCache.shared.decodeIfNeeded(id: cacheId, base64: base64, maxPixel: maxPixel)
+            if let decoded {
+                let aspect = max(1, CGFloat(decoded.width)) / max(1, CGFloat(decoded.height))
+                MacDocumentImageAspectCache.shared.store(aspect, for: cacheId)
+            }
             cgImage = decoded
             failedToDecode = (decoded == nil)
         }

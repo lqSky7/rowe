@@ -188,6 +188,7 @@ public final class WorkspaceStore {
     public var isLoginSheetPresented: Bool = false
     public var pinPromptRequest: PinPromptRequest?
     public var activeTaskEditor: TaskEditorRequest?
+    public var isPinComposerPresented: Bool = false
     public var selectedSettingsSectionId: String = "Appearance & Sound"
     public var highlightedPinId: String? = nil
 

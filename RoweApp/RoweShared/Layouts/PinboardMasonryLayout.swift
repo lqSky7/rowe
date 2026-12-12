@@ -100,8 +100,13 @@ public final class PinDecodedImageCache: @unchecked Sendable {
 
     private let cache: NSCache<NSString, CGImageBox> = {
         let c = NSCache<NSString, CGImageBox>()
+        #if os(macOS)
+        c.countLimit = 400
+        c.totalCostLimit = 256 * 1024 * 1024
+        #else
         c.countLimit = 220
         c.totalCostLimit = 96 * 1024 * 1024
+        #endif
         return c
     }()
 

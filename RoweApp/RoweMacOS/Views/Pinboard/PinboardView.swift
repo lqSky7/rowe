@@ -21,7 +21,6 @@ struct PinboardView: View {
     @State private var selectedFilter: MacPinMediaFilter = .all
     @State private var selectedTag: String? = nil
     @State private var searchText: String = ""
-    @State private var showPinComposer: Bool = false
     @State private var activeDetailPinId: String? = nil
     @State private var isDropTargeted: Bool = false
     @State private var keyMonitor: Any? = nil
@@ -182,7 +181,7 @@ struct PinboardView: View {
                             .simultaneousGesture(
                                 DragGesture(minimumDistance: 8, coordinateSpace: .named("pinboardCanvas"))
                                     .onChanged { value in
-                                        guard !showPinComposer && activeDetailPinId == nil else { return }
+                                        guard !store.isPinComposerPresented && activeDetailPinId == nil else { return }
                                         if dragStartPoint == nil {
                                             dragStartPoint = value.startLocation
                                             let additive = NSEvent.modifierFlags.intersection([.command, .shift]).isEmpty == false
@@ -222,12 +221,12 @@ struct PinboardView: View {
                 .animation(.spring(response: 0.30, dampingFraction: 0.84), value: !selectedPinIds.isEmpty)
 
                 // Clean Task-Style Centered Pin Composer Popover
-                if showPinComposer {
-                    Color.black.opacity(isDark ? 0.36 : 0.16)
+                if store.isPinComposerPresented {
+                    Color.black.opacity(0.2)
                         .ignoresSafeArea()
                         .onTapGesture {
-                            withAnimation(CraftTheme.microSpring(reduceMotion: store.settings.reduceAnimations)) {
-                                showPinComposer = false
+                            withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                                store.isPinComposerPresented = false
                             }
                         }
                         .transition(.opacity)
@@ -237,12 +236,14 @@ struct PinboardView: View {
                         resolvedAccent: resolvedAccent,
                         onAccentForeground: onAccentForeground,
                         onClose: {
-                            withAnimation(CraftTheme.microSpring(reduceMotion: store.settings.reduceAnimations)) {
-                                showPinComposer = false
+                            withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                                store.isPinComposerPresented = false
                             }
                         }
                     )
-                    .transition(.roweConvergeUnblur)
+                    .offset(y: -56)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .transition(.roweUnblur)
                 }
 
                 // Sculptural Frosted-Glass Pin Detail Modal
@@ -398,11 +399,11 @@ struct PinboardView: View {
             .roweGlassCapsule(interactive: true)
 
             GlassPillButton("Add Pin", systemImage: "plus", tint: resolvedAccent) {
-                withAnimation(CraftTheme.microSpring(reduceMotion: store.settings.reduceAnimations)) {
-                    showPinComposer = true
+                withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                    store.isPinComposerPresented = true
                 }
             }
-            .help("New Pin (⌘N)")
+            .help("New Pin (⌘L or ⌘N)")
 
             RoweGlassCircleMenu(
                 systemImage: "square.and.arrow.up",
@@ -689,8 +690,8 @@ struct PinboardView: View {
                 actionTitle: "Open Pin Bubble",
                 isPaused: store.settings.reduceAnimations
             ) {
-                withAnimation(CraftTheme.microSpring(reduceMotion: store.settings.reduceAnimations)) {
-                    showPinComposer = true
+                withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                    store.isPinComposerPresented = true
                 }
             }
         }
@@ -754,9 +755,9 @@ struct PinboardView: View {
                     closeDetailModal()
                     return nil
                 }
-                if showPinComposer {
-                    withAnimation(CraftTheme.microSpring(reduceMotion: store.settings.reduceAnimations)) {
-                        showPinComposer = false
+                if store.isPinComposerPresented {
+                    withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                        store.isPinComposerPresented = false
                     }
                     return nil
                 }
@@ -769,7 +770,7 @@ struct PinboardView: View {
             let key = event.charactersIgnoringModifiers?.lowercased()
             let isTypingInField = (NSApp.keyWindow?.firstResponder as? NSTextView) != nil
 
-            if mods == .command && key == "a" && !isTypingInField && activeDetailPinId == nil && !showPinComposer {
+            if mods == .command && key == "a" && !isTypingInField && activeDetailPinId == nil && !store.isPinComposerPresented {
                 selectedPinIds = Set(filteredPins.map(\.id))
                 return nil
             }
@@ -781,13 +782,13 @@ struct PinboardView: View {
                 showUndoToast(for: toDelete)
                 return nil
             }
-            if mods == .command && key == "n" && !showPinComposer && activeDetailPinId == nil {
-                withAnimation(CraftTheme.microSpring(reduceMotion: store.settings.reduceAnimations)) {
-                    showPinComposer = true
+            if mods == .command && key == "n" && !store.isPinComposerPresented && activeDetailPinId == nil {
+                withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                    store.isPinComposerPresented = true
                 }
                 return nil
             }
-            if mods == .command && key == "v" && !isTypingInField && !showPinComposer && activeDetailPinId == nil {
+            if mods == .command && key == "v" && !isTypingInField && !store.isPinComposerPresented && activeDetailPinId == nil {
                 if handleClipboardPaste() {
                     return nil
                 }

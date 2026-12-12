@@ -148,8 +148,8 @@ struct DocumentEditorView: View {
                                                         }
                                                     }
 
-                                                    Group {
-                                                        let rows = ForEach(segment.blocks) { block in
+                                                    LazyVStack(alignment: .leading, spacing: 1.5) {
+                                                        ForEach(segment.blocks) { block in
                                                             BlockRowView(
                                                                 store: store,
                                                                 documentId: document.id,
@@ -179,15 +179,6 @@ struct DocumentEditorView: View {
                                                                 geo.frame(in: .named("editorScrollContent"))
                                                             } action: { rect in
                                                                 frameStore.frames[block.id] = rect
-                                                            }
-                                                        }
-                                                        if segment.blocks.count <= 40 {
-                                                            VStack(alignment: .leading, spacing: 1.5) {
-                                                                rows
-                                                            }
-                                                        } else {
-                                                            LazyVStack(alignment: .leading, spacing: 1.5) {
-                                                                rows
                                                             }
                                                         }
                                                     }

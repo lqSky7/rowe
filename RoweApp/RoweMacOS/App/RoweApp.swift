@@ -38,7 +38,9 @@ struct RoweApp: App {
                 Button("New Task on Calendar") {
                     HapticsManager.shared.tap()
                     withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
-                        if store.activeTaskEditor != nil {
+                        if store.currentDestination == .pinboard {
+                            store.isPinComposerPresented.toggle()
+                        } else if store.activeTaskEditor != nil {
                             store.activeTaskEditor = nil
                         } else {
                             store.activeTaskEditor = .create(defaultDate: Calendar.current.startOfDay(for: Date()))

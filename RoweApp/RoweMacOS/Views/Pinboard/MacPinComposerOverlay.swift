@@ -141,7 +141,7 @@ private struct PinComposerTextView: NSViewRepresentable {
         tv.drawsBackground = false
         tv.isRichText = false
         tv.allowsUndo = true
-        tv.font = NSFont.systemFont(ofSize: 15.5, weight: .regular)
+        tv.font = NSFont.systemFont(ofSize: 16, weight: .regular)
         tv.textColor = NSColor.labelColor
         tv.insertionPointColor = NSColor.labelColor
         tv.isHorizontallyResizable = false
@@ -195,11 +195,11 @@ private final class PinInputNSTextView: NSTextView {
 
     override var intrinsicContentSize: NSSize {
         guard let lm = layoutManager, let tc = textContainer else {
-            return NSSize(width: NSView.noIntrinsicMetric, height: 64)
+            return NSSize(width: NSView.noIntrinsicMetric, height: 26)
         }
         lm.ensureLayout(for: tc)
         let used = lm.usedRect(for: tc)
-        let h = min(200, max(64, ceil(used.height + textContainerInset.height * 2 + 4)))
+        let h = min(140, max(26, ceil(used.height + textContainerInset.height * 2 + 4)))
         return NSSize(width: NSView.noIntrinsicMetric, height: h)
     }
 
@@ -272,10 +272,10 @@ struct MacPinComposerPopover: View {
             HStack {
                 HStack(spacing: 6) {
                     Image(systemName: "pin.fill")
-                        .font(.system(size: 12))
-                        .foregroundStyle(resolvedAccent)
-                    Text("New Pin")
-                        .font(.system(size: 13.5, weight: .semibold))
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.secondary)
+                    Text("Pinboard")
+                        .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -297,8 +297,8 @@ struct MacPinComposerPopover: View {
 
             ZStack(alignment: .topLeading) {
                 if draftText.isEmpty {
-                    Text("Write a note, paste a URL or screenshot, or add #tags…")
-                        .font(.system(size: 15.5))
+                    Text("Pin a note, URL, screenshot, or #tags…")
+                        .font(.system(size: 16))
                         .foregroundStyle(.tertiary)
                         .padding(.top, 2)
                         .padding(.leading, 3)
@@ -326,7 +326,7 @@ struct MacPinComposerPopover: View {
                         ForEach(draftAttachments) { att in
                             ZStack(alignment: .topTrailing) {
                                 MacPinComposerThumb(attachment: att)
-                                    .frame(width: 72, height: 72)
+                                    .frame(width: 64, height: 64)
                                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -351,9 +351,7 @@ struct MacPinComposerPopover: View {
                 }
             }
 
-            Divider().opacity(0.28)
-
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
                 Button {
                     HapticsManager.shared.tap()
                     let picked = MacPinImageEncoder.pickImagesViaOpenPanel()
@@ -363,17 +361,17 @@ struct MacPinComposerPopover: View {
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "photo.badge.plus")
-                            .font(.system(size: 12.5, weight: .medium))
+                            .font(.system(size: 12.5))
                         Text("Image")
-                            .font(.system(size: 13, weight: .medium))
+                            .font(.system(size: 13))
                     }
                     .foregroundStyle(.secondary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(Capsule().fill(Color.primary.opacity(0.06)))
-                    .contentShape(Capsule())
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 4)
+                    .contentShape(Rectangle())
                 }
-                .buttonStyle(RowePressScaleButtonStyle())
+                .buttonStyle(.plain)
+                .help("Attach Image (or paste ⌘V)")
 
                 Button {
                     if let clipImg = MacPinImageEncoder.extractImageFromPasteboard(.general),
@@ -388,50 +386,47 @@ struct MacPinComposerPopover: View {
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "doc.on.clipboard")
-                            .font(.system(size: 12, weight: .medium))
+                            .font(.system(size: 12))
                         Text("Paste")
-                            .font(.system(size: 13, weight: .medium))
+                            .font(.system(size: 13))
                     }
                     .foregroundStyle(.secondary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(Capsule().fill(Color.primary.opacity(0.06)))
-                    .contentShape(Capsule())
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 4)
+                    .contentShape(Rectangle())
                 }
-                .buttonStyle(RowePressScaleButtonStyle())
+                .buttonStyle(.plain)
 
                 Spacer()
 
-                Text("⏎ Save · ⇧⏎ Newline")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.tertiary)
-
-                Button {
-                    submitPin()
-                } label: {
+                HStack(spacing: 6) {
                     Text("Add Pin")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(hasReadyContent ? onAccentForeground : .secondary)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 7)
-                        .background(Capsule().fill(hasReadyContent ? resolvedAccent : Color.primary.opacity(0.08)))
-                        .contentShape(Capsule())
+                    Text("↵")
+                        .font(.system(size: 11, weight: .bold))
+                        .opacity(0.8)
                 }
-                .buttonStyle(RowePressScaleButtonStyle())
-                .disabled(!hasReadyContent)
+                .foregroundStyle(hasReadyContent ? onAccentForeground : .secondary)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 7)
+                .background(Capsule().fill(hasReadyContent ? resolvedAccent : Color.primary.opacity(0.08)))
+                .contentShape(Capsule())
+                .onTapGesture {
+                    submitPin()
+                }
             }
         }
-        .padding(20)
-        .frame(width: 560)
-        .background {
+        .padding(.horizontal, 20)
+        .padding(.vertical, 16)
+        .frame(width: 600)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(RoweNativeGlassBackdrop(cornerRadius: 20))
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(
             RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(colorScheme == .dark ? Color(hex: "#1E1E22").opacity(0.96) : Color(nsColor: .windowBackgroundColor).opacity(0.98))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .strokeBorder(isDropTargeted ? resolvedAccent : Color.primary.opacity(0.12), lineWidth: isDropTargeted ? 2 : 1)
-                )
-        }
-        .shadow(color: .black.opacity(colorScheme == .dark ? 0.50 : 0.18), radius: 28, y: 12)
+                .strokeBorder(isDropTargeted ? resolvedAccent : Color.primary.opacity(0.12), lineWidth: isDropTargeted ? 2 : 0.75)
+        )
+        .shadow(color: .black.opacity(0.18), radius: 22, y: 10)
         .onDrop(of: [.image, .fileURL], isTargeted: $isDropTargeted) { providers in
             handleDrop(providers)
             return true

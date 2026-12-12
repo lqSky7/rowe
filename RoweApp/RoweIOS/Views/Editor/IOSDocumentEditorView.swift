@@ -131,7 +131,7 @@ struct IOSDocumentEditorView: View {
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        .overlay(alignment: .bottom) {
             if store.isDocumentUnlocked(document.id) {
                 editorBottomChrome
             }
@@ -748,7 +748,7 @@ struct IOSDocumentEditorView: View {
                 }
                 .padding(.horizontal, hasCardSurface ? 12 : 0)
                 .padding(.top, 8)
-                .padding(.bottom, 64)
+                .padding(.bottom, 160)
             }
             .scrollPosition($scrollPosition)
             .onScrollGeometryChange(for: Double.self) { geo in
@@ -1111,7 +1111,7 @@ struct IOSDocumentEditorView: View {
                 blockSelectionFormatSheet
                     .padding(.horizontal, 12)
                     .padding(.bottom, 8)
-                    .transition(.roweConvergeUnblur)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             } else {
                 morphingBottomBar
                     .padding(.horizontal, isKeyboardVisible ? 12 : 16)
@@ -1120,7 +1120,7 @@ struct IOSDocumentEditorView: View {
         }
         .animation(IOSTheme.microSpring(reduceMotion: reduceMotion), value: isKeyboardVisible)
         .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: isSlashMenuOpen)
-        .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: isBlockSelectionMode)
+        .animation(reduceMotion ? .none : .easeOut(duration: 0.16), value: isBlockSelectionMode)
         .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: showVoiceRecorder)
         .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: showKeyboardPhotoPicker)
     }
@@ -1236,13 +1236,18 @@ struct IOSDocumentEditorView: View {
                             showInsertSheet = true
                         }
                     } label: {
+                        let isDark = appColorScheme == .dark
+                        let accentFill = Color(hex: store.settings.accentColor.resolvedHex(isDark: isDark))
+                        let plusInk: Color = store.settings.accentColor.prefersDarkForeground(isDark: isDark) ? .black : .white
                         Image(systemName: "plus")
                             .font(.system(size: 19, weight: .semibold))
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(plusInk)
                             .frame(width: barHeight, height: barHeight)
+                            .background(accentFill, in: Circle())
                             .contentShape(Circle())
                     }
-                    .roweIOSGlass(in: Circle(), interactive: true)
+                    .tint(store.settings.accentColor.prefersDarkForeground(isDark: appColorScheme == .dark) ? Color.black : Color.white)
+                    .roweIOSGlass(in: Circle(), interactive: true, tint: Color(hex: store.settings.accentColor.resolvedHex(isDark: appColorScheme == .dark)))
                     .matchedTransitionSource(id: "editor-insert", in: editorSheetNS)
                 }
             }
@@ -1398,11 +1403,9 @@ struct IOSDocumentEditorView: View {
             Button {
                 IOSHaptics.shared.tap()
                 IOSKeyboard.dismiss()
-                withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
-                    isBlockSelectionMode = true
-                    if let id = store.activeBlockId ?? visibleBlocks.first?.id {
-                        store.selectSingleBlock(id)
-                    }
+                isBlockSelectionMode = true
+                if let id = store.activeBlockId ?? visibleBlocks.first?.id {
+                    store.selectSingleBlock(id)
                 }
             } label: {
                 Image(systemName: "textformat")
@@ -2081,20 +2084,16 @@ struct IOSDocumentEditorView: View {
 
     private func toggleSelection(for blockId: String) {
         IOSHaptics.shared.toggle()
-        withAnimation(IOSTheme.microSpring(reduceMotion: reduceMotion)) {
-            store.toggleBlockSelection(blockId)
-            if store.selectedBlockIds.isEmpty {
-                isBlockSelectionMode = false
-            }
+        store.toggleBlockSelection(blockId)
+        if store.selectedBlockIds.isEmpty {
+            isBlockSelectionMode = false
         }
     }
 
     private func exitBlockSelection() {
         IOSHaptics.shared.tap()
-        withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
-            isBlockSelectionMode = false
-            store.clearBlockSelection()
-        }
+        isBlockSelectionMode = false
+        store.clearBlockSelection()
     }
 
     private func updateTargetBlocks(_ mutate: (inout Block) -> Void) {
@@ -2277,7 +2276,7 @@ private struct IOSBlockRowView: View, Equatable {
                 } label: {
                     ZStack {
                         Circle()
-                            .fill(.ultraThinMaterial)
+                            .fill(pageSurfaceColor.opacity(0.92))
                             .frame(width: 26, height: 26)
                         Circle()
                             .strokeBorder(isSelected ? Color.accentColor : pageInkColor.opacity(0.32), lineWidth: 1.8)
@@ -3598,23 +3597,11 @@ private struct IOSBlockTextView: UIViewRepresentable {
 
         if let req = caretRequest, req.blockId == block.id, context.coordinator.lastHandledRequestId != req.id {
             context.coordinator.lastHandledRequestId = req.id
-            if uiView.window != nil {
-                if !uiView.isFirstResponder && !isDisabled {
-                    uiView.becomeFirstResponder()
-                }
-                let len = (uiView.text as NSString).length
-                let targetOffset = min(max(0, req.utf16Offset ?? len), len)
-                uiView.selectedRange = NSRange(location: targetOffset, length: 0)
-            } else {
-                uiView.pendingFocusOnAttach = !isDisabled
-                uiView.pendingCaretOffset = req.utf16Offset
+            if !isDisabled {
+                uiView.focusPreservingScroll(caretOffset: req.utf16Offset)
             }
         } else if isFocused && !uiView.isFirstResponder && !isDisabled {
-            if uiView.window != nil {
-                uiView.becomeFirstResponder()
-            } else {
-                uiView.pendingFocusOnAttach = true
-            }
+            uiView.focusPreservingScroll(caretOffset: uiView.pendingCaretOffset)
         } else if isDisabled && uiView.isFirstResponder {
             uiView.resignFirstResponder()
         }
@@ -3816,16 +3803,58 @@ private final class RoweIOSUITextView: UITextView {
         self.init(frame: .zero, textContainer: tc)
     }
 
+    private func enclosingScrollView() -> UIScrollView? {
+        var current = superview
+        while let v = current {
+            if let sv = v as? UIScrollView, sv !== self {
+                return sv
+            }
+            current = v.superview
+        }
+        return nil
+    }
+
+    func focusPreservingScroll(caretOffset: Int?) {
+        guard isEditable else { return }
+        guard window != nil, bounds.width >= 1, frame.height >= 1 else {
+            pendingFocusOnAttach = true
+            if let caretOffset {
+                pendingCaretOffset = caretOffset
+            }
+            return
+        }
+        pendingFocusOnAttach = false
+        pendingCaretOffset = nil
+        let scrollView = enclosingScrollView()
+        let savedOffset = scrollView?.contentOffset
+        if !isFirstResponder {
+            becomeFirstResponder()
+        }
+        let len = (text as NSString).length
+        let clamped = min(max(0, caretOffset ?? len), len)
+        selectedRange = NSRange(location: clamped, length: 0)
+        if let scrollView, let savedOffset {
+            if abs(scrollView.contentOffset.y - savedOffset.y) > 2 {
+                scrollView.setContentOffset(savedOffset, animated: false)
+            }
+            DispatchQueue.main.async { [weak scrollView] in
+                guard let scrollView else { return }
+                if abs(scrollView.contentOffset.y - savedOffset.y) > 40 {
+                    scrollView.setContentOffset(savedOffset, animated: false)
+                }
+            }
+        }
+    }
+
     override func didMoveToWindow() {
         super.didMoveToWindow()
         guard window != nil, pendingFocusOnAttach, isEditable else { return }
-        pendingFocusOnAttach = false
+        guard bounds.width >= 1, frame.height >= 1 else { return }
         let target = pendingCaretOffset
-        pendingCaretOffset = nil
-        becomeFirstResponder()
-        let len = (text as NSString).length
-        let clamped = min(max(0, target ?? len), len)
-        selectedRange = NSRange(location: clamped, length: 0)
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.window != nil, self.pendingFocusOnAttach else { return }
+            self.focusPreservingScroll(caretOffset: target)
+        }
     }
 
     func markHeightDirty() {
@@ -3868,6 +3897,14 @@ private final class RoweIOSUITextView: UITextView {
             cachedHeight = nil
             cachedWidth = -1
             invalidateIntrinsicContentSize()
+        }
+        if pendingFocusOnAttach, window != nil, isEditable, bounds.width >= 1, frame.height >= 1 {
+            let target = pendingCaretOffset
+            pendingFocusOnAttach = false
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.window != nil else { return }
+                self.focusPreservingScroll(caretOffset: target)
+            }
         }
     }
 

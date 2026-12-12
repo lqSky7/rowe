@@ -179,7 +179,19 @@ final class IOSCalendarTaskBubbleCoordinator {
         }
 
         let targetW = min(366, max(288, screenSize.width - 28))
-        let targetH: CGFloat = 176
+        let textW = max(180, targetW - 36)
+        let estTextH: CGFloat = {
+            guard !draftText.isEmpty else { return 34 }
+            let rect = (draftText as NSString).boundingRect(
+                with: CGSize(width: textW, height: .greatestFiniteMagnitude),
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                attributes: [.font: UIFont.systemFont(ofSize: 17, weight: .medium)],
+                context: nil
+            )
+            return min(max(34, ceil(rect.height) + 10), 112)
+        }()
+        let mediaH: CGFloat = attachedImagesBase64.isEmpty ? 0 : 51
+        let targetH: CGFloat = min(min(560, screenSize.height - 150), max(164, estTextH + mediaH + 140))
         let targetCenter = CGPoint(x: screenSize.width * 0.5, y: screenSize.height * 0.40)
         let targetMetrics = PinBubbleLensMetrics(
             x: Double(targetCenter.x),
@@ -303,6 +315,7 @@ private struct TaskAnimatableBubbleFrame<Content: View>: View, Animatable {
 private struct CrazyTaskTextInputView: UIViewRepresentable {
     @Binding var text: String
     @Binding var measuredHeight: CGFloat
+    let availableWidth: CGFloat
     let placeholder: String
     var isFocused: Bool
     var tintColor: UIColor
@@ -318,13 +331,21 @@ private struct CrazyTaskTextInputView: UIViewRepresentable {
         let tv = CrazyTaskUITextView()
         tv.delegate = context.coordinator
         tv.onPasteImage = onPasteImage
+        tv.onLayoutWidthChanged = { [weak coordinator = context.coordinator] view in
+            coordinator?.parent.recalcHeight(view)
+        }
         tv.backgroundColor = .clear
         tv.isOpaque = false
+        tv.clipsToBounds = true
         tv.font = UIFont.systemFont(ofSize: 17, weight: .medium)
         tv.textColor = .label
         tv.tintColor = tintColor
         tv.textContainerInset = UIEdgeInsets(top: 4, left: 0, bottom: 4, right: 0)
         tv.textContainer.lineFragmentPadding = 0
+        tv.textContainer.widthTracksTextView = true
+        tv.textContainer.lineBreakMode = .byWordWrapping
+        tv.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        tv.setContentHuggingPriority(.defaultLow, for: .horizontal)
         tv.isScrollEnabled = false
         tv.returnKeyType = .done
         tv.placeholderLabel.text = placeholder
@@ -334,6 +355,9 @@ private struct CrazyTaskTextInputView: UIViewRepresentable {
     func updateUIView(_ uiView: CrazyTaskUITextView, context: Context) {
         context.coordinator.parent = self
         uiView.onPasteImage = onPasteImage
+        uiView.onLayoutWidthChanged = { [weak coordinator = context.coordinator] view in
+            coordinator?.parent.recalcHeight(view)
+        }
         uiView.tintColor = tintColor
         uiView.placeholderLabel.text = placeholder
         if uiView.text != text {
@@ -352,12 +376,22 @@ private struct CrazyTaskTextInputView: UIViewRepresentable {
         recalcHeight(uiView)
     }
 
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: CrazyTaskUITextView, context: Context) -> CGSize? {
+        let width = max(180, proposal.width ?? (uiView.bounds.width > 40 ? uiView.bounds.width : availableWidth))
+        let fit = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+        let clamped = min(max(32, ceil(fit.height)), 112)
+        return CGSize(width: width, height: clamped)
+    }
+
     fileprivate func recalcHeight(_ tv: UITextView) {
-        let width = max(180, tv.bounds.width)
+        let width = tv.bounds.width > 40 ? tv.bounds.width : max(180, availableWidth)
         let fit = tv.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
-        let clamped = min(max(30, fit.height), 108)
-        tv.isScrollEnabled = fit.height > 108
-        if abs(clamped - measuredHeight) > 1.0 {
+        let clamped = min(max(32, ceil(fit.height)), 112)
+        let shouldScroll = fit.height > 112
+        if tv.isScrollEnabled != shouldScroll {
+            tv.isScrollEnabled = shouldScroll
+        }
+        if abs(clamped - measuredHeight) > 0.5 {
             DispatchQueue.main.async {
                 measuredHeight = clamped
             }
@@ -411,6 +445,8 @@ private struct CrazyTaskTextInputView: UIViewRepresentable {
 
     final class CrazyTaskUITextView: UITextView {
         var onPasteImage: ((UIImage) -> Void)?
+        var onLayoutWidthChanged: ((UITextView) -> Void)?
+        private var lastMeasuredWidth: CGFloat = 0
         let placeholderLabel: UILabel = {
             let l = UILabel()
             l.font = UIFont.systemFont(ofSize: 17, weight: .medium)
@@ -429,6 +465,10 @@ private struct CrazyTaskTextInputView: UIViewRepresentable {
         override func layoutSubviews() {
             super.layoutSubviews()
             placeholderLabel.frame = CGRect(x: 0, y: 4, width: bounds.width, height: 22)
+            if bounds.width > 40 && abs(bounds.width - lastMeasuredWidth) > 1.0 {
+                lastMeasuredWidth = bounds.width
+                onLayoutWidthChanged?(self)
+            }
         }
 
         override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
@@ -758,9 +798,11 @@ struct IOSCalendarTaskComposerOverlay: View {
             }
 
             // 2. Task title input with smart -> arrow, Return-to-submit & clipboard image paste
+            let cardW = min(366, max(288, screenSize.width - 28))
             CrazyTaskTextInputView(
                 text: $coordinator.draftText,
                 measuredHeight: $measuredTextHeight,
+                availableWidth: max(180, cardW - 36),
                 placeholder: promptPlaceholder,
                 isFocused: isTextFocused,
                 tintColor: UIColor(resolvedAccent),
@@ -782,7 +824,8 @@ struct IOSCalendarTaskComposerOverlay: View {
                     }
                 }
             )
-            .frame(height: measuredTextHeight)
+            .frame(maxWidth: .infinity, minHeight: measuredTextHeight, maxHeight: measuredTextHeight)
+            .clipped()
             .onGeometryChange(for: CGRect.self) { proxy in
                 proxy.frame(in: .global)
             } action: { frame in
@@ -1179,12 +1222,14 @@ struct IOSCalendarTaskComposerOverlay: View {
 
     private func composerMetrics(for screenSize: CGSize) -> PinBubbleLensMetrics {
         let cardW = min(366, max(288, screenSize.width - 28))
-        let mediaH: CGFloat = coordinator.attachedImagesBase64.isEmpty ? 0 : 40
-        let calendarH: CGFloat = coordinator.showCalendarPicker ? 316 : 0
-        let cardH = min(520, max(154, measuredTextHeight + mediaH + calendarH + 112))
-        let preferredY = coordinator.showCalendarPicker ? screenSize.height * 0.44 : screenSize.height * 0.39
-        let safeTop = cardH * 0.5 + 80
-        let centerY = max(safeTop, min(preferredY, screenSize.height * 0.46))
+        let mediaH: CGFloat = coordinator.attachedImagesBase64.isEmpty ? 0 : 51
+        let calendarH: CGFloat = coordinator.showCalendarPicker ? 327 : 0
+        let maxCardH = min(560, max(240, screenSize.height - 150))
+        let cardH = min(maxCardH, max(164, measuredTextHeight + mediaH + calendarH + 140))
+        let preferredY = coordinator.showCalendarPicker ? screenSize.height * 0.44 : screenSize.height * 0.38
+        let safeTop = cardH * 0.5 + 72
+        let safeBottom = max(safeTop, screenSize.height - cardH * 0.5 - 290)
+        let centerY = max(safeTop, min(preferredY, coordinator.showCalendarPicker ? screenSize.height * 0.48 : safeBottom))
 
         return PinBubbleLensMetrics(
             x: Double(screenSize.width * 0.5),
