@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.59",
+          "buildVersion": "55",
+          "date": "2026-12-12",
+          "localizedDescription": "Use Portal Lift toolbar date wheel for Calendar day selection, and widen the floating iOS tab bar for more horizontal breathing room",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.59/Rowe-1.0.59.ipa",
+          "size": 10487120,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.58",
           "buildVersion": "54",
           "date": "2026-12-12",
