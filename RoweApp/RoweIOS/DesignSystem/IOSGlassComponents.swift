@@ -500,6 +500,11 @@ final class IOSExpandableSearchCoordinator {
     var progress: CGFloat = 0
     var isExpanded: Bool = false
     var isPulling: Bool = false
+    /// Stays `true` through the collapse/cancel spring so the search card smoothly
+    /// shrinks, tucks up, and fades out instead of popping out of the view tree on frame 1.
+    var isVisible: Bool = false
+
+    @ObservationIgnored private var hideTask: Task<Void, Never>?
 
     private init() {}
 
@@ -512,21 +517,28 @@ final class IOSExpandableSearchCoordinator {
     static func collapseAnimation(reduceMotion: Bool) -> Animation {
         reduceMotion
             ? .easeInOut(duration: 0.16)
-            : .interactiveSpring(response: 0.34, dampingFraction: 0.86)
+            : .spring(response: 0.32, dampingFraction: 0.92)
     }
 
     func updatePullProgress(_ rawProgress: CGFloat) {
         guard !isExpanded else { return }
         if rawProgress > 0.001 {
+            hideTask?.cancel()
+            hideTask = nil
+            isVisible = true
             isPulling = true
             progress = rawProgress
         } else if isPulling || progress > 0 {
             isPulling = false
             progress = 0
+            scheduleHide(after: 0.05)
         }
     }
 
     func commitPullExpand(reduceMotion: Bool) {
+        hideTask?.cancel()
+        hideTask = nil
+        isVisible = true
         isPulling = false
         withAnimation(Self.expandAnimation(reduceMotion: reduceMotion)) {
             isExpanded = true
@@ -540,9 +552,13 @@ final class IOSExpandableSearchCoordinator {
         withAnimation(Self.collapseAnimation(reduceMotion: reduceMotion)) {
             progress = 0
         }
+        scheduleHide(after: reduceMotion ? 0.18 : 0.36)
     }
 
     func expand(store: WorkspaceStore, reduceMotion: Bool) {
+        hideTask?.cancel()
+        hideTask = nil
+        isVisible = true
         isPulling = false
         withAnimation(Self.expandAnimation(reduceMotion: reduceMotion)) {
             isExpanded = true
@@ -561,6 +577,18 @@ final class IOSExpandableSearchCoordinator {
         }
         if store.isQuickOpenPresented {
             store.isQuickOpenPresented = false
+        }
+        scheduleHide(after: reduceMotion ? 0.18 : 0.36)
+    }
+
+    private func scheduleHide(after seconds: Double) {
+        hideTask?.cancel()
+        hideTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            guard !Task.isCancelled, let self else { return }
+            if !self.isExpanded && !self.isPulling && self.progress <= 0.005 {
+                self.isVisible = false
+            }
         }
     }
 }

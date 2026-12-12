@@ -5,6 +5,7 @@ import RoweCore
 /// Full iOS Settings hierarchy matching IMG_5050–IMG_5054, enhanced with subtle GlassGlow accents.
 struct IOSSettingsView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
     @Bindable var store: WorkspaceStore
     var onReplayOnboarding: () -> Void
 
@@ -117,6 +118,7 @@ struct IOSSettingsView: View {
             .padding(.bottom, 50)
         }
         .iosPullDownToSearch(isPresented: $store.isQuickOpenPresented, reduceMotion: store.settings.reduceAnimations)
+        .toggleStyle(SwitchToggleStyle(tint: Color(hex: store.settings.accentColor.toggleTintHex(isDark: colorScheme == .dark))))
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.inline)
     }

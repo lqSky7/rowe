@@ -235,7 +235,6 @@ struct IOSRootShellView: View {
             .background(Color(uiColor: .systemBackground).ignoresSafeArea())
             .preferredColorScheme(preferredScheme)
             .tint(resolvedAccent)
-            .toggleStyle(SwitchToggleStyle(tint: Color(hex: store.settings.accentColor.toggleTintHex(isDark: isDarkMode))))
             .animation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations), value: shouldHideBottomControls)
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
                 handleKeyboardFrameChange(note)
@@ -485,7 +484,6 @@ struct IOSRootShellView: View {
                 }
             )
             .ignoresSafeArea()
-            .blur(radius: store.settings.reduceAnimations ? 0 : 12 * searchBlurProgress)
             .accessibilityHidden(showQuickAddSheet || showPinQuickAddSheet || store.isQuickOpenPresented)
 
             // Smooth scrim behind expanded Task / Pin Composer (close via swipe-down or X)
@@ -801,9 +799,9 @@ struct IOSRootShellView: View {
             }
 
             // Floating Pull-to-Search Liquid Glass Expandable Search Bar
-            if searchCoordinator.progress > 0.005 || searchCoordinator.isExpanded {
+            if searchCoordinator.isVisible || searchCoordinator.progress > 0.005 || searchCoordinator.isExpanded {
                 let clampedProgress = max(0, min(1, searchCoordinator.progress))
-                Color.black.opacity(0.28 * clampedProgress)
+                Color.black.opacity(0.16 * clampedProgress)
                     .ignoresSafeArea()
                     .allowsHitTesting(searchCoordinator.isExpanded)
                     .onTapGesture {
@@ -845,11 +843,13 @@ struct IOSRootShellView: View {
                         }
                     )
                     .padding(.top, 10)
-                    .scaleEffect(searchCoordinator.isExpanded ? 1.0 : (0.94 + 0.06 * clampedProgress), anchor: .top)
-                    .offset(y: searchCoordinator.isExpanded ? 0 : (-12 * (1 - clampedProgress)))
-                    .opacity(searchCoordinator.isExpanded ? 1.0 : Double(min(1.0, clampedProgress * 3.0)))
+                    .scaleEffect(searchCoordinator.isExpanded ? 1.0 : (0.88 + 0.12 * clampedProgress), anchor: .top)
+                    .offset(y: searchCoordinator.isExpanded ? 0 : (-18 * (1 - clampedProgress)))
+                    .opacity(searchCoordinator.isExpanded ? 1.0 : Double(min(1.0, clampedProgress * 2.2)))
+                    .allowsHitTesting(searchCoordinator.isExpanded)
                     .frame(width: quickGeo.size.width, height: quickGeo.size.height, alignment: .top)
                 }
+                .allowsHitTesting(searchCoordinator.isExpanded)
             }
         }
     }

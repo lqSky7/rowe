@@ -87,6 +87,7 @@ struct IOSFocusPatternsView: View {
         }
         .navigationTitle("Focus Patterns")
         .navigationBarTitleDisplayMode(.inline)
+        .toggleStyle(SwitchToggleStyle(tint: Color(hex: store.settings.accentColor.toggleTintHex(isDark: colorScheme == .dark))))
         .scrollDismissesKeyboard(.interactively)
         .familyActivityPicker(isPresented: $showActivityPicker, selection: $focusManager.activitySelection)
         .sheet(isPresented: $showSiteSelector) {

@@ -31,9 +31,9 @@ final class IOSDownsyncWaveCoordinator {
     @ObservationIgnored private var revealTasks: [Task<Void, Never>] = []
     @ObservationIgnored private var cleanupTask: Task<Void, Never>?
 
-    static let minConvergeLightsDuration: TimeInterval = 0.85
-    static let convergeFadeOutDuration: TimeInterval = 0.42
-    static let expandSafetyTimeout: TimeInterval = 2.6
+    static let minConvergeLightsDuration: TimeInterval = 1.25
+    static let convergeFadeOutDuration: TimeInterval = 0.55
+    static let expandSafetyTimeout: TimeInterval = 4.6
 
     func shouldHidePendingReveal(_ blockId: String) -> Bool {
         pendingRevealTaskIds.contains(blockId)
@@ -147,7 +147,7 @@ final class IOSDownsyncWaveCoordinator {
                     } else {
                         yNorm = min(0.15 + Double(index) * 0.14, 0.90)
                     }
-                    let delaySeconds = 0.56 + 0.34 * yNorm + Double(index) * 0.025
+                    let delaySeconds = 0.95 + 0.55 * yNorm + Double(index) * 0.035
                     let task = Task { @MainActor [weak self] in
                         try? await Task.sleep(nanoseconds: UInt64(delaySeconds * 1_000_000_000))
                         guard !Task.isCancelled, let self else { return }
@@ -285,11 +285,11 @@ private struct IOSDistortionSyncPass: View {
         var style = DistortionWaveStyle.vertical
         style.palette = .colorful
         style.cornerRadius = 54
-        style.anticipation = isConverging ? 0.20 : 0.28
-        style.travel = isConverging ? 0.95 : 1.45
-        style.rimFade = isConverging ? 0.90 : 1.55
-        style.hairlineFade = isConverging ? 0.95 : 1.65
-        style.returnSpeed = 1.35
+        style.anticipation = isConverging ? 0.38 : 0.48
+        style.travel = isConverging ? 1.65 : 2.28
+        style.rimFade = isConverging ? 1.85 : 2.85
+        style.hairlineFade = isConverging ? 1.95 : 2.95
+        style.returnSpeed = 1.25
         style.pressureResponse = 1.0
         return style
     }
@@ -315,11 +315,11 @@ private struct IOSDistortionSyncPass: View {
                 appearance: isDarkMode ? .dark : .light,
                 onLaunch: { p in
                     onLaunch?(p)
-                    // Dissolve snapshot out cleanly after the lens crest clears so live task blooms show through
-                    let dissolveDelay: UInt64 = isConverging ? 520_000_000 : 740_000_000
+                    // Dissolve snapshot out smoothly after the full lens swell has swept across the screen
+                    let dissolveDelay: UInt64 = isConverging ? 1_250_000_000 : 1_850_000_000
                     Task { @MainActor in
                         try? await Task.sleep(nanoseconds: dissolveDelay)
-                        withAnimation(.easeOut(duration: 0.28)) {
+                        withAnimation(.easeOut(duration: 0.42)) {
                             overlayOpacity = 0.0
                         }
                     }
