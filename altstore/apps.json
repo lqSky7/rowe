@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.51",
+          "buildVersion": "47",
+          "date": "2026-12-12",
+          "localizedDescription": "Interactive pull-to-search expanding Liquid Glass search bar with progressive background blur across all iOS screens",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.51/Rowe-1.0.51.ipa",
+          "size": 9742841,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.49",
           "buildVersion": "45",
           "date": "2026-12-11",
