@@ -276,6 +276,7 @@ struct IOSDayCalendarView: View {
     @State private var eventManager = IOSEventKitManager()
     @State private var selectedDate: Date = Calendar.current.startOfDay(for: Date())
     @State private var isDatePickerLifted: Bool = false
+    @State private var usesVerticalToolbar: Bool = false
     @State private var hasAutoScrolled: Bool = false
 
     private let hourHeight: CGFloat = 68
@@ -326,16 +327,22 @@ struct IOSDayCalendarView: View {
                 zoomNamespace: zoomNamespace,
                 action: onOpenSettings
             )
-            if !isToday && eventManager.hasAccess {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Today") {
-                        IOSHaptics.shared.tap()
-                        withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
-                            selectedDate = Calendar.current.startOfDay(for: Date())
-                        }
+            if eventManager.hasAccess {
+                if #available(iOS 27.1, *) {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        toolbarDateWheel
                     }
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(resolvedAccent)
+                    .axisBehavior(.verticalPreferred)
+                    .sharedBackgroundVisibility(.hidden)
+                } else if #available(iOS 26.0, *) {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        toolbarDateWheel
+                    }
+                    .sharedBackgroundVisibility(.hidden)
+                } else {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        toolbarDateWheel
+                    }
                 }
             }
         }
@@ -347,6 +354,7 @@ struct IOSDayCalendarView: View {
             eventManager.startObserving()
         }
         .onDisappear {
+            isDatePickerLifted = false
             eventManager.stopObserving()
         }
         .onChange(of: scenePhase) { _, phase in
@@ -355,6 +363,8 @@ struct IOSDayCalendarView: View {
                 if eventManager.hasAccess {
                     eventManager.loadEvents(for: selectedDate)
                 }
+            } else {
+                isDatePickerLifted = false
             }
         }
         .onChange(of: selectedDate) { _, newDate in
@@ -363,70 +373,23 @@ struct IOSDayCalendarView: View {
         }
     }
 
-    // MARK: - Portal Lift Date Picker
+    // MARK: - Portal Lift Toolbar Date Wheel
 
-    private var dateLiftControl: some View {
-        Lift(isPresented: $isDatePickerLifted) {
-            VStack(alignment: .leading, spacing: isDatePickerLifted ? 8 : 0) {
-                Button {
-                    IOSHaptics.shared.tap()
-                    withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
-                        isDatePickerLifted.toggle()
-                    }
-                } label: {
-                    HStack(spacing: 6) {
-                        Text(dayPillTitle)
-                            .font(.system(size: 15, weight: .semibold, design: .rounded))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                        Image(systemName: isDatePickerLifted ? "chevron.up" : "chevron.down")
-                            .font(.system(size: 10.5, weight: .bold))
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.horizontal, 14)
-                    .frame(height: 36)
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-
-                if isDatePickerLifted {
-                    Divider().opacity(0.22)
-
-                    DatePicker(
-                        "Select Date",
-                        selection: Binding(
-                            get: { selectedDate },
-                            set: { newDate in
-                                IOSHaptics.shared.tap()
-                                selectedDate = Calendar.current.startOfDay(for: newDate)
-                                withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
-                                    isDatePickerLifted = false
-                                }
-                            }
-                        ),
-                        displayedComponents: [.date]
-                    )
-                    .datePickerStyle(.graphical)
-                    .tint(resolvedAccent)
-                    .padding(.horizontal, 8)
-                    .padding(.bottom, 6)
-                }
+    private var toolbarDateWheel: some View {
+        IOSLiftToolbarDatePicker(
+            selection: $selectedDate,
+            isExpanded: $isDatePickerLifted,
+            vertical: usesVerticalToolbar,
+            accentColor: resolvedAccent
+        )
+        .background {
+            if #available(iOS 27.1, *) {
+                IOSDateToolbarAxisReader(isVertical: $usesVerticalToolbar)
+                    .frame(width: 0, height: 0)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
             }
-            .frame(width: isDatePickerLifted ? 320 : nil)
-            .background(
-                RoundedRectangle(cornerRadius: isDatePickerLifted ? 24 : 18, style: .continuous)
-                    .fill(isDatePickerLifted ? AnyShapeStyle(.regularMaterial) : AnyShapeStyle(Color.primary.opacity(isDark ? 0.10 : 0.06)))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: isDatePickerLifted ? 24 : 18, style: .continuous)
-                            .strokeBorder(Color.primary.opacity(isDatePickerLifted ? 0.12 : 0.06), lineWidth: 0.75)
-                    )
-                    .shadow(color: .black.opacity(isDatePickerLifted ? 0.20 : 0.0), radius: isDatePickerLifted ? 22 : 0, y: isDatePickerLifted ? 10 : 0)
-            )
         }
-        .animation(.spring(response: 0.34, dampingFraction: 0.84), value: isDatePickerLifted)
-        .liftPlacement(.source(anchor: .topLeading))
-        .liftDismissal(.outsideInteraction)
-        .liftAvoidance(.automatic, .tabBar)
     }
 
     // MARK: - Authorized 1-Day Timeline
@@ -438,11 +401,38 @@ struct IOSDayCalendarView: View {
             let activeEvent = placed.first(where: { now >= $0.event.startDate && now < $0.event.endDate })?.event
 
             VStack(spacing: 0) {
-                // In-body Portal Lift Date Selector (sits cleanly outside UINavigationBar so Lift expands freely!)
-                HStack(spacing: 10) {
-                    dateLiftControl
+                // Minimal Day Header (Portal Lift scrolling date wheel sits in the top-right toolbar)
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text(dayPillTitle)
+                        .font(.system(size: 20, weight: .bold, design: .rounded))
+                        .foregroundStyle(.primary)
+                        .contentTransition(.numericText())
+
+                    if !isToday {
+                        Button {
+                            IOSHaptics.shared.tap()
+                            isDatePickerLifted = false
+                            withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                                selectedDate = Calendar.current.startOfDay(for: Date())
+                            }
+                        } label: {
+                            Text("Today")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(resolvedAccent)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(
+                                    Capsule()
+                                        .fill(resolvedAccent.opacity(isDark ? 0.18 : 0.11))
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+
                     Spacer()
-                    Text("\(eventManager.allDayEvents.count + eventManager.timedEvents.count) \(eventManager.allDayEvents.count + eventManager.timedEvents.count == 1 ? "event" : "events")")
+
+                    let totalCount = eventManager.allDayEvents.count + eventManager.timedEvents.count
+                    Text("\(totalCount) \(totalCount == 1 ? "event" : "events")")
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(.secondary)
                 }

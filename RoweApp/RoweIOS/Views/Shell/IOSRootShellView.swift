@@ -570,7 +570,7 @@ struct IOSRootShellView: View {
                                     .opacity(hideDuringFlight ? 0 : 1)
                                     .scaleEffect(hideDuringFlight ? 0.72 : 1)
                                     .animation(.spring(response: 0.34, dampingFraction: 0.82), value: hideDuringFlight)
-                                    .padding(.trailing, 18)
+                                    .padding(.trailing, 14)
                                     .padding(.bottom, collapsedBottom)
                                 }
                             }
@@ -1050,9 +1050,13 @@ final class CompactTabBarController: UITabBarController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        tabBar.itemPositioning = .centered
-        tabBar.itemSpacing = 12
-        tabBar.itemWidth = 52
+        if #available(iOS 26.0, *) {
+            tabBar.itemPositioning = .automatic
+        } else {
+            tabBar.itemPositioning = .centered
+            tabBar.itemSpacing = 12
+            tabBar.itemWidth = 52
+        }
         #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
             tabBarMinimizeBehavior = .never
@@ -1063,8 +1067,9 @@ final class CompactTabBarController: UITabBarController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         // Flush leading x=0 so iOS 26's built-in Liquid Glass pill inset aligns crisply (~18pt from left edge)
-        let maxAvailable = max(224, view.bounds.width - 88)
-        let targetWidth = min(max(262, view.bounds.width * 0.72), min(304, maxAvailable))
+        // Leave 64pt on the trailing edge for the 50pt '+' button + 14pt trailing margin so all 5 tabs breathe comfortably.
+        let maxAvailable = max(256, view.bounds.width - 64)
+        let targetWidth = min(maxAvailable, 386)
         let currentFrame = tabBar.frame
         let xPosition: CGFloat = 0
 
