@@ -7,13 +7,15 @@ enum IOSTab: Int, CaseIterable, Hashable {
     case classes = 1
     case pinboard = 2
     case calendar = 3
+    case events = 4
 
     var icon: String {
         switch self {
         case .home: "house.fill"
         case .classes: "books.vertical.fill"
         case .pinboard: "pin.fill"
-        case .calendar: "calendar"
+        case .calendar: "checklist"
+        case .events: "calendar"
         }
     }
 
@@ -22,7 +24,8 @@ enum IOSTab: Int, CaseIterable, Hashable {
         case .home: "Home"
         case .classes: "Classes"
         case .pinboard: "Pinboard"
-        case .calendar: "Calendar"
+        case .calendar: "Tasks"
+        case .events: "Calendar"
         }
     }
 }
@@ -41,6 +44,7 @@ private enum IOSNavigationPersistence {
     private static let classesPathKey = "rowe.ios.lastClassesPath"
     private static let pinboardPathKey = "rowe.ios.lastPinboardPath"
     private static let calendarPathKey = "rowe.ios.lastCalendarPath"
+    private static let eventsPathKey = "rowe.ios.lastEventsPath"
 
     static func loadTab() -> IOSTab {
         let raw = UserDefaults.standard.integer(forKey: tabKey)
@@ -57,6 +61,7 @@ private enum IOSNavigationPersistence {
         case .classes: classesPathKey
         case .pinboard: pinboardPathKey
         case .calendar: calendarPathKey
+        case .events: eventsPathKey
         }
         guard let data = UserDefaults.standard.data(forKey: key),
               let decoded = try? JSONDecoder().decode([IOSRoute].self, from: data) else {
@@ -71,6 +76,7 @@ private enum IOSNavigationPersistence {
         case .classes: classesPathKey
         case .pinboard: pinboardPathKey
         case .calendar: calendarPathKey
+        case .events: eventsPathKey
         }
         if let data = try? JSONEncoder().encode(path) {
             UserDefaults.standard.set(data, forKey: key)
@@ -107,6 +113,7 @@ struct IOSRootShellView: View {
     @State private var classesPath: [IOSRoute] = IOSNavigationPersistence.loadPath(for: .classes)
     @State private var pinboardPath: [IOSRoute] = IOSNavigationPersistence.loadPath(for: .pinboard)
     @State private var calendarPath: [IOSRoute] = IOSNavigationPersistence.loadPath(for: .calendar)
+    @State private var eventsPath: [IOSRoute] = IOSNavigationPersistence.loadPath(for: .events)
     @State private var showQuickAddSheet = false
     @State private var showPinQuickAddSheet = false
     @State private var showNewClassSheet = false
@@ -152,6 +159,7 @@ struct IOSRootShellView: View {
         case .classes: classesPath
         case .pinboard: pinboardPath
         case .calendar: calendarPath
+        case .events: eventsPath
         }
     }
 
@@ -181,6 +189,7 @@ struct IOSRootShellView: View {
     }
 
     private var shouldHidePlusOnCurrentHomeRoute: Bool {
+        if selectedTab == .events { return true }
         guard selectedTab == .home, let last = activePath.last else { return false }
         switch last {
         case .connections, .sharedWithMe:
@@ -224,6 +233,7 @@ struct IOSRootShellView: View {
         classesPath = sanitize(classesPath)
         pinboardPath = sanitize(pinboardPath)
         calendarPath = sanitize(calendarPath)
+        eventsPath = sanitize(eventsPath)
     }
 
     var body: some View {
@@ -331,6 +341,9 @@ struct IOSRootShellView: View {
             .onChange(of: calendarPath) { _, path in
                 IOSNavigationPersistence.savePath(path, for: .calendar)
             }
+            .onChange(of: eventsPath) { _, path in
+                IOSNavigationPersistence.savePath(path, for: .events)
+            }
             .onChange(of: store.settings.hasCompletedOnboarding) { _, completed in
                 showOnboarding = !completed
             }
@@ -414,6 +427,7 @@ struct IOSRootShellView: View {
                 classesPath: $classesPath,
                 pinboardPath: $pinboardPath,
                 calendarPath: $calendarPath,
+                eventsPath: $eventsPath,
                 hidesTabBar: shouldHideBottomControls,
                 preferredScheme: preferredScheme,
                 resolvedAccent: resolvedAccent,
@@ -471,13 +485,14 @@ struct IOSRootShellView: View {
                     classesPath.removeAll()
                     pinboardPath.removeAll()
                     calendarPath.removeAll()
+                    eventsPath.removeAll()
                     showOnboarding = true
                 },
                 onTabBarFrameChange: { rect in
                     tabBarPillRect = rect
                     if rect.width > 60 {
                         flightCoordinator.calendarTabCenter = CGPoint(
-                            x: rect.minX + rect.width * (7.0 / 8.0),
+                            x: rect.minX + rect.width * (7.0 / 10.0),
                             y: rect.midY
                         )
                     }
@@ -599,6 +614,7 @@ struct IOSRootShellView: View {
                                         case .classes: classesPath.append(.document(docId))
                                         case .pinboard: pinboardPath.append(.document(docId))
                                         case .calendar: calendarPath.append(.document(docId))
+                                        case .events: eventsPath.append(.document(docId))
                                         }
                                     },
                                     onSwipeDismiss: {
@@ -785,6 +801,7 @@ struct IOSRootShellView: View {
                         case .classes: classesPath.append(.document(docId))
                         case .pinboard: pinboardPath.append(.document(docId))
                         case .calendar: calendarPath.append(.document(docId))
+                        case .events: eventsPath.append(.document(docId))
                         }
                     }
                 )
@@ -831,6 +848,7 @@ struct IOSRootShellView: View {
                             case .classes: classesPath.append(route)
                             case .pinboard: pinboardPath.append(route)
                             case .calendar: calendarPath.append(route)
+                            case .events: eventsPath.append(route)
                             }
                         },
                         onOpenPin: { pinId in
@@ -916,6 +934,7 @@ struct IOSRootShellView: View {
         case .classes: store.navigate(to: .classes, recordHistory: false)
         case .pinboard: store.navigate(to: .pinboard, recordHistory: false)
         case .calendar: store.navigate(to: .calendar, recordHistory: false)
+        case .events: store.navigate(to: .calendar, recordHistory: false)
         }
     }
 
@@ -1287,6 +1306,26 @@ private struct IOSCalendarTabRoot: View {
     }
 }
 
+private struct IOSEventsTabRoot: View {
+    @Bindable var store: WorkspaceStore
+    @Binding var path: [IOSRoute]
+    let bridge: IOSTabShellBridge
+    @Namespace private var zoomNS
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            IOSDayCalendarView(
+                store: store,
+                zoomNamespace: zoomNS,
+                onOpenSettings: { path.append(.settings) }
+            )
+            .navigationDestination(for: IOSRoute.self) { route in
+                IOSRouteDestinationView(store: store, route: route, path: $path, zoomNS: zoomNS, bridge: bridge)
+            }
+        }
+    }
+}
+
 private struct CompactTabBarContainer: UIViewControllerRepresentable {
     @Bindable var store: WorkspaceStore
     @Binding var selectedTab: IOSTab
@@ -1294,6 +1333,7 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
     @Binding var classesPath: [IOSRoute]
     @Binding var pinboardPath: [IOSRoute]
     @Binding var calendarPath: [IOSRoute]
+    @Binding var eventsPath: [IOSRoute]
     let hidesTabBar: Bool
     let preferredScheme: ColorScheme?
     let resolvedAccent: Color
@@ -1363,7 +1403,12 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
             )
         )
 
-        controller.viewControllers = [homeVC, classesVC, pinboardVC, calVC]
+        let eventsVC = makeTabHostingController(
+            tab: .events,
+            rootView: IOSEventsTabRoot(store: store, path: $eventsPath, bridge: bridge)
+        )
+
+        controller.viewControllers = [homeVC, classesVC, pinboardVC, calVC, eventsVC]
         controller.selectedIndex = selectedTab.rawValue
         controller.tabBar.tintColor = UIColor(resolvedAccent)
         controller.hidesCompactTabBar = hidesTabBar
@@ -1458,6 +1503,8 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
                     if !parent.pinboardPath.isEmpty { parent.pinboardPath.removeAll() }
                 case .calendar:
                     if !parent.calendarPath.isEmpty { parent.calendarPath.removeAll() }
+                case .events:
+                    if !parent.eventsPath.isEmpty { parent.eventsPath.removeAll() }
                 }
             } else {
                 parent.selectedTab = tab
