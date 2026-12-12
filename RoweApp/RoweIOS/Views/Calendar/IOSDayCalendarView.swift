@@ -54,6 +54,7 @@ final class IOSEventKitManager {
 
     @ObservationIgnored private let eventStore = EKEventStore()
     @ObservationIgnored private var storeChangeObserver: NSObjectProtocol?
+    @ObservationIgnored private var observedDate: Date = Calendar.current.startOfDay(for: Date())
 
     var hasAccess: Bool {
         authStatus == .fullAccess || authStatus == .authorized
@@ -63,15 +64,16 @@ final class IOSEventKitManager {
         refreshAuthorizationStatus()
     }
 
-    func startObserving(onChanged: @escaping @MainActor @Sendable () -> Void) {
+    func startObserving() {
         stopObserving()
         storeChangeObserver = NotificationCenter.default.addObserver(
             forName: .EKEventStoreChanged,
             object: eventStore,
             queue: .main
-        ) { _ in
-            Task { @MainActor in
-                onChanged()
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.loadEvents(for: self.observedDate)
             }
         }
     }
@@ -103,6 +105,7 @@ final class IOSEventKitManager {
     }
 
     func loadEvents(for date: Date) {
+        observedDate = date
         refreshAuthorizationStatus()
         guard hasAccess else {
             allDayEvents = []
@@ -319,9 +322,7 @@ struct IOSDayCalendarView: View {
             if eventManager.hasAccess {
                 eventManager.loadEvents(for: selectedDate)
             }
-            eventManager.startObserving { [eventManager] in
-                eventManager.loadEvents(for: selectedDate)
-            }
+            eventManager.startObserving()
         }
         .onDisappear {
             eventManager.stopObserving()
