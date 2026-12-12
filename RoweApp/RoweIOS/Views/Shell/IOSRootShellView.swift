@@ -1027,11 +1027,59 @@ final class CompactTabBarController: UITabBarController {
     }
     var onTabBarFrameChange: ((CGRect) -> Void)?
     private var lastReportedPillRect: CGRect = .zero
+    private var isApplyingTabBarFrame = false
+    private var tabBarObservations: [NSKeyValueObservation] = []
+
+    private var desiredTabBarWidth: CGFloat {
+        // Flush leading x=0 so iOS 26's built-in Liquid Glass pill inset aligns crisply (~18pt from left edge).
+        // Leave 70pt on the trailing edge so all 5 tabs breathe comfortably while staying clear of both
+        // the floating '+' circle and the Crazy Composer corner orb.
+        let maxAvailable = max(256, view.bounds.width - 70)
+        return min(maxAvailable, 376)
+    }
+
+    private func applyCompactTabBarFrame(reportChange: Bool = true) {
+        guard !isApplyingTabBarFrame, view.bounds.width > 0 else { return }
+        let targetWidth = desiredTabBarWidth
+        let currentFrame = tabBar.frame
+        if abs(currentFrame.origin.x) > 0.5 || abs(currentFrame.width - targetWidth) > 0.5 {
+            isApplyingTabBarFrame = true
+            tabBar.frame = CGRect(
+                x: 0,
+                y: currentFrame.origin.y,
+                width: targetWidth,
+                height: currentFrame.height
+            )
+            tabBar.setNeedsLayout()
+            tabBar.layoutIfNeeded()
+            isApplyingTabBarFrame = false
+        }
+        guard reportChange else { return }
+        let pillRect = resolveVisualTabBarPillRect()
+        if abs(pillRect.midY - lastReportedPillRect.midY) > 0.5 ||
+           abs(pillRect.height - lastReportedPillRect.height) > 0.5 ||
+           abs(pillRect.width - lastReportedPillRect.width) > 0.5 {
+            lastReportedPillRect = pillRect
+            DispatchQueue.main.async { [weak self] in
+                self?.onTabBarFrameChange?(pillRect)
+            }
+        }
+    }
 
     func setCompactTabBarHidden(_ hidden: Bool, animated: Bool) {
         if #available(iOS 18.0, *) {
             if isTabBarHidden != hidden {
                 setTabBarHidden(hidden, animated: animated)
+            }
+            if !hidden {
+                applyCompactTabBarFrame()
+                DispatchQueue.main.async { [weak self] in
+                    self?.applyCompactTabBarFrame()
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.38) { [weak self] in
+                    guard let self, !self.hidesCompactTabBar else { return }
+                    self.applyCompactTabBarFrame()
+                }
             }
         } else {
             if animated {
@@ -1040,10 +1088,12 @@ final class CompactTabBarController: UITabBarController {
                     self.tabBar.alpha = hidden ? 0 : 1
                 } completion: { _ in
                     if hidden { self.tabBar.isHidden = true }
+                    else { self.applyCompactTabBarFrame() }
                 }
             } else {
                 tabBar.alpha = hidden ? 0 : 1
                 tabBar.isHidden = hidden
+                if !hidden { applyCompactTabBarFrame() }
             }
         }
     }
@@ -1062,33 +1112,29 @@ final class CompactTabBarController: UITabBarController {
             tabBarMinimizeBehavior = .never
         }
         #endif
+
+        // Clamp immediately whenever UIKit resets tabBar geometry (e.g. after setTabBarHidden(false) on pop from Settings/Document)
+        let clampGeometry: @Sendable () -> Void = { [weak self] in
+            if Thread.isMainThread {
+                MainActor.assumeIsolated {
+                    self?.applyCompactTabBarFrame(reportChange: false)
+                }
+            } else {
+                DispatchQueue.main.async {
+                    self?.applyCompactTabBarFrame(reportChange: false)
+                }
+            }
+        }
+        tabBarObservations = [
+            tabBar.observe(\.frame, options: [.new]) { _, _ in clampGeometry() },
+            tabBar.observe(\.bounds, options: [.new]) { _, _ in clampGeometry() },
+            tabBar.observe(\.center, options: [.new]) { _, _ in clampGeometry() }
+        ]
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        // Flush leading x=0 so iOS 26's built-in Liquid Glass pill inset aligns crisply (~18pt from left edge)
-        // Leave 64pt on the trailing edge for the 50pt '+' button + 14pt trailing margin so all 5 tabs breathe comfortably.
-        let maxAvailable = max(256, view.bounds.width - 64)
-        let targetWidth = min(maxAvailable, 386)
-        let currentFrame = tabBar.frame
-        let xPosition: CGFloat = 0
-
-        tabBar.frame = CGRect(
-            x: xPosition,
-            y: currentFrame.origin.y,
-            width: targetWidth,
-            height: currentFrame.height
-        )
-        tabBar.layoutIfNeeded()
-
-        let pillRect = resolveVisualTabBarPillRect()
-        if abs(pillRect.midY - lastReportedPillRect.midY) > 0.5 ||
-           abs(pillRect.height - lastReportedPillRect.height) > 0.5 {
-            lastReportedPillRect = pillRect
-            DispatchQueue.main.async { [weak self] in
-                self?.onTabBarFrameChange?(pillRect)
-            }
-        }
+        applyCompactTabBarFrame()
     }
 
     /// Measures the exact visual pill frame of the native UITabBar in `view` coordinates
