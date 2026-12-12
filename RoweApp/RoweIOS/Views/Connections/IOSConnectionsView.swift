@@ -1,3 +1,4 @@
+import DistortionWavesKit
 import SwiftUI
 import UIKit
 import RoweCore
@@ -443,6 +444,9 @@ private struct IOSConnectionEditorSheet: View {
     @State private var copyTask: Task<Void, Never>?
     @State private var isWorking = false
     @State private var showDeleteConfirm = false
+    @State private var showCreatedWave = false
+    @State private var createdWaveRevealed = false
+    @State private var wavePressure = DistortionWavePressure()
 
     init(
         store: WorkspaceStore,
@@ -465,8 +469,21 @@ private struct IOSConnectionEditorSheet: View {
         return store.lastIssuedConnectionSecrets[connection.id]
     }
 
+    private var connectionWaveStyle: DistortionWaveStyle {
+        var style = DistortionWaveStyle.vertical
+        style.palette = .ocean
+        style.cornerRadius = 28
+        style.anticipation = 0.22
+        style.travel = 1.05
+        style.rimFade = 1.05
+        style.hairlineFade = 1.15
+        style.pressureResponse = 1.0
+        return style
+    }
+
     var body: some View {
-        NavigationStack {
+        ZStack {
+            NavigationStack {
             Form {
                 detailsSection
                 scopePermissionsSection
@@ -494,6 +511,7 @@ private struct IOSConnectionEditorSheet: View {
                             Task { await saveAction() }
                         }
                         .fontWeight(.semibold)
+                        .distortionWavePressure(wavePressure)
                         .disabled(connection.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
@@ -509,6 +527,66 @@ private struct IOSConnectionEditorSheet: View {
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text("Any AI assistant or automation using this endpoint will immediately lose access.")
+            }
+        }
+
+            if showCreatedWave {
+                GeometryReader { geo in
+                    let topSource = CGRect(
+                        x: max(geo.size.width - 120, geo.size.width * 0.65),
+                        y: 12,
+                        width: 96,
+                        height: 36
+                    )
+                    DistortionWave(
+                        isRevealed: createdWaveRevealed,
+                        source: topSource,
+                        pressure: wavePressure,
+                        style: connectionWaveStyle,
+                        onLaunch: { _ in
+                            IOSHaptics.shared.taskComplete()
+                        },
+                        onFinish: {
+                            withAnimation(.easeOut(duration: 0.22)) {
+                                showCreatedWave = false
+                                createdWaveRevealed = false
+                            }
+                        }
+                    ) {
+                        Color(uiColor: .systemBackground)
+                    } revealed: {
+                        VStack(spacing: 14) {
+                            Spacer()
+                            ConnectionsHeroArtwork(accentColor: accent)
+                                .frame(width: 96, height: 96)
+                            Text("\(connection.kind.rawValue) Ready")
+                                .font(.system(size: 24, weight: .bold, design: .rounded))
+                                .foregroundStyle(.primary)
+                            Text("Your endpoint and credentials are ready below.")
+                                .font(.system(size: 14))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color(uiColor: .systemBackground))
+                    }
+                    .ignoresSafeArea()
+                    .onAppear {
+                        DispatchQueue.main.async {
+                            createdWaveRevealed = true
+                        }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.95) {
+                            if showCreatedWave {
+                                withAnimation(.easeOut(duration: 0.22)) {
+                                    showCreatedWave = false
+                                    createdWaveRevealed = false
+                                }
+                            }
+                        }
+                    }
+                }
+                .ignoresSafeArea()
+                .transition(.opacity)
             }
         }
     }
@@ -713,10 +791,10 @@ private struct IOSConnectionEditorSheet: View {
                 store.saveConnection(connection)
             }
             isWorking = false
-            IOSHaptics.shared.taskComplete()
             withAnimation {
                 isNew = false
             }
+            showCreatedWave = true
         } else {
             if store.isSignedIn {
                 if let synced = await store.pushConnectionToBackend(connection, isCreate: !connection.isSyncedWithServer, rotateSecret: false) {

@@ -1,3 +1,4 @@
+import DistortionWavesKit
 import SwiftUI
 import RoweCore
 
@@ -20,6 +21,11 @@ struct IOSLoginSheet: View {
     @State private var email: String = ""
     @State private var password: String = ""
     @State private var showPassword = false
+    @State private var ctaFrame: CGRect = .zero
+    @State private var showSuccessWave = false
+    @State private var waveRevealed = false
+    @State private var didDismiss = false
+    @State private var wavePressure = DistortionWavePressure()
     @FocusState private var focusedField: LoginField?
     @Namespace private var modePillNS
 
@@ -37,8 +43,21 @@ struct IOSLoginSheet: View {
         !email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && password.count >= 8
     }
 
+    private var loginWaveStyle: DistortionWaveStyle {
+        var style = DistortionWaveStyle.vertical
+        style.palette = .colorful
+        style.cornerRadius = 28
+        style.anticipation = 0.24
+        style.travel = 1.15
+        style.rimFade = 1.15
+        style.hairlineFade = 1.25
+        style.pressureResponse = 1.0
+        return style
+    }
+
     var body: some View {
-        NavigationStack {
+        ZStack {
+            NavigationStack {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(spacing: isKeyboardActive ? 16 : 22) {
@@ -205,6 +224,14 @@ struct IOSLoginSheet: View {
                         )
                     }
                     .buttonStyle(RowePressScaleStyle())
+                    .distortionWavePressure(wavePressure)
+                    .onGeometryChange(for: CGRect.self) { proxy in
+                        proxy.frame(in: .named("loginWaveSpace"))
+                    } action: { rect in
+                        if rect.width > 10 && rect.height > 10 {
+                            ctaFrame = rect
+                        }
+                    }
                     .disabled(!canSubmit || store.isAuthBusy)
                     .padding(.horizontal, 22)
                     .padding(.top, 10)
@@ -241,6 +268,69 @@ struct IOSLoginSheet: View {
                 store.authErrorMessage = nil
             }
         }
+
+            if showSuccessWave {
+                GeometryReader { geo in
+                    let fallbackSource = CGRect(
+                        x: 22,
+                        y: max(geo.size.height - 96, geo.size.height * 0.72),
+                        width: max(geo.size.width - 44, 120),
+                        height: 52
+                    )
+                    let sourceRect = ctaFrame.width > 10 ? ctaFrame : fallbackSource
+                    DistortionWave(
+                        isRevealed: waveRevealed,
+                        source: sourceRect,
+                        pressure: wavePressure,
+                        style: loginWaveStyle,
+                        onLaunch: { _ in
+                            IOSHaptics.shared.taskComplete()
+                        },
+                        onFinish: {
+                            finishDismiss()
+                        }
+                    ) {
+                        Color(uiColor: .systemBackground)
+                    } revealed: {
+                        VStack(spacing: 16) {
+                            Spacer()
+                            RoweIsometricArtwork(
+                                kind: .welcome,
+                                size: 96,
+                                isPaused: store.settings.reduceAnimations
+                            )
+                            Text(isRegisterMode ? "Account Created" : "Welcome back")
+                                .font(.system(size: 26, weight: .bold, design: .rounded))
+                                .foregroundStyle(.primary)
+                            Text("Syncing your workspace…")
+                                .font(.system(size: 14))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color(uiColor: .systemBackground))
+                    }
+                    .ignoresSafeArea()
+                    .onAppear {
+                        DispatchQueue.main.async {
+                            waveRevealed = true
+                        }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                            finishDismiss()
+                        }
+                    }
+                }
+                .ignoresSafeArea()
+                .transition(.opacity)
+            }
+        }
+        .coordinateSpace(name: "loginWaveSpace")
+    }
+
+    private func finishDismiss() {
+        guard !didDismiss else { return }
+        didDismiss = true
+        dismiss()
     }
 
     private func modeTab(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
@@ -313,7 +403,9 @@ struct IOSLoginSheet: View {
                     password: password
                 )
             }
-            if store.isSignedIn { dismiss() }
+            if store.isSignedIn {
+                showSuccessWave = true
+            }
         }
     }
 }

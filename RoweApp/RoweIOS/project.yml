@@ -7,6 +7,9 @@ options:
 packages:
   RoweCore:
     path: ../RoweCore
+  LibrariesDev:
+    url: https://github.com/Jakubantalik/Libraries.dev
+    branch: main
 targets:
   RoweIOS:
     type: application
@@ -39,6 +42,8 @@ targets:
         ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: AppIconDark
     dependencies:
       - package: RoweCore
+      - package: LibrariesDev
+        product: DistortionWavesKit
       - target: RoweWidgetExtension
         embed: true
       - target: RoweDeviceActivityMonitor

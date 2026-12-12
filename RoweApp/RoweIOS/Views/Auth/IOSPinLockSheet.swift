@@ -1,7 +1,9 @@
+import DistortionWavesKit
 import SwiftUI
 import RoweCore
 
 struct IOSPinLockSheet: View {
+    @Environment(\.colorScheme) private var colorScheme
     @Bindable var store: WorkspaceStore
     let request: PinPromptRequest
     var onDismiss: () -> Void
@@ -15,6 +17,9 @@ struct IOSPinLockSheet: View {
     @State private var showErrorFlash = false
     @State private var isUnlockedSuccess = false
     @State private var isProcessing = false
+    @State private var lockIconFrame: CGRect = .zero
+    @State private var wavePressure = DistortionWavePressure()
+    @State private var didDismiss = false
 
     private var titleText: String {
         switch request {
@@ -47,24 +52,100 @@ struct IOSPinLockSheet: View {
         return false
     }
 
+    private var unlockWaveStyle: DistortionWaveStyle {
+        var style = DistortionWaveStyle.center
+        style.palette = .green
+        style.cornerRadius = 28
+        style.anticipation = 0.22
+        style.travel = 1.05
+        style.rimFade = 1.05
+        style.hairlineFade = 1.15
+        style.pressureResponse = 1.0
+        return style
+    }
+
+    private var successHeadline: String {
+        switch request {
+        case .setupPin: "Vault PIN Created"
+        case .changePin: "Vault PIN Updated"
+        case .unlockDocument(let docId):
+            let locked = store.documents.first(where: { $0.id == docId })?.isLocked ?? true
+            return locked ? "Note Locked" : "Note Unlocked"
+        }
+    }
+
     var body: some View {
+        DistortionWave(
+            isRevealed: isUnlockedSuccess,
+            source: lockIconFrame,
+            pressure: wavePressure,
+            style: unlockWaveStyle,
+            onLaunch: { _ in
+                IOSHaptics.shared.taskComplete()
+            },
+            onFinish: {
+                finishDismiss()
+            }
+        ) {
+            pinEntryBody
+                .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+        } revealed: {
+            unlockedReceiptBody
+                .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+        }
+        .coordinateSpace(name: "pinWaveSpace")
+        .ignoresSafeArea()
+        .onAppear {
+            if let len = store.vaultEnvelope?.pinLength, len == 4 || len == 6 {
+                pinLength = len
+            }
+        }
+    }
+
+    private var unlockedReceiptBody: some View {
+        VStack(spacing: 16) {
+            Spacer()
+            ZStack(alignment: .bottomTrailing) {
+                RoweIsometricArtwork(
+                    kind: .vaultLock,
+                    size: 118,
+                    isPaused: store.settings.reduceAnimations
+                )
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 26, weight: .semibold))
+                    .foregroundStyle(.green)
+                    .background(Circle().fill(Color(uiColor: .systemBackground)).padding(2))
+                    .offset(x: -6, y: -6)
+            }
+            Text(successHeadline)
+                .font(.system(size: 24, weight: .bold, design: .rounded))
+                .foregroundStyle(.primary)
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var pinEntryBody: some View {
         VStack(spacing: 0) {
             // Top bar
             HStack {
                 Spacer()
                 Button {
                     IOSHaptics.shared.tap()
-                    onDismiss()
+                    finishDismiss()
                 } label: {
                     Text("Cancel")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
+                        .background(
+                            Capsule()
+                                .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06))
+                        )
                         .contentShape(Capsule())
                 }
                 .buttonStyle(RowePressScaleStyle())
-                .roweIOSGlassCapsule(interactive: true)
             }
             .padding(.horizontal, 20)
             .padding(.top, 14)
@@ -82,20 +163,20 @@ struct IOSPinLockSheet: View {
                 .animation(.spring(response: 0.28, dampingFraction: 0.72), value: isUnlockedSuccess)
                 .animation(.spring(response: 0.22, dampingFraction: 0.65), value: showErrorFlash)
 
-                if isUnlockedSuccess {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 24, weight: .semibold))
-                        .foregroundStyle(.green)
-                        .background(Circle().fill(.background).padding(2))
-                        .transition(.scale(scale: 0.4).combined(with: .opacity))
-                        .offset(x: -6, y: -6)
-                } else if showErrorFlash {
+                if showErrorFlash {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 24, weight: .semibold))
                         .foregroundStyle(.red)
-                        .background(Circle().fill(.background).padding(2))
+                        .background(Circle().fill(Color(uiColor: .systemBackground)).padding(2))
                         .transition(.scale(scale: 0.4).combined(with: .opacity))
                         .offset(x: -6, y: -6)
+                }
+            }
+            .onGeometryChange(for: CGRect.self) { proxy in
+                proxy.frame(in: .named("pinWaveSpace"))
+            } action: { rect in
+                if rect.width > 10 && rect.height > 10 {
+                    lockIconFrame = rect
                 }
             }
 
@@ -171,11 +252,6 @@ struct IOSPinLockSheet: View {
 
             Spacer(minLength: 20)
         }
-        .onAppear {
-            if let len = store.vaultEnvelope?.pinLength, len == 4 || len == 6 {
-                pinLength = len
-            }
-        }
     }
 
     private func padRow(_ digits: [String]) -> some View {
@@ -202,7 +278,15 @@ struct IOSPinLockSheet: View {
         }
         .buttonStyle(RowePressScaleStyle())
         .frame(width: 82, height: 82)
-        .roweIOSGlass(in: Circle(), interactive: true)
+        .background(
+            Circle()
+                .fill(Color.primary.opacity(colorScheme == .dark ? 0.11 : 0.065))
+                .overlay(
+                    Circle()
+                        .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.08), lineWidth: 0.75)
+                )
+        )
+        .distortionWavePressure(wavePressure)
         .disabled(isProcessing)
     }
 
@@ -277,9 +361,17 @@ struct IOSPinLockSheet: View {
     }
 
     private func succeedAndClose() {
-        IOSHaptics.shared.taskComplete()
-        withAnimation(.spring(response: 0.3, dampingFraction: 0.72)) { isUnlockedSuccess = true }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.34) { onDismiss() }
+        isUnlockedSuccess = true
+        // Safety fallback in case Reduce Motion or an interrupted wave skips onFinish
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.85) {
+            finishDismiss()
+        }
+    }
+
+    private func finishDismiss() {
+        guard !didDismiss else { return }
+        didDismiss = true
+        onDismiss()
     }
 }
 

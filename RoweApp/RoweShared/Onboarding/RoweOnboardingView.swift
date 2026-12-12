@@ -4,6 +4,7 @@ import RoweCore
 #if os(macOS)
 import AppKit
 #elseif os(iOS)
+import DistortionWavesKit
 import FamilyControls
 #endif
 
@@ -71,6 +72,13 @@ public struct RoweOnboardingView: View {
     @State private var password: String = ""
     @State private var notificationsGranted = false
     @State private var screenTimeGranted = false
+    #if os(iOS)
+    @State private var completionCtaFrame: CGRect = .zero
+    @State private var showCompletionWave = false
+    @State private var completionWaveRevealed = false
+    @State private var didCompleteFinish = false
+    @State private var wavePressure = DistortionWavePressure()
+    #endif
     @FocusState private var focusedField: OnboardingField?
     @Namespace private var modePillNS
 
@@ -272,7 +280,61 @@ public struct RoweOnboardingView: View {
                 refreshPermissions()
             }
             #endif
+
+            #if os(iOS)
+            if showCompletionWave {
+                GeometryReader { geo in
+                    let fallbackSource = CGRect(
+                        x: 24,
+                        y: max(geo.size.height - 130, geo.size.height * 0.75),
+                        width: max(geo.size.width - 48, 120),
+                        height: 46
+                    )
+                    let sourceRect = completionCtaFrame.width > 10 ? completionCtaFrame : fallbackSource
+                    DistortionWave(
+                        isRevealed: completionWaveRevealed,
+                        source: sourceRect,
+                        pressure: wavePressure,
+                        style: onboardingWaveStyle,
+                        onFinish: {
+                            commitFinishOnboarding()
+                        }
+                    ) {
+                        nativeSurfaceBackground
+                    } revealed: {
+                        VStack(spacing: 16) {
+                            Spacer()
+                            RoweIsometricArtwork(
+                                kind: .welcome,
+                                size: 112,
+                                isPaused: store.settings.reduceAnimations
+                            )
+                            Text("Your Space is Ready")
+                                .font(.system(size: 26, weight: .bold, design: .rounded))
+                                .foregroundStyle(.primary)
+                            Spacer()
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(nativeSurfaceBackground)
+                    }
+                    .ignoresSafeArea()
+                    .onAppear {
+                        DispatchQueue.main.async {
+                            completionWaveRevealed = true
+                        }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                            commitFinishOnboarding()
+                        }
+                    }
+                }
+                .ignoresSafeArea()
+                .transition(.opacity)
+            }
+            #endif
         }
+        #if os(iOS)
+        .coordinateSpace(name: "onboardingWaveSpace")
+        #endif
     }
 
     private var introSlideContent: some View {
@@ -549,6 +611,16 @@ public struct RoweOnboardingView: View {
                     .background(Capsule().fill(Color.primary.opacity(canSubmitAuth ? 1.0 : 0.42)))
                 }
                 .buttonStyle(.plain)
+                #if os(iOS)
+                .distortionWavePressure(wavePressure)
+                .onGeometryChange(for: CGRect.self) { proxy in
+                    proxy.frame(in: .named("onboardingWaveSpace"))
+                } action: { rect in
+                    if rect.width > 10 && rect.height > 10 {
+                        completionCtaFrame = rect
+                    }
+                }
+                #endif
                 .disabled(!canSubmitAuth || store.isAuthBusy)
 
                 Button {
@@ -560,6 +632,9 @@ public struct RoweOnboardingView: View {
                         .padding(.vertical, 6)
                 }
                 .buttonStyle(.plain)
+                #if os(iOS)
+                .distortionWavePressure(wavePressure)
+                #endif
             }
             .frame(maxWidth: 340)
             .padding(.top, 2)
@@ -637,7 +712,33 @@ public struct RoweOnboardingView: View {
     }
 
     private func finishOnboarding() {
+        #if os(iOS)
+        guard !showCompletionWave else { return }
+        showCompletionWave = true
+        #else
+        store.updateSettings { $0.hasCompletedOnboarding = true }
+        onFinish()
+        #endif
+    }
+
+    #if os(iOS)
+    private func commitFinishOnboarding() {
+        guard !didCompleteFinish else { return }
+        didCompleteFinish = true
         store.updateSettings { $0.hasCompletedOnboarding = true }
         onFinish()
     }
+
+    private var onboardingWaveStyle: DistortionWaveStyle {
+        var style = DistortionWaveStyle.vertical
+        style.palette = .colorful
+        style.cornerRadius = 54
+        style.anticipation = 0.24
+        style.travel = 1.20
+        style.rimFade = 1.20
+        style.hairlineFade = 1.30
+        style.pressureResponse = 1.0
+        return style
+    }
+    #endif
 }
