@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.55",
+          "buildVersion": "51",
+          "date": "2026-12-12",
+          "localizedDescription": "Portal 7.0.0 integration: Shared Element transitions for Pinboard & Document photo lightbox, live Lift controls for in-place Task Reschedule & Pinboard Tags, and CollapsingHeader for Classes & All Docs",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.55/Rowe-1.0.55.ipa",
+          "size": 10179970,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.54",
           "buildVersion": "50",
           "date": "2026-12-12",
