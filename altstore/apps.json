@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.62",
+          "buildVersion": "58",
+          "date": "2026-12-12",
+          "localizedDescription": "Make Calendar day swiping butter-smooth 120fps with LazyHStack paging and ±21-day preloaded EventKit cache, add selection haptic on day switch, and add directional Back to Today button in top-right toolbar",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.62/Rowe-1.0.62.ipa",
+          "size": 10497268,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.61",
           "buildVersion": "57",
           "date": "2026-12-12",
