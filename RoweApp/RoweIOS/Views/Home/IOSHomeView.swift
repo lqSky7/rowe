@@ -64,6 +64,18 @@ struct IOSHomeView: View {
 
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
+                if !isSearching {
+                    IOSWorkspaceStatusPill(
+                        store: store,
+                        coordinator: IOSBottomBarCoordinator.shared,
+                        resolvedAccent: Color(hex: store.settings.accentColor.resolvedHex(isDark: colorScheme == .dark)),
+                        onOpenSearch: {
+                            IOSExpandableSearchCoordinator.shared.expand(store: store, reduceMotion: store.settings.reduceAnimations)
+                        }
+                    )
+                    .padding(.horizontal, 18)
+                }
+
                 if isSearching && allActive.isEmpty {
                     RoweIsometricEmptyStateView(
                         kind: .searchEmpty,

@@ -52,9 +52,10 @@ final class IOSEventKitManager {
     var timedEvents: [IOSCalendarEventItem] = []
     var isRequesting: Bool = false
 
-    @ObservationIgnored private let eventStore = EKEventStore()
+    @ObservationIgnored private var eventStore = EKEventStore()
     @ObservationIgnored private var storeChangeObserver: NSObjectProtocol?
     @ObservationIgnored private var observedDate: Date = Calendar.current.startOfDay(for: Date())
+    @ObservationIgnored private var wasAuthorized: Bool = false
 
     var hasAccess: Bool {
         authStatus == .fullAccess || authStatus == .authorized
@@ -62,13 +63,14 @@ final class IOSEventKitManager {
 
     init() {
         refreshAuthorizationStatus()
+        wasAuthorized = hasAccess
     }
 
     func startObserving() {
         stopObserving()
         storeChangeObserver = NotificationCenter.default.addObserver(
             forName: .EKEventStoreChanged,
-            object: eventStore,
+            object: nil,
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
@@ -86,17 +88,34 @@ final class IOSEventKitManager {
     }
 
     func refreshAuthorizationStatus() {
-        authStatus = EKEventStore.authorizationStatus(for: .event)
+        let latest = EKEventStore.authorizationStatus(for: .event)
+        authStatus = latest
+        let nowAuthorized = (latest == .fullAccess || latest == .authorized)
+        // Crucial on iOS 17+: an EKEventStore created BEFORE permission was granted
+        // returns empty calendars until recreated/reset after authorization flips to granted.
+        if nowAuthorized && !wasAuthorized {
+            wasAuthorized = true
+            eventStore = EKEventStore()
+            eventStore.refreshSourcesIfNecessary()
+        } else if !nowAuthorized {
+            wasAuthorized = false
+        }
     }
 
     func requestAccess(thenLoad date: Date) async {
         guard !isRequesting else { return }
         isRequesting = true
         defer { isRequesting = false }
+        var granted = false
         do {
-            _ = try await eventStore.requestFullAccessToEvents()
+            granted = try await eventStore.requestFullAccessToEvents()
         } catch {
-            // Authorization status below reflects denial/error
+            granted = false
+        }
+        if granted {
+            eventStore = EKEventStore()
+            eventStore.refreshSourcesIfNecessary()
+            wasAuthorized = true
         }
         refreshAuthorizationStatus()
         if hasAccess {
@@ -117,7 +136,12 @@ final class IOSEventKitManager {
         let dayStart = cal.startOfDay(for: date)
         guard let dayEnd = cal.date(byAdding: .day, value: 1, to: dayStart) else { return }
 
-        let predicate = eventStore.predicateForEvents(withStart: dayStart, end: dayEnd, calendars: nil)
+        let calendars = eventStore.calendars(for: .event)
+        let predicate = eventStore.predicateForEvents(
+            withStart: dayStart,
+            end: dayEnd,
+            calendars: calendars.isEmpty ? nil : calendars
+        )
         let rawEvents = eventStore.events(matching: predicate)
 
         var allDay: [IOSCalendarEventItem] = []
@@ -243,6 +267,7 @@ private enum DayTimelineLayout {
 
 struct IOSDayCalendarView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
     @Bindable var store: WorkspaceStore
     let zoomNamespace: Namespace.ID
@@ -301,9 +326,6 @@ struct IOSDayCalendarView: View {
                 zoomNamespace: zoomNamespace,
                 action: onOpenSettings
             )
-            ToolbarItem(placement: .principal) {
-                dateLiftControl
-            }
             if !isToday && eventManager.hasAccess {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Today") {
@@ -326,6 +348,14 @@ struct IOSDayCalendarView: View {
         }
         .onDisappear {
             eventManager.stopObserving()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                eventManager.refreshAuthorizationStatus()
+                if eventManager.hasAccess {
+                    eventManager.loadEvents(for: selectedDate)
+                }
+            }
         }
         .onChange(of: selectedDate) { _, newDate in
             hasAutoScrolled = false
@@ -394,7 +424,7 @@ struct IOSDayCalendarView: View {
             )
         }
         .animation(.spring(response: 0.34, dampingFraction: 0.84), value: isDatePickerLifted)
-        .liftPlacement(.source(anchor: .top))
+        .liftPlacement(.source(anchor: .topLeading))
         .liftDismissal(.outsideInteraction)
         .liftAvoidance(.automatic, .tabBar)
     }
@@ -408,6 +438,17 @@ struct IOSDayCalendarView: View {
             let activeEvent = placed.first(where: { now >= $0.event.startDate && now < $0.event.endDate })?.event
 
             VStack(spacing: 0) {
+                // In-body Portal Lift Date Selector (sits cleanly outside UINavigationBar so Lift expands freely!)
+                HStack(spacing: 10) {
+                    dateLiftControl
+                    Spacer()
+                    Text("\(eventManager.allDayEvents.count + eventManager.timedEvents.count) \(eventManager.allDayEvents.count + eventManager.timedEvents.count == 1 ? "event" : "events")")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+                .padding(.bottom, 8)
                 // Minimal Now / All-Day Strip
                 if let activeEvent, isToday {
                     nowBanner(for: activeEvent)

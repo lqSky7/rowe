@@ -300,7 +300,6 @@ struct CraftWindowShell: View {
                 MacFocusTracker.shared.stop()
             }
             MacBubbleMetalCache.shared.prewarm()
-            MacDownsyncMetalCache.shared.prewarm()
         }
         .onChange(of: store.focusBehavior.isEnabled) { _, enabled in
             if enabled {

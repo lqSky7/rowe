@@ -276,19 +276,19 @@ private struct IOSDistortionSyncPass: View {
         self.pressure = pressure
         self.onLaunch = onLaunch
         self.onFinish = onFinish
-        // Converging collapses from revealed -> false into the top edge;
-        // Expanding sweeps outward from false -> true.
-        _isRevealed = State(initialValue: isConverging)
+        // Both Upsync (bottom -> top) and Downsync (top -> bottom) play the exact same
+        // lush forward DistortionWave — only the launch edge flips!
+        _isRevealed = State(initialValue: false)
     }
 
     private var waveStyle: DistortionWaveStyle {
         var style = DistortionWaveStyle.vertical
         style.palette = .colorful
         style.cornerRadius = 54
-        style.anticipation = isConverging ? 0.38 : 0.48
-        style.travel = isConverging ? 1.65 : 2.28
-        style.rimFade = isConverging ? 1.85 : 2.85
-        style.hairlineFade = isConverging ? 1.95 : 2.95
+        style.anticipation = 0.48
+        style.travel = 2.28
+        style.rimFade = 2.85
+        style.hairlineFade = 2.95
         style.returnSpeed = 1.25
         style.pressureResponse = 1.0
         return style
@@ -296,12 +296,19 @@ private struct IOSDistortionSyncPass: View {
 
     var body: some View {
         GeometryReader { geo in
-            let topSource = CGRect(
-                x: geo.size.width * 0.16,
-                y: max(12, geo.safeAreaInsets.top * 0.5),
-                width: geo.size.width * 0.68,
-                height: 36
-            )
+            let launchSource: CGRect = isConverging
+                ? CGRect(
+                    x: geo.size.width * 0.16,
+                    y: max(geo.size.height - max(geo.safeAreaInsets.bottom, 24) - 44, geo.size.height * 0.85),
+                    width: geo.size.width * 0.68,
+                    height: 36
+                )
+                : CGRect(
+                    x: geo.size.width * 0.16,
+                    y: max(12, geo.safeAreaInsets.top * 0.5),
+                    width: geo.size.width * 0.68,
+                    height: 36
+                )
             let snapshotView = Image(uiImage: snapshot)
                 .resizable()
                 .frame(width: geo.size.width, height: geo.size.height)
@@ -309,16 +316,15 @@ private struct IOSDistortionSyncPass: View {
 
             DistortionWave(
                 isRevealed: isRevealed,
-                source: topSource,
+                source: launchSource,
                 pressure: pressure,
                 style: waveStyle,
                 appearance: isDarkMode ? .dark : .light,
                 onLaunch: { p in
                     onLaunch?(p)
                     // Dissolve snapshot out smoothly after the full lens swell has swept across the screen
-                    let dissolveDelay: UInt64 = isConverging ? 1_250_000_000 : 1_850_000_000
                     Task { @MainActor in
-                        try? await Task.sleep(nanoseconds: dissolveDelay)
+                        try? await Task.sleep(nanoseconds: 1_850_000_000)
                         withAnimation(.easeOut(duration: 0.42)) {
                             overlayOpacity = 0.0
                         }
@@ -335,7 +341,7 @@ private struct IOSDistortionSyncPass: View {
             .opacity(overlayOpacity)
             .onAppear {
                 DispatchQueue.main.async {
-                    isRevealed = !isConverging
+                    isRevealed = true
                 }
             }
         }
@@ -359,7 +365,10 @@ struct IOSDownsyncWaveOverlay: View {
                             snapshot: snap,
                             isDarkMode: isDarkMode,
                             isConverging: true,
-                            pressure: waveCoordinator.pressure
+                            pressure: waveCoordinator.pressure,
+                            onLaunch: { _ in
+                                IOSHaptics.shared.playDownsyncWaveHaptic()
+                            }
                         )
                         .id(id)
                     }

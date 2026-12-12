@@ -615,7 +615,8 @@ final class IOSBottomBarCoordinator {
 
     @ObservationIgnored private var lastScrollY: CGFloat = 0
     @ObservationIgnored private var scrollAccumDelta: CGFloat = 0
-    @ObservationIgnored private let eventStore = EKEventStore()
+    @ObservationIgnored private var eventStore = EKEventStore()
+    @ObservationIgnored private var wasEventKitAuthorized: Bool = false
     @ObservationIgnored private var lastEventRefresh: Date = .distantPast
 
     private init() {}
@@ -711,8 +712,14 @@ final class IOSBottomBarCoordinator {
         if !force && now.timeIntervalSince(lastEventRefresh) < 45 { return }
         let status = EKEventStore.authorizationStatus(for: .event)
         guard status == .fullAccess || status == .authorized else {
+            wasEventKitAuthorized = false
             todayEvents = []
             return
+        }
+        if !wasEventKitAuthorized {
+            wasEventKitAuthorized = true
+            eventStore = EKEventStore()
+            eventStore.refreshSourcesIfNecessary()
         }
         lastEventRefresh = now
         let cal = Calendar.current

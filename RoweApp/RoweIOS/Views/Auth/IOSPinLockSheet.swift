@@ -16,6 +16,7 @@ struct IOSPinLockSheet: View {
     @State private var shakePhase: CGFloat = 0
     @State private var showErrorFlash = false
     @State private var isUnlockedSuccess = false
+    @State private var waveRevealed = false
     @State private var isProcessing = false
     @State private var lockIconFrame: CGRect = .zero
     @State private var wavePressure = DistortionWavePressure()
@@ -77,26 +78,39 @@ struct IOSPinLockSheet: View {
     }
 
     var body: some View {
-        DistortionWave(
-            isRevealed: isUnlockedSuccess,
-            source: lockIconFrame,
-            pressure: wavePressure,
-            style: unlockWaveStyle,
-            onLaunch: { _ in
-                IOSHaptics.shared.taskComplete()
-            },
-            onFinish: {
-                finishDismiss()
-            }
-        ) {
+        ZStack {
             pinEntryBody
                 .background(Color(uiColor: .systemBackground).ignoresSafeArea())
-        } revealed: {
-            unlockedReceiptBody
-                .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+                .distortionWavePressure(wavePressure)
+
+            if isUnlockedSuccess {
+                DistortionWave(
+                    isRevealed: waveRevealed,
+                    source: lockIconFrame,
+                    pressure: wavePressure,
+                    style: unlockWaveStyle,
+                    onLaunch: { _ in
+                        IOSHaptics.shared.taskComplete()
+                    },
+                    onFinish: {
+                        finishDismiss()
+                    }
+                ) {
+                    Color(uiColor: .systemBackground)
+                } revealed: {
+                    unlockedReceiptBody
+                        .background(Color(uiColor: .systemBackground))
+                }
+                .ignoresSafeArea()
+                .onAppear {
+                    DispatchQueue.main.async {
+                        waveRevealed = true
+                    }
+                }
+                .transition(.opacity)
+            }
         }
         .coordinateSpace(name: "pinWaveSpace")
-        .ignoresSafeArea()
         .onAppear {
             if let len = store.vaultEnvelope?.pinLength, len == 4 || len == 6 {
                 pinLength = len
@@ -280,15 +294,7 @@ struct IOSPinLockSheet: View {
         }
         .buttonStyle(RowePressScaleStyle())
         .frame(width: 82, height: 82)
-        .background(
-            Circle()
-                .fill(Color.primary.opacity(colorScheme == .dark ? 0.11 : 0.065))
-                .overlay(
-                    Circle()
-                        .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.08), lineWidth: 0.75)
-                )
-        )
-        .distortionWavePressure(wavePressure)
+        .roweIOSGlass(in: Circle(), interactive: true)
         .disabled(isProcessing)
     }
 
