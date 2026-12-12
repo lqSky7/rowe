@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.57",
+          "buildVersion": "53",
+          "date": "2026-12-12",
+          "localizedDescription": "Morphing Liquid Glass bottom tab bar (Workspace Status + Ambient Now Calendar + Morphing 4-action Quick-Create), Rune Icons pack customization, and minimal read-only Apple Calendar tab",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.57/Rowe-1.0.57.ipa",
+          "size": 10508079,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.55",
           "buildVersion": "51",
           "date": "2026-12-12",
