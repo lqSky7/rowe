@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.58",
+          "buildVersion": "54",
+          "date": "2026-12-12",
+          "localizedDescription": "Fix PIN sheet shader & clipping, fix Apple Calendar EventKit access + in-body Portal Lift date picker, restore native iOS tab bar & move Workspace Status + Ambient Calendar pill to Home, mirror Upsync/Downsync DistortionWave on iOS & macOS",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.58/Rowe-1.0.58.ipa",
+          "size": 10459798,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.57",
           "buildVersion": "53",
           "date": "2026-12-12",
