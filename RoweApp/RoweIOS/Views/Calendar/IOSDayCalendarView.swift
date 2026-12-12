@@ -246,7 +246,7 @@ struct IOSDayCalendarView: View {
     @Environment(\.openURL) private var openURL
     @Bindable var store: WorkspaceStore
     let zoomNamespace: Namespace.ID
-    var onOpenSettings: () -> Void
+    var onOpenSettings: @MainActor () -> Void
 
     @State private var eventManager = IOSEventKitManager()
     @State private var selectedDate: Date = Calendar.current.startOfDay(for: Date())
