@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.61",
+          "buildVersion": "57",
+          "date": "2026-12-12",
+          "localizedDescription": "Move Portal Lift date wheel to right-aligned middle overlay over Calendar (vertical rail) and add smooth Apple Calendar-style left/right day swiping with preloaded adjacent days",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.61/Rowe-1.0.61.ipa",
+          "size": 10487042,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.60",
           "buildVersion": "56",
           "date": "2026-12-12",
