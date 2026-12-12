@@ -1,3 +1,4 @@
+import EventKit
 import SwiftUI
 import UIKit
 import RoweCore
@@ -593,6 +594,170 @@ final class IOSExpandableSearchCoordinator {
     }
 }
 
+/// Coordinates the morphing Liquid Glass bottom tab bar across every scrollable screen:
+/// - Automatically compacts the 5-tab bar into 1 active icon + wide Ambient Status / Calendar pill on scroll down
+/// - Restores the full 5-tab bar on scroll up or when reaching the top
+/// - Manages the expanding upward Status+Calendar card and Quick-Create card + ambient EventKit snapshot
+@MainActor
+@Observable
+final class IOSBottomBarCoordinator {
+    static let shared = IOSBottomBarCoordinator()
+
+    enum ExpandedMenu: Equatable {
+        case statusAndCalendar
+        case quickCreate
+    }
+
+    var isCompact: Bool = false
+    var expandedMenu: ExpandedMenu? = nil
+    var statusDotBounce: Int = 0
+    var todayEvents: [IOSCalendarEventItem] = []
+
+    @ObservationIgnored private var lastScrollY: CGFloat = 0
+    @ObservationIgnored private var scrollAccumDelta: CGFloat = 0
+    @ObservationIgnored private let eventStore = EKEventStore()
+    @ObservationIgnored private var lastEventRefresh: Date = .distantPast
+
+    private init() {}
+
+    func reportScroll(adjustedOffset: CGFloat, isInteracting: Bool, reduceMotion: Bool) {
+        let clampedY = max(0, adjustedOffset)
+        let dy = clampedY - lastScrollY
+        lastScrollY = clampedY
+
+        if clampedY <= 14 {
+            scrollAccumDelta = 0
+            if isCompact {
+                setCompact(false, reduceMotion: reduceMotion)
+            }
+            return
+        }
+
+        guard isInteracting else { return }
+
+        if expandedMenu != nil && abs(dy) > 4 {
+            closeMenu(reduceMotion: reduceMotion)
+        }
+
+        if (dy > 0 && scrollAccumDelta < 0) || (dy < 0 && scrollAccumDelta > 0) {
+            scrollAccumDelta = dy
+        } else {
+            scrollAccumDelta += dy
+        }
+
+        if scrollAccumDelta > 22 && clampedY > 36 && !isCompact {
+            scrollAccumDelta = 0
+            setCompact(true, reduceMotion: reduceMotion)
+        } else if scrollAccumDelta < -16 && isCompact {
+            scrollAccumDelta = 0
+            setCompact(false, reduceMotion: reduceMotion)
+        }
+    }
+
+    func setCompact(_ compact: Bool, reduceMotion: Bool) {
+        guard isCompact != compact else { return }
+        let anim: Animation = reduceMotion
+            ? .easeInOut(duration: 0.18)
+            : .spring(response: 0.4, dampingFraction: 0.78)
+        withAnimation(anim) {
+            isCompact = compact
+            if !compact && expandedMenu == .statusAndCalendar {
+                expandedMenu = nil
+            }
+        }
+    }
+
+    func toggleMenu(_ menu: ExpandedMenu, reduceMotion: Bool) {
+        let anim: Animation = reduceMotion
+            ? .easeInOut(duration: 0.18)
+            : .spring(response: 0.4, dampingFraction: 0.78)
+        withAnimation(anim) {
+            if expandedMenu == menu {
+                expandedMenu = nil
+            } else {
+                expandedMenu = menu
+            }
+        }
+    }
+
+    func closeMenu(reduceMotion: Bool) {
+        guard expandedMenu != nil else { return }
+        let anim: Animation = reduceMotion
+            ? .easeInOut(duration: 0.16)
+            : .spring(response: 0.4, dampingFraction: 0.78)
+        withAnimation(anim) {
+            expandedMenu = nil
+        }
+    }
+
+    func bounceStatusDot() {
+        statusDotBounce += 1
+    }
+
+    func resetOnTabChange(reduceMotion: Bool) {
+        lastScrollY = 0
+        scrollAccumDelta = 0
+        let anim: Animation = reduceMotion
+            ? .easeInOut(duration: 0.18)
+            : .spring(response: 0.4, dampingFraction: 0.78)
+        withAnimation(anim) {
+            isCompact = false
+            expandedMenu = nil
+        }
+    }
+
+    func refreshAmbientEventsIfAuthorized(force: Bool = false) {
+        let now = Date()
+        if !force && now.timeIntervalSince(lastEventRefresh) < 45 { return }
+        let status = EKEventStore.authorizationStatus(for: .event)
+        guard status == .fullAccess || status == .authorized else {
+            todayEvents = []
+            return
+        }
+        lastEventRefresh = now
+        let cal = Calendar.current
+        let dayStart = cal.startOfDay(for: now)
+        guard let dayEnd = cal.date(byAdding: .day, value: 1, to: dayStart) else { return }
+        let predicate = eventStore.predicateForEvents(withStart: dayStart, end: dayEnd, calendars: nil)
+        let raw = eventStore.events(matching: predicate)
+            .filter { !$0.isAllDay }
+            .sorted { $0.startDate < $1.startDate }
+
+        todayEvents = raw.map { ev in
+            let stableKey = "\(ev.eventIdentifier ?? "")|\(ev.title ?? "")|\(Int(ev.startDate.timeIntervalSince1970))"
+            return IOSCalendarEventItem(
+                id: stableKey,
+                title: (ev.title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) ? ev.title! : "Untitled Event",
+                location: ev.location?.trimmingCharacters(in: .whitespacesAndNewlines),
+                calendarTitle: ev.calendar.title,
+                startDate: ev.startDate,
+                endDate: max(ev.endDate, ev.startDate.addingTimeInterval(15 * 60)),
+                isAllDay: false,
+                artKind: IOSCalendarEventItem.deterministicArt(for: ev.eventIdentifier ?? ev.title ?? stableKey)
+            )
+        }
+    }
+
+    /// Returns the currently active event or next event starting within 2 hours, plus a short relative subtitle.
+    func ambientEventSummary(at now: Date) -> (event: IOSCalendarEventItem, isLive: Bool, subtitle: String)? {
+        if let live = todayEvents.first(where: { now >= $0.startDate && now < $0.endDate }) {
+            let minsLeft = max(1, Int(ceil(live.endDate.timeIntervalSince(now) / 60.0)))
+            let sub = minsLeft >= 60 ? "\(minsLeft / 60)h \(minsLeft % 60)m left" : "\(minsLeft)m left"
+            return (live, true, sub)
+        }
+        if let next = todayEvents.first(where: { $0.startDate > now && $0.startDate.timeIntervalSince(now) <= 7200 }) {
+            let minsUntil = max(1, Int(ceil(next.startDate.timeIntervalSince(now) / 60.0)))
+            let sub = minsUntil >= 60 ? "in \(minsUntil / 60)h \(minsUntil % 60)m" : "in \(minsUntil)m"
+            return (next, false, sub)
+        }
+        return nil
+    }
+
+    func upcomingEvents(at now: Date, limit: Int = 3) -> [IOSCalendarEventItem] {
+        Array(todayEvents.filter { $0.endDate > now }.prefix(limit))
+    }
+}
+
 /// Interactive Top-Overscroll Pull-to-Search modifier (Kavsoft-style expanding search bar).
 /// Uses `onScrollPhaseChange` + `onScrollGeometryChange` so:
 /// - Normal scrolling or momentum bounce at the top NEVER triggers or flashes search.
@@ -641,6 +806,12 @@ struct IOSPullDownToSearchModifier: ViewModifier {
             .onScrollGeometryChange(for: CGFloat.self) { geo in
                 geo.contentOffset.y + geo.contentInsets.top
             } action: { _, adjustedOffset in
+                IOSBottomBarCoordinator.shared.reportScroll(
+                    adjustedOffset: adjustedOffset,
+                    isInteracting: isInteracting,
+                    reduceMotion: reduceMotion
+                )
+
                 guard !isPresented && !coordinator.isExpanded else { return }
                 let overscroll = max(0, -adjustedOffset)
 

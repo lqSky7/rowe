@@ -49,6 +49,7 @@
 		9D312B2E44880CE73CCAE57B /* RoweCore in Frameworks */ = {isa = PBXBuildFile; productRef = 9DD3858C0C08D0F8BC968E8D /* RoweCore */; };
 		A24E77B9215EC585E0BD6958 /* IOSDownsyncWaveOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3464C597129B9FC1DD94E23 /* IOSDownsyncWaveOverlay.swift */; };
 		A430A478921786BF68FA1F81 /* RoweSyncActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62247FDDB050BC1CB69EE2E5 /* RoweSyncActivityAttributes.swift */; };
+		A57A20774EE844BC686B6A7D /* IOSMorphingGlassTabBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7772566C3F14012C234F9C0 /* IOSMorphingGlassTabBar.swift */; };
 		A891649AB34B58361D36197E /* IOSClassesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8338419018D1A3DE919FC9C /* IOSClassesView.swift */; };
 		AB653E34F1318F29E9FA4AE9 /* Engine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52F3B51188682528A82494DE /* Engine.swift */; };
 		AFB11AD3742CF7ACBC4186DE /* RoweIsometricArtwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70B77D8CC939492D1725423F /* RoweIsometricArtwork.swift */; };
@@ -116,6 +117,7 @@
 		B04B015C02E37F5071C3F41F /* GlassGlowStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlassGlowStyle.swift; sourceTree = "<group>"; };
 		B2BD0BD53D2CE2B9928A653A /* IOSCalendarTasksView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSCalendarTasksView.swift; sourceTree = "<group>"; };
 		B6A6A132B0AE73E95BBF4541 /* RoweAudioService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoweAudioService.swift; sourceTree = "<group>"; };
+		B7772566C3F14012C234F9C0 /* IOSMorphingGlassTabBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSMorphingGlassTabBar.swift; sourceTree = "<group>"; };
 		B8AC9421B27EB644FEBBD6B9 /* IOSPinComposerOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSPinComposerOverlay.swift; sourceTree = "<group>"; };
 		B97B9AEE999268B172570B5B /* IOSCompactImagePicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSCompactImagePicker.swift; sourceTree = "<group>"; };
 		BD84FFD54C5DD23016D8B901 /* IOSLiveActivitySyncManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSLiveActivitySyncManager.swift; sourceTree = "<group>"; };
@@ -210,6 +212,7 @@
 			isa = PBXGroup;
 			children = (
 				5C23F4D2D85FE0E7E703B18D /* IOSExpandableSearchBar.swift */,
+				B7772566C3F14012C234F9C0 /* IOSMorphingGlassTabBar.swift */,
 				90D79DC0C4BED1E2F02DF418 /* IOSRootShellView.swift */,
 			);
 			path = Shell;
@@ -564,6 +567,7 @@
 				1CA45B826401D05FF9ECA710 /* IOSHomeView.swift in Sources */,
 				991337509930118B8D770024 /* IOSLiveActivitySyncManager.swift in Sources */,
 				27222CD69DDC8199123E32FF /* IOSLoginSheet.swift in Sources */,
+				A57A20774EE844BC686B6A7D /* IOSMorphingGlassTabBar.swift in Sources */,
 				C9471CB2278BB2EBF58B5D0D /* IOSPinComposerOverlay.swift in Sources */,
 				3418B1ABEDB820A37518C4C1 /* IOSPinLockSheet.swift in Sources */,
 				83729CF877885E2F38796C5B /* IOSPinMediaCameraBubble.swift in Sources */,

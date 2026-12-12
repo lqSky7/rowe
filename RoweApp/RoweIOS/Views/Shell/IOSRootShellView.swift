@@ -130,6 +130,7 @@ struct IOSRootShellView: View {
     @State private var searchDismissOpacity: Double = 1.0
     @State private var isDismissingSearchBySwipe: Bool = false
     @Bindable private var searchCoordinator = IOSExpandableSearchCoordinator.shared
+    @Bindable private var bottomBarCoordinator = IOSBottomBarCoordinator.shared
     @State private var flightCoordinator = IOSTaskFlightCoordinator()
     @State private var downsyncWaveCoordinator = IOSDownsyncWaveCoordinator()
     @State private var pinBubbleCoordinator = IOSPinBubbleCoordinator()
@@ -189,7 +190,6 @@ struct IOSRootShellView: View {
     }
 
     private var shouldHidePlusOnCurrentHomeRoute: Bool {
-        if selectedTab == .events { return true }
         guard selectedTab == .home, let last = activePath.last else { return false }
         switch last {
         case .connections, .sharedWithMe:
@@ -329,6 +329,7 @@ struct IOSRootShellView: View {
             .onChange(of: selectedTab) { _, tab in
                 IOSNavigationPersistence.saveTab(tab)
                 syncStoreDestination(for: tab)
+                bottomBarCoordinator.resetOnTabChange(reduceMotion: store.settings.reduceAnimations)
             }
             .onChange(of: homePath) { _, path in
                 IOSNavigationPersistence.savePath(path, for: .home)
@@ -429,7 +430,7 @@ struct IOSRootShellView: View {
                 pinboardPath: $pinboardPath,
                 calendarPath: $calendarPath,
                 eventsPath: $eventsPath,
-                hidesTabBar: shouldHideBottomControls,
+                hidesTabBar: true,
                 preferredScheme: preferredScheme,
                 resolvedAccent: resolvedAccent,
                 flightCoordinator: flightCoordinator,
@@ -508,70 +509,110 @@ struct IOSRootShellView: View {
                 .allowsHitTesting(showQuickAddSheet || showPinQuickAddSheet)
                 .animation(.easeInOut(duration: 0.18), value: showQuickAddSheet || showPinQuickAddSheet)
 
-            // Native iOS 26 Liquid Glass morph between '+' button and Task / Pin Composer inside one shared
-            // ignoresSafeArea coordinate space so the keyboard never cancels or snaps the morph
-            if !shouldHideBottomControls {
+            // Morphing Liquid Glass Bottom Tab Bar (5 tabs ↔ 1 icon + Ambient Status/Calendar Pill + Morphing Quick-Create)
+            if !shouldHideBottomControls && !showQuickAddSheet && !showPinQuickAddSheet {
+                let hidePlusForBubbleOrb = (isPinboardRootOpen && store.settings.crazyPinboardComposer)
+                    || (isCalendarPageOpen && store.settings.crazyCalendarTaskComposer)
+                    || shouldHidePlusOnCurrentHomeRoute
+                let hideDuringFlight = flightCoordinator.activeFlight != nil
+
+                IOSMorphingGlassTabBar(
+                    store: store,
+                    coordinator: bottomBarCoordinator,
+                    selectedTab: $selectedTab,
+                    resolvedAccent: resolvedAccent,
+                    hideQuickCreatePlus: hidePlusForBubbleOrb || hideDuringFlight,
+                    onSelectTab: { tab in
+                        if tab == selectedTab {
+                            switch tab {
+                            case .home: if !homePath.isEmpty { homePath.removeAll() }
+                            case .classes: if !classesPath.isEmpty { classesPath.removeAll() }
+                            case .pinboard: if !pinboardPath.isEmpty { pinboardPath.removeAll() }
+                            case .calendar: if !calendarPath.isEmpty { calendarPath.removeAll() }
+                            case .events: if !eventsPath.isEmpty { eventsPath.removeAll() }
+                            }
+                        } else {
+                            selectedTab = tab
+                        }
+                    },
+                    onPrimaryCreate: {
+                        if selectedTab == .calendar {
+                            IOSHaptics.shared.playComposerMorphHaptic(expanding: true)
+                            composerDragOffsetY = 0
+                            composerDismissOpacity = 1.0
+                            isDismissingComposerBySwipe = false
+                            editingTaskItem = nil
+                            quickAddDefaultDate = Calendar.current.startOfDay(for: Date())
+                            withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
+                                showQuickAddSheet = true
+                            }
+                        } else if selectedTab == .pinboard {
+                            openPinComposerFromTap(screenSize: UIScreen.main.bounds.size)
+                        } else if selectedTab == .classes {
+                            IOSHaptics.shared.tap()
+                            IOSKeyboard.dismiss()
+                            showNewClassSheet = true
+                        } else {
+                            IOSHaptics.shared.tap()
+                            IOSKeyboard.dismiss()
+                            let doc = store.createDocument(folderId: activeFolderIdForCreation, openImmediately: false)
+                            homePath.append(.document(doc.id))
+                        }
+                    },
+                    onCreateDoc: {
+                        IOSKeyboard.dismiss()
+                        let doc = store.createDocument(folderId: activeFolderIdForCreation, openImmediately: false)
+                        selectedTab = .home
+                        homePath.append(.document(doc.id))
+                    },
+                    onCreateTask: {
+                        IOSHaptics.shared.playComposerMorphHaptic(expanding: true)
+                        composerDragOffsetY = 0
+                        composerDismissOpacity = 1.0
+                        isDismissingComposerBySwipe = false
+                        editingTaskItem = nil
+                        quickAddDefaultDate = Calendar.current.startOfDay(for: Date())
+                        withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
+                            showQuickAddSheet = true
+                        }
+                    },
+                    onCreatePin: {
+                        openPinComposerFromTap(screenSize: UIScreen.main.bounds.size)
+                    },
+                    onCreateClass: {
+                        IOSKeyboard.dismiss()
+                        showNewClassSheet = true
+                    },
+                    onOpenSearch: {
+                        searchCoordinator.expand(store: store, reduceMotion: store.settings.reduceAnimations)
+                    },
+                    onOpenCalendarTab: {
+                        selectedTab = .events
+                    },
+                    onTabBarFrameChange: { rect in
+                        tabBarPillRect = rect
+                        if rect.width > 60 {
+                            flightCoordinator.calendarTabCenter = CGPoint(
+                                x: rect.minX + rect.width * 0.52,
+                                y: rect.midY
+                            )
+                        }
+                    }
+                )
+                .opacity(Double(max(0, 1 - searchBlurProgress * 1.6)))
+                .allowsHitTesting(searchBlurProgress < 0.05)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+
+            // Expanded Task / Pin Composer inside one shared ignoresSafeArea coordinate space
+            if !shouldHideBottomControls && (showQuickAddSheet || showPinQuickAddSheet) {
                 GeometryReader { geo in
-                    let buttonSize: CGFloat = tabBarPillRect.height > 44
-                        ? min(max(tabBarPillRect.height - 8, 48), 52)
-                        : 50
-                    let centerY: CGFloat = tabBarPillRect.midY > 0
-                        ? tabBarPillRect.midY
-                        : (geo.size.height - 52)
-                    let collapsedBottom = max(12, geo.size.height - centerY - buttonSize / 2)
                     let expandedBottom = max(keyboardHeight + 12, geo.safeAreaInsets.bottom + 14)
-                    let hideDuringFlight = flightCoordinator.activeFlight != nil && !showQuickAddSheet
 
                     IOSGlassMorphContainer(spacing: 24) {
                         ZStack(alignment: .bottomTrailing) {
                             Color.clear
                                 .allowsHitTesting(false)
-
-                            if !showQuickAddSheet && !showPinQuickAddSheet && !shouldHidePlusOnCurrentHomeRoute {
-                                if (isPinboardRootOpen && store.settings.crazyPinboardComposer) || (isCalendarPageOpen && store.settings.crazyCalendarTaskComposer) {
-                                    Color.clear
-                                        .frame(width: 1, height: 1)
-                                        .allowsHitTesting(false)
-                                } else {
-                                    Button {
-                                        if selectedTab == .calendar {
-                                            IOSHaptics.shared.playComposerMorphHaptic(expanding: true)
-                                            composerDragOffsetY = 0
-                                            composerDismissOpacity = 1.0
-                                            isDismissingComposerBySwipe = false
-                                            editingTaskItem = nil
-                                            quickAddDefaultDate = Calendar.current.startOfDay(for: Date())
-                                            withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
-                                                showQuickAddSheet = true
-                                            }
-                                        } else if selectedTab == .pinboard {
-                                            openPinComposerFromTap(screenSize: geo.size)
-                                        } else if selectedTab == .classes {
-                                            IOSHaptics.shared.tap()
-                                            IOSKeyboard.dismiss()
-                                            showNewClassSheet = true
-                                        } else {
-                                            IOSHaptics.shared.tap()
-                                            IOSKeyboard.dismiss()
-                                            let doc = store.createDocument(folderId: activeFolderIdForCreation, openImmediately: false)
-                                            homePath.append(.document(doc.id))
-                                        }
-                                    } label: {
-                                        RoweIcon("plus", size: 22, weight: .semibold)
-                                            .foregroundStyle(.primary)
-                                            .frame(width: buttonSize, height: buttonSize)
-                                            .contentShape(Circle())
-                                    }
-                                    .buttonStyle(RowePressScaleStyle())
-                                    .roweIOSGlass(in: Circle(), interactive: true)
-                                    .roweIOSGlassMorphID("taskComposerMorph", in: composerMorphNS)
-                                    .opacity(hideDuringFlight ? 0 : 1)
-                                    .scaleEffect(hideDuringFlight ? 0.72 : 1)
-                                    .animation(.spring(response: 0.34, dampingFraction: 0.82), value: hideDuringFlight)
-                                    .padding(.trailing, 18)
-                                    .padding(.bottom, collapsedBottom)
-                                }
-                            }
 
                             if showQuickAddSheet {
                                 IOSQuickAddTaskCard(
