@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.53",
+          "buildVersion": "49",
+          "date": "2026-12-12",
+          "localizedDescription": "DistortionWavesKit with pressure enabled for Crazy Sync, Vault PIN Unlock, Sign In, MCP/API Connection Creation, and Onboarding",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.53/Rowe-1.0.53.ipa",
+          "size": 9939773,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.51",
           "buildVersion": "47",
           "date": "2026-12-12",
