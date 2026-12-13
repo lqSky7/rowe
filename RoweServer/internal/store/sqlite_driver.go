@@ -354,6 +354,12 @@ func (s *sqliteDB) execLocked(query string, args ...any) error {
 // withTx executes fn inside an atomic SQLite transaction (BEGIN IMMEDIATE / COMMIT / ROLLBACK)
 // while holding the writer mutex so concurrent writers never interleave statements inside the tx.
 func (s *sqliteDB) withTx(fn func() error) error {
+	return s.withTxAfterCommit(fn, nil)
+}
+
+// withTxAfterCommit runs fn inside an atomic transaction and, if COMMIT succeeds, invokes onCommit
+// while still holding the writer mutex so write-through caches stay strictly serialized with commits.
+func (s *sqliteDB) withTxAfterCommit(fn func() error, onCommit func()) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.writer == nil {
@@ -369,6 +375,9 @@ func (s *sqliteDB) withTx(fn func() error) error {
 	if err := s.writer.exec("COMMIT;"); err != nil {
 		_ = s.writer.exec("ROLLBACK;")
 		return err
+	}
+	if onCommit != nil {
+		onCommit()
 	}
 	return nil
 }
