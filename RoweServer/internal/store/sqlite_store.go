@@ -5,13 +5,23 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"time"
 
 	"rowe-server/internal/model"
 )
 
+type userWatermarkState struct {
+	maxUpdatedAtMs int64
+	seq            uint64
+	loaded         bool
+}
+
 type SQLiteStore struct {
-	db *sqliteDB
+	db          *sqliteDB
+	txLastMs    map[string]int64 // guarded by s.db.mu (strict monotonic commit timestamps per user)
+	wmMu        sync.RWMutex
+	watermarks  map[string]*userWatermarkState
 }
 
 func NewSQLiteStore(path string) (*SQLiteStore, error) {
@@ -19,7 +29,11 @@ func NewSQLiteStore(path string) (*SQLiteStore, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &SQLiteStore{db: db}
+	s := &SQLiteStore{
+		db:         db,
+		txLastMs:   make(map[string]int64),
+		watermarks: make(map[string]*userWatermarkState),
+	}
 	if err := s.migrate(); err != nil {
 		_ = db.close()
 		return nil, err
@@ -328,8 +342,100 @@ func (s *SQLiteStore) GetVaultKey(_ context.Context, userID string) (*model.Vaul
 
 // MARK: - Documents & Delta Sync
 
+// nextCommitTimestampLocked returns a strictly monotonic per-user Unix-millisecond timestamp.
+// Must be called while holding s.db.mu (inside withTx or writer lock).
+func (s *SQLiteStore) nextCommitTimestampLocked(userID string) (int64, int64, error) {
+	prev, ok := s.txLastMs[userID]
+	if !ok {
+		if err := s.db.queryRowsLocked(
+			`SELECT COALESCE(MAX(updated_at), 0) FROM documents WHERE user_id = ?`,
+			[]any{userID},
+			func(cols []any) error {
+				prev = asInt64(cols[0])
+				return nil
+			},
+		); err != nil {
+			return 0, 0, err
+		}
+		s.txLastMs[userID] = prev
+	}
+	nowMs := time.Now().UTC().UnixMilli()
+	if nowMs <= prev {
+		nowMs = prev + 1
+	}
+	return prev, nowMs, nil
+}
+
+func (s *SQLiteStore) recordUserCommitWatermark(userID string, commitMs int64) {
+	s.wmMu.Lock()
+	st, ok := s.watermarks[userID]
+	if !ok {
+		st = &userWatermarkState{}
+		s.watermarks[userID] = st
+	}
+	if commitMs > st.maxUpdatedAtMs {
+		st.maxUpdatedAtMs = commitMs
+	}
+	st.seq++
+	st.loaded = true
+	s.wmMu.Unlock()
+}
+
+func (s *SQLiteStore) GetUserWatermark(_ context.Context, userID string) (int64, uint64, error) {
+	s.wmMu.RLock()
+	st, ok := s.watermarks[userID]
+	if ok && st.loaded {
+		ms, seq := st.maxUpdatedAtMs, st.seq
+		s.wmMu.RUnlock()
+		return ms, seq, nil
+	}
+	s.wmMu.RUnlock()
+
+	var maxMs int64
+	if err := s.db.queryRows(
+		`SELECT COALESCE(MAX(updated_at), 0) FROM documents WHERE user_id = ?`,
+		[]any{userID},
+		func(cols []any) error {
+			maxMs = asInt64(cols[0])
+			return nil
+		},
+	); err != nil {
+		return 0, 0, err
+	}
+
+	s.wmMu.Lock()
+	st, ok = s.watermarks[userID]
+	if !ok {
+		st = &userWatermarkState{maxUpdatedAtMs: maxMs, seq: 1, loaded: true}
+		s.watermarks[userID] = st
+	} else {
+		if maxMs > st.maxUpdatedAtMs {
+			st.maxUpdatedAtMs = maxMs
+		}
+		if st.seq == 0 {
+			st.seq = 1
+		}
+		st.loaded = true
+	}
+	ms, seq := st.maxUpdatedAtMs, st.seq
+	s.wmMu.Unlock()
+	return ms, seq, nil
+}
+
+func (s *SQLiteStore) HasOtherDocumentsSince(_ context.Context, userID, excludeDocID string, sinceMs int64) (bool, error) {
+	found := false
+	err := s.db.queryRows(
+		`SELECT 1 FROM documents WHERE user_id = ? AND updated_at > ? AND id != ? LIMIT 1`,
+		[]any{userID, sinceMs, excludeDocID},
+		func(_ []any) error {
+			found = true
+			return nil
+		},
+	)
+	return found, err
+}
+
 func (s *SQLiteStore) UpsertDocument(_ context.Context, doc *model.SyncDocument) (*model.SyncDocument, error) {
-	now := time.Now().UTC()
 	// Strict zero-knowledge invariant: locked notes must NEVER store plaintext payload_json.
 	if doc.IsLocked {
 		doc.PayloadJSON = ""
@@ -339,45 +445,103 @@ func (s *SQLiteStore) UpsertDocument(_ context.Context, doc *model.SyncDocument)
 		deletedArg = doc.DeletedAt.UTC().UnixMilli()
 	}
 
-	err := s.db.exec(
-		`INSERT INTO documents (
-			id, user_id, space_id, folder_id, title, is_locked,
-			payload_json, encrypted_payload, is_starred, is_trashed,
-			version, updated_at, deleted_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(user_id, id) DO UPDATE SET
-			space_id = excluded.space_id,
-			folder_id = excluded.folder_id,
-			title = excluded.title,
-			is_locked = excluded.is_locked,
-			payload_json = excluded.payload_json,
-			encrypted_payload = excluded.encrypted_payload,
-			is_starred = excluded.is_starred,
-			is_trashed = excluded.is_trashed,
-			version = documents.version + 1,
-			updated_at = excluded.updated_at,
-			deleted_at = excluded.deleted_at`,
-		doc.ID, doc.UserID, doc.SpaceID, doc.FolderID, doc.Title, doc.IsLocked,
-		doc.PayloadJSON, doc.EncryptedPayload, doc.IsStarred, doc.IsTrashed,
-		max64(1, doc.Version), now.UnixMilli(), deletedArg,
-	)
+	var commitMs int64
+	err := s.db.withTx(func() error {
+		_, nextMs, err := s.nextCommitTimestampLocked(doc.UserID)
+		if err != nil {
+			return err
+		}
+		commitMs = nextMs
+		if err := s.db.execLocked(
+			`INSERT INTO documents (
+				id, user_id, space_id, folder_id, title, is_locked,
+				payload_json, encrypted_payload, is_starred, is_trashed,
+				version, updated_at, deleted_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(user_id, id) DO UPDATE SET
+				space_id = excluded.space_id,
+				folder_id = excluded.folder_id,
+				title = excluded.title,
+				is_locked = excluded.is_locked,
+				payload_json = excluded.payload_json,
+				encrypted_payload = excluded.encrypted_payload,
+				is_starred = excluded.is_starred,
+				is_trashed = excluded.is_trashed,
+				version = documents.version + 1,
+				updated_at = excluded.updated_at,
+				deleted_at = excluded.deleted_at`,
+			doc.ID, doc.UserID, doc.SpaceID, doc.FolderID, doc.Title, doc.IsLocked,
+			doc.PayloadJSON, doc.EncryptedPayload, doc.IsStarred, doc.IsTrashed,
+			max64(1, doc.Version), commitMs, deletedArg,
+		); err != nil {
+			return err
+		}
+		s.txLastMs[doc.UserID] = commitMs
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
+	s.recordUserCommitWatermark(doc.UserID, commitMs)
 	return s.GetDocument(context.Background(), doc.UserID, doc.ID)
 }
 
 // UpsertDocumentsBatch atomically upserts all documents in a single SQLite transaction.
 // Identical no-op pushes skip the SQLite write so they never churn WAL/freelist pages or bump version/updated_at.
-func (s *SQLiteStore) UpsertDocumentsBatch(_ context.Context, docs []model.SyncDocument) ([]model.SyncDocument, error) {
-	saved := make([]model.SyncDocument, 0, len(docs))
+func (s *SQLiteStore) UpsertDocumentsBatch(ctx context.Context, docs []model.SyncDocument) ([]model.SyncDocument, error) {
 	if len(docs) == 0 {
-		return saved, nil
+		return make([]model.SyncDocument, 0), nil
 	}
-	nowMs := time.Now().UTC().UnixMilli()
+	res, err := s.UpsertDocumentsBatchWithOptions(ctx, docs[0].UserID, docs, PushBatchOptions{})
+	if err != nil {
+		return nil, err
+	}
+	return res.Saved, nil
+}
+
+const (
+	maxInlineRemoteUpdates      = 20
+	maxInlineRemoteUpdatesBytes = 2 << 20 // 2 MiB cap for inline piggybacked remoteUpdates
+)
+
+// UpsertDocumentsBatchWithOptions executes an atomic batch upsert with optional Optimistic Concurrency Control (OCC)
+// and single-RTT watermark safety (piggybacking unseen remote updates since opts.SinceMs when non-empty).
+func (s *SQLiteStore) UpsertDocumentsBatchWithOptions(_ context.Context, userID string, docs []model.SyncDocument, opts PushBatchOptions) (*PushBatchResult, error) {
+	res := &PushBatchResult{
+		Saved: make([]model.SyncDocument, 0, len(docs)),
+	}
+	if len(docs) == 0 {
+		maxMs, _, err := s.GetUserWatermark(context.Background(), userID)
+		if err != nil {
+			return nil, err
+		}
+		if maxMs == 0 {
+			maxMs = max64(1, time.Now().UTC().UnixMilli()-1)
+		}
+		res.ServerTimeMs = maxMs
+		res.WatermarkSafe = (opts.SinceMs > 0 && maxMs <= opts.SinceMs)
+		return res, nil
+	}
+
+	var wroteAny bool
+	var commitMs int64
+	var prevUserMaxMs int64
+	pushedIDs := make(map[string]struct{}, len(docs))
+
 	err := s.db.withTx(func() error {
+		prev, nextMs, err := s.nextCommitTimestampLocked(userID)
+		if err != nil {
+			return err
+		}
+		prevUserMaxMs = prev
+		commitMs = nextMs
+
 		for i := range docs {
 			doc := docs[i]
+			if doc.UserID == "" {
+				doc.UserID = userID
+			}
+			pushedIDs[doc.ID] = struct{}{}
 			if doc.IsLocked {
 				doc.PayloadJSON = ""
 			}
@@ -390,7 +554,6 @@ func (s *SQLiteStore) UpsertDocumentsBatch(_ context.Context, docs []model.SyncD
 				hasIncomingDeleted = true
 			}
 
-			// Check if an identical row already exists so no-op pushes don't bloat WAL/freelist or trigger false sync loops.
 			var existing *model.SyncDocument
 			if err := s.db.queryRowsLocked(
 				`SELECT id, user_id, space_id, folder_id, title, is_locked,
@@ -407,6 +570,7 @@ func (s *SQLiteStore) UpsertDocumentsBatch(_ context.Context, docs []model.SyncD
 				return err
 			}
 
+			identicalToExisting := false
 			if existing != nil {
 				existingHasDeleted := existing.DeletedAt != nil
 				sameDeleted := existingHasDeleted == hasIncomingDeleted &&
@@ -420,7 +584,22 @@ func (s *SQLiteStore) UpsertDocumentsBatch(_ context.Context, docs []model.SyncD
 					existing.IsStarred == doc.IsStarred &&
 					existing.IsTrashed == doc.IsTrashed &&
 					sameDeleted {
-					saved = append(saved, *existing)
+					identicalToExisting = true
+				}
+			}
+
+			if identicalToExisting {
+				res.Saved = append(res.Saved, *existing)
+				continue
+			}
+
+			// Optimistic Concurrency Control (OCC):
+			// Protect concurrent edits from being silently clobbered during fastPush or versioned pushes.
+			if existing != nil {
+				versionMismatch := doc.BaseVersion > 0 && existing.Version != doc.BaseVersion
+				firstWriteCollision := opts.FastPush && doc.BaseVersion == 0
+				if versionMismatch || firstWriteCollision {
+					res.Conflicts = append(res.Conflicts, *existing)
 					continue
 				}
 			}
@@ -445,31 +624,88 @@ func (s *SQLiteStore) UpsertDocumentsBatch(_ context.Context, docs []model.SyncD
 					deleted_at = excluded.deleted_at`,
 				doc.ID, doc.UserID, doc.SpaceID, doc.FolderID, doc.Title, doc.IsLocked,
 				doc.PayloadJSON, doc.EncryptedPayload, doc.IsStarred, doc.IsTrashed,
-				max64(1, doc.Version), nowMs, deletedArg,
+				max64(1, doc.Version), commitMs, deletedArg,
 			); err != nil {
 				return err
 			}
+			wroteAny = true
+			res.ChangedIDs = append(res.ChangedIDs, doc.ID)
+
 			newVersion := max64(1, doc.Version)
 			if existing != nil {
 				newVersion = existing.Version + 1
 			}
 			out := doc
+			out.BaseVersion = 0
 			out.Version = newVersion
-			out.UpdatedAt = time.UnixMilli(nowMs).UTC()
+			out.UpdatedAt = time.UnixMilli(commitMs).UTC()
 			if hasIncomingDeleted {
 				delT := time.UnixMilli(incomingDeletedMs).UTC()
 				out.DeletedAt = &delT
 			} else {
 				out.DeletedAt = nil
 			}
-			saved = append(saved, out)
+			res.Saved = append(res.Saved, out)
+		}
+
+		if wroteAny {
+			s.txLastMs[userID] = commitMs
+			res.ServerTimeMs = commitMs
+		} else if prevUserMaxMs > 0 {
+			res.ServerTimeMs = prevUserMaxMs
+		} else {
+			res.ServerTimeMs = max64(1, time.Now().UTC().UnixMilli()-1)
+		}
+
+		// Single-RTT watermark safety: when client provides SinceMs, check if any other docs changed since SinceMs.
+		if opts.SinceMs > 0 {
+			if prevUserMaxMs <= opts.SinceMs {
+				// Fast path (99% case): zero other documents changed since client's watermark -> zero SQL queries!
+				res.WatermarkSafe = len(res.Conflicts) == 0
+			} else {
+				var inlineBytes int
+				truncated := false
+				if err := s.db.queryRowsLocked(
+					`SELECT id, user_id, space_id, folder_id, title, is_locked,
+					        payload_json, encrypted_payload, is_starred, is_trashed,
+					        version, updated_at, deleted_at
+					 FROM documents WHERE user_id = ? AND updated_at > ?
+					 ORDER BY updated_at ASC`,
+					[]any{userID, opts.SinceMs},
+					func(cols []any) error {
+						d := scanDocument(cols)
+						if _, wasPushed := pushedIDs[d.ID]; wasPushed {
+							return nil
+						}
+						if wroteAny && d.UpdatedAt.UTC().UnixMilli() >= commitMs {
+							return nil
+						}
+						docBytes := len(d.PayloadJSON) + len(d.EncryptedPayload) + len(d.Title) + 128
+						if len(res.RemoteUpdates) >= maxInlineRemoteUpdates ||
+							(len(res.RemoteUpdates) > 0 && inlineBytes+docBytes > maxInlineRemoteUpdatesBytes) {
+							truncated = true
+							return nil
+						}
+						res.RemoteUpdates = append(res.RemoteUpdates, d)
+						inlineBytes += docBytes
+						return nil
+					},
+				); err != nil {
+					return err
+				}
+				res.HasMoreRemoteChanges = truncated
+				res.WatermarkSafe = !truncated && len(res.Conflicts) == 0
+			}
 		}
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	return saved, nil
+	if wroteAny {
+		s.recordUserCommitWatermark(userID, commitMs)
+	}
+	return res, nil
 }
 
 func (s *SQLiteStore) GetDocument(_ context.Context, userID, docID string) (*model.SyncDocument, error) {
@@ -496,6 +732,13 @@ func (s *SQLiteStore) GetDocument(_ context.Context, userID, docID string) (*mod
 }
 
 func (s *SQLiteStore) ListDocumentsSince(_ context.Context, userID string, since time.Time) ([]model.SyncDocument, error) {
+	docs, _, _, err := s.ListDocumentsSinceSnapshot(context.Background(), userID, since.UTC().UnixMilli())
+	return docs, err
+}
+
+// ListDocumentsSinceSnapshot returns all documents updated strictly after sinceMs along with an exact
+// snapshot-consistent server watermark (guaranteed <= any uncommitted concurrent write's updated_at).
+func (s *SQLiteStore) ListDocumentsSinceSnapshot(_ context.Context, userID string, sinceMs int64) ([]model.SyncDocument, int64, uint64, error) {
 	docs := make([]model.SyncDocument, 0)
 	err := s.db.queryRows(
 		`SELECT id, user_id, space_id, folder_id, title, is_locked,
@@ -503,24 +746,61 @@ func (s *SQLiteStore) ListDocumentsSince(_ context.Context, userID string, since
 		        version, updated_at, deleted_at
 		 FROM documents WHERE user_id = ? AND updated_at > ?
 		 ORDER BY updated_at ASC`,
-		[]any{userID, since.UTC().UnixMilli()},
+		[]any{userID, sinceMs},
 		func(cols []any) error {
 			docs = append(docs, scanDocument(cols))
 			return nil
 		},
 	)
-	return docs, err
+	if err != nil {
+		return nil, 0, 0, err
+	}
+
+	var snapServerTime int64
+	if len(docs) > 0 {
+		snapServerTime = docs[len(docs)-1].UpdatedAt.UTC().UnixMilli()
+	} else if sinceMs > 0 {
+		snapServerTime = sinceMs
+	} else {
+		// Empty workspace full pull: return > 0 so client marks initial sync complete,
+		// while staying strictly below any concurrent write starting at time.Now().
+		snapServerTime = max64(1, time.Now().UTC().UnixMilli()-1)
+	}
+
+	s.wmMu.RLock()
+	var seq uint64
+	if st, ok := s.watermarks[userID]; ok {
+		seq = st.seq
+	}
+	s.wmMu.RUnlock()
+	if seq == 0 {
+		seq = 1
+	}
+	return docs, snapServerTime, seq, nil
 }
 
 func (s *SQLiteStore) DeleteDocument(_ context.Context, userID, docID string) error {
-	now := time.Now().UTC().UnixMilli()
-	if err := s.db.exec(
-		`UPDATE documents SET deleted_at = ?, updated_at = ?, payload_json = '', encrypted_payload = '', version = version + 1
-		 WHERE user_id = ? AND id = ?`,
-		now, now, userID, docID,
-	); err != nil {
+	var commitMs int64
+	err := s.db.withTx(func() error {
+		_, nextMs, err := s.nextCommitTimestampLocked(userID)
+		if err != nil {
+			return err
+		}
+		commitMs = nextMs
+		if err := s.db.execLocked(
+			`UPDATE documents SET deleted_at = ?, updated_at = ?, payload_json = '', encrypted_payload = '', version = version + 1
+			 WHERE user_id = ? AND id = ?`,
+			commitMs, commitMs, userID, docID,
+		); err != nil {
+			return err
+		}
+		s.txLastMs[userID] = commitMs
+		return nil
+	})
+	if err != nil {
 		return err
 	}
+	s.recordUserCommitWatermark(userID, commitMs)
 	_ = s.db.exec(`PRAGMA incremental_vacuum(200);`)
 	return nil
 }

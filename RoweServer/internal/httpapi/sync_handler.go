@@ -25,20 +25,44 @@ func NewSyncHandler(st store.Store, hub *EventHub) *SyncHandler {
 
 type syncPushRequest struct {
 	Documents  []model.SyncDocument `json:"documents"`
+	SinceMs    int64                `json:"sinceMs,omitempty"`
+	FastPush   bool                 `json:"fastPush,omitempty"`
 	CompactAck bool                 `json:"compactAck,omitempty"`
 }
 
-// Pull returns all documents updated after `since` (Unix milliseconds, default 0 = full sync).
+// Pull returns all documents updated strictly after `since` (Unix milliseconds, default 0 = full sync).
+// Supports O(1) in-memory watermark short-circuiting and conditional ETag / 304 Not Modified validation.
 func (h *SyncHandler) Pull(w http.ResponseWriter, r *http.Request) {
 	userID := middleware.UserIDFromContext(r.Context())
-	var since time.Time
+	var sinceMs int64
 	if raw := r.URL.Query().Get("since"); raw != "" {
 		if ms, err := strconv.ParseInt(raw, 10, 64); err == nil && ms > 0 {
-			since = time.UnixMilli(ms).UTC()
+			sinceMs = ms
 		}
 	}
 
-	docs, err := h.store.ListDocumentsSince(r.Context(), userID, since)
+	// Fast path: O(1) RAM watermark check when nothing changed since sinceMs (zero SQLite queries).
+	if sinceMs > 0 {
+		if maxMs, seq, err := h.store.GetUserWatermark(r.Context(), userID); err == nil && maxMs <= sinceMs {
+			etag := fmt.Sprintf(`"u-%d-%d"`, maxMs, seq)
+			w.Header().Set("ETag", etag)
+			if strings.TrimSpace(r.Header.Get("If-None-Match")) == etag {
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+			serverTime := sinceMs
+			if maxMs > serverTime {
+				serverTime = maxMs
+			}
+			writeJSON(w, http.StatusOK, map[string]any{
+				"serverTime": serverTime,
+				"documents":  []model.SyncDocument{},
+			})
+			return
+		}
+	}
+
+	docs, snapServerTime, seq, err := h.store.ListDocumentsSinceSnapshot(r.Context(), userID, sinceMs)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not pull documents")
 		return
@@ -48,14 +72,20 @@ func (h *SyncHandler) Pull(w http.ResponseWriter, r *http.Request) {
 			docs[i].PayloadJSON = normalizeClassPayloadForSync(docs[i].PayloadJSON)
 		}
 	}
+	etag := fmt.Sprintf(`"u-%d-%d"`, snapServerTime, seq)
+	w.Header().Set("ETag", etag)
+	if sinceMs > 0 && len(docs) == 0 && strings.TrimSpace(r.Header.Get("If-None-Match")) == etag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"serverTime": time.Now().UTC().UnixMilli(),
+		"serverTime": snapServerTime,
 		"documents":  docs,
 	})
 }
 
-// Push upserts a batch of documents, enforcing zero-knowledge rules on locked notes,
-// and notifies all connected SSE clients for this user immediately.
+// Push upserts a batch of documents atomically with optional OCC version checks, compact ACKs,
+// and single-RTT watermark safety (piggybacking unseen remote updates since `sinceMs`).
 func (h *SyncHandler) Push(w http.ResponseWriter, r *http.Request) {
 	userID := middleware.UserIDFromContext(r.Context())
 	var req syncPushRequest
@@ -82,51 +112,68 @@ func (h *SyncHandler) Push(w http.ResponseWriter, r *http.Request) {
 		toSave = append(toSave, doc)
 	}
 
-	beforePushMs := time.Now().UTC().UnixMilli()
-	saved, err := h.store.UpsertDocumentsBatch(r.Context(), toSave)
+	res, err := h.store.UpsertDocumentsBatchWithOptions(r.Context(), userID, toSave, store.PushBatchOptions{
+		SinceMs:  req.SinceMs,
+		FastPush: req.FastPush,
+	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to sync document batch")
 		return
 	}
 
-	nowMs := time.Now().UTC().UnixMilli()
 	originDeviceID := r.Header.Get("X-Rowe-Device-Id")
-	changedCount := 0
-	lastChangedID := ""
-	for i := range saved {
-		if saved[i].UpdatedAt.UTC().UnixMilli() >= beforePushMs {
-			changedCount++
-			lastChangedID = saved[i].ID
-		}
-	}
-	if changedCount > 0 && h.hub != nil {
+	if len(res.ChangedIDs) > 0 && h.hub != nil {
 		evtDocID := ""
-		if changedCount == 1 {
-			evtDocID = lastChangedID
+		if len(res.ChangedIDs) == 1 {
+			evtDocID = res.ChangedIDs[0]
 		}
 		h.hub.Publish(userID, SyncEvent{
 			Type:           "doc.updated",
 			DocID:          evtDocID,
 			OriginDeviceID: originDeviceID,
-			ServerTime:     nowMs,
+			ServerTime:     res.ServerTimeMs,
 		})
 	}
 
-	ackDocs := saved
+	ackDocs := res.Saved
 	if req.CompactAck {
-		ackDocs = make([]model.SyncDocument, len(saved))
-		for i := range saved {
-			d := saved[i]
+		ackDocs = make([]model.SyncDocument, len(res.Saved))
+		for i := range res.Saved {
+			d := res.Saved[i]
 			d.PayloadJSON = ""
 			d.EncryptedPayload = ""
 			ackDocs[i] = d
 		}
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{
-		"serverTime": nowMs,
+	for i := range res.Conflicts {
+		if !res.Conflicts[i].IsLocked && strings.Contains(res.Conflicts[i].PayloadJSON, `"isClassDocument"`) {
+			res.Conflicts[i].PayloadJSON = normalizeClassPayloadForSync(res.Conflicts[i].PayloadJSON)
+		}
+	}
+	for i := range res.RemoteUpdates {
+		if !res.RemoteUpdates[i].IsLocked && strings.Contains(res.RemoteUpdates[i].PayloadJSON, `"isClassDocument"`) {
+			res.RemoteUpdates[i].PayloadJSON = normalizeClassPayloadForSync(res.RemoteUpdates[i].PayloadJSON)
+		}
+	}
+
+	resp := map[string]any{
+		"serverTime": res.ServerTimeMs,
 		"documents":  ackDocs,
-	})
+	}
+	if len(res.Conflicts) > 0 {
+		resp["conflicts"] = res.Conflicts
+	}
+	if req.SinceMs > 0 {
+		resp["watermarkSafe"] = res.WatermarkSafe
+		if len(res.RemoteUpdates) > 0 {
+			resp["remoteUpdates"] = res.RemoteUpdates
+		}
+		if res.HasMoreRemoteChanges {
+			resp["hasMoreRemoteChanges"] = true
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (h *SyncHandler) GetDocument(w http.ResponseWriter, r *http.Request) {
@@ -144,7 +191,19 @@ func (h *SyncHandler) GetDocument(w http.ResponseWriter, r *http.Request) {
 	if !doc.IsLocked && strings.Contains(doc.PayloadJSON, `"isClassDocument"`) {
 		doc.PayloadJSON = normalizeClassPayloadForSync(doc.PayloadJSON)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"document": doc})
+	resp := map[string]any{
+		"document":   doc,
+		"serverTime": doc.UpdatedAt.UTC().UnixMilli(),
+	}
+	if raw := r.URL.Query().Get("since"); raw != "" {
+		if sinceMs, err := strconv.ParseInt(raw, 10, 64); err == nil && sinceMs > 0 {
+			hasOther, err := h.store.HasOtherDocumentsSince(r.Context(), userID, docID, sinceMs)
+			if err == nil {
+				resp["watermarkSafe"] = !hasOther
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (h *SyncHandler) DeleteDocument(w http.ResponseWriter, r *http.Request) {
