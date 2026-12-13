@@ -3005,7 +3005,7 @@ public final class WorkspaceStore {
     }
 
     public func makeDraftConnection(kind: ConnectionKind, name: String? = nil) -> ConnectionItem {
-        let defaultName = kind == .mcp ? "Rowe Remote MCP (ChatGPT / Claude)" : "Rowe Workspace API"
+        let defaultName = kind == .mcp ? "Rowe MCP" : "Rowe Workspace API"
         let base = serverURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         return ConnectionItem(
             kind: kind,
@@ -3014,7 +3014,7 @@ public final class WorkspaceStore {
             documentScope: kind == .mcp ? .allDocuments : .dailyNotesAndTasks,
             selectedFolderIds: [],
             permission: .readAndWrite,
-            accessMode: .tokenRequired,
+            accessMode: kind == .mcp ? .oauthSignIn : .tokenRequired,
             tokenPrefix: nil,
             hasSecret: false,
             isSyncedWithServer: false
@@ -3109,7 +3109,7 @@ public final class WorkspaceStore {
             if let secret = result.secretToken, !secret.isEmpty {
                 lastIssuedConnectionSecrets[result.connection.id] = secret
                 lastConnectionSecretRevision &+= 1
-            } else if result.connection.accessMode != .tokenRequired {
+            } else if result.connection.accessMode == .publicAccess {
                 if lastIssuedConnectionSecrets.removeValue(forKey: result.connection.id) != nil {
                     lastConnectionSecretRevision &+= 1
                 }

@@ -568,3 +568,128 @@ func TestMCPClassCreateManageAndSmartPageBreaks(t *testing.T) {
 		t.Fatalf("expected trashed=true, got %+v", deleted)
 	}
 }
+
+func TestMCPOAuthConnectionClientIDAndSecret(t *testing.T) {
+	handler, cleanup := newTestServer(t)
+	defer cleanup()
+
+	reqJSON := func(method, targetURL, bearer string, body any) *httptest.ResponseRecorder {
+		var raw []byte
+		if body != nil {
+			raw, _ = json.Marshal(body)
+		}
+		req := httptest.NewRequest(method, targetURL, bytes.NewReader(raw))
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	reg := reqJSON(http.MethodPost, "https://rowe.example.test/api/v1/auth/register", "", map[string]any{
+		"email": "oauthconn@example.com", "password": "password123", "displayName": "OAuth Conn User",
+	})
+	var auth map[string]any
+	_ = json.Unmarshal(reg.Body.Bytes(), &auth)
+	jwt, _ := auth["accessToken"].(string)
+
+	// 1. Create an OAuth MCP connection -> receives endpointURL, id (Client ID), and secretToken (Client Secret)
+	createRec := reqJSON(http.MethodPost, "https://rowe.example.test/api/v1/connections", jwt, map[string]any{
+		"kind":          "MCP",
+		"name":          "Gemini Connected App",
+		"documentScope": "All Documents",
+		"permission":    "Read and Write",
+		"accessMode":    "OAuth (Sign-In Required)",
+	})
+	if createRec.Code != http.StatusCreated {
+		t.Fatalf("expected 201 create OAuth MCP connection, got %d: %s", createRec.Code, createRec.Body.String())
+	}
+	var createResp map[string]any
+	_ = json.Unmarshal(createRec.Body.Bytes(), &createResp)
+	conn := createResp["connection"].(map[string]any)
+	clientID, _ := conn["id"].(string)
+	mcpURL, _ := conn["endpointURL"].(string)
+	clientSecret, _ := createResp["secretToken"].(string)
+	if clientID == "" || !strings.HasPrefix(clientSecret, "rowe_cs_") || !strings.Contains(mcpURL, "/mcp/c/"+clientID) {
+		t.Fatalf("unexpected OAuth connection payload: id=%q secret=%q url=%q", clientID, clientSecret, mcpURL)
+	}
+
+	// 2. Wrong client_secret on client_credentials -> 401 invalid_client
+	badForm := url.Values{
+		"grant_type":    {"client_credentials"},
+		"client_id":     {clientID},
+		"client_secret": {"rowe_cs_wrong"},
+	}
+	badReq := httptest.NewRequest(http.MethodPost, "https://rowe.example.test/oauth/token", strings.NewReader(badForm.Encode()))
+	badReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	badRec := httptest.NewRecorder()
+	handler.ServeHTTP(badRec, badReq)
+	if badRec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for wrong client_secret, got %d: %s", badRec.Code, badRec.Body.String())
+	}
+
+	// 3. Valid client_credentials via HTTP Basic (client_secret_basic) -> 200 + working MCP JWT
+	basicForm := url.Values{"grant_type": {"client_credentials"}}
+	basicReq := httptest.NewRequest(http.MethodPost, "https://rowe.example.test/oauth/token", strings.NewReader(basicForm.Encode()))
+	basicReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	basicReq.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(clientID+":"+clientSecret)))
+	basicRec := httptest.NewRecorder()
+	handler.ServeHTTP(basicRec, basicReq)
+	if basicRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for Basic client_credentials, got %d: %s", basicRec.Code, basicRec.Body.String())
+	}
+	var tokResp map[string]any
+	_ = json.Unmarshal(basicRec.Body.Bytes(), &tokResp)
+	accessTok, _ := tokResp["access_token"].(string)
+	if accessTok == "" {
+		t.Fatalf("expected access_token from client_credentials, got %+v", tokResp)
+	}
+
+	initRec := reqJSON(http.MethodPost, mcpURL, accessTok, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize"})
+	if initRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 MCP initialize with OAuth token, got %d: %s", initRec.Code, initRec.Body.String())
+	}
+
+	// 4. Rotate secret -> old secret rejected, new secret works
+	rotRec := reqJSON(http.MethodPut, "https://rowe.example.test/api/v1/connections/"+clientID, jwt, map[string]any{
+		"kind":          "MCP",
+		"name":          "Gemini Connected App",
+		"documentScope": "All Documents",
+		"permission":    "Read and Write",
+		"accessMode":    "OAuth (Sign-In Required)",
+		"rotateSecret":  true,
+	})
+	if rotRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 rotate secret, got %d: %s", rotRec.Code, rotRec.Body.String())
+	}
+	var rotResp map[string]any
+	_ = json.Unmarshal(rotRec.Body.Bytes(), &rotResp)
+	newSecret, _ := rotResp["secretToken"].(string)
+	if newSecret == "" || newSecret == clientSecret {
+		t.Fatalf("expected distinct rotated secret, got %q", newSecret)
+	}
+
+	// Old secret fails
+	oldForm := url.Values{"grant_type": {"client_credentials"}, "client_id": {clientID}, "client_secret": {clientSecret}}
+	oldReq := httptest.NewRequest(http.MethodPost, "https://rowe.example.test/oauth/token", strings.NewReader(oldForm.Encode()))
+	oldReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	oldRec := httptest.NewRecorder()
+	handler.ServeHTTP(oldRec, oldReq)
+	if oldRec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for rotated-out secret, got %d", oldRec.Code)
+	}
+
+	// New secret succeeds
+	newForm := url.Values{"grant_type": {"client_credentials"}, "client_id": {clientID}, "client_secret": {newSecret}}
+	newReq := httptest.NewRequest(http.MethodPost, "https://rowe.example.test/oauth/token", strings.NewReader(newForm.Encode()))
+	newReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	newRec := httptest.NewRecorder()
+	handler.ServeHTTP(newRec, newReq)
+	if newRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for rotated secret, got %d: %s", newRec.Code, newRec.Body.String())
+	}
+}

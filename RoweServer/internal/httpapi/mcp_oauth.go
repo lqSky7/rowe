@@ -1,7 +1,9 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -98,9 +100,9 @@ func (h *MCPOAuthHandler) AuthorizationServerMetadata(w http.ResponseWriter, r *
 		"token_endpoint":                        origin + "/oauth/token",
 		"registration_endpoint":                 origin + "/oauth/register",
 		"response_types_supported":              []string{"code"},
-		"grant_types_supported":                 []string{"authorization_code", "refresh_token"},
+		"grant_types_supported":                 []string{"authorization_code", "refresh_token", "client_credentials"},
 		"code_challenge_methods_supported":      []string{"S256"},
-		"token_endpoint_auth_methods_supported": []string{"none", "client_secret_post"},
+		"token_endpoint_auth_methods_supported": []string{"none", "client_secret_post", "client_secret_basic"},
 		"scopes_supported":                      []string{"rowe:read", "rowe:write"},
 	})
 }
@@ -158,7 +160,7 @@ func (h *MCPOAuthHandler) AuthorizeGet(w http.ResponseWriter, r *http.Request) {
 	}
 	h.renderAuthorizePage(w, authorizeFormParams{
 		ClientID:            clientID,
-		ClientName:          h.lookupClientName(clientID),
+		ClientName:          h.lookupClientName(r.Context(), clientID),
 		RedirectURI:         redirectURI,
 		State:               q.Get("state"),
 		CodeChallenge:       q.Get("code_challenge"),
@@ -175,7 +177,7 @@ func (h *MCPOAuthHandler) AuthorizePost(w http.ResponseWriter, r *http.Request) 
 	}
 	params := authorizeFormParams{
 		ClientID:            r.FormValue("client_id"),
-		ClientName:          h.lookupClientName(r.FormValue("client_id")),
+		ClientName:          h.lookupClientName(r.Context(), r.FormValue("client_id")),
 		RedirectURI:         r.FormValue("redirect_uri"),
 		State:               r.FormValue("state"),
 		CodeChallenge:       r.FormValue("code_challenge"),
@@ -235,9 +237,10 @@ func (h *MCPOAuthHandler) AuthorizePost(w http.ResponseWriter, r *http.Request) 
 	http.Redirect(w, r, target.String(), http.StatusFound)
 }
 
-// Token exchanges an authorization_code (with PKCE S256) or refresh_token for Bearer JWT tokens.
+// Token exchanges an authorization_code (with PKCE S256 or connection client_secret),
+// client_credentials (connection client_id + client_secret), or refresh_token for Bearer JWT tokens.
 func (h *MCPOAuthHandler) Token(w http.ResponseWriter, r *http.Request) {
-	var grantType, code, redirectURI, codeVerifier, refreshToken string
+	var grantType, code, redirectURI, codeVerifier, refreshToken, clientID, clientSecret, scope string
 	ct := strings.ToLower(r.Header.Get("Content-Type"))
 	if strings.Contains(ct, "application/json") {
 		var body map[string]string
@@ -250,6 +253,9 @@ func (h *MCPOAuthHandler) Token(w http.ResponseWriter, r *http.Request) {
 		redirectURI = body["redirect_uri"]
 		codeVerifier = body["code_verifier"]
 		refreshToken = body["refresh_token"]
+		clientID = body["client_id"]
+		clientSecret = body["client_secret"]
+		scope = body["scope"]
 	} else {
 		if err := r.ParseForm(); err != nil {
 			writeOAuthError(w, http.StatusBadRequest, "invalid_request", "invalid form body")
@@ -260,6 +266,18 @@ func (h *MCPOAuthHandler) Token(w http.ResponseWriter, r *http.Request) {
 		redirectURI = r.FormValue("redirect_uri")
 		codeVerifier = r.FormValue("code_verifier")
 		refreshToken = r.FormValue("refresh_token")
+		clientID = r.FormValue("client_id")
+		clientSecret = r.FormValue("client_secret")
+		scope = r.FormValue("scope")
+	}
+
+	if basicID, basicSecret, ok := extractBasicClientCredentials(r); ok {
+		if clientID == "" {
+			clientID = basicID
+		}
+		if clientSecret == "" {
+			clientSecret = basicSecret
+		}
 	}
 
 	switch grantType {
@@ -282,6 +300,31 @@ func (h *MCPOAuthHandler) Token(w http.ResponseWriter, r *http.Request) {
 			writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "redirect_uri mismatch")
 			return
 		}
+		if rec.ClientID != "" && clientID != "" && rec.ClientID != clientID {
+			writeOAuthError(w, http.StatusUnauthorized, "invalid_client", "client_id mismatch")
+			return
+		}
+		effectiveClientID := rec.ClientID
+		if effectiveClientID == "" {
+			effectiveClientID = clientID
+		}
+		if conn := h.lookupConnectionClient(r.Context(), effectiveClientID); conn != nil {
+			if conn.UserID != rec.UserID {
+				writeOAuthError(w, http.StatusForbidden, "access_denied", "account does not match connection owner")
+				return
+			}
+			if conn.SecretHash != "" {
+				if clientSecret != "" {
+					if !verifyConnectionClientSecret(conn, clientSecret) {
+						writeOAuthError(w, http.StatusUnauthorized, "invalid_client", "invalid client_secret")
+						return
+					}
+				} else if rec.CodeChallenge == "" {
+					writeOAuthError(w, http.StatusUnauthorized, "invalid_client", "client_secret is required")
+					return
+				}
+			}
+		}
 		if rec.CodeChallenge != "" {
 			if codeVerifier == "" {
 				writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "code_verifier is required")
@@ -301,10 +344,35 @@ func (h *MCPOAuthHandler) Token(w http.ResponseWriter, r *http.Request) {
 		}
 		h.issueOAuthTokens(w, r, user, rec.Scope)
 
+	case "client_credentials":
+		if clientID == "" || clientSecret == "" {
+			writeOAuthError(w, http.StatusUnauthorized, "invalid_client", "client_id and client_secret are required")
+			return
+		}
+		conn := h.lookupConnectionClient(r.Context(), clientID)
+		if conn == nil || !verifyConnectionClientSecret(conn, clientSecret) {
+			writeOAuthError(w, http.StatusUnauthorized, "invalid_client", "invalid client_id or client_secret")
+			return
+		}
+		user, err := h.store.GetUserByID(r.Context(), conn.UserID)
+		if err != nil || !h.cfg.IsCloudEmailAllowed(user.Email) {
+			writeOAuthError(w, http.StatusForbidden, "access_denied", "cloud storage is restricted to authorized Rowe accounts")
+			return
+		}
+		h.issueOAuthTokens(w, r, user, scope)
+
 	case "refresh_token":
 		if refreshToken == "" {
 			writeOAuthError(w, http.StatusBadRequest, "invalid_request", "refresh_token is required")
 			return
+		}
+		if clientID != "" && clientSecret != "" {
+			if conn := h.lookupConnectionClient(r.Context(), clientID); conn != nil && conn.SecretHash != "" {
+				if !verifyConnectionClientSecret(conn, clientSecret) {
+					writeOAuthError(w, http.StatusUnauthorized, "invalid_client", "invalid client_secret")
+					return
+				}
+			}
 		}
 		hash := crypto.SHA256Hex(refreshToken)
 		sess, err := h.store.GetRefreshSessionByHash(r.Context(), hash)
@@ -321,8 +389,55 @@ func (h *MCPOAuthHandler) Token(w http.ResponseWriter, r *http.Request) {
 		h.issueOAuthTokens(w, r, user, "rowe:read rowe:write")
 
 	default:
-		writeOAuthError(w, http.StatusBadRequest, "unsupported_grant_type", "grant_type must be authorization_code or refresh_token")
+		writeOAuthError(w, http.StatusBadRequest, "unsupported_grant_type", "grant_type must be authorization_code, client_credentials, or refresh_token")
 	}
+}
+
+func extractBasicClientCredentials(r *http.Request) (string, string, bool) {
+	auth := r.Header.Get("Authorization")
+	if !strings.HasPrefix(auth, "Basic ") {
+		return "", "", false
+	}
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(strings.TrimPrefix(auth, "Basic ")))
+	if err != nil {
+		return "", "", false
+	}
+	parts := strings.SplitN(string(raw), ":", 2)
+	if len(parts) != 2 {
+		return "", "", false
+	}
+	id, err1 := url.QueryUnescape(parts[0])
+	if err1 != nil {
+		id = parts[0]
+	}
+	secret, err2 := url.QueryUnescape(parts[1])
+	if err2 != nil {
+		secret = parts[1]
+	}
+	return id, secret, true
+}
+
+func (h *MCPOAuthHandler) lookupConnectionClient(ctx context.Context, clientID string) *model.Connection {
+	clientID = strings.TrimSpace(clientID)
+	if clientID == "" {
+		return nil
+	}
+	conn, err := h.store.GetConnectionByID(ctx, clientID)
+	if err != nil || conn == nil || conn.RevokedAt != nil {
+		return nil
+	}
+	if normalizeAccessMode(conn.AccessMode) != accessOAuth {
+		return nil
+	}
+	return conn
+}
+
+func verifyConnectionClientSecret(conn *model.Connection, clientSecret string) bool {
+	if conn == nil || conn.SecretHash == "" || clientSecret == "" {
+		return false
+	}
+	hashHex := crypto.SHA256Hex(clientSecret)
+	return subtle.ConstantTimeCompare([]byte(hashHex), []byte(conn.SecretHash)) == 1
 }
 
 func (h *MCPOAuthHandler) issueOAuthTokens(w http.ResponseWriter, r *http.Request, user *model.User, scope string) {
@@ -369,13 +484,17 @@ func (h *MCPOAuthHandler) issueOAuthTokens(w http.ResponseWriter, r *http.Reques
 	})
 }
 
-func (h *MCPOAuthHandler) lookupClientName(clientID string) string {
+func (h *MCPOAuthHandler) lookupClientName(ctx context.Context, clientID string) string {
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	if c, ok := h.clients[clientID]; ok && c.ClientName != "" {
+		h.mu.Unlock()
 		return c.ClientName
 	}
-	return "ChatGPT / MCP Client"
+	h.mu.Unlock()
+	if conn := h.lookupConnectionClient(ctx, clientID); conn != nil && conn.Name != "" {
+		return conn.Name
+	}
+	return "MCP Client"
 }
 
 func (h *MCPOAuthHandler) pruneExpiredCodesLocked() {

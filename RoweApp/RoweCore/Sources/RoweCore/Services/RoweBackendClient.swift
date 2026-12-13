@@ -456,15 +456,17 @@ public actor RoweBackendClient {
         public let createdAt: Date?
 
         public func toItem() -> ConnectionItem {
-            ConnectionItem(
+            let resolvedKind = ConnectionKind(rawValue: kind) ?? .mcp
+            let defaultMode: ConnectionAccessMode = (resolvedKind == .mcp) ? .oauthSignIn : .tokenRequired
+            return ConnectionItem(
                 id: id,
-                kind: ConnectionKind(rawValue: kind) ?? .mcp,
+                kind: resolvedKind,
                 name: name,
                 endpointURL: endpointURL,
                 documentScope: ConnectionDocumentScope(rawValue: documentScope) ?? .allDocuments,
                 selectedFolderIds: selectedFolderIds ?? [],
                 permission: ConnectionPermission(rawValue: permission) ?? .readAndWrite,
-                accessMode: ConnectionAccessMode(rawValue: accessMode) ?? .tokenRequired,
+                accessMode: ConnectionAccessMode(rawValue: accessMode) ?? defaultMode,
                 tokenPrefix: (tokenPrefix?.isEmpty == false) ? tokenPrefix : nil,
                 hasSecret: hasSecret ?? false,
                 isSyncedWithServer: true,

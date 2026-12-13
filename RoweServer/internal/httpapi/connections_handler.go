@@ -384,15 +384,18 @@ func (h *ConnectionsHandler) CreateConnection(w http.ResponseWriter, r *http.Req
 	var plainSecret string
 	var secretHash string
 	var tokenPrefix string
-	if mode == accessToken {
+	if mode == accessToken || mode == accessOAuth {
 		rawTok, err := crypto.NewOpaqueToken()
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "could not generate secret token")
 			return
 		}
-		pfx := "rowe_mcp_"
-		if kind == connKindAPI {
-			pfx = "rowe_api_"
+		pfx := "rowe_cs_"
+		if mode == accessToken {
+			pfx = "rowe_mcp_"
+			if kind == connKindAPI {
+				pfx = "rowe_api_"
+			}
 		}
 		plainSecret = pfx + rawTok
 		secretHash = crypto.SHA256Hex(plainSecret)
@@ -470,16 +473,19 @@ func (h *ConnectionsHandler) UpdateConnection(w http.ResponseWriter, r *http.Req
 		}
 		existing.SecretHash = ""
 		existing.TokenPrefix = ""
-	} else if newMode == accessToken {
-		if existing.SecretHash == "" || req.RotateSecret {
+	} else if newMode == accessToken || newMode == accessOAuth {
+		if existing.SecretHash == "" || req.RotateSecret || modeChanged {
 			rawTok, err := crypto.NewOpaqueToken()
 			if err != nil {
 				writeError(w, http.StatusInternalServerError, "could not generate secret token")
 				return
 			}
-			pfx := "rowe_mcp_"
-			if existing.Kind == connKindAPI {
-				pfx = "rowe_api_"
+			pfx := "rowe_cs_"
+			if newMode == accessToken {
+				pfx = "rowe_mcp_"
+				if existing.Kind == connKindAPI {
+					pfx = "rowe_api_"
+				}
 			}
 			plainSecret = pfx + rawTok
 			existing.SecretHash = crypto.SHA256Hex(plainSecret)

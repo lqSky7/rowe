@@ -379,9 +379,9 @@ struct ConnectionsView: View {
 
             ConnectionsBadgeFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
                 badgePill(item.permission.rawValue, icon: "lock")
-                badgePill(item.accessMode.rawValue, icon: "shield")
+                badgePill(item.accessMode.displayName, icon: "shield")
                 if hasFreshSecret {
-                    badgePill("Token Ready", icon: "key.fill")
+                    badgePill(item.kind == .mcp ? "Secret Ready" : "Token Ready", icon: "key.fill")
                 } else if !item.isSyncedWithServer {
                     badgePill("Offline Draft", icon: "icloud.slash")
                 }
@@ -474,6 +474,7 @@ private struct ConnectionDetailsPopover: View {
     var onClose: () -> Void
 
     @State private var copiedURL = false
+    @State private var copiedClientId = false
     @State private var copiedSecret = false
     @State private var copiedSnippet = false
     @State private var isWorking = false
@@ -619,28 +620,30 @@ private struct ConnectionDetailsPopover: View {
                     }
             }
 
-            detailRow(icon: "link", label: "Endpoint URL") {
-                Button {
-                    HapticsManager.shared.tap()
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(connection.endpointURL, forType: .string)
-                    copiedURL = true
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
-                        copiedURL = false
+            if connection.kind == .api || isNew {
+                detailRow(icon: "link", label: connection.kind == .mcp ? "MCP server URL" : "Endpoint URL") {
+                    Button {
+                        HapticsManager.shared.tap()
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(connection.endpointURL, forType: .string)
+                        copiedURL = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+                            copiedURL = false
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text(copiedURL ? "Copied URL!" : connection.endpointURL)
+                                .font(.system(size: 11.5, design: .monospaced))
+                                .foregroundStyle(copiedURL ? .green : .secondary)
+                                .multilineTextAlignment(.trailing)
+                                .lineLimit(2)
+                            Image(systemName: copiedURL ? "checkmark" : "doc.on.doc")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(copiedURL ? .green : .secondary)
+                        }
                     }
-                } label: {
-                    HStack(spacing: 5) {
-                        Text(copiedURL ? "Copied URL!" : connection.endpointURL)
-                            .font(.system(size: 11.5, design: .monospaced))
-                            .foregroundStyle(copiedURL ? .green : .secondary)
-                            .multilineTextAlignment(.trailing)
-                            .lineLimit(2)
-                        Image(systemName: copiedURL ? "checkmark" : "doc.on.doc")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(copiedURL ? .green : .secondary)
-                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
             }
 
             detailRow(icon: "doc.text", label: "Documents") {
@@ -673,9 +676,9 @@ private struct ConnectionDetailsPopover: View {
 
             detailRow(icon: "shield", label: "Access Mode") {
                 RoweGlassMenuPicker(
-                    items: ConnectionAccessMode.allCases,
+                    items: ConnectionAccessMode.availableModes(for: connection.kind),
                     selection: $connection.accessMode,
-                    titleForItem: \.rawValue
+                    titleForItem: \.displayName
                 ) { _ in
                     if !isNew {
                         Task { await persistExistingUpdate() }
@@ -688,12 +691,15 @@ private struct ConnectionDetailsPopover: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
-            if !isNew && connection.accessMode == .tokenRequired {
-                tokenSection
-            }
-
             if !isNew {
-                clientSnippetSection
+                if connection.kind == .mcp {
+                    mcpCredentialsSection
+                } else {
+                    if connection.accessMode == .tokenRequired {
+                        tokenSection
+                    }
+                    clientSnippetSection
+                }
             }
         }
     }
@@ -743,6 +749,150 @@ private struct ConnectionDetailsPopover: View {
                         .fill(Color.primary.opacity(0.04))
                 )
             }
+        }
+    }
+
+    private var mcpCredentialsSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            copyableFieldBox(
+                label: "MCP server URL",
+                value: connection.endpointURL,
+                copied: copiedURL
+            ) {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(connection.endpointURL, forType: .string)
+                copiedURL = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { copiedURL = false }
+            }
+
+            if connection.accessMode != .publicAccess {
+                copyableFieldBox(
+                    label: "Client ID",
+                    value: connection.oauthClientId,
+                    copied: copiedClientId
+                ) {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(connection.oauthClientId, forType: .string)
+                    copiedClientId = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { copiedClientId = false }
+                }
+
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack {
+                        Text("Client secret")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button {
+                            HapticsManager.shared.tap()
+                            Task {
+                                isWorking = true
+                                await store.rotateConnectionSecret(id: connection.id)
+                                if let refreshed = store.connections.first(where: { $0.id == connection.id }) {
+                                    connection = refreshed
+                                }
+                                isWorking = false
+                            }
+                        } label: {
+                            Text(isWorking ? "Rotating…" : (connection.hasSecret ? "Rotate Secret" : "Generate Secret"))
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(Color.accentColor)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isWorking || !store.isSignedIn)
+                    }
+
+                    if let secret = currentSecretToken {
+                        HStack(spacing: 8) {
+                            Text(secret)
+                                .font(.system(size: 11.5, design: .monospaced))
+                                .textSelection(.enabled)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Spacer(minLength: 4)
+                            Button {
+                                HapticsManager.shared.tap()
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(secret, forType: .string)
+                                copiedSecret = true
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { copiedSecret = false }
+                            } label: {
+                                Image(systemName: copiedSecret ? "checkmark" : "doc.on.doc")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(copiedSecret ? .green : .secondary)
+                                    .frame(width: 24, height: 22)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(Color.green.opacity(0.10))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .strokeBorder(Color.green.opacity(0.25), lineWidth: 0.75)
+                                )
+                        )
+                        Text("Shown once on this device. Save it now or rotate later if needed.")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                    } else if connection.hasSecret {
+                        Text("\(connection.tokenPrefix ?? "rowe_cs_")•••••••• (click Rotate Secret to reveal a new secret)")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(Color.primary.opacity(0.05))
+                            )
+                    } else if !store.isSignedIn {
+                        Text("Sign in to generate an OAuth client secret.")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.orange)
+                    }
+                }
+            }
+        }
+        .padding(10)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.primary.opacity(0.04))
+        )
+    }
+
+    private func copyableFieldBox(label: String, value: String, copied: Bool, onCopy: @escaping () -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                Text(value)
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .foregroundStyle(.primary)
+                    .textSelection(.enabled)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 4)
+                Button {
+                    HapticsManager.shared.tap()
+                    onCopy()
+                } label: {
+                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(copied ? .green : .secondary)
+                        .frame(width: 24, height: 22)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color.primary.opacity(0.055))
+            )
         }
     }
 

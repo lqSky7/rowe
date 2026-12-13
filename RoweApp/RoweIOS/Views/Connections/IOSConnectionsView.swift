@@ -350,9 +350,9 @@ struct IOSConnectionsView: View {
 
             IOSConnectionsBadgeFlowLayout(horizontalSpacing: 8, verticalSpacing: 6) {
                 badge(item.permission.rawValue, icon: "lock")
-                badge(item.accessMode.rawValue, icon: "shield")
+                badge(item.accessMode.displayName, icon: "shield")
                 if hasFreshSecret {
-                    badge("Token Ready", icon: "key.fill")
+                    badge(item.kind == .mcp ? "Secret Ready" : "Token Ready", icon: "key.fill")
                 } else if !item.isSyncedWithServer {
                     badge("Offline", icon: "icloud.slash")
                 }
@@ -439,6 +439,7 @@ private struct IOSConnectionEditorSheet: View {
     var onClose: () -> Void
 
     @State private var copiedURL = false
+    @State private var copiedClientId = false
     @State private var copiedSecret = false
     @State private var copiedSnippet = false
     @State private var copyTask: Task<Void, Never>?
@@ -487,11 +488,15 @@ private struct IOSConnectionEditorSheet: View {
             Form {
                 detailsSection
                 scopePermissionsSection
-                if !isNew && connection.accessMode == .tokenRequired {
-                    tokenSection
-                }
                 if !isNew {
-                    clientConfigSection
+                    if connection.kind == .mcp {
+                        mcpCredentialsSection
+                    } else {
+                        if connection.accessMode == .tokenRequired {
+                            tokenSection
+                        }
+                        clientConfigSection
+                    }
                 }
                 if onDelete != nil && !isNew {
                     deleteSection
@@ -595,21 +600,23 @@ private struct IOSConnectionEditorSheet: View {
     private var detailsSection: some View {
         Section("Connection Details") {
             TextField("Connection Name", text: $connection.name)
-            Button {
-                IOSHaptics.shared.tap()
-                UIPasteboard.general.string = connection.endpointURL
-                copiedURL = true
-                scheduleCopyReset { copiedURL = false }
-            } label: {
-                HStack {
-                    Text("Endpoint URL")
-                        .foregroundStyle(.primary)
-                    Spacer()
-                    Text(copiedURL ? "Copied!" : connection.endpointURL)
-                        .font(.system(size: 12, design: .monospaced))
-                        .foregroundStyle(copiedURL ? .green : .secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+            if connection.kind == .api || isNew {
+                Button {
+                    IOSHaptics.shared.tap()
+                    UIPasteboard.general.string = connection.endpointURL
+                    copiedURL = true
+                    scheduleCopyReset { copiedURL = false }
+                } label: {
+                    HStack {
+                        Text(connection.kind == .mcp ? "MCP server URL" : "Endpoint URL")
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        Text(copiedURL ? "Copied!" : connection.endpointURL)
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(copiedURL ? .green : .secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
                 }
             }
         }
@@ -632,14 +639,125 @@ private struct IOSConnectionEditorSheet: View {
                 }
             }
             Picker("Access Mode", selection: $connection.accessMode) {
-                ForEach(ConnectionAccessMode.allCases, id: \.self) { mode in
-                    Text(mode.rawValue).tag(mode)
+                ForEach(ConnectionAccessMode.availableModes(for: connection.kind), id: \.self) { mode in
+                    Text(mode.displayName).tag(mode)
                 }
             }
         } header: {
             Text("Scope & Permissions")
         } footer: {
             Text(connection.accessMode.subtitleDescription)
+        }
+    }
+
+    @ViewBuilder
+    private var mcpCredentialsSection: some View {
+        Section {
+            Button {
+                IOSHaptics.shared.tap()
+                UIPasteboard.general.string = connection.endpointURL
+                copiedURL = true
+                scheduleCopyReset { copiedURL = false }
+            } label: {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(copiedURL ? "Copied MCP server URL!" : "MCP server URL")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(copiedURL ? .green : .primary)
+                        Text(connection.endpointURL)
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    Spacer()
+                    Image(systemName: copiedURL ? "checkmark" : "doc.on.doc")
+                        .foregroundStyle(copiedURL ? .green : .secondary)
+                }
+            }
+
+            if connection.accessMode != .publicAccess {
+                Button {
+                    IOSHaptics.shared.tap()
+                    UIPasteboard.general.string = connection.oauthClientId
+                    copiedClientId = true
+                    scheduleCopyReset { copiedClientId = false }
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(copiedClientId ? "Copied Client ID!" : "Client ID")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(copiedClientId ? .green : .primary)
+                            Text(connection.oauthClientId)
+                                .font(.system(size: 11.5, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        Spacer()
+                        Image(systemName: copiedClientId ? "checkmark" : "doc.on.doc")
+                            .foregroundStyle(copiedClientId ? .green : .secondary)
+                    }
+                }
+
+                if let secret = currentSecretToken {
+                    Button {
+                        IOSHaptics.shared.tap()
+                        UIPasteboard.general.string = secret
+                        copiedSecret = true
+                        scheduleCopyReset { copiedSecret = false }
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(copiedSecret ? "Copied Client secret!" : "Client secret")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(copiedSecret ? .green : accent)
+                                Text(secret)
+                                    .font(.system(size: 11.5, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                            Spacer()
+                            Image(systemName: copiedSecret ? "checkmark" : "doc.on.doc")
+                                .foregroundStyle(copiedSecret ? .green : .secondary)
+                        }
+                    }
+                } else if connection.hasSecret {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Client secret")
+                            .font(.subheadline.weight(.semibold))
+                        Text("\(connection.tokenPrefix ?? "rowe_cs_")••••••••")
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                    }
+                } else if !store.isSignedIn {
+                    Text("Sign in to generate an OAuth client secret.")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+
+                Button {
+                    IOSHaptics.shared.tap()
+                    Task {
+                        isWorking = true
+                        await store.rotateConnectionSecret(id: connection.id)
+                        if let refreshed = store.connections.first(where: { $0.id == connection.id }) {
+                            connection = refreshed
+                        }
+                        isWorking = false
+                    }
+                } label: {
+                    Label(connection.hasSecret ? "Rotate Client Secret" : "Generate Client Secret", systemImage: "arrow.triangle.2.circlepath")
+                }
+                .disabled(isWorking || !store.isSignedIn)
+            }
+        } header: {
+            Text(connection.accessMode == .publicAccess ? "Public MCP URL" : "MCP OAuth Credentials")
+        } footer: {
+            if connection.accessMode != .publicAccess {
+                Text("Client secrets are shown once in plaintext for security. Rotate anytime to issue a new secret.")
+            }
         }
     }
 
