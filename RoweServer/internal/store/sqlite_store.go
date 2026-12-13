@@ -108,6 +108,14 @@ func (s *SQLiteStore) migrate() error {
 			PRIMARY KEY (user_id, id)
 		);`,
 		`CREATE INDEX IF NOT EXISTS idx_docs_user_updated ON documents(user_id, updated_at);`,
+		`CREATE TABLE IF NOT EXISTS document_payloads (
+			user_id TEXT NOT NULL,
+			id TEXT NOT NULL,
+			payload_json TEXT NOT NULL DEFAULT '',
+			encrypted_payload TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (user_id, id),
+			FOREIGN KEY (user_id, id) REFERENCES documents(user_id, id) ON DELETE CASCADE
+		);`,
 		`CREATE TABLE IF NOT EXISTS focus_states (
 			user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
 			state_json TEXT NOT NULL DEFAULT '',
@@ -543,22 +551,32 @@ func (s *SQLiteStore) UpsertDocument(_ context.Context, doc *model.SyncDocument)
 				id, user_id, space_id, folder_id, title, is_locked,
 				payload_json, encrypted_payload, is_starred, is_trashed,
 				version, updated_at, deleted_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			) VALUES (?, ?, ?, ?, ?, ?, '', '', ?, ?, ?, ?, ?)
 			ON CONFLICT(user_id, id) DO UPDATE SET
 				space_id = excluded.space_id,
 				folder_id = excluded.folder_id,
 				title = excluded.title,
 				is_locked = excluded.is_locked,
-				payload_json = excluded.payload_json,
-				encrypted_payload = excluded.encrypted_payload,
+				payload_json = '',
+				encrypted_payload = '',
 				is_starred = excluded.is_starred,
 				is_trashed = excluded.is_trashed,
 				version = documents.version + 1,
 				updated_at = excluded.updated_at,
 				deleted_at = excluded.deleted_at`,
 			doc.ID, doc.UserID, doc.SpaceID, doc.FolderID, doc.Title, doc.IsLocked,
-			doc.PayloadJSON, doc.EncryptedPayload, doc.IsStarred, doc.IsTrashed,
+			doc.IsStarred, doc.IsTrashed,
 			max64(1, doc.Version), commitMs, deletedArg,
+		); err != nil {
+			return err
+		}
+		if err := s.db.execLocked(
+			`INSERT INTO document_payloads (user_id, id, payload_json, encrypted_payload)
+			 VALUES (?, ?, ?, ?)
+			 ON CONFLICT(user_id, id) DO UPDATE SET
+				payload_json = excluded.payload_json,
+				encrypted_payload = excluded.encrypted_payload`,
+			doc.UserID, doc.ID, doc.PayloadJSON, doc.EncryptedPayload,
 		); err != nil {
 			return err
 		}
@@ -680,10 +698,14 @@ func (s *SQLiteStore) UpsertDocumentsBatchWithOptions(_ context.Context, userID 
 			}
 			if !usedCache {
 				if err := s.db.queryRowsLocked(
-					`SELECT id, user_id, space_id, folder_id, title, is_locked,
-					        payload_json, encrypted_payload, is_starred, is_trashed,
-					        version, updated_at, deleted_at
-					 FROM documents WHERE user_id = ? AND id = ? LIMIT 1`,
+					`SELECT d.id, d.user_id, d.space_id, d.folder_id, d.title, d.is_locked,
+					        CASE WHEN p.id IS NOT NULL THEN p.payload_json ELSE d.payload_json END,
+					        CASE WHEN p.id IS NOT NULL THEN p.encrypted_payload ELSE d.encrypted_payload END,
+					        d.is_starred, d.is_trashed,
+					        d.version, d.updated_at, d.deleted_at
+					 FROM documents d
+					 LEFT JOIN document_payloads p ON p.user_id = d.user_id AND p.id = d.id
+					 WHERE d.user_id = ? AND d.id = ? LIMIT 1`,
 					[]any{doc.UserID, doc.ID},
 					func(cols []any) error {
 						d := scanDocument(cols)
@@ -729,29 +751,63 @@ func (s *SQLiteStore) UpsertDocumentsBatchWithOptions(_ context.Context, userID 
 				}
 			}
 
-			if err := s.db.execLocked(
-				`INSERT INTO documents (
-					id, user_id, space_id, folder_id, title, is_locked,
-					payload_json, encrypted_payload, is_starred, is_trashed,
-					version, updated_at, deleted_at
-				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-				ON CONFLICT(user_id, id) DO UPDATE SET
-					space_id = excluded.space_id,
-					folder_id = excluded.folder_id,
-					title = excluded.title,
-					is_locked = excluded.is_locked,
-					payload_json = excluded.payload_json,
-					encrypted_payload = excluded.encrypted_payload,
-					is_starred = excluded.is_starred,
-					is_trashed = excluded.is_trashed,
-					version = documents.version + 1,
-					updated_at = excluded.updated_at,
-					deleted_at = excluded.deleted_at`,
-				doc.ID, doc.UserID, doc.SpaceID, doc.FolderID, doc.Title, doc.IsLocked,
-				doc.PayloadJSON, doc.EncryptedPayload, doc.IsStarred, doc.IsTrashed,
-				max64(1, doc.Version), commitMs, deletedArg,
-			); err != nil {
-				return err
+			payloadChanged := existing == nil || existing.PayloadJSON != doc.PayloadJSON || existing.EncryptedPayload != doc.EncryptedPayload
+			if !payloadChanged {
+				// Metadata-only update: leaves document_payloads (and any legacy inline payload) untouched,
+				// avoiding multi-MB overflow page rewrites in SQLite WAL.
+				if err := s.db.execLocked(
+					`UPDATE documents SET
+						space_id = ?,
+						folder_id = ?,
+						title = ?,
+						is_locked = ?,
+						is_starred = ?,
+						is_trashed = ?,
+						version = documents.version + 1,
+						updated_at = ?,
+						deleted_at = ?
+					 WHERE user_id = ? AND id = ?`,
+					doc.SpaceID, doc.FolderID, doc.Title, doc.IsLocked,
+					doc.IsStarred, doc.IsTrashed, commitMs, deletedArg,
+					doc.UserID, doc.ID,
+				); err != nil {
+					return err
+				}
+			} else {
+				if err := s.db.execLocked(
+					`INSERT INTO documents (
+						id, user_id, space_id, folder_id, title, is_locked,
+						payload_json, encrypted_payload, is_starred, is_trashed,
+						version, updated_at, deleted_at
+					) VALUES (?, ?, ?, ?, ?, ?, '', '', ?, ?, ?, ?, ?)
+					ON CONFLICT(user_id, id) DO UPDATE SET
+						space_id = excluded.space_id,
+						folder_id = excluded.folder_id,
+						title = excluded.title,
+						is_locked = excluded.is_locked,
+						payload_json = '',
+						encrypted_payload = '',
+						is_starred = excluded.is_starred,
+						is_trashed = excluded.is_trashed,
+						version = documents.version + 1,
+						updated_at = excluded.updated_at,
+						deleted_at = excluded.deleted_at`,
+					doc.ID, doc.UserID, doc.SpaceID, doc.FolderID, doc.Title, doc.IsLocked,
+					doc.IsStarred, doc.IsTrashed,
+					max64(1, doc.Version), commitMs, deletedArg,
+				); err != nil {
+					return err
+				}
+				if err := s.db.execLocked(
+					`INSERT INTO document_payloads (user_id, id, payload_json, encrypted_payload)
+					 VALUES (?, ?, ?, ?)
+					 ON CONFLICT(user_id, id) DO UPDATE SET
+						payload_json = excluded.payload_json,
+						encrypted_payload = excluded.encrypted_payload`,
+					doc.UserID, doc.ID, doc.PayloadJSON, doc.EncryptedPayload,
+				); err != nil {
+					return err
+				}
 			}
 			wroteAny = true
 			res.ChangedIDs = append(res.ChangedIDs, doc.ID)
@@ -798,11 +854,15 @@ func (s *SQLiteStore) UpsertDocumentsBatchWithOptions(_ context.Context, userID 
 				var inlineBytes int
 				truncated := false
 				if err := s.db.queryRowsLocked(
-					`SELECT id, user_id, space_id, folder_id, title, is_locked,
-					        payload_json, encrypted_payload, is_starred, is_trashed,
-					        version, updated_at, deleted_at
-					 FROM documents WHERE user_id = ? AND updated_at > ?
-					 ORDER BY updated_at ASC`,
+					`SELECT d.id, d.user_id, d.space_id, d.folder_id, d.title, d.is_locked,
+					        CASE WHEN p.id IS NOT NULL THEN p.payload_json ELSE d.payload_json END,
+					        CASE WHEN p.id IS NOT NULL THEN p.encrypted_payload ELSE d.encrypted_payload END,
+					        d.is_starred, d.is_trashed,
+					        d.version, d.updated_at, d.deleted_at
+					 FROM documents d
+					 LEFT JOIN document_payloads p ON p.user_id = d.user_id AND p.id = d.id
+					 WHERE d.user_id = ? AND d.updated_at > ?
+					 ORDER BY d.updated_at ASC`,
 					[]any{userID, opts.SinceMs},
 					func(cols []any) error {
 						d := scanDocument(cols)
@@ -856,10 +916,14 @@ func (s *SQLiteStore) GetDocument(_ context.Context, userID, docID string) (*mod
 
 	var out *model.SyncDocument
 	err := s.db.queryRows(
-		`SELECT id, user_id, space_id, folder_id, title, is_locked,
-		        payload_json, encrypted_payload, is_starred, is_trashed,
-		        version, updated_at, deleted_at
-		 FROM documents WHERE user_id = ? AND id = ? LIMIT 1`,
+		`SELECT d.id, d.user_id, d.space_id, d.folder_id, d.title, d.is_locked,
+		        CASE WHEN p.id IS NOT NULL THEN p.payload_json ELSE d.payload_json END,
+		        CASE WHEN p.id IS NOT NULL THEN p.encrypted_payload ELSE d.encrypted_payload END,
+		        d.is_starred, d.is_trashed,
+		        d.version, d.updated_at, d.deleted_at
+		 FROM documents d
+		 LEFT JOIN document_payloads p ON p.user_id = d.user_id AND p.id = d.id
+		 WHERE d.user_id = ? AND d.id = ? LIMIT 1`,
 		[]any{userID, docID},
 		func(cols []any) error {
 			d := scanDocument(cols)
@@ -931,11 +995,15 @@ func (s *SQLiteStore) ListDocumentsSinceSnapshot(_ context.Context, userID strin
 
 	docs := make([]model.SyncDocument, 0)
 	err := s.db.queryRows(
-		`SELECT id, user_id, space_id, folder_id, title, is_locked,
-		        payload_json, encrypted_payload, is_starred, is_trashed,
-		        version, updated_at, deleted_at
-		 FROM documents WHERE user_id = ? AND updated_at > ?
-		 ORDER BY updated_at ASC`,
+		`SELECT d.id, d.user_id, d.space_id, d.folder_id, d.title, d.is_locked,
+		        CASE WHEN p.id IS NOT NULL THEN p.payload_json ELSE d.payload_json END,
+		        CASE WHEN p.id IS NOT NULL THEN p.encrypted_payload ELSE d.encrypted_payload END,
+		        d.is_starred, d.is_trashed,
+		        d.version, d.updated_at, d.deleted_at
+		 FROM documents d
+		 LEFT JOIN document_payloads p ON p.user_id = d.user_id AND p.id = d.id
+		 WHERE d.user_id = ? AND d.updated_at > ?
+		 ORDER BY d.updated_at ASC`,
 		[]any{userID, sinceMs},
 		func(cols []any) error {
 			docs = append(docs, scanDocument(cols))
@@ -1019,6 +1087,12 @@ func (s *SQLiteStore) DeleteDocument(_ context.Context, userID, docID string) er
 			`UPDATE documents SET deleted_at = ?, updated_at = ?, payload_json = '', encrypted_payload = '', version = version + 1
 			 WHERE user_id = ? AND id = ?`,
 			commitMs, commitMs, userID, docID,
+		); err != nil {
+			return err
+		}
+		if err := s.db.execLocked(
+			`DELETE FROM document_payloads WHERE user_id = ? AND id = ?`,
+			userID, docID,
 		); err != nil {
 			return err
 		}

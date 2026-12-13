@@ -258,6 +258,8 @@ func openSQLite(path string) (*sqliteDB, error) {
 		"PRAGMA cache_size=-32768;",
 		"PRAGMA temp_store=MEMORY;",
 		"PRAGMA mmap_size=268435456;",
+		"PRAGMA wal_autocheckpoint=8000;",
+		"PRAGMA journal_size_limit=67108864;",
 	}
 	for _, p := range writerPragmas {
 		if err := writer.exec(p); err != nil {
