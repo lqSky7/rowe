@@ -5,3 +5,4 @@
 | 0 | Baseline (unmodified `60d5f9d`) | baseline | 180ms (176–184ms) | 877 KB | 2/10 | PASS | baseline |
 | 1 | Cache verified `userID` allowlist in `requireAuth` (avoid 200KB `avatar_base64` DB read/req) | rethink | 180ms → 157ms | 877 KB → 876 KB | 2/10 | PASS | kept |
 | 2 | Add opt-in `compactAck: true` on `POST /api/v1/sync/push` to omit payload echo | rethink | 157ms → 130ms | 876 KB → 611 KB | 2/10 | PASS | kept |
+| 3 | SQLite WAL concurrent read pool (4 readers), per-conn prepared stmt cache, zero-copy string bind, mmap/cache PRAGMAs | rethink | 130ms → 124ms | 611 KB → 603 KB | 2/10 | PASS | kept |
