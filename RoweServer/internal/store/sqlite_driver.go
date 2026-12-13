@@ -80,11 +80,16 @@ func (c *sqliteConn) close() error {
 
 func isCacheableSQL(query string) bool {
 	trimmed := strings.TrimSpace(query)
-	if len(trimmed) < 6 {
+	if len(trimmed) < 5 {
 		return false
 	}
-	prefix := strings.ToUpper(trimmed[:6])
-	return prefix == "SELECT" || prefix == "INSERT" || prefix == "UPDATE" || prefix == "DELETE"
+	if len(trimmed) >= 6 {
+		p6 := strings.ToUpper(trimmed[:6])
+		if p6 == "SELECT" || p6 == "INSERT" || p6 == "UPDATE" || p6 == "DELETE" || p6 == "COMMIT" || p6 == "ROLLBA" {
+			return true
+		}
+	}
+	return strings.ToUpper(trimmed[:5]) == "BEGIN"
 }
 
 func (c *sqliteConn) acquireStmt(query string, args ...any) (*C.sqlite3_stmt, bool, error) {

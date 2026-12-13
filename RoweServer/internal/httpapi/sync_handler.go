@@ -23,6 +23,26 @@ func NewSyncHandler(st store.Store, hub *EventHub) *SyncHandler {
 	return &SyncHandler{store: st, hub: hub}
 }
 
+type syncPullResponse struct {
+	ServerTime int64                `json:"serverTime"`
+	Documents  []model.SyncDocument `json:"documents"`
+}
+
+type syncPushResponse struct {
+	ServerTime           int64                `json:"serverTime"`
+	Documents            []model.SyncDocument `json:"documents"`
+	Conflicts            []model.SyncDocument `json:"conflicts,omitempty"`
+	WatermarkSafe        *bool                `json:"watermarkSafe,omitempty"`
+	RemoteUpdates        []model.SyncDocument `json:"remoteUpdates,omitempty"`
+	HasMoreRemoteChanges bool                 `json:"hasMoreRemoteChanges,omitempty"`
+}
+
+type syncGetDocResponse struct {
+	Document      *model.SyncDocument `json:"document"`
+	ServerTime    int64               `json:"serverTime"`
+	WatermarkSafe *bool               `json:"watermarkSafe,omitempty"`
+}
+
 type syncPushRequest struct {
 	Documents  []model.SyncDocument `json:"documents"`
 	SinceMs    int64                `json:"sinceMs,omitempty"`
@@ -54,9 +74,9 @@ func (h *SyncHandler) Pull(w http.ResponseWriter, r *http.Request) {
 			if maxMs > serverTime {
 				serverTime = maxMs
 			}
-			writeJSON(w, http.StatusOK, map[string]any{
-				"serverTime": serverTime,
-				"documents":  []model.SyncDocument{},
+			writeJSON(w, http.StatusOK, syncPullResponse{
+				ServerTime: serverTime,
+				Documents:  []model.SyncDocument{},
 			})
 			return
 		}
@@ -78,9 +98,9 @@ func (h *SyncHandler) Pull(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"serverTime": snapServerTime,
-		"documents":  docs,
+	writeJSON(w, http.StatusOK, syncPullResponse{
+		ServerTime: snapServerTime,
+		Documents:  docs,
 	})
 }
 
@@ -157,21 +177,16 @@ func (h *SyncHandler) Push(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	resp := map[string]any{
-		"serverTime": res.ServerTimeMs,
-		"documents":  ackDocs,
-	}
-	if len(res.Conflicts) > 0 {
-		resp["conflicts"] = res.Conflicts
+	resp := syncPushResponse{
+		ServerTime: res.ServerTimeMs,
+		Documents:  ackDocs,
+		Conflicts:  res.Conflicts,
 	}
 	if req.SinceMs > 0 {
-		resp["watermarkSafe"] = res.WatermarkSafe
-		if len(res.RemoteUpdates) > 0 {
-			resp["remoteUpdates"] = res.RemoteUpdates
-		}
-		if res.HasMoreRemoteChanges {
-			resp["hasMoreRemoteChanges"] = true
-		}
+		wmSafe := res.WatermarkSafe
+		resp.WatermarkSafe = &wmSafe
+		resp.RemoteUpdates = res.RemoteUpdates
+		resp.HasMoreRemoteChanges = res.HasMoreRemoteChanges
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -191,15 +206,16 @@ func (h *SyncHandler) GetDocument(w http.ResponseWriter, r *http.Request) {
 	if !doc.IsLocked && strings.Contains(doc.PayloadJSON, `"isClassDocument"`) {
 		doc.PayloadJSON = normalizeClassPayloadForSync(doc.PayloadJSON)
 	}
-	resp := map[string]any{
-		"document":   doc,
-		"serverTime": doc.UpdatedAt.UTC().UnixMilli(),
+	resp := syncGetDocResponse{
+		Document:   doc,
+		ServerTime: doc.UpdatedAt.UTC().UnixMilli(),
 	}
 	if raw := r.URL.Query().Get("since"); raw != "" {
 		if sinceMs, err := strconv.ParseInt(raw, 10, 64); err == nil && sinceMs > 0 {
 			hasOther, err := h.store.HasOtherDocumentsSince(r.Context(), userID, docID, sinceMs)
 			if err == nil {
-				resp["watermarkSafe"] = !hasOther
+				wmSafe := !hasOther
+				resp.WatermarkSafe = &wmSafe
 			}
 		}
 	}

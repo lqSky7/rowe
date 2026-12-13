@@ -5,6 +5,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -57,8 +58,9 @@ func CORS(allowedOrigin string) func(http.Handler) http.Handler {
 	}
 }
 
-// RecoverAndLog catches panics and logs request method, path, status, and latency.
+// RecoverAndLog catches panics and logs errors, slow requests (>= 100ms), or all requests when verbose logging is enabled.
 func RecoverAndLog(next http.Handler) http.Handler {
+	verbose := os.Getenv("ROWE_VERBOSE_ACCESS_LOG") == "1"
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		rw := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
@@ -66,8 +68,12 @@ func RecoverAndLog(next http.Handler) http.Handler {
 			if rec := recover(); rec != nil {
 				log.Printf("PANIC %s %s: %v", r.Method, r.URL.Path, rec)
 				http.Error(rw, `{"error":"internal server error"}`, http.StatusInternalServerError)
+				return
 			}
-			log.Printf("%s %s -> %d (%s)", r.Method, r.URL.Path, rw.status, time.Since(start).Round(time.Millisecond))
+			elapsed := time.Since(start)
+			if verbose || rw.status >= http.StatusBadRequest || elapsed >= 100*time.Millisecond {
+				log.Printf("%s %s -> %d (%s)", r.Method, r.URL.Path, rw.status, elapsed.Round(time.Millisecond))
+			}
 		}()
 		next.ServeHTTP(rw, r)
 	})

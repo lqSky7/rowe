@@ -10,3 +10,4 @@
 | 5 | Bounded 64 MiB write-through doc cache in `SQLiteStore` + 60s JWT verify cache + pooled `decodeJSON` buffer | rethink | 122ms → 103ms | 616 KB → 621 KB | 10/10 | PASS | kept |
 | 6 | Metadata-only SQLite UPDATE + cached tx stmts + pooled `gzipResponseWriter` + fast-path access logging | polish | 103ms → 112ms | 621 KB → 617 KB | 10/10 | PASS | reverted |
 | 7 | Structural split: separate `document_payloads` table from hot `documents` metadata + `wal_autocheckpoint=8000` | rethink | 103ms → 96ms | 621 KB → 601 KB | 10/10 | PASS | kept |
+| 8 | Typed JSON response structs + cached TX statements + pooled `gzipResponseWriter` + fast-path error/slow logging | rethink | 96ms → 89ms (2.02x rung!) | 601 KB → 618 KB | 10/10 | PASS | kept |

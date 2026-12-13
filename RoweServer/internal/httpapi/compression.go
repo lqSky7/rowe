@@ -20,6 +20,12 @@ var gzipWriterPool = sync.Pool{
 
 var gzipReaderPool = sync.Pool{}
 
+var gzipResponseWriterPool = sync.Pool{
+	New: func() any {
+		return &gzipResponseWriter{}
+	},
+}
+
 type gzipResponseWriter struct {
 	http.ResponseWriter
 	gz          *gzip.Writer
@@ -208,8 +214,20 @@ func gzipMiddleware(next http.Handler) http.Handler {
 			return
 		}
 
-		grw := &gzipResponseWriter{ResponseWriter: w}
-		defer grw.finish()
+		grw := gzipResponseWriterPool.Get().(*gzipResponseWriter)
+		grw.ResponseWriter = w
+		grw.gz = nil
+		grw.buf.Reset()
+		grw.statusCode = 0
+		grw.wroteHeader = false
+		grw.decided = false
+		grw.useGzip = false
+		defer func() {
+			grw.finish()
+			grw.ResponseWriter = nil
+			grw.buf.Reset()
+			gzipResponseWriterPool.Put(grw)
+		}()
 		next.ServeHTTP(grw, r)
 	})
 }
