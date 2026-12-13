@@ -19,6 +19,7 @@ import (
 const (
 	taskDayDocPrefix = "tasks-day-"
 	pinDocPrefix     = "pin-"
+	habitDocPrefix   = "habit-"
 )
 
 // MCPHandler implements the Model Context Protocol (MCP 2025-03-26) Streamable HTTP transport
@@ -116,6 +117,30 @@ type rowePinMetadata struct {
 type rowePinEnvelope struct {
 	IsPinboardItem bool             `json:"isPinboardItem,omitempty"`
 	PinMetadata    *rowePinMetadata `json:"pinMetadata,omitempty"`
+}
+
+type roweHabitDayLog struct {
+	IsCompleted bool       `json:"isCompleted"`
+	CompletedAt *time.Time `json:"completedAt,omitempty"`
+	Note        string     `json:"note"`
+	UpdatedAt   time.Time  `json:"updatedAt"`
+}
+
+type roweHabitMetadata struct {
+	Title              string                     `json:"title"`
+	RotationMode       string                     `json:"rotationMode"`
+	DailyContent       string                     `json:"dailyContent"`
+	WeekdayEntries     map[string]string          `json:"weekdayEntries"`
+	CycleEntries       []string                   `json:"cycleEntries"`
+	CycleAnchorDateKey string                     `json:"cycleAnchorDateKey"`
+	Logs               map[string]roweHabitDayLog `json:"logs"`
+	SortOrder          float64                    `json:"sortOrder"`
+	CreatedAt          time.Time                  `json:"createdAt"`
+}
+
+type roweHabitEnvelope struct {
+	IsHabitCard   bool               `json:"isHabitCard,omitempty"`
+	HabitMetadata *roweHabitMetadata `json:"habitMetadata,omitempty"`
 }
 
 type roweBlock struct {
@@ -408,6 +433,16 @@ func (h *MCPHandler) executeToolPolicy(ctx context.Context, p accessPolicy, name
 		return h.toolUpdateTaskPolicy(ctx, p, rawArgs)
 	case "delete_task":
 		return h.toolDeleteTaskPolicy(ctx, p, rawArgs)
+	case "list_habits":
+		return h.toolListHabitsPolicy(ctx, p, rawArgs)
+	case "create_habit":
+		return h.toolCreateHabitPolicy(ctx, p, rawArgs)
+	case "update_habit":
+		return h.toolUpdateHabitPolicy(ctx, p, rawArgs)
+	case "log_habit":
+		return h.toolLogHabitPolicy(ctx, p, rawArgs)
+	case "delete_habit":
+		return h.toolDeleteHabitPolicy(ctx, p, rawArgs)
 	default:
 		return "unknown tool: " + name, true
 	}
@@ -481,7 +516,7 @@ func (h *MCPHandler) toolListDocumentsPolicy(ctx context.Context, p accessPolicy
 	var out []docSummary
 	for i := range docs {
 		d := &docs[i]
-		if d.DeletedAt != nil || strings.HasPrefix(d.ID, taskDayDocPrefix) || isPinboardDocument(d) {
+		if d.DeletedAt != nil || strings.HasPrefix(d.ID, taskDayDocPrefix) || isPinboardDocument(d) || isHabitCardDocument(d) {
 			continue
 		}
 		if !p.canAccessDocument(d) {
@@ -620,6 +655,40 @@ func (h *MCPHandler) toolSearchDocumentsPolicy(ctx context.Context, p accessPoli
 	for i := range docs {
 		d := &docs[i]
 		if d.DeletedAt != nil || d.IsTrashed || d.IsLocked {
+			continue
+		}
+		if isHabitCardDocument(d) {
+			if !p.canReadTasks() {
+				continue
+			}
+			hEnv := decodeHabitMetadata(d.PayloadJSON)
+			if hEnv.HabitMetadata == nil {
+				continue
+			}
+			meta := hEnv.HabitMetadata
+			var parts []string
+			parts = append(parts, d.Title, meta.Title, meta.DailyContent)
+			for _, v := range meta.WeekdayEntries {
+				parts = append(parts, v)
+			}
+			parts = append(parts, meta.CycleEntries...)
+			for _, lg := range meta.Logs {
+				parts = append(parts, lg.Note)
+			}
+			haystack := strings.ToLower(strings.Join(parts, " "))
+			if strings.Contains(haystack, q) {
+				_, todayTime := resolveDateKey("today")
+				snippet := resolveHabitContentForDate(meta, todayTime)
+				if snippet == "" {
+					snippet = meta.RotationMode + " habit"
+				}
+				hits = append(hits, hit{
+					Type:       "habit",
+					DocumentID: d.ID,
+					Title:      meta.Title,
+					Snippet:    snippet,
+				})
+			}
 			continue
 		}
 		isTaskDay := strings.HasPrefix(d.ID, taskDayDocPrefix)
@@ -1836,6 +1905,406 @@ func (h *MCPHandler) toolDeletePinPolicy(ctx context.Context, p accessPolicy, ra
 	doc.UpdatedAt = time.Now().UTC()
 	if _, err := h.store.UpsertDocument(ctx, doc); err != nil {
 		return "failed to trash pin: " + err.Error(), true
+	}
+	h.publishDocEvent(p.UserID, doc.ID)
+	return fmt.Sprintf(`{"ok":true,"id":"%s","trashed":true}`, doc.ID), false
+}
+
+// MARK: - Habit Card Tools
+
+func decodeHabitMetadata(payloadJSON string) roweHabitEnvelope {
+	var env roweHabitEnvelope
+	trimmed := strings.TrimSpace(payloadJSON)
+	if strings.HasPrefix(trimmed, "{") {
+		_ = json.Unmarshal([]byte(trimmed), &env)
+	}
+	return env
+}
+
+func isHabitCardDocument(d *model.SyncDocument) bool {
+	if d == nil {
+		return false
+	}
+	if strings.HasPrefix(d.ID, habitDocPrefix) {
+		return true
+	}
+	return decodeHabitMetadata(d.PayloadJSON).IsHabitCard
+}
+
+func encodeHabitPayload(meta roweHabitMetadata) string {
+	if meta.WeekdayEntries == nil {
+		meta.WeekdayEntries = map[string]string{}
+	}
+	if meta.CycleEntries == nil {
+		meta.CycleEntries = []string{}
+	}
+	if meta.Logs == nil {
+		meta.Logs = map[string]roweHabitDayLog{}
+	}
+	env := map[string]any{
+		"blocks":        []any{},
+		"isHabitCard":   true,
+		"habitMetadata": meta,
+	}
+	b, _ := json.Marshal(env)
+	return string(b)
+}
+
+func normalizeHabitRotationMode(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "weekdays", "weekday", "weekly":
+		return "Weekdays"
+	case "cycle", "nday", "n-day":
+		return "Cycle"
+	default:
+		return "Daily"
+	}
+}
+
+func normalizeWeekdayEntries(raw map[string]string) map[string]string {
+	out := map[string]string{}
+	for k, v := range raw {
+		val := strings.TrimSpace(v)
+		if val == "" {
+			continue
+		}
+		switch strings.ToLower(strings.TrimSpace(k)) {
+		case "1", "sun", "sunday":
+			out["1"] = val
+		case "2", "mon", "monday":
+			out["2"] = val
+		case "3", "tue", "tues", "tuesday":
+			out["3"] = val
+		case "4", "wed", "wednesday":
+			out["4"] = val
+		case "5", "thu", "thur", "thurs", "thursday":
+			out["5"] = val
+		case "6", "fri", "friday":
+			out["6"] = val
+		case "7", "sat", "saturday":
+			out["7"] = val
+		}
+	}
+	return out
+}
+
+func resolveHabitContentForDate(meta *roweHabitMetadata, target time.Time) string {
+	if meta == nil {
+		return ""
+	}
+	switch meta.RotationMode {
+	case "Weekdays":
+		// Go time.Weekday: Sunday=0..Saturday=6 -> Rowe Calendar weekday: "1"=Sun.."7"=Sat
+		key := fmt.Sprintf("%d", int(target.Weekday())+1)
+		if v := strings.TrimSpace(meta.WeekdayEntries[key]); v != "" {
+			return v
+		}
+		return strings.TrimSpace(meta.DailyContent)
+	case "Cycle":
+		n := len(meta.CycleEntries)
+		if n > 0 {
+			anchor, err := time.Parse("2006-01-02", strings.TrimSpace(meta.CycleAnchorDateKey))
+			if err != nil {
+				anchor = time.Date(meta.CreatedAt.Year(), meta.CreatedAt.Month(), meta.CreatedAt.Day(), 0, 0, 0, 0, time.UTC)
+			}
+			targetUTC := time.Date(target.Year(), target.Month(), target.Day(), 0, 0, 0, 0, time.UTC)
+			anchorUTC := time.Date(anchor.Year(), anchor.Month(), anchor.Day(), 0, 0, 0, 0, time.UTC)
+			dayDiff := int(targetUTC.Sub(anchorUTC).Hours() / 24)
+			idx := ((dayDiff % n) + n) % n
+			if v := strings.TrimSpace(meta.CycleEntries[idx]); v != "" {
+				return v
+			}
+		}
+		return strings.TrimSpace(meta.DailyContent)
+	default:
+		return strings.TrimSpace(meta.DailyContent)
+	}
+}
+
+func (h *MCPHandler) toolListHabitsPolicy(ctx context.Context, p accessPolicy, rawArgs json.RawMessage) (string, bool) {
+	if !p.canReadTasks() {
+		return "this connection cannot access tasks or habits", true
+	}
+	var args struct {
+		Date  string `json:"date"`
+		Query string `json:"query"`
+	}
+	_ = json.Unmarshal(rawArgs, &args)
+	dateKey, targetDate := resolveDateKey(args.Date)
+	q := strings.ToLower(strings.TrimSpace(args.Query))
+
+	docs, err := h.store.ListDocumentsSince(ctx, p.UserID, time.Time{})
+	if err != nil {
+		return "failed to list habits: " + err.Error(), true
+	}
+
+	type habitOut struct {
+		ID                 string            `json:"id"`
+		Title              string            `json:"title"`
+		RotationMode       string            `json:"rotationMode"`
+		Date               string            `json:"date"`
+		ResolvedContent    string            `json:"resolvedContent"`
+		Completed          bool              `json:"completed"`
+		Note               string            `json:"note,omitempty"`
+		DailyContent       string            `json:"dailyContent,omitempty"`
+		WeekdayEntries     map[string]string `json:"weekdayEntries,omitempty"`
+		CycleEntries       []string          `json:"cycleEntries,omitempty"`
+		CycleAnchorDateKey string            `json:"cycleAnchorDateKey,omitempty"`
+		SortOrder          float64           `json:"sortOrder"`
+		UpdatedAt          string            `json:"updatedAt"`
+	}
+
+	var out []habitOut
+	for i := range docs {
+		d := &docs[i]
+		if d.DeletedAt != nil || d.IsTrashed || d.IsLocked || !isHabitCardDocument(d) {
+			continue
+		}
+		env := decodeHabitMetadata(d.PayloadJSON)
+		if env.HabitMetadata == nil {
+			continue
+		}
+		meta := env.HabitMetadata
+		resolved := resolveHabitContentForDate(meta, targetDate)
+		dayLog := meta.Logs[dateKey]
+		if q != "" {
+			var parts []string
+			parts = append(parts, meta.Title, resolved, dayLog.Note, meta.DailyContent)
+			for _, v := range meta.WeekdayEntries {
+				parts = append(parts, v)
+			}
+			parts = append(parts, meta.CycleEntries...)
+			if !strings.Contains(strings.ToLower(strings.Join(parts, " ")), q) {
+				continue
+			}
+		}
+		title := strings.TrimSpace(meta.Title)
+		if title == "" {
+			title = d.Title
+		}
+		out = append(out, habitOut{
+			ID:                 d.ID,
+			Title:              title,
+			RotationMode:       meta.RotationMode,
+			Date:               dateKey,
+			ResolvedContent:    resolved,
+			Completed:          dayLog.IsCompleted,
+			Note:               strings.TrimSpace(dayLog.Note),
+			DailyContent:       meta.DailyContent,
+			WeekdayEntries:     meta.WeekdayEntries,
+			CycleEntries:       meta.CycleEntries,
+			CycleAnchorDateKey: meta.CycleAnchorDateKey,
+			SortOrder:          meta.SortOrder,
+			UpdatedAt:          d.UpdatedAt.UTC().Format(time.RFC3339),
+		})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].SortOrder != out[j].SortOrder {
+			return out[i].SortOrder < out[j].SortOrder
+		}
+		return out[i].ID < out[j].ID
+	})
+	b, _ := json.MarshalIndent(map[string]any{"date": dateKey, "count": len(out), "habits": out}, "", "  ")
+	return string(b), false
+}
+
+func (h *MCPHandler) toolCreateHabitPolicy(ctx context.Context, p accessPolicy, rawArgs json.RawMessage) (string, bool) {
+	if !p.canWrite() || !p.canReadTasks() {
+		return "this connection cannot create habits", true
+	}
+	var args struct {
+		Title           string            `json:"title"`
+		RotationMode    string            `json:"rotation_mode"`
+		DailyContent    string            `json:"daily_content"`
+		WeekdayEntries  map[string]string `json:"weekday_entries"`
+		CycleEntries    []string          `json:"cycle_entries"`
+		CycleAnchorDate string            `json:"cycle_anchor_date"`
+	}
+	if err := json.Unmarshal(rawArgs, &args); err != nil || strings.TrimSpace(args.Title) == "" {
+		return "title is required", true
+	}
+	now := time.Now().UTC()
+	anchorKey, _ := resolveDateKey(args.CycleAnchorDate)
+	mode := normalizeHabitRotationMode(args.RotationMode)
+	meta := roweHabitMetadata{
+		Title:              strings.TrimSpace(args.Title),
+		RotationMode:       mode,
+		DailyContent:       strings.TrimSpace(args.DailyContent),
+		WeekdayEntries:     normalizeWeekdayEntries(args.WeekdayEntries),
+		CycleEntries:       args.CycleEntries,
+		CycleAnchorDateKey: anchorKey,
+		Logs:               map[string]roweHabitDayLog{},
+		SortOrder:          float64(now.Unix()),
+		CreatedAt:          now,
+	}
+	docID := habitDocPrefix + strings.ToLower(crypto.NewID())
+	doc := &model.SyncDocument{
+		ID:          docID,
+		UserID:      p.UserID,
+		SpaceID:     "default-space",
+		Title:       meta.Title,
+		PayloadJSON: encodeHabitPayload(meta),
+		UpdatedAt:   now,
+	}
+	if _, err := h.store.UpsertDocument(ctx, doc); err != nil {
+		return "failed to create habit: " + err.Error(), true
+	}
+	h.publishDocEvent(p.UserID, doc.ID)
+	b, _ := json.MarshalIndent(map[string]any{
+		"ok":           true,
+		"id":           doc.ID,
+		"title":        meta.Title,
+		"rotationMode": meta.RotationMode,
+		"anchorDate":   meta.CycleAnchorDateKey,
+	}, "", "  ")
+	return string(b), false
+}
+
+func (h *MCPHandler) toolUpdateHabitPolicy(ctx context.Context, p accessPolicy, rawArgs json.RawMessage) (string, bool) {
+	if !p.canWrite() || !p.canReadTasks() {
+		return "this connection cannot update habits", true
+	}
+	var args struct {
+		ID              string             `json:"id"`
+		Title           *string            `json:"title"`
+		RotationMode    *string            `json:"rotation_mode"`
+		DailyContent    *string            `json:"daily_content"`
+		WeekdayEntries  *map[string]string `json:"weekday_entries"`
+		CycleEntries    *[]string          `json:"cycle_entries"`
+		CycleAnchorDate *string            `json:"cycle_anchor_date"`
+	}
+	if err := json.Unmarshal(rawArgs, &args); err != nil || strings.TrimSpace(args.ID) == "" {
+		return "id is required", true
+	}
+	doc, err := h.store.GetDocument(ctx, p.UserID, strings.TrimSpace(args.ID))
+	if err != nil || doc == nil || !isHabitCardDocument(doc) {
+		return "habit not found", true
+	}
+	env := decodeHabitMetadata(doc.PayloadJSON)
+	if env.HabitMetadata == nil {
+		return "habit metadata unavailable", true
+	}
+	meta := *env.HabitMetadata
+	if args.Title != nil && strings.TrimSpace(*args.Title) != "" {
+		meta.Title = strings.TrimSpace(*args.Title)
+	}
+	if args.RotationMode != nil {
+		meta.RotationMode = normalizeHabitRotationMode(*args.RotationMode)
+	}
+	if args.DailyContent != nil {
+		meta.DailyContent = strings.TrimSpace(*args.DailyContent)
+	}
+	if args.WeekdayEntries != nil {
+		meta.WeekdayEntries = normalizeWeekdayEntries(*args.WeekdayEntries)
+	}
+	if args.CycleEntries != nil {
+		meta.CycleEntries = *args.CycleEntries
+	}
+	if args.CycleAnchorDate != nil && strings.TrimSpace(*args.CycleAnchorDate) != "" {
+		anchorKey, _ := resolveDateKey(*args.CycleAnchorDate)
+		meta.CycleAnchorDateKey = anchorKey
+	}
+	now := time.Now().UTC()
+	doc.UserID = p.UserID
+	doc.Title = meta.Title
+	doc.PayloadJSON = encodeHabitPayload(meta)
+	doc.UpdatedAt = now
+	if _, err := h.store.UpsertDocument(ctx, doc); err != nil {
+		return "failed to update habit: " + err.Error(), true
+	}
+	h.publishDocEvent(p.UserID, doc.ID)
+	b, _ := json.MarshalIndent(map[string]any{
+		"ok":           true,
+		"id":           doc.ID,
+		"title":        meta.Title,
+		"rotationMode": meta.RotationMode,
+	}, "", "  ")
+	return string(b), false
+}
+
+func (h *MCPHandler) toolLogHabitPolicy(ctx context.Context, p accessPolicy, rawArgs json.RawMessage) (string, bool) {
+	if !p.canWrite() || !p.canReadTasks() {
+		return "this connection cannot log habits", true
+	}
+	var args struct {
+		ID        string  `json:"id"`
+		Date      string  `json:"date"`
+		Completed *bool   `json:"completed"`
+		Note      *string `json:"note"`
+	}
+	if err := json.Unmarshal(rawArgs, &args); err != nil || strings.TrimSpace(args.ID) == "" {
+		return "id is required", true
+	}
+	doc, err := h.store.GetDocument(ctx, p.UserID, strings.TrimSpace(args.ID))
+	if err != nil || doc == nil || !isHabitCardDocument(doc) {
+		return "habit not found", true
+	}
+	env := decodeHabitMetadata(doc.PayloadJSON)
+	if env.HabitMetadata == nil {
+		return "habit metadata unavailable", true
+	}
+	meta := *env.HabitMetadata
+	if meta.Logs == nil {
+		meta.Logs = map[string]roweHabitDayLog{}
+	}
+	dateKey, _ := resolveDateKey(args.Date)
+	now := time.Now().UTC()
+	entry := meta.Logs[dateKey]
+	completed := true
+	if args.Completed != nil {
+		completed = *args.Completed
+	}
+	entry.IsCompleted = completed
+	if completed {
+		if entry.CompletedAt == nil {
+			t := now
+			entry.CompletedAt = &t
+		}
+	} else {
+		entry.CompletedAt = nil
+	}
+	if args.Note != nil {
+		entry.Note = strings.TrimSpace(*args.Note)
+	}
+	entry.UpdatedAt = now
+	meta.Logs[dateKey] = entry
+
+	doc.UserID = p.UserID
+	doc.PayloadJSON = encodeHabitPayload(meta)
+	doc.UpdatedAt = now
+	if _, err := h.store.UpsertDocument(ctx, doc); err != nil {
+		return "failed to log habit: " + err.Error(), true
+	}
+	h.publishDocEvent(p.UserID, doc.ID)
+	b, _ := json.MarshalIndent(map[string]any{
+		"ok":        true,
+		"id":        doc.ID,
+		"date":      dateKey,
+		"completed": entry.IsCompleted,
+		"note":      entry.Note,
+	}, "", "  ")
+	return string(b), false
+}
+
+func (h *MCPHandler) toolDeleteHabitPolicy(ctx context.Context, p accessPolicy, rawArgs json.RawMessage) (string, bool) {
+	if !p.canWrite() || !p.canReadTasks() {
+		return "this connection cannot delete habits", true
+	}
+	var args struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rawArgs, &args); err != nil || strings.TrimSpace(args.ID) == "" {
+		return "id is required", true
+	}
+	doc, err := h.store.GetDocument(ctx, p.UserID, strings.TrimSpace(args.ID))
+	if err != nil || doc == nil || !isHabitCardDocument(doc) {
+		return "habit not found", true
+	}
+	doc.IsTrashed = true
+	doc.UserID = p.UserID
+	doc.UpdatedAt = time.Now().UTC()
+	if _, err := h.store.UpsertDocument(ctx, doc); err != nil {
+		return "failed to delete habit: " + err.Error(), true
 	}
 	h.publishDocEvent(p.UserID, doc.ID)
 	return fmt.Sprintf(`{"ok":true,"id":"%s","trashed":true}`, doc.ID), false

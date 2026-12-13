@@ -111,6 +111,7 @@ func NewRouter(st store.Store, cfg config.Config) http.Handler {
 	mux.HandleFunc("DELETE /api/v1/ext/c/{connKey}/pins/{pinId}", connH.ExtDeletePin)
 
 	var handler http.Handler = mux
+	handler = gzipMiddleware(handler)
 	handler = globalLimiter.Middleware(handler)
 	handler = middleware.CORS(cfg.CORSAllowedOrigins)(handler)
 	handler = middleware.SecurityHeaders(handler)

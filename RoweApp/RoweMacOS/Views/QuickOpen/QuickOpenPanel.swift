@@ -193,6 +193,7 @@ struct QuickOpenPanel: View {
         case .document: return "doc.text"
         case .block: return "text.alignleft"
         case .task: return "checkmark.square"
+        case .habit: return "repeat.circle"
         case .pin: return "pin.fill"
         case .folder: return "folder"
         case .tag: return "number"
@@ -279,6 +280,9 @@ struct QuickOpenPanel: View {
             case .pin(let pinId):
                 store.highlightedPinId = pinId
                 store.navigate(to: .pinboard)
+            case .habit(let habitId):
+                store.highlightedHabitId = habitId
+                store.navigate(to: .calendar)
             case .folder(let folderId):
                 store.navigate(to: .folder(folderId))
             case .tag(let name):

@@ -28,6 +28,18 @@ public enum TaskEditorRequest: Identifiable, Hashable, Sendable {
     }
 }
 
+public enum HabitEditorRequest: Identifiable, Hashable, Sendable {
+    case create
+    case edit(String)
+
+    public var id: String {
+        switch self {
+        case .create: return "create-habit"
+        case .edit(let habitId): return "edit-habit-\(habitId)"
+        }
+    }
+}
+
 public enum WorkspaceDestination: Hashable, Codable, Sendable {
     case allDocs
     case classes
@@ -188,9 +200,11 @@ public final class WorkspaceStore {
     public var isLoginSheetPresented: Bool = false
     public var pinPromptRequest: PinPromptRequest?
     public var activeTaskEditor: TaskEditorRequest?
+    public var activeHabitEditor: HabitEditorRequest?
     public var isPinComposerPresented: Bool = false
     public var selectedSettingsSectionId: String = "Appearance & Sound"
     public var highlightedPinId: String? = nil
+    public var highlightedHabitId: String? = nil
 
     // Auth & Coalesced Delta Cloud Sync
     public static let defaultServerURL = "https://rowe.traverses.dpdns.org"
@@ -225,6 +239,8 @@ public final class WorkspaceStore {
     private var fallbackPollTask: Task<Void, Never>?
     private var lastSSEActivityAt: Date = .distantPast
     private var needsFollowUpSync: Bool = false
+    private var needsFollowUpForceFullPull: Bool = false
+    private var needsFollowUpPull: Bool = false
     private var firstDirtyAt: Date?
     private var consecutiveSyncFailures: Int = 0
 
@@ -565,7 +581,7 @@ public final class WorkspaceStore {
     // MARK: - Document CRUD
 
     public func isDocumentEmpty(_ doc: RoweDocument) -> Bool {
-        guard !doc.isLocked, doc.encryptedPayload == nil, !doc.isTrashed, !doc.isClassDocument, !doc.isPinboardItem, !doc.isHiddenPreferencesDocument else { return false }
+        guard !doc.isLocked, doc.encryptedPayload == nil, !doc.isTrashed, !doc.isClassDocument, !doc.isPinboardItem, !doc.isHabitCard, !doc.isHiddenPreferencesDocument else { return false }
         if !doc.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return false }
         return doc.blocks.allSatisfy { block in
             block.kind == .text &&
@@ -620,7 +636,7 @@ public final class WorkspaceStore {
         if let cached = _cachedClassDocs, cached.version == ver {
             return cached.value
         }
-        let computed = docs.filter { !$0.isHiddenTaskDocument && !$0.isPinboardItem && !$0.isHiddenPreferencesDocument && $0.isClassDocument && !$0.isTrashed }
+        let computed = docs.filter { !$0.isHiddenTaskDocument && !$0.isPinboardItem && !$0.isHabitCard && !$0.isHiddenPreferencesDocument && $0.isClassDocument && !$0.isTrashed }
         _cachedClassDocs = (ver, computed)
         return computed
     }
@@ -2282,14 +2298,117 @@ public final class WorkspaceStore {
         return created
     }
 
-    /// User-visible documents excluding hidden per-day calendar task documents, Pinboard items, and synced preferences.
+    // MARK: - Habit Cards (Daily Rotating Habits with Zero Carry-Over)
+
+    public func allHabits() -> [RoweDocument] {
+        documents
+            .filter { $0.isHabitCard && !$0.isTrashed && $0.habitMetadata != nil }
+            .sorted { lhs, rhs in
+                let lo = lhs.habitMetadata?.sortOrder ?? lhs.createdAt.timeIntervalSince1970
+                let ro = rhs.habitMetadata?.sortOrder ?? rhs.createdAt.timeIntervalSince1970
+                if lo != ro { return lo < ro }
+                return lhs.id < rhs.id
+            }
+    }
+
+    public func habitDocument(for id: String) -> RoweDocument? {
+        documents.first { $0.id == id && $0.isHabitCard && !$0.isTrashed }
+    }
+
+    @discardableResult
+    public func createHabit(
+        title: String,
+        rotationMode: HabitRotationMode = .daily,
+        dailyContent: String = "",
+        weekdayEntries: [String: String] = [:],
+        cycleEntries: [String] = [],
+        cycleAnchorDateKey: String? = nil
+    ) -> RoweDocument {
+        let now = Date()
+        let nextSort = (allHabits().compactMap { $0.habitMetadata?.sortOrder }.max() ?? now.timeIntervalSince1970) + 1.0
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let meta = HabitMetadata(
+            title: cleanTitle.isEmpty ? "Untitled Habit" : cleanTitle,
+            rotationMode: rotationMode,
+            dailyContent: dailyContent,
+            weekdayEntries: weekdayEntries,
+            cycleEntries: cycleEntries,
+            cycleAnchorDateKey: cycleAnchorDateKey ?? HabitMetadata.dateKey(for: now),
+            logs: [:],
+            sortOrder: nextSort,
+            createdAt: now
+        )
+        let id = "\(RoweDocument.habitDocumentIdPrefix)\(UUID().uuidString.lowercased())"
+        let doc = RoweDocument(
+            id: id,
+            spaceId: space.id,
+            title: meta.displayTitle,
+            blocks: [],
+            isHabitCard: true,
+            habitMetadata: meta,
+            authorName: space.authorName,
+            createdAt: now,
+            updatedAt: now,
+            lastViewedAt: now
+        )
+        documents.append(doc)
+        persistAndReindex(doc, fastSync: true)
+        return doc
+    }
+
+    public func updateHabit(id: String, mutate: (inout HabitMetadata) -> Void) {
+        guard let idx = documentIndex(for: id),
+              documents[idx].isHabitCard,
+              var meta = documents[idx].habitMetadata else { return }
+        mutate(&meta)
+        documents[idx].habitMetadata = meta
+        documents[idx].title = meta.displayTitle
+        documents[idx].updatedAt = Date()
+        persistAndReindex(documents[idx], fastSync: true)
+    }
+
+    public func toggleHabitCompletion(id: String, on date: Date, calendar: Calendar = .current) {
+        let key = HabitMetadata.dateKey(for: date, calendar: calendar)
+        let now = Date()
+        updateHabit(id: id) { meta in
+            var entry = meta.logs[key] ?? HabitDayLog(isCompleted: false, completedAt: nil, note: "", updatedAt: now)
+            entry.isCompleted.toggle()
+            entry.completedAt = entry.isCompleted ? now : nil
+            entry.updatedAt = now
+            meta.logs[key] = entry
+        }
+    }
+
+    public func setHabitLog(id: String, on date: Date, isCompleted: Bool, note: String? = nil, calendar: Calendar = .current) {
+        let key = HabitMetadata.dateKey(for: date, calendar: calendar)
+        let now = Date()
+        updateHabit(id: id) { meta in
+            var entry = meta.logs[key] ?? HabitDayLog(isCompleted: false, completedAt: nil, note: "", updatedAt: now)
+            entry.isCompleted = isCompleted
+            entry.completedAt = isCompleted ? (entry.completedAt ?? now) : nil
+            if let note {
+                entry.note = note.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            entry.updatedAt = now
+            meta.logs[key] = entry
+        }
+    }
+
+    public func deleteHabit(id: String) {
+        guard let idx = documentIndex(for: id), documents[idx].isHabitCard else { return }
+        documents[idx].isTrashed = true
+        documents[idx].updatedAt = Date()
+        persistAndReindex(documents[idx], fastSync: true)
+    }
+
+    /// User-visible documents excluding hidden per-day calendar task documents, Pinboard items, Habit Cards, and synced preferences.
     public var visibleDocuments: [RoweDocument] {
         let docs = self.documents
         let ver = _documentsVersion
         if let cached = _cachedVisibleDocs, cached.version == ver {
             return cached.value
         }
-        let computed = docs.filter { !$0.isHiddenTaskDocument && !$0.isPinboardItem && !$0.isHiddenPreferencesDocument }
+        let computed = docs.filter { !$0.isHiddenTaskDocument && !$0.isPinboardItem && !$0.isHabitCard && !$0.isHiddenPreferencesDocument }
         _cachedVisibleDocs = (ver, computed)
         return computed
     }
@@ -3073,10 +3192,15 @@ public final class WorkspaceStore {
     private struct SyncedPreferencesPayload: Codable {
         var accentColor: AccentColorChoice
         var iconPack: IconPackChoice?
+        var useLiquidGlassHabitCards: Bool?
     }
 
     private func upsertPreferencesDocument(fastSync: Bool = true) {
-        let payload = SyncedPreferencesPayload(accentColor: settings.accentColor, iconPack: settings.iconPack)
+        let payload = SyncedPreferencesPayload(
+            accentColor: settings.accentColor,
+            iconPack: settings.iconPack,
+            useLiquidGlassHabitCards: settings.useLiquidGlassHabitCards
+        )
         guard let data = try? JSONEncoder().encode(payload),
               let json = String(data: data, encoding: .utf8) else { return }
         let now = Date()
@@ -3124,6 +3248,10 @@ public final class WorkspaceStore {
             settings.iconPack = syncedPack
             changed = true
         }
+        if let syncedGlassHabits = payload.useLiquidGlassHabitCards, settings.useLiquidGlassHabitCards != syncedGlassHabits {
+            settings.useLiquidGlassHabitCards = syncedGlassHabits
+            changed = true
+        }
         guard changed else { return false }
         schedulePersistence()
         return true
@@ -3133,10 +3261,11 @@ public final class WorkspaceStore {
         let prevLimit = settings.searchCacheLimit
         let prevAccent = settings.accentColor
         let prevIconPack = settings.iconPack
+        let prevGlassHabits = settings.useLiquidGlassHabitCards
         mutate(&settings)
         UserDefaults.standard.set(settings.hasCompletedOnboarding, forKey: "rowe.hasCompletedOnboarding")
         UserDefaults.standard.set(settings.appearanceMode.rawValue, forKey: "rowe.appearanceMode")
-        if settings.accentColor != prevAccent || settings.iconPack != prevIconPack {
+        if settings.accentColor != prevAccent || settings.iconPack != prevIconPack || settings.useLiquidGlassHabitCards != prevGlassHabits {
             upsertPreferencesDocument(fastSync: true)
         }
         if settings.searchCacheLimit != prevLimit {
@@ -3331,6 +3460,9 @@ public final class WorkspaceStore {
     /// Always runs a full CRDT pull (`forceFullPull: true`) so any missed watermark or divergence reconciles cleanly.
     public func triggerManualSync() {
         guard isSignedIn else { return }
+        if !isRealtimeSyncConnected {
+            startRealtimeSyncStream()
+        }
         manualSyncWaveId = UUID()
         Task { @MainActor [weak self] in
             await self?.syncWithBackend(forceFullPull: true)
@@ -3475,23 +3607,23 @@ public final class WorkspaceStore {
                 "doc=\(doc.id.prefix(8)) title=\"\(doc.displayTitle.prefix(28))\" ver=\(newVer) fast=\(fastSync) localUpd=\(SyncDiagnosticLogger.isoMs(doc.updatedAt)) knownSrv=\(SyncDiagnosticLogger.isoMs(knownServer)) blocks=\(doc.blocks.count)"
             )
         }
-        scheduleDebouncedCloudSync(delayOverride: fastSync ? 0.08 : nil)
-        schedulePersistence(debounceMs: fastSync ? 120 : 900)
+        scheduleDebouncedCloudSync(delayOverride: fastSync ? 0.05 : nil)
+        schedulePersistence(debounceMs: fastSync ? 120 : 600)
     }
 
-    /// Coalesces rapid typing into a single delta sync (4.0s trailing debounce, 20s max-wait ceiling).
+    /// Coalesces rapid typing into a single fast push (0.35s trailing debounce, 2.0s max-wait ceiling).
     private func scheduleDebouncedCloudSync(delayOverride: Double? = nil) {
         guard isSignedIn else { return }
         let now = Date()
         if firstDirtyAt == nil { firstDirtyAt = now }
         let elapsed = now.timeIntervalSince(firstDirtyAt ?? now)
-        let delaySeconds: Double = delayOverride ?? (elapsed >= 20.0 ? 0.5 : 4.0)
+        let delaySeconds: Double = delayOverride ?? (elapsed >= 2.0 ? 0.15 : 0.35)
 
         syncDebounceTask?.cancel()
         syncDebounceTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(delaySeconds * 1_000_000_000))
             guard !Task.isCancelled, let self else { return }
-            await self.syncWithBackend()
+            await self.syncWithBackend(forceFullPull: false, pullRequested: false)
         }
     }
 
@@ -3665,14 +3797,20 @@ public final class WorkspaceStore {
                         await MainActor.run { [weak self] in
                             guard let self else { return }
                             self.lastSSEActivityAt = Date()
-                            SyncDiagnosticLogger.shared.log("SSE", "event type=\(evt.type) dirtyCount=\(self.dirtyDocumentIds.count) isSyncing=\(self.isSyncing)")
+                            SyncDiagnosticLogger.shared.log("SSE", "event type=\(evt.type) docId=\(evt.docId?.prefix(8) ?? "batch") dirtyCount=\(self.dirtyDocumentIds.count) isSyncing=\(self.isSyncing)")
                             if evt.type == "focus.updated" {
-                                // GET-only pull (only when Focus Patterns Beta is enabled)
                                 if self.focusBehavior.isEnabled {
                                     Task { await self.pullFocusStateFromBackend() }
                                 }
+                            } else if evt.type == "doc.updated",
+                                      let docId = evt.docId, !docId.isEmpty,
+                                      self.dirtyDocumentIds.isEmpty,
+                                      self.pendingRemoteDeleteIds.isEmpty,
+                                      !self.isSyncing,
+                                      self.lastSyncServerTimeMs > 0 {
+                                Task { await self.fetchAndMergeSingleDocument(docId: docId, serverTimeMs: evt.serverTime) }
                             } else {
-                                Task { await self.syncWithBackend() }
+                                Task { await self.syncWithBackend(forceFullPull: false, pullRequested: true) }
                             }
                         }
                     }
@@ -3826,7 +3964,7 @@ public final class WorkspaceStore {
         return dec
     }
 
-    private static func makeFractionalISO8601Encoder() -> JSONEncoder {
+    private nonisolated static func makeFractionalISO8601Encoder() -> JSONEncoder {
         nonisolated(unsafe) let fmt = ISO8601DateFormatter()
         fmt.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let enc = JSONEncoder()
@@ -3845,6 +3983,8 @@ public final class WorkspaceStore {
         let classCardStyle: ClassCardStyle?
         let isPinboardItem: Bool?
         let pinMetadata: PinMetadata?
+        let isHabitCard: Bool?
+        let habitMetadata: HabitMetadata?
 
         init(
             blocks: [Block],
@@ -3853,7 +3993,9 @@ public final class WorkspaceStore {
             lastClassPageDateKey: String?,
             classCardStyle: ClassCardStyle?,
             isPinboardItem: Bool? = nil,
-            pinMetadata: PinMetadata? = nil
+            pinMetadata: PinMetadata? = nil,
+            isHabitCard: Bool? = nil,
+            habitMetadata: HabitMetadata? = nil
         ) {
             self.blocks = blocks
             self.style = style
@@ -3862,10 +4004,12 @@ public final class WorkspaceStore {
             self.classCardStyle = classCardStyle
             self.isPinboardItem = isPinboardItem
             self.pinMetadata = pinMetadata
+            self.isHabitCard = isHabitCard
+            self.habitMetadata = habitMetadata
         }
 
         private enum CodingKeys: String, CodingKey {
-            case blocks, style, isClassDocument, lastClassPageDateKey, classCardStyle, isPinboardItem, pinMetadata
+            case blocks, style, isClassDocument, lastClassPageDateKey, classCardStyle, isPinboardItem, pinMetadata, isHabitCard, habitMetadata
         }
 
         init(from decoder: Decoder) throws {
@@ -3877,6 +4021,8 @@ public final class WorkspaceStore {
             classCardStyle = try? c.decodeIfPresent(ClassCardStyle.self, forKey: .classCardStyle)
             isPinboardItem = try c.decodeIfPresent(Bool.self, forKey: .isPinboardItem)
             pinMetadata = try? c.decodeIfPresent(PinMetadata.self, forKey: .pinMetadata)
+            isHabitCard = try c.decodeIfPresent(Bool.self, forKey: .isHabitCard)
+            habitMetadata = try? c.decodeIfPresent(HabitMetadata.self, forKey: .habitMetadata)
         }
     }
 
@@ -3886,55 +4032,124 @@ public final class WorkspaceStore {
             return envelope
         }
         if let legacyBlocks = try? decoder.decode([Block].self, from: raw) {
-            return SyncDocumentPayloadEnvelope(blocks: legacyBlocks, style: nil, isClassDocument: nil, lastClassPageDateKey: nil, classCardStyle: nil, isPinboardItem: nil, pinMetadata: nil)
+            return SyncDocumentPayloadEnvelope(blocks: legacyBlocks, style: nil, isClassDocument: nil, lastClassPageDateKey: nil, classCardStyle: nil, isPinboardItem: nil, pinMetadata: nil, isHabitCard: nil, habitMetadata: nil)
         }
         return nil
     }
 
-    private func buildSyncDTOs(for ids: Set<String>, encoder: JSONEncoder) -> [SyncDocumentDTO] {
-        let sealedDocs = sealedDocumentsForPersistence().filter { ids.contains($0.id) }
-        return sealedDocs.map { doc in
-            if doc.isLocked {
-                return SyncDocumentDTO(
-                    id: doc.id, spaceId: doc.spaceId, folderId: doc.folderId, title: doc.title,
-                    isLocked: true, payloadJson: "", encryptedPayload: doc.encryptedPayload,
-                    isStarred: doc.isStarred, isTrashed: doc.isTrashed, updatedAt: doc.updatedAt
-                )
-            } else {
-                let payload: String
-                if doc.isHiddenTaskDocument {
-                    payload = (try? String(data: encoder.encode(doc.blocks), encoding: .utf8)) ?? "[]"
-                } else {
-                    let env = SyncDocumentPayloadEnvelope(
-                        blocks: doc.blocks,
-                        style: doc.isPinboardItem ? nil : doc.style,
-                        isClassDocument: doc.isClassDocument ? true : nil,
-                        lastClassPageDateKey: doc.lastClassPageDateKey,
-                        classCardStyle: doc.classCardStyle,
-                        isPinboardItem: doc.isPinboardItem ? true : nil,
-                        pinMetadata: doc.pinMetadata
+    /// Seals and JSON-encodes ONLY the dirty documents off the main thread so upsync never stalls UI or encrypts clean docs.
+    private func buildSyncDTOsOffMain(for ids: Set<String>) async -> [SyncDocumentDTO] {
+        guard !ids.isEmpty else { return [] }
+        let targetDocs = documents.filter { ids.contains($0.id) }
+        guard !targetDocs.isEmpty else { return [] }
+        let unlockedIds = unlockedDocumentIds
+        let vaultKey = unlockedVaultKey
+        return await Task.detached(priority: .userInitiated) {
+            let encoder = Self.makeFractionalISO8601Encoder()
+            let sealedDocs = Self.sealDocumentsForPersistenceOffMain(targetDocs, unlockedIds: unlockedIds, vaultKey: vaultKey)
+            return sealedDocs.map { doc in
+                if doc.isLocked {
+                    return SyncDocumentDTO(
+                        id: doc.id, spaceId: doc.spaceId, folderId: doc.folderId, title: doc.title,
+                        isLocked: true, payloadJson: "", encryptedPayload: doc.encryptedPayload,
+                        isStarred: doc.isStarred, isTrashed: doc.isTrashed, updatedAt: doc.updatedAt
                     )
-                    payload = (try? String(data: encoder.encode(env), encoding: .utf8)) ?? "[]"
+                } else {
+                    let payload: String
+                    if doc.isHiddenTaskDocument {
+                        payload = (try? String(data: encoder.encode(doc.blocks), encoding: .utf8)) ?? "[]"
+                    } else {
+                        let env = SyncDocumentPayloadEnvelope(
+                            blocks: doc.blocks,
+                            style: (doc.isPinboardItem || doc.isHabitCard) ? nil : doc.style,
+                            isClassDocument: doc.isClassDocument ? true : nil,
+                            lastClassPageDateKey: doc.lastClassPageDateKey,
+                            classCardStyle: doc.classCardStyle,
+                            isPinboardItem: doc.isPinboardItem ? true : nil,
+                            pinMetadata: doc.pinMetadata,
+                            isHabitCard: doc.isHabitCard ? true : nil,
+                            habitMetadata: doc.habitMetadata
+                        )
+                        payload = (try? String(data: encoder.encode(env), encoding: .utf8)) ?? "[]"
+                    }
+                    return SyncDocumentDTO(
+                        id: doc.id, spaceId: doc.spaceId, folderId: doc.folderId, title: doc.title,
+                        isLocked: false, payloadJson: payload, encryptedPayload: nil,
+                        isStarred: doc.isStarred, isTrashed: doc.isTrashed, updatedAt: doc.updatedAt
+                    )
                 }
-                return SyncDocumentDTO(
-                    id: doc.id, spaceId: doc.spaceId, folderId: doc.folderId, title: doc.title,
-                    isLocked: false, payloadJson: payload, encryptedPayload: nil,
-                    isStarred: doc.isStarred, isTrashed: doc.isTrashed, updatedAt: doc.updatedAt
-                )
             }
+        }.value
+    }
+
+    /// O(1) fast downsync for single-document SSE `doc.updated` notifications — fetches only the changed document.
+    private func fetchAndMergeSingleDocument(docId: String, serverTimeMs: Int64) async {
+        guard authSession != nil, !isSyncing else {
+            needsFollowUpSync = true
+            needsFollowUpPull = true
+            return
+        }
+        isSyncing = true
+        defer {
+            isSyncing = false
+            if needsFollowUpSync {
+                let followUpFull = needsFollowUpForceFullPull
+                let followUpPull = needsFollowUpPull
+                needsFollowUpSync = false
+                needsFollowUpForceFullPull = false
+                needsFollowUpPull = false
+                Task { @MainActor [weak self] in
+                    await self?.syncWithBackend(forceFullPull: followUpFull, pullRequested: followUpPull)
+                }
+            }
+        }
+        do {
+            let remoteDoc = try await withAuthorizedSession { sess in
+                try await self.backendClient.getDocument(serverURL: sess.serverURL, accessToken: sess.accessToken, id: docId)
+            }
+            let tasksBeforeMerge = allTasks().map(\.block)
+            let mergedAny = mergeRemoteDocuments([remoteDoc], localDirtyIds: dirtyDocumentIds, forceFullPull: false)
+            if serverTimeMs > lastSyncServerTimeMs {
+                lastSyncServerTimeMs = serverTimeMs
+            }
+            if mergedAny {
+                syncPulseDirection = .received
+                syncPulseId = UUID()
+                rebuildSearchIndex()
+                let delta = Self.computeDetailedTaskSyncDelta(before: tasksBeforeMerge, after: allTasks().map(\.block))
+                if !delta.addedOrUpdated.isEmpty || !delta.deleted.isEmpty {
+                    downsyncedTaskIds = delta.addedOrUpdated
+                    downsyncedAddedTaskIds = delta.added
+                    downsyncedStateChangedTaskIds = delta.stateChanged
+                    downsyncedDeletedTaskIds = delta.deleted
+                    downsyncWaveId = UUID()
+                }
+            }
+            let now = Date()
+            lastSuccessfulSyncAt = now
+            lastSyncStatusMessage = "Synced at \(now.formatted(date: .omitted, time: .shortened))"
+            schedulePersistence(debounceMs: 300)
+        } catch {
+            needsFollowUpSync = true
+            needsFollowUpPull = true
         }
     }
 
-    /// Coalesced delta sync: pushes only dirty docs, pulls only changes since last watermark,
-    /// aligns local updatedAt with server timestamps (preventing clock-skew merge drops),
-    /// preserves `(Sync Conflict)` copies instead of clobbering unpushed edits, and syncs focus state.
-    public func syncWithBackend(forceFullPull: Bool = false) async {
+    /// Coalesced delta sync: uses 1-RTT push-only fast path for local edits when SSE is live,
+    /// O(1) single-doc pull on SSE updates, and full CRDT reconciliation on ⌘R / reconnect.
+    public func syncWithBackend(forceFullPull: Bool = false, pullRequested: Bool = true) async {
         flushPendingTextEdit()
         guard authSession != nil else { return }
         if isSyncing {
-            // Never drop a concurrent task edit or SSE wakeup — queue one immediate follow-up pass.
+            // Never drop a concurrent task edit, SSE wakeup, or manual full-pull — queue one immediate follow-up pass.
             needsFollowUpSync = true
-            SyncDiagnosticLogger.shared.log("SYNC", "deferred (already syncing) dirty=\(dirtyDocumentIds.count)")
+            if forceFullPull {
+                needsFollowUpForceFullPull = true
+            }
+            if pullRequested {
+                needsFollowUpPull = true
+            }
+            SyncDiagnosticLogger.shared.log("SYNC", "deferred (already syncing) forceFull=\(forceFullPull) pull=\(pullRequested) dirty=\(dirtyDocumentIds.count)")
             return
         }
         let syncId = String(UUID().uuidString.prefix(6))
@@ -3944,9 +4159,13 @@ public final class WorkspaceStore {
         defer {
             isSyncing = false
             if needsFollowUpSync {
+                let followUpFull = needsFollowUpForceFullPull
+                let followUpPull = needsFollowUpPull
                 needsFollowUpSync = false
+                needsFollowUpForceFullPull = false
+                needsFollowUpPull = false
                 Task { @MainActor [weak self] in
-                    await self?.syncWithBackend()
+                    await self?.syncWithBackend(forceFullPull: followUpFull, pullRequested: followUpPull)
                 }
             }
         }
@@ -3961,64 +4180,68 @@ public final class WorkspaceStore {
                     pendingRemoteDeleteIds.remove(delId)
                 }
             }
-            let encoder = Self.makeFractionalISO8601Encoder()
             let isFirstFullSync = (lastSyncServerTimeMs == 0)
-            // During Step 1 merge, only treat genuinely edited local docs as dirty so a fresh full pull
-            // (watermark == 0) NEVER falsely marks clean local docs as conflicting.
             let localDirtyBeforePull = dirtyDocumentIds
-            // 5s overlap window eliminates boundary skips even when pushes take >1s across devices.
-            let sinceWatermark: Int64 = forceFullPull ? 0 : max(0, lastSyncServerTimeMs - 5000)
-            SyncDiagnosticLogger.shared.log(
-                "SYNC",
-                "START id=\(syncId) dev=\(deviceId.prefix(8)) forceFull=\(forceFullPull) watermarkMs=\(lastSyncServerTimeMs) sinceMs=\(sinceWatermark) pendingDirty=\(localDirtyBeforePull.count)"
-            )
-
-            // Step 1: Pull delta first so tombstones and concurrent edits on another device are applied safely
-            let previousWatermark = lastSyncServerTimeMs
-            let pulled = try await withAuthorizedSession { sess in
-                try await self.backendClient.syncPull(serverURL: sess.serverURL, accessToken: sess.accessToken, sinceMs: sinceWatermark)
-            }
-            let localNowAfterPullMs = Int64(Date().timeIntervalSince1970 * 1000)
-            let deletedRemoteIds = Set(pulled.documents.filter { $0.deletedAt != nil }.map(\.id))
-            let pulledRemoteIds = Set(pulled.documents.map(\.id))
-            // Snapshot local tasks synchronously RIGHT BEFORE mergeRemoteDocuments (after network await)
-            // so local task creations/edits/toggles performed while syncPull was in flight are NEVER
-            // misclassified as remote downsync changes.
-            let tasksBeforeMerge = allTasks().map(\.block)
-            let mergedAnyRemoteChange = mergeRemoteDocuments(pulled.documents, localDirtyIds: localDirtyBeforePull)
+            let usePushOnlyFastPath = !forceFullPull && !pullRequested && !isFirstFullSync && isRealtimeSyncConnected && !localDirtyBeforePull.isEmpty
+            var deletedRemoteIds: Set<String> = []
             var pendingIds = localDirtyBeforePull
-            if isFirstFullSync {
-                // Only upload local docs that don't yet exist on the server (or were explicitly dirtied).
-                let localOnlyIds = Set(documents.map(\.id)).subtracting(pulledRemoteIds)
-                pendingIds.formUnion(localOnlyIds)
-            }
-            pendingIds.subtract(deletedRemoteIds)
-            SyncDiagnosticLogger.shared.log(
-                "PULL",
-                "id=\(syncId) pulled=\(pulled.documents.count) deleted=\(deletedRemoteIds.count) mergedAny=\(mergedAnyRemoteChange) srvTimeMs=\(pulled.serverTime) clockSkewMs=\(localNowAfterPullMs - pulled.serverTime)"
-            )
-            if mergedAnyRemoteChange {
-                syncPulseDirection = .received
-                syncPulseId = UUID()
-                rebuildSearchIndex()
-                if previousWatermark > 0 {
-                    let delta = Self.computeDetailedTaskSyncDelta(before: tasksBeforeMerge, after: allTasks().map(\.block))
-                    // Play downsync wave ONLY when remote pull actually added, updated, reordered, or deleted tasks
-                    if !delta.addedOrUpdated.isEmpty || !delta.deleted.isEmpty {
-                        downsyncedTaskIds = delta.addedOrUpdated
-                        downsyncedAddedTaskIds = delta.added
-                        downsyncedStateChangedTaskIds = delta.stateChanged
-                        downsyncedDeletedTaskIds = delta.deleted
-                        downsyncWaveId = UUID()
+            var pulledServerTime: Int64 = lastSyncServerTimeMs
+
+            if !usePushOnlyFastPath {
+                // 1.5s overlap window eliminates boundary skips without re-pulling recently pushed large docs.
+                let sinceWatermark: Int64 = forceFullPull ? 0 : max(0, lastSyncServerTimeMs - 1500)
+                SyncDiagnosticLogger.shared.log(
+                    "SYNC",
+                    "START id=\(syncId) dev=\(deviceId.prefix(8)) forceFull=\(forceFullPull) watermarkMs=\(lastSyncServerTimeMs) sinceMs=\(sinceWatermark) pendingDirty=\(localDirtyBeforePull.count)"
+                )
+
+                // Step 1: Pull delta first so tombstones and concurrent edits on another device are applied safely
+                let previousWatermark = lastSyncServerTimeMs
+                let pulled = try await withAuthorizedSession { sess in
+                    try await self.backendClient.syncPull(serverURL: sess.serverURL, accessToken: sess.accessToken, sinceMs: sinceWatermark)
+                }
+                pulledServerTime = pulled.serverTime
+                let localNowAfterPullMs = Int64(Date().timeIntervalSince1970 * 1000)
+                deletedRemoteIds = Set(pulled.documents.filter { $0.deletedAt != nil }.map(\.id))
+                let pulledRemoteIds = Set(pulled.documents.map(\.id))
+                let tasksBeforeMerge = allTasks().map(\.block)
+                let mergedAnyRemoteChange = mergeRemoteDocuments(pulled.documents, localDirtyIds: localDirtyBeforePull, forceFullPull: forceFullPull)
+                if isFirstFullSync {
+                    let localOnlyIds = Set(documents.map(\.id)).subtracting(pulledRemoteIds)
+                    pendingIds.formUnion(localOnlyIds)
+                }
+                pendingIds.subtract(deletedRemoteIds)
+                SyncDiagnosticLogger.shared.log(
+                    "PULL",
+                    "id=\(syncId) pulled=\(pulled.documents.count) deleted=\(deletedRemoteIds.count) mergedAny=\(mergedAnyRemoteChange) srvTimeMs=\(pulled.serverTime) clockSkewMs=\(localNowAfterPullMs - pulled.serverTime)"
+                )
+                if mergedAnyRemoteChange {
+                    syncPulseDirection = .received
+                    syncPulseId = UUID()
+                    rebuildSearchIndex()
+                    if previousWatermark > 0 {
+                        let delta = Self.computeDetailedTaskSyncDelta(before: tasksBeforeMerge, after: allTasks().map(\.block))
+                        if !delta.addedOrUpdated.isEmpty || !delta.deleted.isEmpty {
+                            downsyncedTaskIds = delta.addedOrUpdated
+                            downsyncedAddedTaskIds = delta.added
+                            downsyncedStateChangedTaskIds = delta.stateChanged
+                            downsyncedDeletedTaskIds = delta.deleted
+                            downsyncWaveId = UUID()
+                        }
                     }
                 }
+            } else {
+                SyncDiagnosticLogger.shared.log(
+                    "SYNC",
+                    "FAST_PUSH id=\(syncId) dev=\(deviceId.prefix(8)) dirty=\(localDirtyBeforePull.count)"
+                )
             }
 
             // Step 2: Re-merge any newly dirtied docs accumulated during pull, then snapshot versions before pushing
             pendingIds.formUnion(dirtyDocumentIds)
             pendingIds.subtract(deletedRemoteIds)
             let pushedVersions = Dictionary(uniqueKeysWithValues: pendingIds.map { ($0, dirtyDocumentVersions[$0] ?? 0) })
-            let dtos = buildSyncDTOs(for: pendingIds, encoder: encoder)
+            let dtos = await buildSyncDTOsOffMain(for: pendingIds)
             if !dtos.isEmpty {
                 let deviceId = self.deviceId
                 // Chunk syncPush batches to <= 5.5 MiB so offline multi-photo Pinboard batches never exceed RoweServer's 10 MiB limit.
@@ -4039,7 +4262,7 @@ public final class WorkspaceStore {
                 }
                 if !currentBatch.isEmpty { batches.append(currentBatch) }
 
-                var latestServerTime = pulled.serverTime
+                var latestServerTime = pulledServerTime
                 for (batchIdx, batch) in batches.enumerated() {
                     if SyncDiagnosticLogger.shared.isEnabled {
                         let idsList = batch.prefix(8).map { String($0.id.prefix(8)) }.joined(separator: ",")
@@ -4070,7 +4293,7 @@ public final class WorkspaceStore {
                 syncPulseDirection = .sent
                 syncPulseId = UUID()
             } else {
-                lastSyncServerTimeMs = max(lastSyncServerTimeMs, pulled.serverTime)
+                lastSyncServerTimeMs = max(lastSyncServerTimeMs, pulledServerTime)
             }
 
             let shouldCheckVault = forceFullPull || self.vaultEnvelope == nil
@@ -4132,7 +4355,7 @@ public final class WorkspaceStore {
             syncDebounceTask = Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: UInt64(backoffSecs * 1_000_000_000))
                 guard !Task.isCancelled, let self, self.isSignedIn else { return }
-                await self.syncWithBackend()
+                await self.syncWithBackend(forceFullPull: forceFullPull)
             }
         }
     }
@@ -4178,7 +4401,7 @@ public final class WorkspaceStore {
     }
 
     @discardableResult
-    internal func mergeRemoteDocuments(_ remoteDocs: [SyncDocumentDTO], localDirtyIds: Set<String>) -> Bool {
+    internal func mergeRemoteDocuments(_ remoteDocs: [SyncDocumentDTO], localDirtyIds: Set<String>, forceFullPull: Bool = false) -> Bool {
         let decoder = Self.makeFractionalISO8601Decoder()
         var mergedAny = false
         for r in remoteDocs {
@@ -4198,8 +4421,10 @@ public final class WorkspaceStore {
                 let localDoc = documents[idx]
                 let isLocalDirty = localDirtyIds.contains(r.id)
 
-                // Skip exact echoes of our own recent pushes returned by the 5s overlap pull window.
-                if let knownServerTs = lastServerUpdatedAtByDoc[r.id],
+                // Skip exact echoes of our own recent pushes returned by the 5s overlap pull window,
+                // EXCEPT on an explicit full pull (⌘R / Sync Now) which must always reconcile CRDT state.
+                if !forceFullPull,
+                   let knownServerTs = lastServerUpdatedAtByDoc[r.id],
                    abs(knownServerTs.timeIntervalSince(remoteUpdated)) < 0.002 {
                     SyncDiagnosticLogger.shared.log(
                         "MERGE",
@@ -4295,6 +4520,34 @@ public final class WorkspaceStore {
                             documents[idx].pinMetadata = remotePin
                         }
                         documents[idx].title = documents[idx].pinMetadata?.displayTitle ?? (r.title.isEmpty ? localDoc.title : r.title)
+                    }
+                    documents[idx].updatedAt = max(localDoc.updatedAt, remoteUpdated)
+                    mergedAny = true
+                    continue
+                }
+
+                let isHabitContainer = localDoc.isHabitCard
+                    || r.id.hasPrefix(RoweDocument.habitDocumentIdPrefix)
+                    || (decodedEnv?.isHabitCard == true)
+
+                if isHabitContainer && !r.isLocked {
+                    // Merge Habit Cards conflict-free: definition LWW + per-date log CRDT merge.
+                    documents[idx].isHabitCard = true
+                    if remoteUpdated >= localDoc.updatedAt {
+                        documents[idx].isTrashed = r.isTrashed
+                    }
+                    if let remoteHabit = decodedEnv?.habitMetadata {
+                        if let localHabit = localDoc.habitMetadata {
+                            documents[idx].habitMetadata = HabitMetadata.merge(
+                                local: localHabit,
+                                remote: remoteHabit,
+                                localDocUpdatedAt: localDoc.updatedAt,
+                                remoteDocUpdatedAt: remoteUpdated
+                            )
+                        } else {
+                            documents[idx].habitMetadata = remoteHabit
+                        }
+                        documents[idx].title = documents[idx].habitMetadata?.displayTitle ?? (r.title.isEmpty ? localDoc.title : r.title)
                     }
                     documents[idx].updatedAt = max(localDoc.updatedAt, remoteUpdated)
                     mergedAny = true
@@ -4454,6 +4707,21 @@ public final class WorkspaceStore {
                                 documents[idx].pinMetadata = remotePin
                             }
                         }
+                        if remoteEnv.isHabitCard == true || r.id.hasPrefix(RoweDocument.habitDocumentIdPrefix) {
+                            documents[idx].isHabitCard = true
+                            if let remoteHabit = remoteEnv.habitMetadata {
+                                if let localHabit = localDoc.habitMetadata {
+                                    documents[idx].habitMetadata = HabitMetadata.merge(
+                                        local: localHabit,
+                                        remote: remoteHabit,
+                                        localDocUpdatedAt: localDoc.updatedAt,
+                                        remoteDocUpdatedAt: remoteUpdated
+                                    )
+                                } else {
+                                    documents[idx].habitMetadata = remoteHabit
+                                }
+                            }
+                        }
                     }
                     if r.isLocked {
                         documents[idx].encryptedPayload = r.encryptedPayload
@@ -4490,6 +4758,8 @@ public final class WorkspaceStore {
                     classCardStyle: decodedEnv?.classCardStyle,
                     isPinboardItem: (decodedEnv?.isPinboardItem ?? false) || r.id.hasPrefix(RoweDocument.pinboardDocumentIdPrefix),
                     pinMetadata: decodedEnv?.pinMetadata,
+                    isHabitCard: (decodedEnv?.isHabitCard ?? false) || r.id.hasPrefix(RoweDocument.habitDocumentIdPrefix),
+                    habitMetadata: decodedEnv?.habitMetadata,
                     isTrashed: r.isTrashed,
                     isLocked: r.isLocked,
                     encryptedPayload: r.isLocked ? r.encryptedPayload : nil,
@@ -4781,7 +5051,7 @@ public final class WorkspaceStore {
 
         // Purge any empty "(Sync Conflict)" ghost documents previously forked from Pinboard items
         let emptyPinConflicts = documents.filter { doc in
-            guard !doc.isLocked, !doc.isPinboardItem, doc.title.hasSuffix("(Sync Conflict)") else { return false }
+            guard !doc.isLocked, !doc.isPinboardItem, !doc.isHabitCard, doc.title.hasSuffix("(Sync Conflict)") else { return false }
             let hasAnyContent = doc.blocks.contains { blk in
                 !blk.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     || blk.imageBase64 != nil
@@ -4996,7 +5266,7 @@ public final class WorkspaceStore {
     /// Guarantees locked documents NEVER write plaintext blocks to disk or sync payloads, even while unlocked in RAM,
     /// and ensures completely blank untitled notes are never persisted or synced.
     private nonisolated static func isDocumentEmptyStatic(_ doc: RoweDocument) -> Bool {
-        guard !doc.isLocked, doc.encryptedPayload == nil, !doc.isTrashed, !doc.isClassDocument, !doc.isPinboardItem, !doc.isHiddenPreferencesDocument else { return false }
+        guard !doc.isLocked, doc.encryptedPayload == nil, !doc.isTrashed, !doc.isClassDocument, !doc.isPinboardItem, !doc.isHabitCard, !doc.isHiddenPreferencesDocument else { return false }
         if !doc.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return false }
         return doc.blocks.allSatisfy { block in
             block.kind == .text &&

@@ -174,6 +174,24 @@ struct CraftWindowShell: View {
                 // Optical Metal Liquid Glass Bubble flight overlay (matching iOS behavior)
                 MacTaskBubbleFlightOverlay(coordinator: taskFlightCoordinator)
 
+                if let habitRequest = store.activeHabitEditor {
+                    Color.black.opacity(0.22)
+                        .ignoresSafeArea()
+                        .onTapGesture {
+                            withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                                store.activeHabitEditor = nil
+                            }
+                        }
+
+                    MacHabitEditorPopover(store: store, request: habitRequest) {
+                        withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                            store.activeHabitEditor = nil
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .transition(.roweUnblur)
+                }
+
                 if store.isLoginSheetPresented {
                     Color.black.opacity(0.28)
                         .ignoresSafeArea()

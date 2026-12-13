@@ -51,6 +51,14 @@ struct RoweApp: App {
 
                 Divider()
 
+                Button("Sync Now") {
+                    guard store.isSignedIn else { return }
+                    HapticsManager.shared.tap()
+                    store.triggerManualSync()
+                }
+                .keyboardShortcut("r", modifiers: .command)
+                .disabled(!store.isSignedIn)
+
                 Button("Close Tab") {
                     HapticsManager.shared.tap()
                     store.closeTab(id: store.activeTabId)

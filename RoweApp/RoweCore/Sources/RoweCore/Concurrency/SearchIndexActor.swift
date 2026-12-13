@@ -15,6 +15,7 @@ public struct SearchOptions: Hashable, Sendable {
 public enum GlobalSearchHitKind: Hashable, Sendable {
     case document(documentId: String)
     case pin(pinDocumentId: String)
+    case habit(habitDocumentId: String)
     case block(documentId: String, blockId: String)
     case task(documentId: String, blockId: String)
     case folder(folderId: String)
@@ -383,6 +384,7 @@ public actor SearchIndexActor {
                 return rec.ownerDocumentId == docId
             case .calendar, .tasks:
                 if case .task = rec.kind { return true }
+                if case .habit = rec.kind { return true }
                 return false
             case .folder(let folderId):
                 return rec.folderId == folderId
@@ -429,6 +431,7 @@ public actor SearchIndexActor {
         if tier == .currentView { return "Current View" }
         switch rec.kind {
         case .task: return "Task"
+        case .habit: return "Habit"
         case .document: return "Document"
         case .pin: return "Pin"
         case .block: return "In Document"
@@ -445,6 +448,27 @@ public actor SearchIndexActor {
     private func makeDocumentRecords(_ doc: RoweDocument) -> [IndexedRecord] {
         if doc.isHiddenPreferencesDocument { return [] }
         var result: [IndexedRecord] = []
+        if doc.isHabitCard, let habit = doc.habitMetadata {
+            let todayContent = habit.resolvedContent(for: Date())
+            let searchRaw = "\(habit.displayTitle) \(habit.allSearchableText) habit routine daily"
+            let folded = fold(searchRaw)
+            let subtitle = todayContent.isEmpty ? "Daily Habit" : String(todayContent.replacingOccurrences(of: "\n", with: " · ").prefix(100))
+            result.append(IndexedRecord(
+                id: "habit:\(doc.id)",
+                kind: .habit(habitDocumentId: doc.id),
+                title: habit.displayTitle,
+                subtitle: subtitle,
+                foldedSearchText: folded,
+                tokens: Set(tokenize(folded)),
+                ownerDocumentId: doc.id,
+                folderId: nil,
+                tags: [],
+                isClassDocument: false,
+                isDeepBlockBody: false
+            ))
+            return result
+        }
+
         if doc.isPinboardItem, let pin = doc.pinMetadata {
             let tags = pin.effectiveTags
             let tagPrefix = tags.map { "#\($0)" }.joined(separator: " ")

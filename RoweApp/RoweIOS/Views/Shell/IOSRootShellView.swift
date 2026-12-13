@@ -1852,6 +1852,7 @@ private struct IOSQuickOpenView: View {
         case .document: "doc.text"
         case .block: "text.alignleft"
         case .task: "checkmark.square"
+        case .habit: "repeat.circle"
         case .pin: "pin.fill"
         case .folder: "folder"
         case .tag: "number"
@@ -1913,6 +1914,9 @@ private struct IOSQuickOpenView: View {
                 onNavigateRoute(.document(docId), nil)
             case .pin(let pinId):
                 onOpenPin(pinId)
+            case .habit(let habitId):
+                store.highlightedHabitId = habitId
+                onNavigateRoute(.allDocs(folderId: nil, title: "All Docs", isTrash: false), .calendar)
             case .folder(let folderId):
                 let name = store.folders.first(where: { $0.id == folderId })?.name ?? "Folder"
                 onNavigateRoute(.allDocs(folderId: folderId, title: name, isTrash: false), .home)

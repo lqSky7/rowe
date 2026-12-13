@@ -33,6 +33,8 @@ struct IOSCalendarTasksView: View {
     @State private var expandedCompletedDays: Set<Date> = []
     @State private var lingeringTaskIds: Set<String> = []
     @State private var lingerTimers: [String: Task<Void, Never>] = [:]
+    @State private var lingeringHabitKeys: Set<String> = []
+    @State private var habitLingerTimers: [String: Task<Void, Never>] = [:]
     @State private var cachedTasksById: [String: ResolvedTaskItem] = [:]
     @State private var exitingDeletedTasks: [ResolvedTaskItem] = []
     @State private var deletedExitTask: Task<Void, Never>? = nil
@@ -120,6 +122,10 @@ struct IOSCalendarTasksView: View {
                         store.triggerManualSync()
                     }
                     Button("Add Task", systemImage: "plus") { onOpenQuickAdd(nil) }
+                    Button("Add Habit", systemImage: "repeat.circle") {
+                        IOSHaptics.shared.tap()
+                        store.activeHabitEditor = .create
+                    }
                 } label: {
                     Image(systemName: "ellipsis")
                 }
@@ -144,6 +150,16 @@ struct IOSCalendarTasksView: View {
         .onDisappear {
             showPreviousDays = false
             deletedExitTask?.cancel()
+            for timer in habitLingerTimers.values { timer.cancel() }
+            habitLingerTimers.removeAll()
+        }
+        .sheet(item: $store.activeHabitEditor) { req in
+            switch req {
+            case .create:
+                IOSHabitEditorSheet(store: store, editingHabitId: nil)
+            case .edit(let habitId):
+                IOSHabitEditorSheet(store: store, editingHabitId: habitId)
+            }
         }
     }
 
@@ -171,6 +187,19 @@ struct IOSCalendarTasksView: View {
         let finishedTasks = dayTasks.filter {
             ($0.block.task?.state ?? .pending) != .pending && !lingeringTaskIds.contains($0.block.id)
         }
+        let dayKey = HabitMetadata.dateKey(for: day)
+        let dayHabits = store.allHabits()
+        let pendingHabits = dayHabits.filter { doc in
+            let completed = doc.habitMetadata?.isCompleted(on: day) ?? false
+            let lingerKey = "\(doc.id)|\(dayKey)"
+            return !completed || lingeringHabitKeys.contains(lingerKey)
+        }
+        let finishedHabits = dayHabits.filter { doc in
+            let completed = doc.habitMetadata?.isCompleted(on: day) ?? false
+            let lingerKey = "\(doc.id)|\(dayKey)"
+            return completed && !lingeringHabitKeys.contains(lingerKey)
+        }
+        let totalFinishedCount = finishedTasks.count + finishedHabits.count
         let showDayCompleted = showCompleted && expandedCompletedDays.contains(day)
 
         let monthDay = day.formatted(.dateTime.month(.abbreviated).day())
@@ -230,6 +259,37 @@ struct IOSCalendarTasksView: View {
                 proxy.frame(in: .global)
             } action: { frame in
                 flightCoordinator?.reportDaySectionFrame(frame, for: day)
+            }
+
+            if !pendingHabits.isEmpty {
+                IOSGlassMorphContainer(spacing: 12) {
+                    VStack(spacing: 10) {
+                        ForEach(pendingHabits) { habitDoc in
+                            IOSHabitCardView(
+                                store: store,
+                                habitDoc: habitDoc,
+                                day: day,
+                                isHighlighted: store.highlightedHabitId == habitDoc.id,
+                                onToggleComplete: {
+                                    handleHabitToggle(habitDoc: habitDoc, on: day)
+                                },
+                                onCompleteWithNote: { note in
+                                    handleHabitCompleteWithNote(habitDoc: habitDoc, on: day, note: note)
+                                },
+                                onEdit: {
+                                    store.activeHabitEditor = .edit(habitDoc.id)
+                                },
+                                onDelete: {
+                                    withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+                                        store.deleteHabit(id: habitDoc.id)
+                                    }
+                                }
+                            )
+                            .transition(.roweUnblur)
+                        }
+                    }
+                }
+                .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: pendingHabits.map { "\($0.id)|\($0.updatedAt.timeIntervalSince1970)" })
             }
 
             if !pendingTasks.isEmpty {
@@ -315,7 +375,7 @@ struct IOSCalendarTasksView: View {
                 .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: pendingTasks.map(taskVisualSignature))
             }
 
-            if showCompleted && !finishedTasks.isEmpty {
+            if showCompleted && totalFinishedCount > 0 {
                 Button {
                     IOSHaptics.shared.tap()
                     withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
@@ -329,7 +389,7 @@ struct IOSCalendarTasksView: View {
                     HStack(spacing: 6) {
                         Image(systemName: "tray.full")
                             .font(.system(size: 12))
-                        Text(showDayCompleted ? "Hide Completed (\(finishedTasks.count))" : "View Completed (\(finishedTasks.count))")
+                        Text(showDayCompleted ? "Hide Completed (\(totalFinishedCount))" : "View Completed (\(totalFinishedCount))")
                             .font(.system(size: 13, weight: .medium))
                     }
                     .foregroundStyle(.secondary)
@@ -339,25 +399,60 @@ struct IOSCalendarTasksView: View {
                 .transition(.opacity.combined(with: .move(edge: .top)))
 
                 if showDayCompleted {
-                    VStack(spacing: 2) {
-                        ForEach(finishedTasks) { item in
-                            IOSTaskRow(
-                                store: store,
-                                item: item,
-                                hideCheckboxForFlight: flightCoordinator?.shouldHideCheckbox(item.block.id) == true,
-                                holdContentForUnfurl: flightCoordinator?.shouldHoldRowForUnfurl(item.block.id) == true,
-                                onSelectTask: {
-                                    IOSHaptics.shared.tap()
-                                    onEditTask(item)
+                    VStack(spacing: 8) {
+                        if !finishedHabits.isEmpty {
+                            IOSGlassMorphContainer(spacing: 12) {
+                                VStack(spacing: 10) {
+                                    ForEach(finishedHabits) { habitDoc in
+                                        IOSHabitCardView(
+                                            store: store,
+                                            habitDoc: habitDoc,
+                                            day: day,
+                                            isHighlighted: store.highlightedHabitId == habitDoc.id,
+                                            onToggleComplete: {
+                                                handleHabitToggle(habitDoc: habitDoc, on: day)
+                                            },
+                                            onCompleteWithNote: { note in
+                                                handleHabitCompleteWithNote(habitDoc: habitDoc, on: day, note: note)
+                                            },
+                                            onEdit: {
+                                                store.activeHabitEditor = .edit(habitDoc.id)
+                                            },
+                                            onDelete: {
+                                                withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+                                                    store.deleteHabit(id: habitDoc.id)
+                                                }
+                                            }
+                                        )
+                                        .transition(.roweUnblur)
+                                    }
                                 }
-                            ) { newState in
-                                handleTaskStateChange(item: item, newState: newState)
                             }
-                            .equatable()
-                            .transition(.roweUnblur)
+                        }
+
+                        if !finishedTasks.isEmpty {
+                            VStack(spacing: 2) {
+                                ForEach(finishedTasks) { item in
+                                    IOSTaskRow(
+                                        store: store,
+                                        item: item,
+                                        hideCheckboxForFlight: flightCoordinator?.shouldHideCheckbox(item.block.id) == true,
+                                        holdContentForUnfurl: flightCoordinator?.shouldHoldRowForUnfurl(item.block.id) == true,
+                                        onSelectTask: {
+                                            IOSHaptics.shared.tap()
+                                            onEditTask(item)
+                                        }
+                                    ) { newState in
+                                        handleTaskStateChange(item: item, newState: newState)
+                                    }
+                                    .equatable()
+                                    .transition(.roweUnblur)
+                                }
+                            }
                         }
                     }
                     .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: finishedTasks.map(taskVisualSignature))
+                    .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: finishedHabits.map(\.id))
                 }
             }
         }
@@ -383,6 +478,45 @@ struct IOSCalendarTasksView: View {
             withAnimation(.easeInOut(duration: 0.14)) {
                 dropTargetedDay = targeted ? day : (dropTargetedDay == day ? nil : dropTargetedDay)
             }
+        }
+    }
+
+    private func handleHabitToggle(habitDoc: RoweDocument, on day: Date) {
+        let wasCompleted = habitDoc.habitMetadata?.isCompleted(on: day) ?? false
+        let lingerKey = "\(habitDoc.id)|\(HabitMetadata.dateKey(for: day))"
+        habitLingerTimers[lingerKey]?.cancel()
+        if !wasCompleted {
+            lingeringHabitKeys.insert(lingerKey)
+            store.toggleHabitCompletion(id: habitDoc.id, on: day)
+            habitLingerTimers[lingerKey] = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 1_100_000_000)
+                guard !Task.isCancelled else { return }
+                withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+                    _ = lingeringHabitKeys.remove(lingerKey)
+                }
+                habitLingerTimers.removeValue(forKey: lingerKey)
+            }
+        } else {
+            _ = lingeringHabitKeys.remove(lingerKey)
+            habitLingerTimers.removeValue(forKey: lingerKey)
+            withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+                store.toggleHabitCompletion(id: habitDoc.id, on: day)
+            }
+        }
+    }
+
+    private func handleHabitCompleteWithNote(habitDoc: RoweDocument, on day: Date, note: String) {
+        let lingerKey = "\(habitDoc.id)|\(HabitMetadata.dateKey(for: day))"
+        habitLingerTimers[lingerKey]?.cancel()
+        lingeringHabitKeys.insert(lingerKey)
+        store.setHabitLog(id: habitDoc.id, on: day, isCompleted: true, note: note)
+        habitLingerTimers[lingerKey] = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_100_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+                _ = lingeringHabitKeys.remove(lingerKey)
+            }
+            habitLingerTimers.removeValue(forKey: lingerKey)
         }
     }
 

@@ -58,28 +58,52 @@ struct AllTasksView: View {
                 .padding(.bottom, 12)
                 .animation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations), value: store.isLeftSidebarVisible)
 
-                Button {
-                    HapticsManager.shared.tap()
-                    store.activeTaskEditor = .create(defaultDate: Calendar.current.startOfDay(for: Date()))
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: "plus.circle.fill")
-                            .font(.system(size: 16))
-                            .foregroundStyle(Color.accentColor)
-                        Text("Add Task… (⌘J)")
-                            .font(.system(size: 14))
-                            .foregroundStyle(.secondary)
-                        Spacer()
+                HStack(spacing: 10) {
+                    Button {
+                        HapticsManager.shared.tap()
+                        store.activeTaskEditor = .create(defaultDate: Calendar.current.startOfDay(for: Date()))
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "plus.circle.fill")
+                                .font(.system(size: 16))
+                                .foregroundStyle(Color.accentColor)
+                            Text("Add Task… (⌘J)")
+                                .font(.system(size: 14))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.05)))
+                        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.05)))
+                    .buttonStyle(.plain)
+
+                    GlassPillButton("Add Habit", systemImage: "repeat.circle") {
+                        withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                            store.activeHabitEditor = .create
+                        }
+                    }
                 }
-                .buttonStyle(.plain)
                 .padding(.horizontal, 24)
                 .padding(.bottom, 12)
 
-                if filteredTasks.isEmpty {
+                let todayDate = Calendar.current.startOfDay(for: Date())
+                let visibleHabits: [RoweDocument] = {
+                    let all = store.allHabits()
+                    switch scope {
+                    case .active, .upcoming:
+                        return all.filter { !($0.habitMetadata?.isCompleted(on: todayDate) ?? false) }
+                    case .logbook:
+                        return all.filter { $0.habitMetadata?.isCompleted(on: todayDate) ?? false }
+                    case .all:
+                        return all
+                    case .inbox:
+                        return []
+                    }
+                }()
+
+                if filteredTasks.isEmpty && visibleHabits.isEmpty {
                     VStack {
                         Spacer()
                         RoweIsometricEmptyStateView(
@@ -101,6 +125,41 @@ struct AllTasksView: View {
                 } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 4) {
+                        if !visibleHabits.isEmpty {
+                            VStack(alignment: .leading, spacing: 8) {
+                                ForEach(visibleHabits) { habitDoc in
+                                    MacHabitCardView(
+                                        store: store,
+                                        habitDoc: habitDoc,
+                                        day: todayDate,
+                                        isHighlighted: store.highlightedHabitId == habitDoc.id,
+                                        onToggleComplete: {
+                                            withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                                                store.toggleHabitCompletion(id: habitDoc.id, on: todayDate)
+                                            }
+                                        },
+                                        onCompleteWithNote: { note in
+                                            withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                                                store.setHabitLog(id: habitDoc.id, on: todayDate, isCompleted: true, note: note)
+                                            }
+                                        },
+                                        onEdit: {
+                                            withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                                                store.activeHabitEditor = .edit(habitDoc.id)
+                                            }
+                                        },
+                                        onDelete: {
+                                            withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                                                store.deleteHabit(id: habitDoc.id)
+                                            }
+                                        }
+                                    )
+                                    .transition(.roweUnblur)
+                                }
+                            }
+                            .padding(.bottom, 8)
+                        }
+
                         ForEach(filteredTasks) { item in
                             let state = item.block.task?.state ?? .pending
                             let hideCheckboxForFlight = flightCoordinator?.shouldHideCheckbox(item.block.id) == true

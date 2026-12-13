@@ -1,4 +1,5 @@
 import Foundation
+import zlib
 
 public struct AuthUser: Codable, Hashable, Sendable {
     public let id: String
@@ -148,6 +149,7 @@ public enum BackendError: Error, LocalizedError, Sendable {
 public actor RoweBackendClient {
     private let session: URLSession
     private let sseSession: URLSession
+    private var serverAcceptsGzip: Bool = false
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
 
@@ -336,6 +338,7 @@ public actor RoweBackendClient {
             method: "POST",
             bearer: accessToken,
             deviceId: deviceId,
+            timeoutInterval: 60,
             body: Body(documents: documents)
         )
     }
@@ -346,8 +349,25 @@ public actor RoweBackendClient {
             path: "/api/v1/sync/pull?since=\(sinceMs)",
             method: "GET",
             bearer: accessToken,
+            timeoutInterval: 60,
             body: Optional<String>.none
         )
+    }
+
+    public func getDocument(serverURL: String, accessToken: String, id: String) async throws -> SyncDocumentDTO {
+        struct Resp: Decodable { let document: SyncDocumentDTO }
+        guard let encodedId = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else {
+            throw BackendError.invalidURL
+        }
+        let resp: Resp = try await request(
+            serverURL: serverURL,
+            path: "/api/v1/documents/\(encodedId)",
+            method: "GET",
+            bearer: accessToken,
+            timeoutInterval: 20,
+            body: Optional<String>.none
+        )
+        return resp.document
     }
 
     public func deleteDocument(serverURL: String, accessToken: String, id: String, deviceId: String? = nil) async throws {
@@ -654,6 +674,7 @@ public actor RoweBackendClient {
         method: String,
         bearer: String?,
         deviceId: String? = nil,
+        timeoutInterval: TimeInterval = 20,
         body: Body?
     ) async throws -> Resp {
         let base = Self.normalizeServerURL(serverURL)
@@ -661,8 +682,10 @@ public actor RoweBackendClient {
 
         var req = URLRequest(url: url)
         req.httpMethod = method
-        req.timeoutInterval = 15
+        req.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        req.timeoutInterval = timeoutInterval
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("no-cache, no-store", forHTTPHeaderField: "Cache-Control")
         if let bearer {
             req.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
         }
@@ -670,12 +693,21 @@ public actor RoweBackendClient {
             req.setValue(deviceId, forHTTPHeaderField: "X-Rowe-Device-Id")
         }
         if let body {
-            req.httpBody = try encoder.encode(body)
+            let rawBody = try encoder.encode(body)
+            if serverAcceptsGzip, rawBody.count > 2048, let gz = Self.gzipCompress(rawBody), gz.count < rawBody.count {
+                req.httpBody = gz
+                req.setValue("gzip", forHTTPHeaderField: "Content-Encoding")
+            } else {
+                req.httpBody = rawBody
+            }
         }
 
         let (data, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse else {
             throw BackendError.serverError("No HTTP response")
+        }
+        if http.value(forHTTPHeaderField: "X-Rowe-Accepts-Gzip") == "1" {
+            serverAcceptsGzip = true
         }
 
         if http.statusCode == 401 {
@@ -694,5 +726,51 @@ public actor RoweBackendClient {
         } catch {
             throw BackendError.decodingFailed
         }
+    }
+
+    private static func gzipCompress(_ data: Data) -> Data? {
+        guard !data.isEmpty else { return nil }
+        var stream = z_stream()
+        let status = deflateInit2_(
+            &stream,
+            Z_DEFAULT_COMPRESSION,
+            Z_DEFLATED,
+            MAX_WBITS + 16,
+            MAX_MEM_LEVEL,
+            Z_DEFAULT_STRATEGY,
+            ZLIB_VERSION,
+            Int32(MemoryLayout<z_stream>.size)
+        )
+        guard status == Z_OK else { return nil }
+        defer { deflateEnd(&stream) }
+
+        let chunkSize = 16_384
+        var compressed = Data()
+        var buffer = [UInt8](repeating: 0, count: chunkSize)
+
+        let success = data.withUnsafeBytes { rawPtr -> Bool in
+            guard let base = rawPtr.bindMemory(to: Bytef.self).baseAddress else { return false }
+            stream.next_in = UnsafeMutablePointer<Bytef>(mutating: base)
+            stream.avail_in = uInt(data.count)
+            repeat {
+                let writeOk = buffer.withUnsafeMutableBufferPointer { outPtr -> Int32 in
+                    stream.next_out = outPtr.baseAddress
+                    stream.avail_out = uInt(chunkSize)
+                    return deflate(&stream, Z_FINISH)
+                }
+                let produced = chunkSize - Int(stream.avail_out)
+                if produced > 0 {
+                    compressed.append(buffer, count: produced)
+                }
+                if writeOk == Z_STREAM_END {
+                    return true
+                }
+                if writeOk != Z_OK && writeOk != Z_BUF_ERROR {
+                    return false
+                }
+            } while stream.avail_out == 0
+            return true
+        }
+        return success ? compressed : nil
     }
 }

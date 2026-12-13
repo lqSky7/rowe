@@ -282,6 +282,7 @@ struct IOSExpandableSearchBar: View {
         case .document: "doc.text"
         case .block: "text.alignleft"
         case .task: "checkmark.square"
+        case .habit: "repeat.circle"
         case .pin: "pin.fill"
         case .folder: "folder"
         case .tag: "number"
@@ -379,6 +380,9 @@ struct IOSExpandableSearchBar: View {
                 }
             case .pin(let pinId):
                 onOpenPin(pinId)
+            case .habit(let habitId):
+                store.highlightedHabitId = habitId
+                onNavigateRoute(.allDocs(folderId: nil, title: "All Docs", isTrash: false), .calendar)
             case .folder(let folderId):
                 onNavigateRoute(.allDocs(folderId: folderId, title: hit.title, isTrash: false), .home)
             case .tag(let tagName):

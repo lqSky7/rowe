@@ -406,7 +406,7 @@ private struct IOSAppearanceSettingsView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Documents").font(.system(size: 16, weight: .bold))
+                    Text("Documents & Tasks").font(.system(size: 16, weight: .bold))
                     VStack(spacing: 12) {
                         Toggle(isOn: Binding(
                             get: { store.settings.largeDocumentImages },
@@ -418,6 +418,21 @@ private struct IOSAppearanceSettingsView: View {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text("Large Images in Docs")
                                 Text("Render images larger in documents instead of compact previews.")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        Divider().opacity(0.25)
+                        Toggle(isOn: Binding(
+                            get: { store.settings.useLiquidGlassHabitCards },
+                            set: { val in
+                                IOSHaptics.shared.toggle()
+                                store.updateSettings { $0.useLiquidGlassHabitCards = val }
+                            }
+                        )) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("Liquid Glass Habit Cards")
+                                Text("Use Liquid Glass instead of Ultra-Thin Material for Habit Cards.")
                                     .font(.system(size: 12))
                                     .foregroundStyle(.secondary)
                             }
@@ -495,6 +510,29 @@ private struct IOSAppearanceSettingsView: View {
                                         .background(Capsule().fill(Color.primary.opacity(0.08)))
                                 }
                                 Text("Swipe-up Liquid Glass shader bubble for Calendar tasks with full date, repeat & photo controls.")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        Divider().opacity(0.25)
+                        Toggle(isOn: Binding(
+                            get: { store.settings.crazyAllDocsView },
+                            set: { val in
+                                IOSHaptics.shared.toggle()
+                                store.updateSettings { $0.crazyAllDocsView = val }
+                            }
+                        )) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    Text("Crazy All Docs View")
+                                    Text("Experimental")
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .foregroundStyle(.secondary)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 2)
+                                        .background(Capsule().fill(Color.primary.opacity(0.08)))
+                                }
+                                Text("Spatial accordion card stack with fanned previews, Dynamic Island split & pinch-to-zoom transitions.")
                                     .font(.system(size: 12))
                                     .foregroundStyle(.secondary)
                             }

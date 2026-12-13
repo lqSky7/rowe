@@ -435,6 +435,18 @@ struct SettingsView: View {
                     )
                 )
                 Divider().opacity(0.25)
+                settingsToggleRow(
+                    "Liquid Glass Habit Cards",
+                    subtitle: "Use Liquid Glass instead of Ultra-Thin Material for Habit Cards.",
+                    isOn: Binding(
+                        get: { store.settings.useLiquidGlassHabitCards },
+                        set: { val in
+                            HapticsManager.shared.toggle()
+                            store.updateSettings { $0.useLiquidGlassHabitCards = val }
+                        }
+                    )
+                )
+                Divider().opacity(0.25)
                 settingsToggleRow("Reduce Animations", isOn: Binding(
                     get: { store.settings.reduceAnimations },
                     set: { val in

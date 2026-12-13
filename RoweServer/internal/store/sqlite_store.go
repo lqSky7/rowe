@@ -449,24 +449,20 @@ func (s *SQLiteStore) UpsertDocumentsBatch(_ context.Context, docs []model.SyncD
 			); err != nil {
 				return err
 			}
-			var out *model.SyncDocument
-			if err := s.db.queryRowsLocked(
-				`SELECT id, user_id, space_id, folder_id, title, is_locked,
-				        payload_json, encrypted_payload, is_starred, is_trashed,
-				        version, updated_at, deleted_at
-				 FROM documents WHERE user_id = ? AND id = ? LIMIT 1`,
-				[]any{doc.UserID, doc.ID},
-				func(cols []any) error {
-					d := scanDocument(cols)
-					out = &d
-					return nil
-				},
-			); err != nil {
-				return err
+			newVersion := max64(1, doc.Version)
+			if existing != nil {
+				newVersion = existing.Version + 1
 			}
-			if out != nil {
-				saved = append(saved, *out)
+			out := doc
+			out.Version = newVersion
+			out.UpdatedAt = time.UnixMilli(nowMs).UTC()
+			if hasIncomingDeleted {
+				delT := time.UnixMilli(incomingDeletedMs).UTC()
+				out.DeletedAt = &delT
+			} else {
+				out.DeletedAt = nil
 			}
+			saved = append(saved, out)
 		}
 		return nil
 	})

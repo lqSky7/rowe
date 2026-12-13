@@ -148,9 +148,29 @@ struct IOSAllDocsView: View {
         let allSelected = !docs.isEmpty && selectedIds == allIds
         let isSearching = !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 
-        let base = docsScrollContent(docs: docs, isSearching: isSearching)
-            .scrollDismissesKeyboard(.interactively)
-            .iosPullDownToSearch(isPresented: $store.isQuickOpenPresented, reduceMotion: store.settings.reduceAnimations)
+        let base = Group {
+            if store.settings.crazyAllDocsView && !docs.isEmpty {
+                IOSCrazyAllDocsStackView(
+                    store: store,
+                    docs: docs,
+                    isTrashMode: isTrashMode,
+                    isSelecting: isSelecting,
+                    selectedIds: $selectedIds,
+                    onOpenDoc: onOpenDoc,
+                    onRenameDoc: { doc in
+                        renameDraft = doc.displayTitle
+                        renamingDocId = doc.id
+                    },
+                    onRequestPermanentDelete: { doc in
+                        docPendingPermanentDelete = doc
+                    }
+                )
+            } else {
+                docsScrollContent(docs: docs, isSearching: isSearching)
+                    .scrollDismissesKeyboard(.interactively)
+                    .iosPullDownToSearch(isPresented: $store.isQuickOpenPresented, reduceMotion: store.settings.reduceAnimations)
+            }
+        }
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search")
             .toolbar {
@@ -428,13 +448,28 @@ struct IOSAllDocsView: View {
                         case .list: "list"
                         case .grid: "grid"
                         }
-                        store.updateSettings { $0.allDocsViewStyleRaw = rawValue }
+                        store.updateSettings {
+                            $0.crazyAllDocsView = false
+                            $0.allDocsViewStyleRaw = rawValue
+                        }
                     } label: {
-                        Label(style.rawValue, systemImage: displayStyle == style ? "checkmark" : style.icon)
+                        Label(style.rawValue, systemImage: (!store.settings.crazyAllDocsView && displayStyle == style) ? "checkmark" : style.icon)
                     }
                 }
+                Divider()
+                Toggle(isOn: Binding(
+                    get: { store.settings.crazyAllDocsView },
+                    set: { val in
+                        IOSHaptics.shared.toggle()
+                        withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                            store.updateSettings { $0.crazyAllDocsView = val }
+                        }
+                    }
+                )) {
+                    Label("Crazy Stack", systemImage: "sparkles.rectangle.stack")
+                }
             } label: {
-                Label("Display Style · \(displayStyle.rawValue)", systemImage: "square.grid.2x2")
+                Label("Display Style · \(store.settings.crazyAllDocsView ? "Crazy Stack" : displayStyle.rawValue)", systemImage: store.settings.crazyAllDocsView ? "sparkles.rectangle.stack" : "square.grid.2x2")
             }
 
             if let folderId, let folder = store.folders.first(where: { $0.id == folderId }) {

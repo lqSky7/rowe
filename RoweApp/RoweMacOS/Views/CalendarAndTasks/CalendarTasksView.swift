@@ -13,6 +13,8 @@ struct CalendarTasksView: View {
     @State private var expandedCompletedDays: Set<Date> = []
     @State private var lingeringTaskIds: Set<String> = []
     @State private var lingerTimers: [String: Task<Void, Never>] = [:]
+    @State private var lingeringHabitKeys: Set<String> = []
+    @State private var habitLingerTimers: [String: Task<Void, Never>] = [:]
     @State private var dropTargetedTaskId: String?
     @State private var dropTargetedDay: Date?
     @State private var showTodayCelebration = false
@@ -128,6 +130,14 @@ struct CalendarTasksView: View {
                         withAnimation(.easeInOut(duration: 0.22)) {
                             showPreviousDays.toggle()
                         }
+                    },
+                    RoweGlassActionMenuItem(
+                        title: "Add Habit",
+                        icon: "repeat.circle"
+                    ) {
+                        withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
+                            store.activeHabitEditor = .create
+                        }
                     }
                 ]
             )
@@ -175,6 +185,19 @@ struct CalendarTasksView: View {
         let finishedTasks = uniqueTasks.filter {
             ($0.block.task?.state ?? .pending) != .pending && !pendingIdSet.contains($0.block.id)
         }
+        let dayKey = HabitMetadata.dateKey(for: day)
+        let dayHabits = store.allHabits()
+        let pendingHabits = dayHabits.filter { doc in
+            let completed = doc.habitMetadata?.isCompleted(on: day) ?? false
+            let lingerKey = "\(doc.id)|\(dayKey)"
+            return !completed || (!showDayCompleted && lingeringHabitKeys.contains(lingerKey))
+        }
+        let finishedHabits = dayHabits.filter { doc in
+            let completed = doc.habitMetadata?.isCompleted(on: day) ?? false
+            let lingerKey = "\(doc.id)|\(dayKey)"
+            return completed && !(!showDayCompleted && lingeringHabitKeys.contains(lingerKey))
+        }
+        let totalFinishedCount = finishedTasks.count + finishedHabits.count
         let isDayDropTarget = dropTargetedDay == day
 
         return HStack(alignment: .top, spacing: 18) {
@@ -202,6 +225,37 @@ struct CalendarTasksView: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 if showTasks {
+                    if !pendingHabits.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(pendingHabits) { habitDoc in
+                                MacHabitCardView(
+                                    store: store,
+                                    habitDoc: habitDoc,
+                                    day: day,
+                                    isHighlighted: store.highlightedHabitId == habitDoc.id,
+                                    onToggleComplete: {
+                                        handleHabitToggle(habitDoc: habitDoc, on: day)
+                                    },
+                                    onCompleteWithNote: { note in
+                                        handleHabitCompleteWithNote(habitDoc: habitDoc, on: day, note: note)
+                                    },
+                                    onEdit: {
+                                        withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
+                                            store.activeHabitEditor = .edit(habitDoc.id)
+                                        }
+                                    },
+                                    onDelete: {
+                                        withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
+                                            store.deleteHabit(id: habitDoc.id)
+                                        }
+                                    }
+                                )
+                                .id("habit-pending-\(habitDoc.id)-\(dayKey)")
+                                .transition(.roweUnblur)
+                            }
+                        }
+                    }
+
                     ForEach(pendingTasks) { item in
                         let isDownsynced = downsyncWaveCoordinator?.highlightedTaskIds.contains(item.block.id) == true
                         let isHiddenForReveal = downsyncWaveCoordinator?.shouldHidePendingReveal(item.block.id) == true
@@ -210,7 +264,7 @@ struct CalendarTasksView: View {
                             .transition((isDownsynced || isHiddenForReveal) ? .opacity : .roweUnblur)
                     }
 
-                    if showCompleted && !finishedTasks.isEmpty {
+                    if showCompleted && totalFinishedCount > 0 {
                         Button {
                             HapticsManager.shared.tap()
                             withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
@@ -224,7 +278,7 @@ struct CalendarTasksView: View {
                             HStack(spacing: 6) {
                                 Image(systemName: "tray.full")
                                     .font(.system(size: 11.5))
-                                Text(showDayCompleted ? "Hide Completed (\(finishedTasks.count))" : "View Completed (\(finishedTasks.count))")
+                                Text(showDayCompleted ? "Hide Completed (\(totalFinishedCount))" : "View Completed (\(totalFinishedCount))")
                                     .font(.system(size: 12.5, weight: .medium))
                             }
                             .foregroundStyle(.secondary)
@@ -234,6 +288,33 @@ struct CalendarTasksView: View {
                         .transition(.opacity.combined(with: .move(edge: .top)))
 
                         if showDayCompleted {
+                            ForEach(finishedHabits) { habitDoc in
+                                MacHabitCardView(
+                                    store: store,
+                                    habitDoc: habitDoc,
+                                    day: day,
+                                    isHighlighted: store.highlightedHabitId == habitDoc.id,
+                                    onToggleComplete: {
+                                        handleHabitToggle(habitDoc: habitDoc, on: day)
+                                    },
+                                    onCompleteWithNote: { note in
+                                        handleHabitCompleteWithNote(habitDoc: habitDoc, on: day, note: note)
+                                    },
+                                    onEdit: {
+                                        withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
+                                            store.activeHabitEditor = .edit(habitDoc.id)
+                                        }
+                                    },
+                                    onDelete: {
+                                        withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
+                                            store.deleteHabit(id: habitDoc.id)
+                                        }
+                                    }
+                                )
+                                .id("habit-done-\(habitDoc.id)-\(dayKey)")
+                                .transition(.roweUnblur)
+                            }
+
                             ForEach(finishedTasks) { item in
                                 calendarTaskRow(item, day: day)
                                     .id("done-\(item.block.id)")
@@ -243,9 +324,16 @@ struct CalendarTasksView: View {
                     }
 
                     if isToday {
-                        GlassPillButton("Add Task", systemImage: "checkmark.square", tint: selectedAccent) {
-                            withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
-                                store.activeTaskEditor = .create(defaultDate: day)
+                        HStack(spacing: 8) {
+                            GlassPillButton("Add Task", systemImage: "checkmark.square", tint: selectedAccent) {
+                                withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
+                                    store.activeTaskEditor = .create(defaultDate: day)
+                                }
+                            }
+                            GlassPillButton("Add Habit", systemImage: "repeat.circle") {
+                                withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
+                                    store.activeHabitEditor = .create
+                                }
                             }
                         }
                         .padding(.top, 4)
@@ -256,6 +344,8 @@ struct CalendarTasksView: View {
             .padding(.top, 4)
             .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: pendingTasks.map(taskVisualSignature))
             .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: finishedTasks.map(taskVisualSignature))
+            .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: pendingHabits.map { "\($0.id)|\($0.updatedAt.timeIntervalSince1970)" })
+            .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: finishedHabits.map(\.id))
             .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: showDayCompleted)
         }
         .padding(.horizontal, 18)
@@ -292,6 +382,45 @@ struct CalendarTasksView: View {
                 HapticsManager.shared.tap()
             }
             dropTargetedDay = targeted ? day : (dropTargetedDay == day ? nil : dropTargetedDay)
+        }
+    }
+
+    private func handleHabitToggle(habitDoc: RoweDocument, on day: Date) {
+        let wasCompleted = habitDoc.habitMetadata?.isCompleted(on: day) ?? false
+        let lingerKey = "\(habitDoc.id)|\(HabitMetadata.dateKey(for: day))"
+        habitLingerTimers[lingerKey]?.cancel()
+        if !wasCompleted {
+            lingeringHabitKeys.insert(lingerKey)
+            store.toggleHabitCompletion(id: habitDoc.id, on: day)
+            habitLingerTimers[lingerKey] = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 1_100_000_000)
+                guard !Task.isCancelled else { return }
+                withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
+                    _ = lingeringHabitKeys.remove(lingerKey)
+                }
+                habitLingerTimers.removeValue(forKey: lingerKey)
+            }
+        } else {
+            _ = lingeringHabitKeys.remove(lingerKey)
+            habitLingerTimers.removeValue(forKey: lingerKey)
+            withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
+                store.toggleHabitCompletion(id: habitDoc.id, on: day)
+            }
+        }
+    }
+
+    private func handleHabitCompleteWithNote(habitDoc: RoweDocument, on day: Date, note: String) {
+        let lingerKey = "\(habitDoc.id)|\(HabitMetadata.dateKey(for: day))"
+        habitLingerTimers[lingerKey]?.cancel()
+        lingeringHabitKeys.insert(lingerKey)
+        store.setHabitLog(id: habitDoc.id, on: day, isCompleted: true, note: note)
+        habitLingerTimers[lingerKey] = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_100_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
+                _ = lingeringHabitKeys.remove(lingerKey)
+            }
+            habitLingerTimers.removeValue(forKey: lingerKey)
         }
     }
 

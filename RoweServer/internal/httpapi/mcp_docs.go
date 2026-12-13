@@ -435,6 +435,95 @@ func allMCPToolSpecs() []mcpToolSpec {
 				},
 			},
 		},
+		{
+			Name:       "list_habits",
+			Title:      "List Habit Cards",
+			Description: "List daily Habit Cards with their resolved items, completion state, and logged quick note for a given date (default today). Habits do not carry over when skipped.",
+			Category:   "tasks",
+			ReadOnly:   true,
+			Idempotent: true,
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"date":  map[string]any{"type": "string", "description": "Optional date: 'today', 'tomorrow', 'yesterday', or 'YYYY-MM-DD' (default 'today')."},
+					"query": map[string]any{"type": "string", "description": "Optional case-insensitive filter on title, items, or notes."},
+				},
+			},
+		},
+		{
+			Name:          "create_habit",
+			Title:         "Create Habit Card",
+			Description:   "Create a daily Habit Card supporting Daily, Weekdays (per-day), or calendar-anchored N-Day Cycle rotation. Syncs live to macOS & iOS Tasks timeline.",
+			Category:      "tasks",
+			RequiresWrite: true,
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"title"},
+				"properties": map[string]any{
+					"title":             map[string]any{"type": "string", "description": "Habit title (e.g. PM Skincare)."},
+					"rotation_mode":     map[string]any{"type": "string", "enum": []string{"Daily", "Weekdays", "Cycle"}, "description": "Rotation mode (default 'Daily')."},
+					"daily_content":     map[string]any{"type": "string", "description": "Content/items used when rotation_mode is 'Daily' (or fallback). Newlines separate items."},
+					"weekday_entries":   map[string]any{"type": "object", "description": "Map of weekday ('1'=Sunday..'7'=Saturday or 'sun'..'sat') to that day's items when rotation_mode is 'Weekdays'."},
+					"cycle_entries":     map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Ordered Day 1..N content strings when rotation_mode is 'Cycle' (advances by calendar day)."},
+					"cycle_anchor_date": map[string]any{"type": "string", "description": "Optional Day 1 anchor date 'YYYY-MM-DD' (default today)."},
+				},
+			},
+		},
+		{
+			Name:          "update_habit",
+			Title:         "Update Habit Card",
+			Description:   "Update a Habit Card's title, rotation mode, daily/weekday/cycle items, or cycle anchor date.",
+			Category:      "tasks",
+			Idempotent:    true,
+			RequiresWrite: true,
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"id"},
+				"properties": map[string]any{
+					"id":                map[string]any{"type": "string", "description": "Habit Card ID (habit-...)."},
+					"title":             map[string]any{"type": "string", "description": "Optional new habit title."},
+					"rotation_mode":     map[string]any{"type": "string", "enum": []string{"Daily", "Weekdays", "Cycle"}, "description": "Optional new rotation mode."},
+					"daily_content":     map[string]any{"type": "string", "description": "Optional daily content."},
+					"weekday_entries":   map[string]any{"type": "object", "description": "Optional weekday map ('1'..'7' or 'sun'..'sat')."},
+					"cycle_entries":     map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Optional N-day cycle entries."},
+					"cycle_anchor_date": map[string]any{"type": "string", "description": "Optional Day 1 anchor date 'YYYY-MM-DD'."},
+				},
+			},
+		},
+		{
+			Name:          "log_habit",
+			Title:         "Log Habit Completion & Note",
+			Description:   "Mark a Habit Card completed or incomplete for a specific date and optionally attach/update that day's quick note.",
+			Category:      "tasks",
+			Idempotent:    true,
+			RequiresWrite: true,
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"id"},
+				"properties": map[string]any{
+					"id":        map[string]any{"type": "string", "description": "Habit Card ID (habit-...)."},
+					"date":      map[string]any{"type": "string", "description": "Target date: 'today', 'yesterday', 'tomorrow', or 'YYYY-MM-DD' (default 'today')."},
+					"completed": map[string]any{"type": "boolean", "description": "Completion state for that date (default true)."},
+					"note":      map[string]any{"type": "string", "description": "Optional quick note for that date's log."},
+				},
+			},
+		},
+		{
+			Name:          "delete_habit",
+			Title:         "Delete Habit Card",
+			Description:   "Soft-delete a Habit Card and sync immediately across devices.",
+			Category:      "tasks",
+			Destructive:   true,
+			Idempotent:    true,
+			RequiresWrite: true,
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"id"},
+				"properties": map[string]any{
+					"id": map[string]any{"type": "string", "description": "Habit Card ID to delete."},
+				},
+			},
+		},
 	}
 }
 
@@ -562,6 +651,7 @@ func (h *MCPHandler) buildDynamicAgentGuide(ctx context.Context, p accessPolicy)
 	b.WriteString("- **Classes**: Use `list_classes`, `create_class`, `update_class`, `append_class_notes`, and `delete_class` to create and manage Class notebooks (including `course_code`, `subtitle`, and card styling). Daily page breaks are only inserted when the previous page already has content — never empty breaks.\n")
 	b.WriteString("- **Style/Theme Preservation**: `update_document` updates blocks while keeping the document's existing theme, paper color, font family, and backdrop intact.\n")
 	b.WriteString("- **Repeating Tasks**: Supported `repeat_frequency` values are `" + strings.Join(supportedRepeatFrequencies, "`, `") + "`. Setting `state: \"completed\"` keeps the completed row on its day and automatically creates the next pending occurrence.\n")
+	b.WriteString("- **Habit Cards**: Use `list_habits`, `create_habit`, `update_habit`, `log_habit`, and `delete_habit` for daily repeating routines with rotating daily data (`Daily`, `Weekdays`, or calendar-anchored `Cycle`). Skipped habits never carry over to the next day; each day stores its own completion flag and optional quick note.\n")
 	b.WriteString("- **Workflow**: Prefer `search_documents` or `list_documents` / `list_tasks(date: \"today\")` first rather than modifying docs blindly.\n")
 	return b.String()
 }
@@ -583,7 +673,7 @@ func (h *MCPHandler) buildWorkspaceOverviewJSON(ctx context.Context, p accessPol
 	}
 
 	todayKey := time.Now().UTC().Format("2006-01-02")
-	docCount, classCount, pinCount, lockedCount, pendingTasksTotal, todayPending := 0, 0, 0, 0, 0, 0
+	docCount, classCount, pinCount, habitCount, lockedCount, pendingTasksTotal, todayPending := 0, 0, 0, 0, 0, 0, 0
 	for i := range docs {
 		d := &docs[i]
 		if d.DeletedAt != nil || d.IsTrashed {
@@ -615,6 +705,12 @@ func (h *MCPHandler) buildWorkspaceOverviewJSON(ctx context.Context, p accessPol
 			}
 			continue
 		}
+		if isHabitCardDocument(d) {
+			if p.canReadTasks() {
+				habitCount++
+			}
+			continue
+		}
 		if p.canAccessDocument(d) {
 			docCount++
 			if decodeClassMetadata(d.PayloadJSON).IsClassDocument {
@@ -633,6 +729,7 @@ func (h *MCPHandler) buildWorkspaceOverviewJSON(ctx context.Context, p accessPol
 		"accessibleDocs":      docCount,
 		"accessibleClasses":   classCount,
 		"accessiblePins":      pinCount,
+		"accessibleHabits":    habitCount,
 		"lockedDocsSkipped":   lockedCount,
 		"accessibleFolders":   accessibleFolders,
 		"pendingTasksTotal":   pendingTasksTotal,

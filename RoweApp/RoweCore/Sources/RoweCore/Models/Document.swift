@@ -484,6 +484,8 @@ public struct RoweDocument: Identifiable, Codable, Hashable, Sendable {
     public var classCardStyle: ClassCardStyle?
     public var isPinboardItem: Bool
     public var pinMetadata: PinMetadata?
+    public var isHabitCard: Bool
+    public var habitMetadata: HabitMetadata?
     public var isTrashed: Bool
     public var isLocked: Bool
     public var encryptedPayload: String?
@@ -498,6 +500,8 @@ public struct RoweDocument: Identifiable, Codable, Hashable, Sendable {
     public static let taskDayDocumentIdPrefix = "tasks-day-"
     /// Deterministic document ID prefix for Pinboard items.
     public static let pinboardDocumentIdPrefix = "pin-"
+    /// Deterministic document ID prefix for Habit Cards.
+    public static let habitDocumentIdPrefix = "habit-"
     /// Deterministic document ID for hidden cross-device user preferences (accent color, etc.).
     public static let preferencesDocumentId = "sys-preferences-v1"
 
@@ -533,6 +537,8 @@ public struct RoweDocument: Identifiable, Codable, Hashable, Sendable {
         classCardStyle: ClassCardStyle? = nil,
         isPinboardItem: Bool = false,
         pinMetadata: PinMetadata? = nil,
+        isHabitCard: Bool = false,
+        habitMetadata: HabitMetadata? = nil,
         isTrashed: Bool = false,
         isLocked: Bool = false,
         encryptedPayload: String? = nil,
@@ -560,6 +566,8 @@ public struct RoweDocument: Identifiable, Codable, Hashable, Sendable {
         self.classCardStyle = classCardStyle
         self.isPinboardItem = isPinboardItem || id.hasPrefix(Self.pinboardDocumentIdPrefix)
         self.pinMetadata = pinMetadata
+        self.isHabitCard = isHabitCard || id.hasPrefix(Self.habitDocumentIdPrefix)
+        self.habitMetadata = habitMetadata
         self.isTrashed = isTrashed
         self.isLocked = isLocked
         self.encryptedPayload = encryptedPayload
@@ -576,6 +584,7 @@ public struct RoweDocument: Identifiable, Codable, Hashable, Sendable {
         case isTaskDayDocument, taskDayDateKey
         case isClassDocument, lastClassPageDateKey, classCardStyle
         case isPinboardItem, pinMetadata
+        case isHabitCard, habitMetadata
         case isTrashed, isLocked, encryptedPayload, authorName, createdAt, updatedAt, lastViewedAt, publishedURL, sortOrder
     }
 
@@ -601,6 +610,9 @@ public struct RoweDocument: Identifiable, Codable, Hashable, Sendable {
         let decodedPin = try c.decodeIfPresent(Bool.self, forKey: .isPinboardItem) ?? false
         isPinboardItem = decodedPin || id.hasPrefix(Self.pinboardDocumentIdPrefix)
         pinMetadata = try c.decodeIfPresent(PinMetadata.self, forKey: .pinMetadata)
+        let decodedHabit = try c.decodeIfPresent(Bool.self, forKey: .isHabitCard) ?? false
+        isHabitCard = decodedHabit || id.hasPrefix(Self.habitDocumentIdPrefix)
+        habitMetadata = try c.decodeIfPresent(HabitMetadata.self, forKey: .habitMetadata)
         isTrashed = try c.decodeIfPresent(Bool.self, forKey: .isTrashed) ?? false
         isLocked = try c.decodeIfPresent(Bool.self, forKey: .isLocked) ?? false
         encryptedPayload = try c.decodeIfPresent(String.self, forKey: .encryptedPayload)

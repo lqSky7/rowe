@@ -50,6 +50,8 @@ struct IOSDocumentEditorView: View {
     @State private var showVoiceRecorder = false
     @State private var previewImageBase64: String? = nil
     @State private var previewImageBlockId: String? = nil
+    @State private var pinchDismissScale: CGFloat = 1.0
+    @State private var didTriggerPinchDismissHaptic: Bool = false
     @Namespace private var imageSharedNS
     @FocusState private var isTitleFocused: Bool
     @FocusState private var isFindFieldFocused: Bool
@@ -104,18 +106,66 @@ struct IOSDocumentEditorView: View {
     }
 
     var body: some View {
-        ZStack {
-            documentBackdrop
-                .ignoresSafeArea()
+        let isPinchingOutOfDoc = pinchDismissScale < 0.995
+        let pinchCornerRadius = max(0, (1.0 - pinchDismissScale) * 120)
 
-            if document.isLocked && !store.isDocumentUnlocked(document.id) {
-                lockedCoverView
-                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
-            } else {
-                editorScrollBody
-                    .transition(.opacity.combined(with: .scale(scale: 0.985)))
+        ZStack {
+            if isPinchingOutOfDoc {
+                Color.black
+                    .opacity(min(0.85, Double(1.0 - pinchDismissScale) * 3.0))
+                    .ignoresSafeArea()
             }
+
+            ZStack {
+                documentBackdrop
+                    .ignoresSafeArea()
+
+                if document.isLocked && !store.isDocumentUnlocked(document.id) {
+                    lockedCoverView
+                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                } else {
+                    editorScrollBody
+                        .transition(.opacity.combined(with: .scale(scale: 0.985)))
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: pinchCornerRadius, style: .continuous))
+            .scaleEffect(pinchDismissScale)
+            .shadow(color: .black.opacity(isPinchingOutOfDoc ? 0.45 : 0), radius: 28, y: 12)
         }
+        .simultaneousGesture(
+            MagnifyGesture(minimumScaleDelta: 0.02)
+                .onChanged { value in
+                    guard store.settings.crazyAllDocsView else { return }
+                    let mag = value.magnification
+                    guard mag < 0.97 else {
+                        if pinchDismissScale != 1.0 {
+                            pinchDismissScale = 1.0
+                        }
+                        return
+                    }
+                    let clamped = max(0.66, min(1.0, mag))
+                    pinchDismissScale = clamped
+                    if clamped <= 0.80 && !didTriggerPinchDismissHaptic {
+                        didTriggerPinchDismissHaptic = true
+                        IOSHaptics.shared.snap()
+                    }
+                }
+                .onEnded { value in
+                    guard store.settings.crazyAllDocsView else { return }
+                    let shouldDismiss = value.magnification <= 0.82 || pinchDismissScale <= 0.80
+                    didTriggerPinchDismissHaptic = false
+                    if shouldDismiss {
+                        withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                            pinchDismissScale = 0.62
+                        }
+                        dismiss()
+                    } else {
+                        withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
+                            pinchDismissScale = 1.0
+                        }
+                    }
+                }
+        )
         .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: store.isDocumentUnlocked(document.id))
         .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: showFindBar)
         .navigationTitle(isBlockSelectionMode ? "\(store.selectedBlockIds.count) selected" : "")

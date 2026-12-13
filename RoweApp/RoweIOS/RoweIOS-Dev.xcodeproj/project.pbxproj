@@ -59,6 +59,7 @@
 		C5D76AA2F5CCE435881CA89B /* AVFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4A3666DF67BAF6A045FFE7FE /* AVFoundation.framework */; };
 		C80316F18C066A590F7A60B5 /* RoweIOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D8E867E8D13E1E4AA265F67 /* RoweIOSApp.swift */; };
 		C9471CB2278BB2EBF58B5D0D /* IOSPinComposerOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8AC9421B27EB644FEBBD6B9 /* IOSPinComposerOverlay.swift */; };
+		CB6F1796413E8B3983708AC0 /* IOSCrazyAllDocsStackView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0690690BBFB6B0722089C31B /* IOSCrazyAllDocsStackView.swift */; };
 		CD91A0CAAB3837776C052B27 /* IOSAllDocsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7FF41C9925E962F28F53593 /* IOSAllDocsView.swift */; };
 		CDB09A67F59B2A2CB3E5D5E6 /* RoweClassCardArtwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93E9DDB0E9F8A6EF6BEF0672 /* RoweClassCardArtwork.swift */; };
 		D917AC7121626BBD74E804A4 /* ConnectionsVectorArtwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B058169AE76E08A2FE8283 /* ConnectionsVectorArtwork.swift */; };
@@ -67,6 +68,7 @@
 		E3C2DC1DBB38FA8FEC01FC9F /* IOSDayCalendarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA4860005EA2472501392F34 /* IOSDayCalendarView.swift */; };
 		E8DD087D36DB21B886224586 /* IOSCalendarTaskComposerOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77D23FB4E1E99D45C6B836E9 /* IOSCalendarTaskComposerOverlay.swift */; };
 		EB3C1B43DE3D89FF258CBE63 /* CryptoKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8EABD0067E39565CC8D586BE /* CryptoKit.framework */; };
+		EBCFBD24403F172C0A116657 /* IOSHabitCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F010F40D6E537D452E2EB3B /* IOSHabitCardView.swift */; };
 		EBE889122753B084B0E8F046 /* GlassGlow.metal in Sources */ = {isa = PBXBuildFile; fileRef = E6E247D93E8E6510037E8D31 /* GlassGlow.metal */; };
 		EC8BBC776300F46FD1F313B3 /* IOSCompactImagePicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = B97B9AEE999268B172570B5B /* IOSCompactImagePicker.swift */; };
 		EEA38C9BAA1ABF341268E43F /* IOSExpandableSearchBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C23F4D2D85FE0E7E703B18D /* IOSExpandableSearchBar.swift */; };
@@ -75,6 +77,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		0690690BBFB6B0722089C31B /* IOSCrazyAllDocsStackView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSCrazyAllDocsStackView.swift; sourceTree = "<group>"; };
 		08F443FA2322D7911D4663C6 /* ManagedSettings.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = ManagedSettings.framework; path = System/Library/Frameworks/ManagedSettings.framework; sourceTree = SDKROOT; };
 		096CADD7926DDBAF77E13A62 /* GlassGlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlassGlow.swift; sourceTree = "<group>"; };
 		1CDFB0EF9C3099748AE7683B /* IOSPinLockSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSPinLockSheet.swift; sourceTree = "<group>"; };
@@ -93,6 +96,7 @@
 		57AD2569B000A35216F28728 /* MetalKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = MetalKit.framework; path = System/Library/Frameworks/MetalKit.framework; sourceTree = SDKROOT; };
 		5C23F4D2D85FE0E7E703B18D /* IOSExpandableSearchBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSExpandableSearchBar.swift; sourceTree = "<group>"; };
 		5DE617B3A9F50E74A09E4787 /* IOSLiftDateWheel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSLiftDateWheel.swift; sourceTree = "<group>"; };
+		5F010F40D6E537D452E2EB3B /* IOSHabitCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSHabitCardView.swift; sourceTree = "<group>"; };
 		62247FDDB050BC1CB69EE2E5 /* RoweSyncActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoweSyncActivityAttributes.swift; sourceTree = "<group>"; };
 		622B3212C7EE3E7A9E25B016 /* IOSFocusPatternsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSFocusPatternsView.swift; sourceTree = "<group>"; };
 		69F253C8C9D651293F93F7FE /* IOSQuickAddPinCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSQuickAddPinCard.swift; sourceTree = "<group>"; };
@@ -242,6 +246,7 @@
 				77D23FB4E1E99D45C6B836E9 /* IOSCalendarTaskComposerOverlay.swift */,
 				B2BD0BD53D2CE2B9928A653A /* IOSCalendarTasksView.swift */,
 				C3464C597129B9FC1DD94E23 /* IOSDownsyncWaveOverlay.swift */,
+				5F010F40D6E537D452E2EB3B /* IOSHabitCardView.swift */,
 				D3C30B5478900AFD04207638 /* IOSTaskBubbleFlight.swift */,
 				42A17D24118CE98CEED4848C /* IOSTaskEditorSheet.swift */,
 			);
@@ -429,6 +434,7 @@
 			isa = PBXGroup;
 			children = (
 				F7FF41C9925E962F28F53593 /* IOSAllDocsView.swift */,
+				0690690BBFB6B0722089C31B /* IOSCrazyAllDocsStackView.swift */,
 			);
 			path = Documents;
 			sourceTree = "<group>";
@@ -560,6 +566,7 @@
 				A891649AB34B58361D36197E /* IOSClassesView.swift in Sources */,
 				EC8BBC776300F46FD1F313B3 /* IOSCompactImagePicker.swift in Sources */,
 				03428351F86C6A83DC87212B /* IOSConnectionsView.swift in Sources */,
+				CB6F1796413E8B3983708AC0 /* IOSCrazyAllDocsStackView.swift in Sources */,
 				E3C2DC1DBB38FA8FEC01FC9F /* IOSDayCalendarView.swift in Sources */,
 				77004AB6496368703B9470D3 /* IOSDocumentEditorView.swift in Sources */,
 				A24E77B9215EC585E0BD6958 /* IOSDownsyncWaveOverlay.swift in Sources */,
@@ -567,6 +574,7 @@
 				4C7CCA66E7E0B8474F362BF5 /* IOSFocusManager.swift in Sources */,
 				42EBA9DE0C863335239AF008 /* IOSFocusPatternsView.swift in Sources */,
 				F32F2AB52C4F7CF37AE5C4BB /* IOSGlassComponents.swift in Sources */,
+				EBCFBD24403F172C0A116657 /* IOSHabitCardView.swift in Sources */,
 				1CA45B826401D05FF9ECA710 /* IOSHomeView.swift in Sources */,
 				B050033E031B8EDB06F29366 /* IOSLiftDateWheel.swift in Sources */,
 				991337509930118B8D770024 /* IOSLiveActivitySyncManager.swift in Sources */,

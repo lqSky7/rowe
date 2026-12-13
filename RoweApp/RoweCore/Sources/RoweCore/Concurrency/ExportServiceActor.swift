@@ -5,6 +5,9 @@ public actor ExportServiceActor {
     public init() {}
 
     public func exportMarkdown(document: RoweDocument) -> String {
+        if document.isHabitCard, document.habitMetadata != nil {
+            return exportHabitsMarkdown(habits: [document])
+        }
         var lines: [String] = []
         if !document.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             lines.append("# \(document.title)")
@@ -15,6 +18,9 @@ public actor ExportServiceActor {
     }
 
     public func exportPlainText(document: RoweDocument) -> String {
+        if document.isHabitCard, document.habitMetadata != nil {
+            return exportHabitsPlainText(habits: [document])
+        }
         var lines: [String] = []
         if !document.title.isEmpty {
             lines.append(document.title)
@@ -50,6 +56,9 @@ public actor ExportServiceActor {
     }
 
     public func exportHTML(document: RoweDocument) -> String {
+        if document.isHabitCard, document.habitMetadata != nil {
+            return exportHabitsHTML(habits: [document])
+        }
         let escapedTitle = escapeHTML(document.displayTitle)
         let activeBlocks = document.blocks.filter { $0.deletedAt == nil }
         let cssFont: String = {
@@ -156,6 +165,113 @@ public actor ExportServiceActor {
         </head>
         <body>
         \(bodyParts.joined(separator: "\n"))
+        </body>
+        </html>
+        """
+    }
+
+    // MARK: - Habit Cards Export
+
+    public func exportHabitsMarkdown(habits: [RoweDocument]) -> String {
+        var lines: [String] = ["# Rowe Habits", ""]
+        let weekdayNames = Calendar.current.weekdaySymbols
+        for doc in habits where doc.isHabitCard && !doc.isTrashed {
+            guard let habit = doc.habitMetadata else { continue }
+            lines.append("## \(habit.displayTitle)")
+            lines.append("- Rotation: \(habit.rotationMode.rawValue)")
+            switch habit.rotationMode {
+            case .daily:
+                let body = habit.dailyContent.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !body.isEmpty {
+                    lines.append("")
+                    lines.append(body)
+                }
+            case .weekdays:
+                for day in 1...7 {
+                    let content = habit.weekdayContent(for: day).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !content.isEmpty {
+                        let name = weekdayNames[day - 1]
+                        lines.append("- **\(name)**: \(content.replacingOccurrences(of: "\n", with: " / "))")
+                    }
+                }
+            case .cycle:
+                lines.append("- Anchor Date: \(habit.cycleAnchorDateKey)")
+                for (idx, entry) in habit.cycleEntries.enumerated() {
+                    let trimmed = entry.trimmingCharacters(in: .whitespacesAndNewlines)
+                    lines.append("- **Day \(idx + 1)**: \(trimmed.replacingOccurrences(of: "\n", with: " / "))")
+                }
+            }
+            let sortedLogs = habit.logs.sorted { $0.key > $1.key }
+            if !sortedLogs.isEmpty {
+                lines.append("")
+                lines.append("### Recent Logs")
+                for (dateKey, log) in sortedLogs.prefix(30) {
+                    let mark = log.isCompleted ? "[x]" : "[ ]"
+                    let noteSuffix = log.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : " — \(log.note)"
+                    lines.append("- \(mark) \(dateKey)\(noteSuffix)")
+                }
+            }
+            lines.append("")
+            lines.append("---")
+            lines.append("")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    public func exportHabitsPlainText(habits: [RoweDocument]) -> String {
+        var lines: [String] = ["ROWE HABITS", ""]
+        for doc in habits where doc.isHabitCard && !doc.isTrashed {
+            guard let habit = doc.habitMetadata else { continue }
+            lines.append("\(habit.displayTitle) (\(habit.rotationMode.rawValue))")
+            let today = habit.resolvedContent(for: Date())
+            if !today.isEmpty {
+                lines.append(today)
+            }
+            for (dateKey, log) in habit.logs.sorted(by: { $0.key > $1.key }).prefix(30) {
+                let status = log.isCompleted ? "Done" : "Pending"
+                let notePart = log.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : " | \(log.note)"
+                lines.append("  \(dateKey): \(status)\(notePart)")
+            }
+            lines.append("---")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    public func exportHabitsHTML(habits: [RoweDocument]) -> String {
+        var cards: [String] = []
+        for doc in habits where doc.isHabitCard && !doc.isTrashed {
+            guard let habit = doc.habitMetadata else { continue }
+            var parts: [String] = ["<h2>\(escapeHTML(habit.displayTitle))</h2>"]
+            let today = habit.resolvedContent(for: Date())
+            if !today.isEmpty {
+                parts.append("<p>\(escapeHTML(today).replacingOccurrences(of: "\n", with: "<br/>"))</p>")
+            }
+            let sortedLogs = habit.logs.sorted { $0.key > $1.key }.prefix(30)
+            if !sortedLogs.isEmpty {
+                let items = sortedLogs.map { key, log in
+                    let status = log.isCompleted ? "✓" : "○"
+                    let note = log.note.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let noteHTML = note.isEmpty ? "" : " — <em>\(escapeHTML(note))</em>"
+                    return "<li>\(status) \(escapeHTML(key))\(noteHTML)</li>"
+                }.joined()
+                parts.append("<ul>\(items)</ul>")
+            }
+            cards.append("<article class=\"card\">\(parts.joined())</article>")
+        }
+        return """
+        <!doctype html>
+        <html>
+        <head>
+        <meta charset="utf-8" />
+        <title>Rowe Habits</title>
+        <style>
+          body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; max-width: 760px; margin: 40px auto; padding: 0 24px; color: #1f2225; }
+          .card { border: 1px solid #e5e7eb; border-radius: 16px; padding: 16px 20px; margin-bottom: 16px; }
+        </style>
+        </head>
+        <body>
+        <h1>Rowe Habits</h1>
+        \(cards.joined(separator: "\n"))
         </body>
         </html>
         """
