@@ -24,7 +24,8 @@ func NewSyncHandler(st store.Store, hub *EventHub) *SyncHandler {
 }
 
 type syncPushRequest struct {
-	Documents []model.SyncDocument `json:"documents"`
+	Documents  []model.SyncDocument `json:"documents"`
+	CompactAck bool                 `json:"compactAck,omitempty"`
 }
 
 // Pull returns all documents updated after `since` (Unix milliseconds, default 0 = full sync).
@@ -111,9 +112,20 @@ func (h *SyncHandler) Push(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
+	ackDocs := saved
+	if req.CompactAck {
+		ackDocs = make([]model.SyncDocument, len(saved))
+		for i := range saved {
+			d := saved[i]
+			d.PayloadJSON = ""
+			d.EncryptedPayload = ""
+			ackDocs[i] = d
+		}
+	}
+
 	writeJSON(w, http.StatusOK, map[string]any{
 		"serverTime": nowMs,
-		"documents":  saved,
+		"documents":  ackDocs,
 	})
 }
 
