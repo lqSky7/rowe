@@ -86,6 +86,7 @@ public struct SyncDocumentDTO: Codable, Sendable {
     public var isStarred: Bool
     public var isTrashed: Bool
     public var version: Int64
+    public var baseVersion: Int64?
     public var updatedAt: Date?
     public var deletedAt: Date?
 
@@ -100,6 +101,7 @@ public struct SyncDocumentDTO: Codable, Sendable {
         isStarred: Bool = false,
         isTrashed: Bool = false,
         version: Int64 = 1,
+        baseVersion: Int64? = nil,
         updatedAt: Date? = nil,
         deletedAt: Date? = nil
     ) {
@@ -113,6 +115,7 @@ public struct SyncDocumentDTO: Codable, Sendable {
         self.isStarred = isStarred
         self.isTrashed = isTrashed
         self.version = version
+        self.baseVersion = baseVersion
         self.updatedAt = updatedAt
         self.deletedAt = deletedAt
     }
@@ -121,6 +124,38 @@ public struct SyncDocumentDTO: Codable, Sendable {
 public struct SyncBatchResponse: Codable, Sendable {
     public let serverTime: Int64
     public let documents: [SyncDocumentDTO]
+    public let conflicts: [SyncDocumentDTO]?
+    public let remoteUpdates: [SyncDocumentDTO]?
+    public let watermarkSafe: Bool?
+    public let hasMoreRemoteChanges: Bool?
+    public var etag: String?
+    public var notModified: Bool?
+
+    public init(
+        serverTime: Int64,
+        documents: [SyncDocumentDTO],
+        conflicts: [SyncDocumentDTO]? = nil,
+        remoteUpdates: [SyncDocumentDTO]? = nil,
+        watermarkSafe: Bool? = nil,
+        hasMoreRemoteChanges: Bool? = nil,
+        etag: String? = nil,
+        notModified: Bool? = nil
+    ) {
+        self.serverTime = serverTime
+        self.documents = documents
+        self.conflicts = conflicts
+        self.remoteUpdates = remoteUpdates
+        self.watermarkSafe = watermarkSafe
+        self.hasMoreRemoteChanges = hasMoreRemoteChanges
+        self.etag = etag
+        self.notModified = notModified
+    }
+}
+
+public struct SingleDocumentSyncResponse: Codable, Sendable {
+    public let document: SyncDocumentDTO
+    public let serverTime: Int64?
+    public let watermarkSafe: Bool?
 }
 
 public struct RemoteSyncEvent: Codable, Sendable {
@@ -149,7 +184,7 @@ public enum BackendError: Error, LocalizedError, Sendable {
 public actor RoweBackendClient {
     private let session: URLSession
     private let sseSession: URLSession
-    private var serverAcceptsGzip: Bool = false
+    private var gzipSupportedServers: Set<String> = []
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
 
@@ -330,8 +365,21 @@ public actor RoweBackendClient {
         return resp.vault
     }
 
-    public func syncPush(serverURL: String, accessToken: String, documents: [SyncDocumentDTO], deviceId: String? = nil) async throws -> SyncBatchResponse {
-        struct Body: Encodable { let documents: [SyncDocumentDTO] }
+    public func syncPush(
+        serverURL: String,
+        accessToken: String,
+        documents: [SyncDocumentDTO],
+        deviceId: String? = nil,
+        sinceMs: Int64? = nil,
+        fastPush: Bool = false,
+        compactAck: Bool = true
+    ) async throws -> SyncBatchResponse {
+        struct Body: Encodable {
+            let documents: [SyncDocumentDTO]
+            let sinceMs: Int64?
+            let fastPush: Bool
+            let compactAck: Bool
+        }
         return try await request(
             serverURL: serverURL,
             path: "/api/v1/sync/push",
@@ -339,35 +387,87 @@ public actor RoweBackendClient {
             bearer: accessToken,
             deviceId: deviceId,
             timeoutInterval: 60,
-            body: Body(documents: documents)
+            body: Body(documents: documents, sinceMs: sinceMs, fastPush: fastPush, compactAck: compactAck)
         )
     }
 
-    public func syncPull(serverURL: String, accessToken: String, sinceMs: Int64 = 0) async throws -> SyncBatchResponse {
-        return try await request(
-            serverURL: serverURL,
-            path: "/api/v1/sync/pull?since=\(sinceMs)",
-            method: "GET",
-            bearer: accessToken,
-            timeoutInterval: 60,
-            body: Optional<String>.none
-        )
+    public func syncPull(
+        serverURL: String,
+        accessToken: String,
+        sinceMs: Int64 = 0,
+        ifNoneMatch: String? = nil
+    ) async throws -> SyncBatchResponse {
+        let base = Self.normalizeServerURL(serverURL)
+        guard !base.isEmpty, let url = URL(string: base + "/api/v1/sync/pull?since=\(sinceMs)") else {
+            throw BackendError.invalidURL
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        req.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        req.timeoutInterval = 60
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("no-cache, no-store", forHTTPHeaderField: "Cache-Control")
+        req.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        if let ifNoneMatch, !ifNoneMatch.isEmpty {
+            req.setValue(ifNoneMatch, forHTTPHeaderField: "If-None-Match")
+        }
+
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            throw BackendError.serverError("No HTTP response")
+        }
+        if http.value(forHTTPHeaderField: "X-Rowe-Accepts-Gzip") == "1" {
+            gzipSupportedServers.insert(base)
+        }
+        let responseETag = http.value(forHTTPHeaderField: "ETag")
+
+        if http.statusCode == 304 {
+            return SyncBatchResponse(
+                serverTime: sinceMs,
+                documents: [],
+                etag: responseETag ?? ifNoneMatch,
+                notModified: true
+            )
+        }
+        if http.statusCode == 401 {
+            throw BackendError.unauthorized
+        }
+        guard (200...299).contains(http.statusCode) else {
+            if let errObj = try? JSONDecoder().decode([String: String].self, from: data),
+               let msg = errObj["error"] {
+                throw BackendError.serverError(msg)
+            }
+            throw BackendError.serverError("Server returned status \(http.statusCode)")
+        }
+
+        do {
+            var decoded = try decoder.decode(SyncBatchResponse.self, from: data)
+            decoded.etag = responseETag
+            decoded.notModified = false
+            return decoded
+        } catch {
+            throw BackendError.decodingFailed
+        }
     }
 
-    public func getDocument(serverURL: String, accessToken: String, id: String) async throws -> SyncDocumentDTO {
-        struct Resp: Decodable { let document: SyncDocumentDTO }
+    public func getDocument(
+        serverURL: String,
+        accessToken: String,
+        id: String,
+        sinceMs: Int64? = nil
+    ) async throws -> SingleDocumentSyncResponse {
         guard let encodedId = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else {
             throw BackendError.invalidURL
         }
-        let resp: Resp = try await request(
+        let query = (sinceMs ?? 0) > 0 ? "?since=\(sinceMs!)" : ""
+        return try await request(
             serverURL: serverURL,
-            path: "/api/v1/documents/\(encodedId)",
+            path: "/api/v1/documents/\(encodedId)\(query)",
             method: "GET",
             bearer: accessToken,
             timeoutInterval: 20,
             body: Optional<String>.none
         )
-        return resp.document
     }
 
     public func deleteDocument(serverURL: String, accessToken: String, id: String, deviceId: String? = nil) async throws {
@@ -631,6 +731,9 @@ public actor RoweBackendClient {
         guard (200...299).contains(http.statusCode) else {
             throw BackendError.serverError("SSE stream returned status \(http.statusCode)")
         }
+        if http.value(forHTTPHeaderField: "X-Rowe-Accepts-Gzip") == "1" {
+            gzipSupportedServers.insert(base)
+        }
 
         await onConnected?()
 
@@ -694,7 +797,7 @@ public actor RoweBackendClient {
         }
         if let body {
             let rawBody = try encoder.encode(body)
-            if serverAcceptsGzip, rawBody.count > 2048, let gz = Self.gzipCompress(rawBody), gz.count < rawBody.count {
+            if gzipSupportedServers.contains(base), rawBody.count > 2048, let gz = Self.gzipCompress(rawBody), gz.count < rawBody.count {
                 req.httpBody = gz
                 req.setValue("gzip", forHTTPHeaderField: "Content-Encoding")
             } else {
@@ -707,7 +810,7 @@ public actor RoweBackendClient {
             throw BackendError.serverError("No HTTP response")
         }
         if http.value(forHTTPHeaderField: "X-Rowe-Accepts-Gzip") == "1" {
-            serverAcceptsGzip = true
+            gzipSupportedServers.insert(base)
         }
 
         if http.statusCode == 401 {
@@ -728,12 +831,12 @@ public actor RoweBackendClient {
         }
     }
 
-    private static func gzipCompress(_ data: Data) -> Data? {
+    internal static func gzipCompress(_ data: Data) -> Data? {
         guard !data.isEmpty else { return nil }
         var stream = z_stream()
         let status = deflateInit2_(
             &stream,
-            Z_DEFAULT_COMPRESSION,
+            Z_BEST_SPEED,
             Z_DEFLATED,
             MAX_WBITS + 16,
             MAX_MEM_LEVEL,
@@ -744,15 +847,16 @@ public actor RoweBackendClient {
         guard status == Z_OK else { return nil }
         defer { deflateEnd(&stream) }
 
-        let chunkSize = 16_384
+        let chunkSize = 32_768
         var compressed = Data()
+        compressed.reserveCapacity(min(data.count, 65_536))
         var buffer = [UInt8](repeating: 0, count: chunkSize)
 
         let success = data.withUnsafeBytes { rawPtr -> Bool in
             guard let base = rawPtr.bindMemory(to: Bytef.self).baseAddress else { return false }
             stream.next_in = UnsafeMutablePointer<Bytef>(mutating: base)
             stream.avail_in = uInt(data.count)
-            repeat {
+            while true {
                 let writeOk = buffer.withUnsafeMutableBufferPointer { outPtr -> Int32 in
                     stream.next_out = outPtr.baseAddress
                     stream.avail_out = uInt(chunkSize)
@@ -765,11 +869,10 @@ public actor RoweBackendClient {
                 if writeOk == Z_STREAM_END {
                     return true
                 }
-                if writeOk != Z_OK && writeOk != Z_BUF_ERROR {
+                if writeOk != Z_OK && !(writeOk == Z_BUF_ERROR && produced > 0) {
                     return false
                 }
-            } while stream.avail_out == 0
-            return true
+            }
         }
         return success ? compressed : nil
     }
