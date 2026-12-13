@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.64",
+          "buildVersion": "60",
+          "date": "2026-12-13",
+          "localizedDescription": "CrazyTask & Crazy Pinboard optical upgrade (spectral chromatic glyph lens, touch-down/dock caustic crescent, dark meniscus + specular lip, Light Mode thinMaterial, VoiceOver accessibility) + Crazy All Docs compile fix",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.64/Rowe-1.0.64.ipa",
+          "size": 10875499,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.62",
           "buildVersion": "58",
           "date": "2026-12-12",
