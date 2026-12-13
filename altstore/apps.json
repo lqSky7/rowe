@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.65",
+          "buildVersion": "61",
+          "date": "2026-12-13",
+          "localizedDescription": "Habits now only appear for Today (and past days since creation), not future/subsequent days",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.65/Rowe-1.0.65.ipa",
+          "size": 10877423,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.64",
           "buildVersion": "60",
           "date": "2026-12-13",
