@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"net/http"
+	"sync"
 	"time"
 
 	"rowe-server/internal/config"
@@ -24,14 +25,26 @@ func NewRouter(st store.Store, cfg config.Config) http.Handler {
 	connH := NewConnectionsHandler(st, hub, cfg)
 
 	baseAuth := middleware.RequireAuth(cfg.JWTSecret)
+	var allowedUserCache sync.Map // userID -> bool (avoids reading 200KB+ avatar_base64 from SQLite on every request)
 	requireAuth := func(next http.Handler) http.Handler {
 		return baseAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if !cfg.DisableCloudAllowlistForTests {
 				userID := middleware.UserIDFromContext(r.Context())
-				user, err := st.GetUserByID(r.Context(), userID)
-				if err != nil || !cfg.IsCloudEmailAllowed(user.Email) {
-					writeError(w, http.StatusForbidden, "cloud storage is restricted to authorized Rowe accounts")
-					return
+				if cached, ok := allowedUserCache.Load(userID); ok {
+					if !cached.(bool) {
+						writeError(w, http.StatusForbidden, "cloud storage is restricted to authorized Rowe accounts")
+						return
+					}
+				} else {
+					user, err := st.GetUserByID(r.Context(), userID)
+					allowed := err == nil && cfg.IsCloudEmailAllowed(user.Email)
+					if err == nil {
+						allowedUserCache.Store(userID, allowed)
+					}
+					if !allowed {
+						writeError(w, http.StatusForbidden, "cloud storage is restricted to authorized Rowe accounts")
+						return
+					}
 				}
 			}
 			next.ServeHTTP(w, r)
