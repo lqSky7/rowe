@@ -188,7 +188,15 @@ struct IOSCalendarTasksView: View {
             ($0.block.task?.state ?? .pending) != .pending && !lingeringTaskIds.contains($0.block.id)
         }
         let dayKey = HabitMetadata.dateKey(for: day)
-        let dayHabits = store.allHabits()
+        let dayStart = cal.startOfDay(for: day)
+        let todayStart = cal.startOfDay(for: Date())
+        let dayHabits: [RoweDocument] = {
+            if dayStart > todayStart { return [] }
+            if dayStart == todayStart { return store.allHabits() }
+            return store.allHabits().filter { doc in
+                cal.startOfDay(for: doc.createdAt) <= dayStart || doc.habitMetadata?.log(for: day) != nil
+            }
+        }()
         let pendingHabits = dayHabits.filter { doc in
             let completed = doc.habitMetadata?.isCompleted(on: day) ?? false
             let lingerKey = "\(doc.id)|\(dayKey)"
