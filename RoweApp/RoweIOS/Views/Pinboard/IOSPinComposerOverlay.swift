@@ -35,6 +35,10 @@ final class IOSPinBubbleCoordinator {
     var didCrossStretchThreshold: Bool = false
     var isArmedForLaunch: Bool = false
     var backdropSnapshot: UIImage? = nil
+    var isTouchingRestingOrb: Bool = false
+    var causticProgress: Double = 0
+    var pullDragProgress: Double = 0
+    var glyphParallaxOffset: CGSize = .zero
 
     /// Near-transparent backdrop frost used whenever the composer is open but the user is NOT typing.
     static let idleBlurFloor: Double = 0.07
@@ -53,6 +57,7 @@ final class IOSPinBubbleCoordinator {
     @ObservationIgnored weak var snapshotSourceView: UIView?
     @ObservationIgnored private var launchFinishTask: Task<Void, Never>?
     @ObservationIgnored private var settleBlurTask: Task<Void, Never>?
+    @ObservationIgnored private var causticFadeTask: Task<Void, Never>?
 
     var isOverlayActive: Bool {
         mode != .resting
@@ -83,6 +88,27 @@ final class IOSPinBubbleCoordinator {
         launchFinishTask = nil
         settleBlurTask?.cancel()
         settleBlurTask = nil
+        causticFadeTask?.cancel()
+        causticFadeTask = nil
+    }
+
+    func cancelCausticFade() {
+        causticFadeTask?.cancel()
+        causticFadeTask = nil
+    }
+
+    func pulseDockCaustic(reduceMotion: Bool) {
+        causticFadeTask?.cancel()
+        withAnimation(reduceMotion ? .easeOut(duration: 0.14) : .spring(response: 0.24, dampingFraction: 0.82)) {
+            causticProgress = reduceMotion ? 0.45 : 0.88
+        }
+        causticFadeTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64((reduceMotion ? 0.14 : 0.22) * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            withAnimation(reduceMotion ? .easeOut(duration: 0.16) : .easeOut(duration: 0.34)) {
+                self.causticProgress = 0
+            }
+        }
     }
 
     func cancelSettleBlur() {
@@ -140,6 +166,9 @@ final class IOSPinBubbleCoordinator {
         smoothedFingerVelocity = .zero
         didCrossStretchThreshold = false
         isArmedForLaunch = false
+        isTouchingRestingOrb = false
+        pullDragProgress = 0
+        glyphParallaxOffset = .zero
         isTypingIntent = false
         dragBlurCap = 0
     }
@@ -253,6 +282,7 @@ private struct PinRefractingBackdropCanvas: View, Animatable {
     var metrics: PinBubbleLensMetrics
     var launchProgress: Double
     var settledBlur: Double
+    var causticProgress: Double
     let screenSize: CGSize
     /// Where the bubble lives when tucked away (corner orb).
     let restCenter: CGPoint
@@ -262,13 +292,15 @@ private struct PinRefractingBackdropCanvas: View, Animatable {
     let accentColor: Color
     let isDark: Bool
     let reduceTransparency: Bool
+    let reduceMotion: Bool
 
-    nonisolated var animatableData: AnimatablePair<PinBubbleLensMetrics, AnimatablePair<Double, Double>> {
-        get { AnimatablePair(metrics, AnimatablePair(launchProgress, settledBlur)) }
+    nonisolated var animatableData: AnimatablePair<PinBubbleLensMetrics, AnimatablePair<Double, AnimatablePair<Double, Double>>> {
+        get { AnimatablePair(metrics, AnimatablePair(launchProgress, AnimatablePair(settledBlur, causticProgress))) }
         set {
             metrics = newValue.first
             launchProgress = newValue.second.first
-            settledBlur = newValue.second.second
+            settledBlur = newValue.second.second.first
+            causticProgress = newValue.second.second.second
         }
     }
 
@@ -293,11 +325,16 @@ private struct PinRefractingBackdropCanvas: View, Animatable {
         let blurProgress = min(1.0, max(0.0, settledBlur)) * focusProximity * max(0.0, 1.0 - launchProgress * 2.4)
         let glassFade = max(0.0, 1.0 - launchProgress)
         let cardSolid = min(1.0, max(0.0, launchProgress))
+        let shellOptical = max(metrics.power, max(0.36, causticProgress * 0.78))
+        let causticDir = CGPoint(
+            x: -0.707 * (1.0 - focusProximity),
+            y: -0.707 * (1.0 - focusProximity) + 1.0 * focusProximity
+        )
 
         ZStack {
             if lensActive > 0.01 || cardSolid > 0.01 {
                 RoundedRectangle(cornerRadius: r, style: .continuous)
-                    .fill(Color.black.opacity((isDark ? (0.28 - 0.08 * cardSolid) : (0.12 - 0.06 * cardSolid)) * max(lensActive, cardSolid)))
+                    .fill(Color.black.opacity((isDark ? (0.28 - 0.08 * cardSolid) : (0.13 - 0.07 * cardSolid)) * max(lensActive, cardSolid)))
                     .frame(width: w * (0.94 + 0.06 * cardSolid), height: h * (0.94 + 0.06 * cardSolid))
                     .blur(radius: 18 - 10 * cardSolid)
                     .position(x: metrics.x, y: metrics.y + (10 - 7 * cardSolid))
@@ -309,7 +346,9 @@ private struct PinRefractingBackdropCanvas: View, Animatable {
                     height: h,
                     cornerRadius: r,
                     typingFrost: blurProgress,
-                    lensActive: lensActive
+                    shellOptical: shellOptical,
+                    causticProgress: causticProgress * glassFade,
+                    causticDirection: causticDir
                 )
                 .position(x: metrics.x, y: metrics.y)
                 .opacity(glassFade)
@@ -337,7 +376,9 @@ private struct PinRefractingBackdropCanvas: View, Animatable {
         height: CGFloat,
         cornerRadius: CGFloat,
         typingFrost: Double,
-        lensActive: Double
+        shellOptical: Double,
+        causticProgress: Double,
+        causticDirection: CGPoint
     ) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         ZStack {
@@ -347,35 +388,39 @@ private struct PinRefractingBackdropCanvas: View, Animatable {
                     .frame(width: width, height: height)
                     .glassEffect(.clear, in: shape)
             } else {
-                shape
-                    .fill(.ultraThinMaterial)
-                    .frame(width: width, height: height)
-                    .opacity(reduceTransparency ? 0.92 : max(0.18, typingFrost))
-                    .overlay(
-                        shape.strokeBorder(
-                            lensActive > 0.05
-                                ? AnyShapeStyle(LinearGradient(
-                                    colors: [
-                                        .white.opacity(isDark ? 0.50 : 0.78),
-                                        .white.opacity(isDark ? 0.10 : 0.22),
-                                        .white.opacity(isDark ? 0.22 : 0.40)
-                                    ],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                ))
-                                : AnyShapeStyle(Color.primary.opacity(isDark ? 0.16 : 0.10)),
-                            lineWidth: 1.0
-                        )
-                    )
+                CrazyBubbleSettledMaterialFill(
+                    cornerRadius: cornerRadius,
+                    opacity: reduceTransparency ? 0.96 : max(0.18, typingFrost),
+                    isDark: isDark,
+                    reduceTransparency: reduceTransparency
+                )
+                .frame(width: width, height: height)
             }
 
-            // Typing legibility frost: .ultraThinMaterial fades smoothly into the composer's background
-            // based on typing intent and live on-screen bubble position (settledBlur * focusProximity),
-            // staying almost transparent whenever not actively typing.
-            shape
-                .fill(.ultraThinMaterial)
-                .frame(width: width, height: height)
-                .opacity(typingFrost)
+            // Typing legibility frost: Light Mode uses `.thinMaterial` for crisp daylight contrast;
+            // Dark Mode uses `.ultraThinMaterial`, gated by typing intent and live bubble position.
+            CrazyBubbleSettledMaterialFill(
+                cornerRadius: cornerRadius,
+                opacity: typingFrost,
+                isDark: isDark,
+                reduceTransparency: reduceTransparency
+            )
+            .frame(width: width, height: height)
+
+            // Physical 3D crystal glass shell: touch-down/dock caustic crescent + dark meniscus rim + specular lip
+            CrazyBubbleGlassShellOverlay(
+                width: width,
+                height: height,
+                cornerRadius: cornerRadius,
+                opticalPower: shellOptical,
+                frostProgress: typingFrost,
+                causticProgress: causticProgress,
+                causticDirection: causticDirection,
+                accentColor: accentColor,
+                isDark: isDark,
+                reduceTransparency: reduceTransparency,
+                reduceMotion: reduceMotion
+            )
         }
     }
 }
@@ -450,6 +495,7 @@ struct IOSPinComposerOverlay: View {
                     metrics: effectiveMetrics,
                     launchProgress: coordinator.launchSurfaceProgress,
                     settledBlur: coordinator.settledBlurProgress,
+                    causticProgress: coordinator.causticProgress,
                     screenSize: geo.size,
                     restCenter: coordinator.restingOrbCenter == .zero
                         ? CGPoint(x: geo.size.width, y: geo.size.height)
@@ -460,7 +506,8 @@ struct IOSPinComposerOverlay: View {
                     backdropSnapshot: coordinator.backdropSnapshot,
                     accentColor: resolvedAccent,
                     isDark: isDark,
-                    reduceTransparency: reduceTransparency
+                    reduceTransparency: reduceTransparency,
+                    reduceMotion: reduceMotion
                 )
                 .opacity(coordinator.overlayOpacity)
 
@@ -556,19 +603,33 @@ struct IOSPinComposerOverlay: View {
         case .resting, .draggingUp:
             let restRadius = restingOrbRadius(for: screenSize)
             let cornerOffset: CGFloat = coordinator.mode == .resting ? (-restRadius * 0.37) : 0
-            ZStack {
-                Image(systemName: "pin.fill")
-                    .font(.system(size: coordinator.mode == .resting ? 22 : min(20, bubbleSize.width * 0.36), weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .offset(x: cornerOffset, y: cornerOffset)
-            }
+            CrazyBubbleOpticalGlyphView(
+                systemName: "pin.fill",
+                basePointSize: 22,
+                bubbleSize: bubbleSize,
+                cornerRadius: cornerRadius,
+                isResting: coordinator.mode == .resting,
+                isTouching: coordinator.isTouchingRestingOrb,
+                dragProgress: coordinator.pullDragProgress,
+                parallaxOffset: coordinator.glyphParallaxOffset,
+                cornerOffset: cornerOffset,
+                opticalPower: coordinator.animatedMetrics.power,
+                dispersion: coordinator.animatedMetrics.dispersion,
+                isDark: isDark,
+                reduceTransparency: reduceTransparency,
+                reduceMotion: reduceMotion
+            )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Circle())
-            .onTapGesture {
+            .gesture(restingPullUpGesture(screenSize: screenSize))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("New Pin")
+            .accessibilityHint("Tap or pull up to add a pin")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction {
                 guard coordinator.mode == .resting else { return }
                 openComposerFromRestingTap(screenSize: screenSize)
             }
-            .gesture(restingPullUpGesture(screenSize: screenSize))
 
         case .pickingMedia:
             IOSPinMediaCameraBubble(
@@ -934,7 +995,11 @@ struct IOSPinComposerOverlay: View {
     private func openComposerFromRestingTap(screenSize: CGSize) {
         coordinator.captureBackdropIfNeeded()
         coordinator.cancelSettleBlur()
+        coordinator.cancelCausticFade()
         coordinator.settledBlurProgress = 0
+        coordinator.isTouchingRestingOrb = false
+        coordinator.pullDragProgress = 0
+        coordinator.glyphParallaxOffset = .zero
         let cornerCenter = CGPoint(x: screenSize.width, y: screenSize.height)
         coordinator.restingOrbCenter = cornerCenter
         let target = composerMetrics(for: screenSize)
@@ -948,20 +1013,39 @@ struct IOSPinComposerOverlay: View {
         withAnimation(spring) {
             coordinator.launchSurfaceProgress = 0
             coordinator.overlayOpacity = 1
+            coordinator.causticProgress = 0
             coordinator.mode = .composing
             coordinator.animatedMetrics = target
         }
     }
 
     private func restingPullUpGesture(screenSize: CGSize) -> some Gesture {
-        DragGesture(minimumDistance: 5, coordinateSpace: .global)
+        DragGesture(minimumDistance: 0, coordinateSpace: .global)
             .onChanged { value in
                 let cornerCenter = CGPoint(x: screenSize.width, y: screenSize.height)
+                let dist = hypot(value.translation.width, value.translation.height)
+
+                if coordinator.mode == .resting && dist < 5 {
+                    if !coordinator.isTouchingRestingOrb {
+                        coordinator.cancelCausticFade()
+                        IOSHaptics.shared.playPinTouchDown()
+                        withAnimation(reduceMotion ? .easeOut(duration: 0.14) : .spring(response: 0.24, dampingFraction: 0.80)) {
+                            coordinator.isTouchingRestingOrb = true
+                            coordinator.causticProgress = 1.0
+                        }
+                    }
+                    return
+                }
+
                 if coordinator.mode == .resting {
                     coordinator.captureBackdropIfNeeded()
                     coordinator.cancelSettleBlur()
+                    coordinator.cancelCausticFade()
                     coordinator.settledBlurProgress = 0
-                    IOSHaptics.shared.playPinTouchDown()
+                    if !coordinator.isTouchingRestingOrb {
+                        IOSHaptics.shared.playPinTouchDown()
+                    }
+                    coordinator.isTouchingRestingOrb = true
                     coordinator.didCrossStretchThreshold = false
                     coordinator.smoothedFingerVelocity = value.velocity
                     coordinator.launchSurfaceProgress = 0
@@ -982,8 +1066,18 @@ struct IOSPinComposerOverlay: View {
                     smoothedVelocity: smoothed,
                     baseRadius: 34.0
                 )
+                let travel = max(90.0, Double(cornerCenter.y - target.center.y))
+                let rawProgress = min(1.0, max(0.0, Double(cornerCenter.y - value.location.y) / travel))
+                let remainingCaustic = max(0.0, 1.0 - rawProgress * 1.85)
+                let parallax = CGSize(
+                    width: min(max(-smoothed.width * 0.007, -12), 12),
+                    height: min(max(-smoothed.height * 0.007 - CGFloat(rawProgress) * 4.5, -14), 14)
+                )
                 withAnimation(.interactiveSpring(response: 0.14, dampingFraction: 0.88)) {
                     coordinator.animatedMetrics = dragMetrics
+                    coordinator.pullDragProgress = rawProgress
+                    coordinator.causticProgress = remainingCaustic
+                    coordinator.glyphParallaxOffset = parallax
                 }
                 if !coordinator.didCrossStretchThreshold && value.translation.height < -38 {
                     coordinator.didCrossStretchThreshold = true
@@ -991,7 +1085,13 @@ struct IOSPinComposerOverlay: View {
                 }
             }
             .onEnded { value in
+                if coordinator.mode == .resting {
+                    coordinator.isTouchingRestingOrb = false
+                    openComposerFromRestingTap(screenSize: screenSize)
+                    return
+                }
                 guard coordinator.mode == .draggingUp else { return }
+                coordinator.isTouchingRestingOrb = false
                 let cornerCenter = CGPoint(x: screenSize.width, y: screenSize.height)
                 let smoothed = PinSpringBoardPhysics.smoothVelocity(
                     instantaneous: value.velocity,
@@ -1015,6 +1115,9 @@ struct IOSPinComposerOverlay: View {
                     IOSHaptics.shared.playPinComposerPop(speedNorm: speedNorm)
                     withAnimation(spring) {
                         coordinator.mode = .composing
+                        coordinator.causticProgress = 0
+                        coordinator.pullDragProgress = 0
+                        coordinator.glyphParallaxOffset = .zero
                         coordinator.animatedMetrics = target
                     }
                 } else {
@@ -1273,8 +1376,11 @@ struct IOSPinComposerOverlay: View {
         let calmCloseSpring: Animation = reduceMotion
             ? .easeInOut(duration: 0.18)
             : .spring(response: 0.46, dampingFraction: 0.86)
+        coordinator.pulseDockCaustic(reduceMotion: reduceMotion)
         withAnimation(calmCloseSpring) {
             coordinator.animatedMetrics = rest
+            coordinator.pullDragProgress = 0
+            coordinator.glyphParallaxOffset = .zero
             coordinator.mode = .resting
         }
         coordinator.scheduleLaunchCompletion(after: reduceMotion ? 0.18 : 0.46) {

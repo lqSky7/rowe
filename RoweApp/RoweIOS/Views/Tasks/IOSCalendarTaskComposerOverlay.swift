@@ -35,12 +35,17 @@ final class IOSCalendarTaskBubbleCoordinator {
     var settledBlurProgress: Double = 0
     var overlayOpacity: Double = 1
     var didCrossStretchThreshold: Bool = false
+    var isTouchingRestingOrb: Bool = false
+    var causticProgress: Double = 0
+    var pullDragProgress: Double = 0
+    var glyphParallaxOffset: CGSize = .zero
 
     static let idleBlurFloor: Double = 0.08
     @ObservationIgnored private(set) var isTypingIntent: Bool = false
     @ObservationIgnored var dragBlurCap: Double = 0
     @ObservationIgnored private var settleBlurTask: Task<Void, Never>?
     @ObservationIgnored private var resetTask: Task<Void, Never>?
+    @ObservationIgnored private var causticFadeTask: Task<Void, Never>?
 
     var settleBlurTarget: Double {
         (isTypingIntent || showCalendarPicker || mode == .pickingPhoto || mode == .deleteConfirm) ? 1.0 : Self.idleBlurFloor
@@ -63,6 +68,27 @@ final class IOSCalendarTaskBubbleCoordinator {
         settleBlurTask = nil
         resetTask?.cancel()
         resetTask = nil
+        causticFadeTask?.cancel()
+        causticFadeTask = nil
+    }
+
+    func cancelCausticFade() {
+        causticFadeTask?.cancel()
+        causticFadeTask = nil
+    }
+
+    func pulseDockCaustic(reduceMotion: Bool) {
+        causticFadeTask?.cancel()
+        withAnimation(reduceMotion ? .easeOut(duration: 0.14) : .spring(response: 0.24, dampingFraction: 0.82)) {
+            causticProgress = reduceMotion ? 0.45 : 0.88
+        }
+        causticFadeTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64((reduceMotion ? 0.14 : 0.22) * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            withAnimation(reduceMotion ? .easeOut(duration: 0.16) : .easeOut(duration: 0.34)) {
+                self.causticProgress = 0
+            }
+        }
     }
 
     func cancelSettleBlur() {
@@ -140,6 +166,9 @@ final class IOSCalendarTaskBubbleCoordinator {
         sloshVelocity = 0
         smoothedFingerVelocity = .zero
         didCrossStretchThreshold = false
+        isTouchingRestingOrb = false
+        pullDragProgress = 0
+        glyphParallaxOffset = .zero
         isTypingIntent = false
         dragBlurCap = 0
     }
@@ -222,17 +251,21 @@ final class IOSCalendarTaskBubbleCoordinator {
 private struct TaskBubbleBackdropCanvas: View, Animatable {
     var metrics: PinBubbleLensMetrics
     var settledBlur: Double
+    var causticProgress: Double
     let screenSize: CGSize
     let restCenter: CGPoint
     let focusCenter: CGPoint
+    let accentColor: Color
     let isDark: Bool
     let reduceTransparency: Bool
+    let reduceMotion: Bool
 
-    nonisolated var animatableData: AnimatablePair<PinBubbleLensMetrics, Double> {
-        get { AnimatablePair(metrics, settledBlur) }
+    nonisolated var animatableData: AnimatablePair<PinBubbleLensMetrics, AnimatablePair<Double, Double>> {
+        get { AnimatablePair(metrics, AnimatablePair(settledBlur, causticProgress)) }
         set {
             metrics = newValue.first
-            settledBlur = newValue.second
+            settledBlur = newValue.second.first
+            causticProgress = newValue.second.second
         }
     }
 
@@ -250,11 +283,16 @@ private struct TaskBubbleBackdropCanvas: View, Animatable {
         let lensActive = min(1.0, max(0.0, metrics.power / 0.35))
         let blurProgress = min(1.0, max(0.0, settledBlur)) * focusProximity
         let shape = RoundedRectangle(cornerRadius: r, style: .continuous)
+        let shellOptical = max(metrics.power, max(0.36, causticProgress * 0.78))
+        let causticDir = CGPoint(
+            x: -0.707 * (1.0 - focusProximity),
+            y: -0.707 * (1.0 - focusProximity) + 1.0 * focusProximity
+        )
 
         ZStack {
             if lensActive > 0.01 {
                 shape
-                    .fill(Color.black.opacity((isDark ? 0.28 : 0.12) * lensActive))
+                    .fill(Color.black.opacity((isDark ? 0.28 : 0.13) * lensActive))
                     .frame(width: w * 0.94, height: h * 0.94)
                     .blur(radius: 18)
                     .position(x: metrics.x, y: metrics.y + 10)
@@ -266,22 +304,36 @@ private struct TaskBubbleBackdropCanvas: View, Animatable {
                         .frame(width: w, height: h)
                         .glassEffect(.clear, in: shape)
                 } else {
-                    shape
-                        .fill(.ultraThinMaterial)
-                        .frame(width: w, height: h)
-                        .opacity(reduceTransparency ? 0.92 : max(0.22, blurProgress))
-                        .overlay(
-                            shape.strokeBorder(
-                                Color.white.opacity(isDark ? 0.28 : 0.55),
-                                lineWidth: 1.0
-                            )
-                        )
+                    CrazyBubbleSettledMaterialFill(
+                        cornerRadius: r,
+                        opacity: reduceTransparency ? 0.96 : max(0.22, blurProgress),
+                        isDark: isDark,
+                        reduceTransparency: reduceTransparency
+                    )
+                    .frame(width: w, height: h)
                 }
 
-                shape
-                    .fill(.ultraThinMaterial)
-                    .frame(width: w, height: h)
-                    .opacity(blurProgress)
+                CrazyBubbleSettledMaterialFill(
+                    cornerRadius: r,
+                    opacity: blurProgress,
+                    isDark: isDark,
+                    reduceTransparency: reduceTransparency
+                )
+                .frame(width: w, height: h)
+
+                CrazyBubbleGlassShellOverlay(
+                    width: w,
+                    height: h,
+                    cornerRadius: r,
+                    opticalPower: shellOptical,
+                    frostProgress: blurProgress,
+                    causticProgress: causticProgress,
+                    causticDirection: causticDir,
+                    accentColor: accentColor,
+                    isDark: isDark,
+                    reduceTransparency: reduceTransparency,
+                    reduceMotion: reduceMotion
+                )
             }
             .position(x: metrics.x, y: metrics.y)
         }
@@ -558,13 +610,16 @@ struct IOSCalendarTaskComposerOverlay: View {
                 TaskBubbleBackdropCanvas(
                     metrics: effectiveMetrics,
                     settledBlur: coordinator.settledBlurProgress,
+                    causticProgress: coordinator.causticProgress,
                     screenSize: geo.size,
                     restCenter: coordinator.restingOrbCenter == .zero
                         ? CGPoint(x: geo.size.width, y: geo.size.height)
                         : coordinator.restingOrbCenter,
                     focusCenter: currentFocusMetrics(for: geo.size).center,
+                    accentColor: resolvedAccent,
                     isDark: isDark,
-                    reduceTransparency: reduceTransparency
+                    reduceTransparency: reduceTransparency,
+                    reduceMotion: reduceMotion
                 )
                 .opacity(coordinator.overlayOpacity)
 
@@ -679,19 +734,33 @@ struct IOSCalendarTaskComposerOverlay: View {
         case .resting, .draggingUp:
             let restRadius = restingOrbRadius(for: screenSize)
             let cornerOffset: CGFloat = coordinator.mode == .resting ? (-restRadius * 0.37) : 0
-            ZStack {
-                Image(systemName: "plus")
-                    .font(.system(size: coordinator.mode == .resting ? 24 : min(22, bubbleSize.width * 0.36), weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .offset(x: cornerOffset, y: cornerOffset)
-            }
+            CrazyBubbleOpticalGlyphView(
+                systemName: "plus",
+                basePointSize: 24,
+                bubbleSize: bubbleSize,
+                cornerRadius: cornerRadius,
+                isResting: coordinator.mode == .resting,
+                isTouching: coordinator.isTouchingRestingOrb,
+                dragProgress: coordinator.pullDragProgress,
+                parallaxOffset: coordinator.glyphParallaxOffset,
+                cornerOffset: cornerOffset,
+                opticalPower: coordinator.animatedMetrics.power,
+                dispersion: coordinator.animatedMetrics.dispersion,
+                isDark: isDark,
+                reduceTransparency: reduceTransparency,
+                reduceMotion: reduceMotion
+            )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Circle())
-            .onTapGesture {
+            .gesture(restingPullUpGesture(screenSize: screenSize))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("New Task")
+            .accessibilityHint("Tap or pull up to add a task")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction {
                 guard coordinator.mode == .resting else { return }
                 openComposerFromRestingTap(screenSize: screenSize)
             }
-            .gesture(restingPullUpGesture(screenSize: screenSize))
 
         case .pickingPhoto:
             inlinePhotoPickerContent(screenSize: screenSize)
@@ -1285,7 +1354,11 @@ struct IOSCalendarTaskComposerOverlay: View {
         cyclePrompt()
         coordinator.configureForNewTask(date: nil)
         coordinator.cancelSettleBlur()
+        coordinator.cancelCausticFade()
         coordinator.settledBlurProgress = 0
+        coordinator.isTouchingRestingOrb = false
+        coordinator.pullDragProgress = 0
+        coordinator.glyphParallaxOffset = .zero
         let cornerCenter = CGPoint(x: screenSize.width, y: screenSize.height)
         coordinator.restingOrbCenter = cornerCenter
         let target = composerMetrics(for: screenSize)
@@ -1298,21 +1371,40 @@ struct IOSCalendarTaskComposerOverlay: View {
         IOSHaptics.shared.playPinComposerPop(speedNorm: speedNorm)
         withAnimation(spring) {
             coordinator.overlayOpacity = 1
+            coordinator.causticProgress = 0
             coordinator.mode = .composing
             coordinator.animatedMetrics = target
         }
     }
 
     private func restingPullUpGesture(screenSize: CGSize) -> some Gesture {
-        DragGesture(minimumDistance: 5, coordinateSpace: .global)
+        DragGesture(minimumDistance: 0, coordinateSpace: .global)
             .onChanged { value in
                 let cornerCenter = CGPoint(x: screenSize.width, y: screenSize.height)
+                let dist = hypot(value.translation.width, value.translation.height)
+
+                if coordinator.mode == .resting && dist < 5 {
+                    if !coordinator.isTouchingRestingOrb {
+                        coordinator.cancelCausticFade()
+                        IOSHaptics.shared.playPinTouchDown()
+                        withAnimation(reduceMotion ? .easeOut(duration: 0.14) : .spring(response: 0.24, dampingFraction: 0.80)) {
+                            coordinator.isTouchingRestingOrb = true
+                            coordinator.causticProgress = 1.0
+                        }
+                    }
+                    return
+                }
+
                 if coordinator.mode == .resting {
                     cyclePrompt()
                     coordinator.configureForNewTask(date: nil)
                     coordinator.cancelSettleBlur()
+                    coordinator.cancelCausticFade()
                     coordinator.settledBlurProgress = 0
-                    IOSHaptics.shared.playPinTouchDown()
+                    if !coordinator.isTouchingRestingOrb {
+                        IOSHaptics.shared.playPinTouchDown()
+                    }
+                    coordinator.isTouchingRestingOrb = true
                     coordinator.didCrossStretchThreshold = false
                     coordinator.smoothedFingerVelocity = value.velocity
                     coordinator.overlayOpacity = 1
@@ -1332,8 +1424,18 @@ struct IOSCalendarTaskComposerOverlay: View {
                     smoothedVelocity: smoothed,
                     baseRadius: 34.0
                 )
+                let travel = max(90.0, Double(cornerCenter.y - target.center.y))
+                let rawProgress = min(1.0, max(0.0, Double(cornerCenter.y - value.location.y) / travel))
+                let remainingCaustic = max(0.0, 1.0 - rawProgress * 1.85)
+                let parallax = CGSize(
+                    width: min(max(-smoothed.width * 0.007, -12), 12),
+                    height: min(max(-smoothed.height * 0.007 - CGFloat(rawProgress) * 4.5, -14), 14)
+                )
                 withAnimation(.interactiveSpring(response: 0.14, dampingFraction: 0.88)) {
                     coordinator.animatedMetrics = dragMetrics
+                    coordinator.pullDragProgress = rawProgress
+                    coordinator.causticProgress = remainingCaustic
+                    coordinator.glyphParallaxOffset = parallax
                 }
                 if !coordinator.didCrossStretchThreshold && value.translation.height < -38 {
                     coordinator.didCrossStretchThreshold = true
@@ -1341,7 +1443,13 @@ struct IOSCalendarTaskComposerOverlay: View {
                 }
             }
             .onEnded { value in
+                if coordinator.mode == .resting {
+                    coordinator.isTouchingRestingOrb = false
+                    openComposerFromRestingTap(screenSize: screenSize)
+                    return
+                }
                 guard coordinator.mode == .draggingUp else { return }
+                coordinator.isTouchingRestingOrb = false
                 let cornerCenter = CGPoint(x: screenSize.width, y: screenSize.height)
                 let smoothed = PinSpringBoardPhysics.smoothVelocity(
                     instantaneous: value.velocity,
@@ -1365,6 +1473,9 @@ struct IOSCalendarTaskComposerOverlay: View {
                     IOSHaptics.shared.playPinComposerPop(speedNorm: speedNorm)
                     withAnimation(spring) {
                         coordinator.mode = .composing
+                        coordinator.causticProgress = 0
+                        coordinator.pullDragProgress = 0
+                        coordinator.glyphParallaxOffset = .zero
                         coordinator.animatedMetrics = target
                     }
                 } else {
@@ -1556,8 +1667,11 @@ struct IOSCalendarTaskComposerOverlay: View {
         IOSHaptics.shared.playPinRebound()
 
         let rest = restingMetrics(for: screenSize)
+        coordinator.pulseDockCaustic(reduceMotion: reduceMotion)
         withAnimation(reduceMotion ? .easeInOut(duration: 0.18) : .spring(response: 0.44, dampingFraction: 0.86)) {
             coordinator.animatedMetrics = rest
+            coordinator.pullDragProgress = 0
+            coordinator.glyphParallaxOffset = .zero
             coordinator.mode = .resting
         }
         coordinator.scheduleReset(after: reduceMotion ? 0.18 : 0.44) {

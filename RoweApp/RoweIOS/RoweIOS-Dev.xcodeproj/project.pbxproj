@@ -30,6 +30,7 @@
 		5042A16F980FB5BC46207AA8 /* RoweIcon.swift in Sources */ = {isa = PBXBuildFile; fileRef = A63E69428C4976D63D9C0918 /* RoweIcon.swift */; };
 		5298DBE02F6A292F8BCF7F8B /* RoweOnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3CC6E30D00506509DA992C7C /* RoweOnboardingView.swift */; };
 		561792B04F13D9CBB1F26933 /* IOSTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6DFD8E835BD4711769A0F7B1 /* IOSTheme.swift */; };
+		5C5F1E8F77BAEA66A484EAAD /* IOSCrazyBubbleOptics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 915C41ABD0ECBB76A5BA5902 /* IOSCrazyBubbleOptics.swift */; };
 		624BD0F3DE810D0DC817C2C1 /* Metal.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AA04C7FC4C732955BA3CA1E9 /* Metal.framework */; };
 		66D9DF3DD7013F558E8D26BE /* DistortionWavesKit in Frameworks */ = {isa = PBXBuildFile; productRef = 5545E9ADCECB4885C5342666 /* DistortionWavesKit */; };
 		69241107316A21FE9EA2F804 /* Portal in Frameworks */ = {isa = PBXBuildFile; productRef = D5D8C79ADBA35D59960CB737 /* Portal */; };
@@ -112,6 +113,7 @@
 		8EABD0067E39565CC8D586BE /* CryptoKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CryptoKit.framework; path = System/Library/Frameworks/CryptoKit.framework; sourceTree = SDKROOT; };
 		90D79DC0C4BED1E2F02DF418 /* IOSRootShellView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSRootShellView.swift; sourceTree = "<group>"; };
 		91321BA1E68257EE88A9C634 /* LightModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LightModel.swift; sourceTree = "<group>"; };
+		915C41ABD0ECBB76A5BA5902 /* IOSCrazyBubbleOptics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSCrazyBubbleOptics.swift; sourceTree = "<group>"; };
 		93E9DDB0E9F8A6EF6BEF0672 /* RoweClassCardArtwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoweClassCardArtwork.swift; sourceTree = "<group>"; };
 		953284F04AEA37ECCF447DEE /* RoweMathView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoweMathView.swift; sourceTree = "<group>"; };
 		97BF7C0760ACA1B0B3F31333 /* IOSSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSSettingsView.swift; sourceTree = "<group>"; };
@@ -281,6 +283,7 @@
 		81993C9DB17A4FF7FEA4C1F7 /* DesignSystem */ = {
 			isa = PBXGroup;
 			children = (
+				915C41ABD0ECBB76A5BA5902 /* IOSCrazyBubbleOptics.swift */,
 				4AC2612E2AE42E858F14637F /* IOSGlassComponents.swift */,
 				6DFD8E835BD4711769A0F7B1 /* IOSTheme.swift */,
 			);
@@ -567,6 +570,7 @@
 				EC8BBC776300F46FD1F313B3 /* IOSCompactImagePicker.swift in Sources */,
 				03428351F86C6A83DC87212B /* IOSConnectionsView.swift in Sources */,
 				CB6F1796413E8B3983708AC0 /* IOSCrazyAllDocsStackView.swift in Sources */,
+				5C5F1E8F77BAEA66A484EAAD /* IOSCrazyBubbleOptics.swift in Sources */,
 				E3C2DC1DBB38FA8FEC01FC9F /* IOSDayCalendarView.swift in Sources */,
 				77004AB6496368703B9470D3 /* IOSDocumentEditorView.swift in Sources */,
 				A24E77B9215EC585E0BD6958 /* IOSDownsyncWaveOverlay.swift in Sources */,

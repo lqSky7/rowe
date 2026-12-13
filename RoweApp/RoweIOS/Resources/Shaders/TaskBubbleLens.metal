@@ -65,20 +65,29 @@ static float sdRoundedBox(float2 p, float2 halfSize, float radius) {
     float2 direction = rRaw > 0.0001f ? n / rRaw : float2(0.0f);
     float2 tangent = float2(-direction.y, direction.x);
 
-    // Spherical barrel refraction (adapted from lnreader-ios's LiquidGlassShader)
-    float zoom = mix(1.0f, 0.48f + pow(r, 3.0f) * 0.80f, power);
-    float split = pow(r, 2.4f) * min(minDim * 0.34f, 24.0f) * dispersion;
+    // Spherical barrel refraction + 5-band spectral chromatic dispersion & grazing Snell/TIR rim reflection
+    float zoom = mix(1.0f, 0.50f + pow(r, 2.8f) * 0.74f, power);
+    float split = pow(r, 2.35f) * min(minDim * 0.36f, 24.0f) * dispersion;
 
     float2 base = delta * (zoom - 1.0f);
-    float2 redOffset   = clamp(base - direction * split * 1.18f + tangent * split * 0.24f, -140.0f, 140.0f);
-    float2 greenOffset = clamp(base, -140.0f, 140.0f);
-    float2 blueOffset  = clamp(base + direction * split * 1.26f - tangent * split * 0.24f, -140.0f, 140.0f);
+    float2 tanShift = tangent * (split * 0.20f);
+    float2 redOffset    = clamp(base - direction * split * 1.24f + tanShift, -140.0f, 140.0f);
+    float2 orangeOffset = clamp(base - direction * split * 0.62f + tanShift * 0.5f, -140.0f, 140.0f);
+    float2 greenOffset  = clamp(base, -140.0f, 140.0f);
+    float2 cyanOffset   = clamp(base + direction * split * 0.64f - tanShift * 0.5f, -140.0f, 140.0f);
+    float2 blueOffset   = clamp(base + direction * split * 1.28f - tanShift, -140.0f, 140.0f);
 
-    half4 red   = layer.sample(position + redOffset);
-    half4 green = layer.sample(position + greenOffset);
-    half4 blue  = layer.sample(position + blueOffset);
+    half4 red    = layer.sample(position + redOffset);
+    half4 orange = layer.sample(position + orangeOffset);
+    half4 green  = layer.sample(position + greenOffset);
+    half4 cyan   = layer.sample(position + cyanOffset);
+    half4 blue   = layer.sample(position + blueOffset);
 
-    half3 color = half3(red.r, green.g, blue.b);
+    half3 color = half3(
+        red.r * 0.62h + orange.r * 0.38h,
+        orange.g * 0.20h + green.g * 0.60h + cyan.g * 0.20h,
+        cyan.b * 0.38h + blue.b * 0.62h
+    );
 
     if (letteringOnly > 0.5f) {
         // Preserve premultiplied alpha for the refracted task lettering
@@ -86,27 +95,36 @@ static float sdRoundedBox(float2 p, float2 halfSize, float radius) {
         return half4(color, alpha) * half(mask * opacity);
     }
 
-    // Optical glass body frost, top-left specular crescent, bottom bounce & Fresnel rim
+    // Subtle folded Snell/TIR grazing rim reflection along the outer lip
+    float rimFold = smoothstep(0.76f, 0.98f, r) * power;
+    if (rimFold > 0.01f) {
+        float2 foldOffset = clamp(-delta * 1.48f + tanShift * 0.5f, -140.0f, 140.0f);
+        half4 fSample = layer.sample(position + foldOffset);
+        color = mix(color, fSample.rgb, half(rimFold * 0.24f));
+    }
+
+    // Optical glass body frost, top-left specular crescent, bottom bounce & crisp dark/bright meniscus rim
     float z = sqrt(max(1.0f - min(r * r, 1.0f), 0.0f));
-    float frost = mix(0.14f, 0.03f, power) * (0.42f + 0.58f * (1.0f - z));
+    float frost = mix(0.12f, 0.025f, power) * (0.42f + 0.58f * (1.0f - z));
     color = mix(color, half3(0.14h), half(frost * power));
 
-    float topLight = pow(max(dot(n, normalize(float2(-0.32f, -0.88f))), 0.0f), 3.4f);
-    float bottomBounce = pow(max(dot(n, normalize(float2(0.25f, 0.92f))), 0.0f), 3.8f);
-    float specular = topLight * smoothstep(0.58f, 0.98f, r) * 0.44f * power;
+    float topLight = pow(max(dot(n, normalize(float2(-0.36f, -0.88f))), 0.0f), 3.4f);
+    float bottomBounce = pow(max(dot(n, normalize(float2(0.28f, 0.92f))), 0.0f), 3.8f);
+    float specular = topLight * smoothstep(0.56f, 0.98f, r) * 0.48f * power;
     float bounce = bottomBounce * smoothstep(0.72f, 0.985f, r) * 0.16f * power;
 
     float rim = smoothstep(-2.4f, -0.35f, sdf) * (1.0f - smoothstep(-0.15f, 1.1f, sdf));
+    float darkMeniscus = exp(-pow((sdf + 0.25f) / 0.72f, 2.0f)) * 0.18f * (0.45f + 0.55f * power);
     float innerShade = smoothstep(0.76f, 0.96f, r) * (1.0f - rim) * 0.045f * power;
 
     // Subtle prismatic rim glint from directional dispersion
     half3 rimTint = half3(
-        1.0h + half(0.22f * dispersion * sin(angle * 2.0f + wobblePhase)),
+        1.0h + half(0.24f * dispersion * sin(angle * 2.0f + wobblePhase)),
         1.0h,
-        1.0h + half(0.22f * dispersion * cos(angle * 2.0f - wobblePhase))
+        1.0h + half(0.24f * dispersion * cos(angle * 2.0f - wobblePhase))
     );
 
-    color += half3(specular + bounce - innerShade) + rimTint * half(rim * 0.38f * (0.32f + 0.68f * power));
+    color = color * half(1.0f - darkMeniscus) + half3(specular + bounce - innerShade) + rimTint * half(rim * 0.36f * (0.32f + 0.68f * power));
     half outAlpha = half(mask * opacity);
     return half4(clamp(color, half3(0.0h), half3(1.0h)) * outAlpha, outAlpha);
 }

@@ -363,7 +363,7 @@ struct IOSCrazyAllDocsStackView: View {
                     onOpenDoc(doc.id)
                 }
                 Button(doc.isStarred ? "Unstar" : "Star", systemImage: doc.isStarred ? "star.slash" : "star") {
-                    store.toggleStar(docId: doc.id)
+                    store.toggleStarDocument(docId: doc.id)
                 }
                 Button("Rename…", systemImage: "pencil") {
                     onRenameDoc(doc)
@@ -537,15 +537,15 @@ private struct CrazyStackCardContent: View {
             RoundedRectangle(cornerRadius: tier == .pill ? 26 : 30, style: .continuous)
                 .strokeBorder(
                     isSelected
-                        ? accentColor.opacity(0.85)
-                        : LinearGradient(
+                        ? AnyShapeStyle(accentColor.opacity(0.85))
+                        : AnyShapeStyle(LinearGradient(
                             colors: [
                                 Color.white.opacity(isDark ? (tier == .hero ? 0.22 : 0.13) : 0.65),
                                 Color.white.opacity(isDark ? 0.04 : 0.18)
                             ],
                             startPoint: .top,
                             endPoint: .bottom
-                        ),
+                        )),
                     lineWidth: isSelected ? 2 : 0.85
                 )
         )
