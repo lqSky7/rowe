@@ -1516,7 +1516,9 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
             if let vcs = uiViewController.viewControllers {
                 for (idx, vc) in vcs.enumerated() {
                     if let tab = IOSTab(rawValue: idx) {
-                        vc.tabBarItem.image = RoweIconRenderer.uiImage(systemName: tab.icon, size: 22, pack: store.settings.iconPack)
+                        let imgs = RoweIconRenderer.tabBarImages(systemName: tab.icon, size: 22, pack: store.settings.iconPack)
+                        vc.tabBarItem.image = imgs.image
+                        vc.tabBarItem.selectedImage = imgs.selectedImage
                     }
                 }
             }
@@ -1531,8 +1533,9 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
         let vc = UIHostingController(rootView: rootView)
         vc.overrideUserInterfaceStyle = uiInterfaceStyle
         vc.view.backgroundColor = .systemBackground
-        let tabImg = RoweIconRenderer.uiImage(systemName: tab.icon, size: 22, pack: store.settings.iconPack)
-        let item = UITabBarItem(title: nil, image: tabImg, tag: tab.rawValue)
+        let imgs = RoweIconRenderer.tabBarImages(systemName: tab.icon, size: 22, pack: store.settings.iconPack)
+        let item = UITabBarItem(title: nil, image: imgs.image, selectedImage: imgs.selectedImage)
+        item.tag = tab.rawValue
         item.accessibilityLabel = tab.label
         if #unavailable(iOS 26.0) {
             item.imageInsets = UIEdgeInsets(top: 6, left: 0, bottom: -6, right: 0)
@@ -1754,8 +1757,7 @@ private struct IOSQuickOpenView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 16, weight: .medium))
+                RoweIcon("magnifyingglass", size: 16, weight: .medium)
                     .foregroundStyle(resolvedAccent)
 
                 TextField("Search \(contextDisplayName) or anything…", text: $query)
@@ -1791,8 +1793,7 @@ private struct IOSQuickOpenView: View {
                         store.rebuildSearchIndex()
                     }
                 } label: {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 14, weight: .medium))
+                    RoweIcon("slider.horizontal.3", size: 14, weight: .medium)
                         .foregroundStyle(.secondary)
                         .frame(width: 28, height: 28)
                         .background(Circle().fill(Color.primary.opacity(0.08)))
@@ -1805,8 +1806,7 @@ private struct IOSQuickOpenView: View {
                         dismissSearch()
                     }
                 } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 12, weight: .bold))
+                    RoweIcon("xmark", size: 12, weight: .bold)
                         .foregroundStyle(.secondary)
                         .frame(width: 28, height: 28)
                         .background(Circle().fill(Color.primary.opacity(0.10)))
@@ -1948,8 +1948,7 @@ private struct IOSQuickOpenView: View {
             action()
         } label: {
             HStack(spacing: 12) {
-                Image(systemName: icon)
-                    .font(.system(size: 15))
+                RoweIcon(icon, size: 15)
                     .foregroundStyle(isPrimaryScope ? resolvedAccent : .secondary)
                     .frame(width: 24)
                 VStack(alignment: .leading, spacing: 2) {

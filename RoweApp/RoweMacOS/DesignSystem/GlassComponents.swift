@@ -272,7 +272,7 @@ struct LiquidGlassSegmentedControl<Item: Hashable>: View {
                 .foregroundStyle(isSelected ? .primary : .secondary)
                 .lineLimit(1)
         case .symbol(let name, let accLabel):
-            Image(systemName: name)
+            RoweIcon(name, size: 15)
                 .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
                 .foregroundStyle(isSelected ? .primary : .secondary)
                 .accessibilityLabel(accLabel ?? name)
@@ -306,7 +306,7 @@ struct GlassCircleButton: View {
             HapticsManager.shared.tap()
             action()
         } label: {
-            Image(systemName: systemImage)
+            RoweIcon(systemImage, size: 15)
                 .font(.system(size: iconSize, weight: .medium))
                 .foregroundStyle(.primary)
                 .frame(width: size, height: size)
@@ -339,8 +339,7 @@ struct GlassPillButton: View {
         } label: {
             HStack(spacing: 6) {
                 if let systemImage {
-                    Image(systemName: systemImage)
-                        .font(.system(size: 12, weight: .medium))
+                    RoweIcon(systemImage, size: 12, weight: .medium)
                 }
                 Text(title)
                     .font(.system(size: 12.5, weight: .medium))
@@ -408,8 +407,7 @@ struct RoweGlassMenuPicker<Item: Hashable>: View {
                 Text(titleForItem(selection))
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(.primary)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 9.5, weight: .semibold))
+                RoweIcon("chevron.up.chevron.down", size: 9.5, weight: .semibold)
                     .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 11)
@@ -430,8 +428,7 @@ struct RoweGlassMenuPicker<Item: Hashable>: View {
                         isOpen = false
                     } label: {
                         HStack(spacing: 8) {
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 10.5, weight: .semibold))
+                            RoweIcon("checkmark", size: 10.5, weight: .semibold)
                                 .foregroundStyle(roweAccentColor)
                                 .opacity(isSelected ? 1 : 0)
                                 .frame(width: 14)
@@ -543,8 +540,7 @@ struct RoweGlassActionMenu<Label: View>: View {
                     } label: {
                         HStack(spacing: 8) {
                             if let icon = item.icon {
-                                Image(systemName: icon)
-                                    .font(.system(size: 12))
+                                RoweIcon(icon, size: 12)
                                     .foregroundStyle(item.isDestructive ? .red : .secondary)
                                     .frame(width: 16)
                             }
@@ -553,8 +549,7 @@ struct RoweGlassActionMenu<Label: View>: View {
                                 .foregroundStyle(item.isDestructive ? .red : .primary)
                             Spacer(minLength: 10)
                             if item.isSelected {
-                                Image(systemName: "checkmark")
-                                    .font(.system(size: 10.5, weight: .semibold))
+                                RoweIcon("checkmark", size: 10.5, weight: .semibold)
                                     .foregroundStyle(roweAccentColor)
                             }
                         }
@@ -622,8 +617,7 @@ struct RoweGlassCircleMenu: View {
                     } label: {
                         HStack(spacing: 8) {
                             if let icon = item.icon {
-                                Image(systemName: icon)
-                                    .font(.system(size: 12))
+                                RoweIcon(icon, size: 12)
                                     .foregroundStyle(item.isDestructive ? .red : .secondary)
                                     .frame(width: 16)
                             }
@@ -632,8 +626,7 @@ struct RoweGlassCircleMenu: View {
                                 .foregroundStyle(item.isDestructive ? .red : .primary)
                             Spacer(minLength: 10)
                             if item.isSelected {
-                                Image(systemName: "checkmark")
-                                    .font(.system(size: 10.5, weight: .semibold))
+                                RoweIcon("checkmark", size: 10.5, weight: .semibold)
                                     .foregroundStyle(roweAccentColor)
                             }
                         }
@@ -676,8 +669,7 @@ struct RoweGlassStepper: View {
                 HapticsManager.shared.tap()
                 value -= 1
             } label: {
-                Image(systemName: "minus")
-                    .font(.system(size: 10.5, weight: .semibold))
+                RoweIcon("minus", size: 10.5, weight: .semibold)
                     .foregroundStyle(value > range.lowerBound ? .primary : .tertiary)
                     .frame(width: 24, height: 24)
                     .contentShape(Circle())
@@ -694,8 +686,7 @@ struct RoweGlassStepper: View {
                 HapticsManager.shared.tap()
                 value += 1
             } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: 10.5, weight: .semibold))
+                RoweIcon("plus", size: 10.5, weight: .semibold)
                     .foregroundStyle(value < range.upperBound ? .primary : .tertiary)
                     .frame(width: 24, height: 24)
                     .contentShape(Circle())
@@ -731,8 +722,7 @@ struct TaskImageChip: View {
                 isPreviewOpen.toggle()
             } label: {
                 HStack(spacing: 4) {
-                    Image(systemName: "photo")
-                        .font(.system(size: 10, weight: .medium))
+                    RoweIcon("photo", size: 10, weight: .medium)
                         .foregroundStyle(.secondary)
                     Text("#image \(index)")
                         .font(.system(size: 11, weight: .medium))
@@ -748,8 +738,7 @@ struct TaskImageChip: View {
                     isPreviewOpen = false
                     onRemove()
                 } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 8.5, weight: .bold))
+                    RoweIcon("xmark", size: 8.5, weight: .bold)
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)

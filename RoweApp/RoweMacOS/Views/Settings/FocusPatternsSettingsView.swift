@@ -230,8 +230,7 @@ struct FocusPatternsSettingsView: View {
                     VStack(spacing: 10) {
                         ForEach(rows, id: \.slug) { row in
                             HStack(spacing: 12) {
-                                Image(systemName: row.icon)
-                                    .font(.system(size: 12.5, weight: .medium))
+                                RoweIcon(row.icon, size: 12.5, weight: .medium)
                                     .foregroundStyle(.secondary)
                                     .frame(width: 24, height: 24)
                                     .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.06)))
@@ -289,8 +288,7 @@ struct FocusPatternsSettingsView: View {
                     VStack(spacing: 8) {
                         ForEach(silencedSlots, id: \.key) { item in
                             HStack(spacing: 10) {
-                                Image(systemName: "bell.slash")
-                                    .font(.system(size: 11.5))
+                                RoweIcon("bell.slash", size: 11.5)
                                     .foregroundStyle(.secondary)
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(item.label)
@@ -355,8 +353,7 @@ struct FocusPatternsSettingsView: View {
                         showAllowlistSelector = true
                     } label: {
                         HStack(spacing: 6) {
-                            Image(systemName: "plus.circle.fill")
-                                .font(.system(size: 12.5))
+                            RoweIcon("plus.circle.fill", size: 12.5)
                             Text("Choose Sites & Apps…")
                                 .font(.system(size: 12, weight: .semibold))
                         }
@@ -390,8 +387,7 @@ struct FocusPatternsSettingsView: View {
     private var permissionsAndPrivacyFooter: some View {
         surfaceCard {
             HStack(spacing: 12) {
-                Image(systemName: "hourglass")
-                    .font(.system(size: 14))
+                RoweIcon("hourglass", size: 14)
                     .foregroundStyle(.secondary)
 
                 VStack(alignment: .leading, spacing: 2) {
@@ -427,8 +423,7 @@ struct FocusPatternsSettingsView: View {
                         tracker.requestScreenTimeAccess()
                     } label: {
                         HStack(spacing: 5) {
-                            Image(systemName: "gearshape")
-                                .font(.system(size: 11))
+                            RoweIcon("gearshape", size: 11)
                             Text("Grant Screen Time Access")
                                 .font(.system(size: 11.5, weight: .semibold))
                         }
@@ -555,7 +550,7 @@ private struct MacAllowlistSelectorSheet: View {
             .padding(.bottom, 10)
 
             HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
+                RoweIcon("magnifyingglass", size: 15)
                     .foregroundStyle(.secondary)
                     .font(.system(size: 12.5))
                 TextField(tab == 0 ? "Filter websites…" : "Filter installed apps…", text: $searchText)
@@ -593,8 +588,7 @@ private struct MacAllowlistSelectorSheet: View {
                                                 }
                                             } label: {
                                                 HStack(spacing: 9) {
-                                                    Image(systemName: preset.icon)
-                                                        .font(.system(size: 13))
+                                                    RoweIcon(preset.icon, size: 13)
                                                         .foregroundStyle(isSelected ? Color.accentColor : .secondary)
                                                         .frame(width: 20)
                                                     VStack(alignment: .leading, spacing: 1) {
@@ -608,8 +602,7 @@ private struct MacAllowlistSelectorSheet: View {
                                                             .lineLimit(1)
                                                     }
                                                     Spacer(minLength: 4)
-                                                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                                        .font(.system(size: 14))
+                                                    RoweIcon(isSelected ? "checkmark.circle.fill" : "circle", size: 14)
                                                         .foregroundStyle(isSelected ? Color.accentColor : Color.secondary.opacity(0.4))
                                                 }
                                                 .padding(.horizontal, 10)
@@ -670,8 +663,7 @@ private struct MacAllowlistSelectorSheet: View {
                                         .font(.system(size: 13, weight: .medium))
                                         .foregroundStyle(.primary)
                                     Spacer()
-                                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                        .font(.system(size: 14))
+                                    RoweIcon(isSelected ? "checkmark.circle.fill" : "circle", size: 14)
                                         .foregroundStyle(isSelected ? Color.accentColor : Color.secondary.opacity(0.4))
                                 }
                                 .padding(.horizontal, 12)
@@ -757,8 +749,7 @@ private struct FlowChipStack: View {
             HStack(spacing: 6) {
                 ForEach(items, id: \.self) { item in
                     HStack(spacing: 6) {
-                        Image(systemName: RoweAllowlistPreset.icon(for: item))
-                            .font(.system(size: 10.5))
+                        RoweIcon(RoweAllowlistPreset.icon(for: item), size: 10.5)
                             .foregroundStyle(.secondary)
                         Text(RoweAllowlistPreset.displayName(for: item))
                             .font(.system(size: 11.5, weight: .medium))
@@ -766,8 +757,7 @@ private struct FlowChipStack: View {
                         Button {
                             onRemove(item)
                         } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 9, weight: .bold))
+                            RoweIcon("xmark", size: 9, weight: .bold)
                                 .foregroundStyle(.secondary)
                                 .frame(width: 18, height: 18)
                                 .contentShape(Circle())

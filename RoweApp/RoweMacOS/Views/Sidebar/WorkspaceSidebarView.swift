@@ -439,8 +439,7 @@ struct WorkspaceSidebarView: View {
             store.navigate(to: .folder(folder.id))
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 9, weight: .semibold))
+                RoweIcon("chevron.right", size: 9, weight: .semibold)
                     .foregroundStyle(.tertiary)
                     .frame(width: 10)
                 RoweIcon(folder.iconName, size: 13.5, weight: .regular)
@@ -508,8 +507,7 @@ struct WorkspaceSidebarView: View {
                     Task { _ = await store.importCraftExport(from: urls) }
                 }
             } label: {
-                Image(systemName: "square.and.arrow.down")
-                    .font(.system(size: 13))
+                RoweIcon("square.and.arrow.down", size: 13)
                     .foregroundStyle(.secondary)
             }
             .buttonStyle(.plain)
@@ -519,8 +517,7 @@ struct WorkspaceSidebarView: View {
                 HapticsManager.shared.tap()
                 store.navigate(to: .settings)
             } label: {
-                Image(systemName: "gearshape")
-                    .font(.system(size: 13))
+                RoweIcon("gearshape", size: 13)
                     .foregroundStyle(store.currentDestination == .settings ? .primary : .secondary)
             }
             .buttonStyle(.plain)
@@ -532,8 +529,7 @@ struct WorkspaceSidebarView: View {
                 HapticsManager.shared.tap()
                 store.isQuickOpenPresented = true
             } label: {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 13))
+                RoweIcon("magnifyingglass", size: 13)
                     .foregroundStyle(.secondary)
             }
             .buttonStyle(.plain)

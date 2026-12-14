@@ -448,8 +448,7 @@ struct IOSPinMediaCameraBubble: View {
                     confirmSelectedPhotos()
                 } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 14.5, weight: .bold))
+                        RoweIcon("checkmark", size: 14.5, weight: .bold)
                         if pickedItems.count > 1 {
                             Text("\(pickedItems.count)")
                                 .font(.system(size: 13.5, weight: .bold, design: .rounded))
@@ -516,8 +515,7 @@ struct IOSPinMediaCameraBubble: View {
     @ViewBuilder
     private func floatingIconButton(systemImage: String, action: @escaping () -> Void) -> some View {
         let btn = Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.system(size: 13.5, weight: .semibold))
+            RoweIcon(systemImage, size: 13.5, weight: .semibold)
                 .foregroundStyle(.primary)
                 .frame(width: 34, height: 34)
                 .contentShape(Circle())

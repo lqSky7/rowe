@@ -52,8 +52,7 @@ struct QuickOpenPanel: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 16))
+                RoweIcon("magnifyingglass", size: 16)
                     .foregroundStyle(.secondary)
                 TextField("Search \(contextDisplayName) or anything…", text: $query)
                     .textFieldStyle(.plain)
@@ -217,8 +216,7 @@ struct QuickOpenPanel: View {
             action()
         } label: {
             HStack(spacing: 10) {
-                Image(systemName: icon)
-                    .font(.system(size: 13.5))
+                RoweIcon(icon, size: 13.5)
                     .foregroundStyle(isSelected ? .primary : .secondary)
                     .frame(width: 22)
                 VStack(alignment: .leading, spacing: 2) {

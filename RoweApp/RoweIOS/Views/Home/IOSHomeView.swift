@@ -140,7 +140,7 @@ struct IOSHomeView: View {
                             crazyZoomLevel = (crazyZoomLevel == .docs) ? .overview : .docs
                         }
                     } label: {
-                        Image(systemName: crazyZoomLevel == .overview ? "doc.text.fill" : "square.stack.3d.up")
+                        RoweIcon(crazyZoomLevel == .overview ? "doc.text.fill" : "square.stack.3d.up", size: 15)
                     }
                     .accessibilityLabel(crazyZoomLevel == .overview ? "Show Documents" : "Show Home Sections")
                 }
@@ -205,7 +205,7 @@ struct IOSHomeView: View {
                         }
                     }
                 } label: {
-                    Image(systemName: "ellipsis")
+                    RoweIcon("ellipsis", size: 15)
                 }
             }
         }
@@ -673,8 +673,7 @@ struct IOSHomeView: View {
         } label: {
             HStack(spacing: 4) {
                 if let icon {
-                    Image(systemName: icon)
-                        .font(.system(size: 11))
+                    RoweIcon(icon, size: 11)
                         .foregroundStyle(isActive ? .yellow : .secondary)
                 }
                 Text(title)
@@ -834,8 +833,7 @@ struct IOSHomeView: View {
                         .foregroundStyle(.secondary)
                         .contentTransition(.numericText())
                 }
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .semibold))
+                RoweIcon("chevron.right", size: 12, weight: .semibold)
                     .foregroundStyle(.tertiary)
             }
             .padding(.vertical, 14)
@@ -882,8 +880,7 @@ struct IOSHomeRecentCard: View, Equatable {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 4) {
                         if doc.isStarred {
-                            Image(systemName: "star.fill")
-                                .font(.system(size: 10.5))
+                            RoweIcon("star.fill", size: 10.5)
                                 .foregroundStyle(.yellow)
                         }
                         Text(doc.displayTitle)
@@ -897,8 +894,7 @@ struct IOSHomeRecentCard: View, Equatable {
                         HStack {
                             Spacer()
                             VStack(spacing: 6) {
-                                Image(systemName: "lock.fill")
-                                    .font(.system(size: 22, weight: .semibold))
+                                RoweIcon("lock.fill", size: 22, weight: .semibold)
                                     .foregroundStyle(.orange)
                                 Text("Locked")
                                     .font(.system(size: 11, weight: .medium))

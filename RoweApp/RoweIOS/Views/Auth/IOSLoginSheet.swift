@@ -160,8 +160,7 @@ struct IOSLoginSheet: View {
                                     Button {
                                         showPassword.toggle()
                                     } label: {
-                                        Image(systemName: showPassword ? "eye.slash" : "eye")
-                                            .font(.system(size: 14, weight: .medium))
+                                        RoweIcon(showPassword ? "eye.slash" : "eye", size: 14, weight: .medium)
                                             .foregroundStyle(.secondary)
                                             .frame(width: 28, height: 28)
                                             .contentShape(Rectangle())
@@ -174,8 +173,7 @@ struct IOSLoginSheet: View {
 
                         if let err = store.authErrorMessage, !err.isEmpty {
                             HStack(spacing: 8) {
-                                Image(systemName: "exclamationmark.circle.fill")
-                                    .font(.system(size: 14))
+                                RoweIcon("exclamationmark.circle.fill", size: 14)
                                 Text(err)
                                     .font(.system(size: 13, weight: .medium))
                                     .fixedSize(horizontal: false, vertical: true)
@@ -359,8 +357,7 @@ struct IOSLoginSheet: View {
         @ViewBuilder content: () -> Content
     ) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: icon)
-                .font(.system(size: 14.5, weight: .medium))
+            RoweIcon(icon, size: 14.5, weight: .medium)
                 .foregroundStyle(isFocused ? resolvedAccent : .secondary)
                 .frame(width: 20)
             content()

@@ -13,8 +13,7 @@ struct MacSelectionBarButton: View {
         Button(action: action) {
             HStack(spacing: 5) {
                 if let systemImage {
-                    Image(systemName: systemImage)
-                        .font(.system(size: 12, weight: .semibold))
+                    RoweIcon(systemImage, size: 12, weight: .semibold)
                 }
                 Text(title)
                     .font(.system(size: 12.5, weight: .medium))

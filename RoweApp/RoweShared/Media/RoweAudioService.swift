@@ -464,8 +464,7 @@ public struct RoweVoiceBlockCard: View {
                                     .strokeBorder(primaryTextColor.opacity(isDark ? 0.24 : 0.12), lineWidth: 0.85)
                             )
                             .frame(width: 38, height: 38)
-                        Image(systemName: isThisPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 13, weight: .bold))
+                        RoweIcon(isThisPlaying ? "pause.fill" : "play.fill", size: 13, weight: .bold)
                             .foregroundStyle(primaryTextColor)
                             .offset(x: isThisPlaying ? 0 : 1)
                     }
@@ -660,7 +659,7 @@ public struct RoweCompactVoiceRecorderView: View {
         VStack(spacing: 8) {
             if let err = recorder.errorMessage {
                 HStack(spacing: 10) {
-                    Image(systemName: "mic.slash.fill")
+                    RoweIcon("mic.slash.fill", size: 15)
                         .foregroundStyle(.red)
                     Text(err)
                         .font(.system(size: 12.5, weight: .medium))
@@ -715,8 +714,7 @@ public struct RoweCompactVoiceRecorderView: View {
                     Button {
                         recorder.togglePause()
                     } label: {
-                        Image(systemName: recorder.isPaused ? "play.fill" : "pause.fill")
-                            .font(.system(size: 11.5, weight: .bold))
+                        RoweIcon(recorder.isPaused ? "play.fill" : "pause.fill", size: 11.5, weight: .bold)
                             .foregroundStyle(inkPrimary)
                             .frame(width: 32, height: 32)
                             .background(

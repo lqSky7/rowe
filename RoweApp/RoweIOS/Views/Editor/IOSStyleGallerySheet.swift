@@ -227,8 +227,7 @@ struct IOSStyleGallerySheet: View {
                     IOSHaptics.shared.tap()
                     dismiss()
                 } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 12, weight: .bold))
+                    RoweIcon("xmark", size: 12, weight: .bold)
                         .foregroundStyle(.secondary)
                         .frame(width: 30, height: 30)
                         .background(Circle().fill(Color.primary.opacity(0.08)))
@@ -255,8 +254,7 @@ struct IOSStyleGallerySheet: View {
                             .offset(y: 17)
                             .opacity(0.92)
 
-                            Image(systemName: "pencil.tip")
-                                .font(.system(size: 28, weight: .semibold))
+                            RoweIcon("pencil.tip", size: 28, weight: .semibold)
                                 .foregroundStyle(activeTextInk)
                                 .rotationEffect(.degrees(-14))
                                 .offset(y: -6)
@@ -330,8 +328,7 @@ struct IOSStyleGallerySheet: View {
                                     startPoint: .topLeading,
                                     endPoint: .bottomTrailing
                                 )
-                                Image(systemName: "photo.fill")
-                                    .font(.system(size: 20, weight: .semibold))
+                                RoweIcon("photo.fill", size: 20, weight: .semibold)
                                     .foregroundStyle(.white.opacity(0.92))
                             }
                         }
@@ -547,10 +544,10 @@ struct IOSStyleGallerySheet: View {
                     }
                 }
             )) {
-                Image(systemName: "circle.slash").tag(BackdropKind.none)
-                Image(systemName: "square.inset.filled").tag(BackdropKind.solid)
-                Image(systemName: "rectangle.fill.on.rectangle.fill").tag(BackdropKind.gradient)
-                Image(systemName: "photo").tag(BackdropKind.sketch)
+                RoweIcon("circle.slash", size: 15).tag(BackdropKind.none)
+                RoweIcon("square.inset.filled", size: 15).tag(BackdropKind.solid)
+                RoweIcon("rectangle.fill.on.rectangle.fill", size: 15).tag(BackdropKind.gradient)
+                RoweIcon("photo", size: 15).tag(BackdropKind.sketch)
             }
             .pickerStyle(.segmented)
             .controlSize(.large)
@@ -591,8 +588,7 @@ struct IOSStyleGallerySheet: View {
                         .labelsHidden()
                         .scaleEffect(1.2)
                         .opacity(0.02)
-                    Image(systemName: "eyedropper")
-                        .font(.system(size: 13, weight: .semibold))
+                    RoweIcon("eyedropper", size: 13, weight: .semibold)
                         .foregroundStyle(.primary)
                         .allowsHitTesting(false)
                 }
@@ -664,8 +660,7 @@ struct IOSStyleGallerySheet: View {
                 .padding(.horizontal, 18)
 
             HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 14))
+                RoweIcon("magnifyingglass", size: 14)
                     .foregroundStyle(.secondary)
                 TextField("Search", text: $styleSearch)
                     .focused($isStyleSearchFocused)
@@ -674,8 +669,7 @@ struct IOSStyleGallerySheet: View {
                     Button {
                         styleSearch = ""
                     } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 14))
+                        RoweIcon("xmark.circle.fill", size: 14)
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -760,7 +754,7 @@ struct IOSStyleGallerySheet: View {
                                 .font(.system(size: 15, weight: active ? .semibold : .regular))
                             Spacer()
                             if active {
-                                Image(systemName: "checkmark").font(.system(size: 12, weight: .bold)).foregroundStyle(Color.accentColor)
+                                RoweIcon("checkmark", size: 12, weight: .bold).foregroundStyle(Color.accentColor)
                             }
                         }
                         .padding(.horizontal, 14)
@@ -908,8 +902,7 @@ struct IOSStyleGallerySheet: View {
                             .frame(maxWidth: .infinity)
 
                         if active {
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 12, weight: .bold))
+                            RoweIcon("checkmark", size: 12, weight: .bold)
                                 .foregroundStyle(Color.accentColor)
                         }
                     }
@@ -998,8 +991,7 @@ struct IOSStyleGallerySheet: View {
                 IOSHaptics.shared.tap()
                 navigateTo(.hub)
             } label: {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 14, weight: .semibold))
+                RoweIcon("chevron.left", size: 14, weight: .semibold)
                     .foregroundStyle(.secondary)
                     .frame(width: 30, height: 30)
                     .background(Circle().fill(Color.primary.opacity(0.08)))
@@ -1016,8 +1008,7 @@ struct IOSStyleGallerySheet: View {
                     IOSHaptics.shared.tap()
                     onReset()
                 } label: {
-                    Image(systemName: "arrow.counterclockwise")
-                        .font(.system(size: 14, weight: .medium))
+                    RoweIcon("arrow.counterclockwise", size: 14, weight: .medium)
                         .foregroundStyle(.secondary)
                         .frame(width: 30, height: 30)
                 }
@@ -1028,8 +1019,7 @@ struct IOSStyleGallerySheet: View {
                 IOSHaptics.shared.tap()
                 dismiss()
             } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 12, weight: .bold))
+                RoweIcon("xmark", size: 12, weight: .bold)
                     .foregroundStyle(.secondary)
                     .frame(width: 30, height: 30)
                     .background(Circle().fill(Color.primary.opacity(0.08)))

@@ -82,13 +82,11 @@ public struct RoweClassCardView: View {
                     Spacer()
 
                     if document.isStarred {
-                        Image(systemName: "star.fill")
-                            .font(.system(size: 11))
+                        RoweIcon("star.fill", size: 11)
                             .foregroundStyle(inkColor.opacity(0.75))
                     }
                     if document.isLocked {
-                        Image(systemName: "lock.fill")
-                            .font(.system(size: 11))
+                        RoweIcon("lock.fill", size: 11)
                             .foregroundStyle(inkColor.opacity(0.75))
                     }
                 }
@@ -124,8 +122,7 @@ public struct RoweClassCardView: View {
 
                     Spacer()
 
-                    Image(systemName: "arrow.right")
-                        .font(.system(size: 11, weight: .bold))
+                    RoweIcon("arrow.right", size: 11, weight: .bold)
                         .foregroundStyle(inkColor.opacity(0.65))
                 }
                 .padding(.top, 2)
@@ -432,8 +429,7 @@ public struct RoweClassEditorSheet: View {
                 .padding(.top, 10)
             } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 12, weight: .medium))
+                    RoweIcon("slider.horizontal.3", size: 12, weight: .medium)
                     Text("More Card Settings")
                         .font(.system(size: 13, weight: .semibold))
                 }

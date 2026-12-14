@@ -92,8 +92,7 @@ struct LoginModalView: View {
 
                 if let err = store.authErrorMessage, !err.isEmpty {
                     HStack(spacing: 6) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 11.5))
+                        RoweIcon("exclamationmark.triangle.fill", size: 11.5)
                         Text(err)
                             .font(.system(size: 12, weight: .medium))
                     }
@@ -182,8 +181,7 @@ struct LoginModalView: View {
 
     private func fieldRow<Content: View>(icon: String, @ViewBuilder content: () -> Content) -> some View {
         HStack(spacing: 11) {
-            Image(systemName: icon)
-                .font(.system(size: 13, weight: .medium))
+            RoweIcon(icon, size: 13, weight: .medium)
                 .foregroundStyle(.secondary)
                 .frame(width: 18)
             content()

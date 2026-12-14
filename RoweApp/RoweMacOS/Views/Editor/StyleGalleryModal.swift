@@ -24,8 +24,7 @@ struct StyleGalleryModal: View {
                     HapticsManager.shared.tap()
                     onClose()
                 } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 18))
+                    RoweIcon("xmark.circle.fill", size: 18)
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
@@ -34,7 +33,7 @@ struct StyleGalleryModal: View {
             Divider().opacity(0.3)
 
             HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
+                RoweIcon("magnifyingglass", size: 15)
                     .foregroundStyle(.secondary)
                 TextField("Search", text: $query)
                     .textFieldStyle(.plain)

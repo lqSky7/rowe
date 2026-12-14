@@ -494,7 +494,7 @@ struct IOSAllDocsView: View {
                 }
             }
         } label: {
-            Image(systemName: "ellipsis")
+            RoweIcon("ellipsis", size: 15)
         }
     }
 
@@ -545,8 +545,7 @@ struct IOSAllDocsView: View {
                             store.moveDocumentByOffset(docId: onlyId, delta: -1, in: docs)
                         }
                     } label: {
-                        Image(systemName: displayStyle == .grid ? "arrow.left" : "arrow.up")
-                            .font(.system(size: 15, weight: .semibold))
+                        RoweIcon(displayStyle == .grid ? "arrow.left" : "arrow.up", size: 15, weight: .semibold)
                             .frame(width: 30, height: 32)
                     }
                     .disabled(idx == 0)
@@ -557,8 +556,7 @@ struct IOSAllDocsView: View {
                             store.moveDocumentByOffset(docId: onlyId, delta: 1, in: docs)
                         }
                     } label: {
-                        Image(systemName: displayStyle == .grid ? "arrow.right" : "arrow.down")
-                            .font(.system(size: 15, weight: .semibold))
+                        RoweIcon(displayStyle == .grid ? "arrow.right" : "arrow.down", size: 15, weight: .semibold)
                             .frame(width: 30, height: 32)
                     }
                     .disabled(idx >= docs.count - 1)
@@ -582,8 +580,7 @@ struct IOSAllDocsView: View {
                         }
                     }
                 } label: {
-                    Image(systemName: "folder")
-                        .font(.system(size: 16, weight: .medium))
+                    RoweIcon("folder", size: 16, weight: .medium)
                         .frame(width: 34, height: 34)
                 }
                 .disabled(!hasSelection)
@@ -592,8 +589,7 @@ struct IOSAllDocsView: View {
                     IOSHaptics.shared.toggle()
                     store.setDocumentsStarred(docIds: selectedIds, starred: !allStarred)
                 } label: {
-                    Image(systemName: allStarred ? "star.slash" : "star")
-                        .font(.system(size: 16, weight: .medium))
+                    RoweIcon(allStarred ? "star.slash" : "star", size: 16, weight: .medium)
                         .frame(width: 34, height: 34)
                 }
                 .disabled(!hasSelection)
@@ -607,8 +603,7 @@ struct IOSAllDocsView: View {
                         isSelecting = false
                     }
                 } label: {
-                    Image(systemName: "plus.square.on.square")
-                        .font(.system(size: 16, weight: .medium))
+                    RoweIcon("plus.square.on.square", size: 16, weight: .medium)
                         .frame(width: 34, height: 34)
                 }
                 .disabled(!hasSelection)
@@ -621,8 +616,7 @@ struct IOSAllDocsView: View {
                         isSelecting = false
                     }
                 } label: {
-                    Image(systemName: "trash")
-                        .font(.system(size: 16, weight: .medium))
+                    RoweIcon("trash", size: 16, weight: .medium)
                         .foregroundStyle(hasSelection ? .red : .secondary)
                         .frame(width: 34, height: 34)
                 }
@@ -703,13 +697,11 @@ struct IOSAllDocsView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 5) {
                             if doc.isLocked {
-                                Image(systemName: "lock.fill")
-                                    .font(.system(size: 12))
+                                RoweIcon("lock.fill", size: 12)
                                     .foregroundStyle(.orange)
                             }
                             if doc.isStarred && !isSelecting {
-                                Image(systemName: "star.fill")
-                                    .font(.system(size: 11.5))
+                                RoweIcon("star.fill", size: 11.5)
                                     .foregroundStyle(.yellow)
                             }
                             Text(doc.displayTitle)
@@ -752,8 +744,7 @@ struct IOSAllDocsView: View {
                 .scaleEffect(isDropTarget ? 1.02 : 1.0)
 
                 if isSelecting {
-                    Image(systemName: isPicked ? "checkmark.circle.fill" : "circle")
-                        .font(.system(size: 22))
+                    RoweIcon(isPicked ? "checkmark.circle.fill" : "circle", size: 22)
                         .foregroundStyle(isPicked ? Color.accentColor : ink.opacity(0.55))
                         .background(Circle().fill(surface.opacity(0.85)))
                         .padding(12)
@@ -885,17 +876,16 @@ struct IOSAllDocsView: View {
         return Button { handleTap(doc) } label: {
             HStack(spacing: 12) {
                 if isSelecting {
-                    Image(systemName: isPicked ? "checkmark.circle.fill" : "circle")
-                        .font(.system(size: 20))
+                    RoweIcon(isPicked ? "checkmark.circle.fill" : "circle", size: 20)
                         .foregroundStyle(isPicked ? Color.accentColor : .secondary)
                 }
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 5) {
                         if doc.isLocked {
-                            Image(systemName: "lock.fill").font(.system(size: 11)).foregroundStyle(.orange)
+                            RoweIcon("lock.fill", size: 11).foregroundStyle(.orange)
                         }
                         if doc.isStarred {
-                            Image(systemName: "star.fill").font(.system(size: 11)).foregroundStyle(.yellow)
+                            RoweIcon("star.fill", size: 11).foregroundStyle(.yellow)
                         }
                         Text(doc.displayTitle)
                             .font(.system(size: 16, weight: .semibold))

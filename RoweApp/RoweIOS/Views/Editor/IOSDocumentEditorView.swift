@@ -363,7 +363,7 @@ struct IOSDocumentEditorView: View {
                         }
                     }
                 } label: {
-                    Image(systemName: "magnifyingglass")
+                    RoweIcon("magnifyingglass", size: 15)
                         .foregroundStyle(.primary)
                 }
                 .tint(.primary)
@@ -376,7 +376,7 @@ struct IOSDocumentEditorView: View {
                         exportAndShareMarkdown()
                     }
                 } label: {
-                    Image(systemName: "square.and.arrow.up")
+                    RoweIcon("square.and.arrow.up", size: 15)
                         .foregroundStyle(.primary)
                 }
                 .tint(.primary)
@@ -433,7 +433,7 @@ struct IOSDocumentEditorView: View {
                 dismiss()
             }
         } label: {
-            Image(systemName: "ellipsis")
+            RoweIcon("ellipsis", size: 15)
                 .foregroundStyle(.primary)
         }
         .tint(.primary)
@@ -547,8 +547,7 @@ struct IOSDocumentEditorView: View {
     private var editorFindBar: some View {
         let matches = store.inDocumentMatches
         return HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 14, weight: .medium))
+            RoweIcon("magnifyingglass", size: 14, weight: .medium)
                 .foregroundStyle(.secondary)
             TextField("Find in document…", text: $findQuery)
                 .focused($isFindFieldFocused)
@@ -565,8 +564,7 @@ struct IOSDocumentEditorView: View {
                 IOSHaptics.shared.tap()
                 jumpToMatch(delta: -1)
             } label: {
-                Image(systemName: "chevron.up")
-                    .font(.system(size: 13, weight: .semibold))
+                RoweIcon("chevron.up", size: 13, weight: .semibold)
                     .frame(width: 28, height: 28)
             }
             .disabled(matches.isEmpty)
@@ -574,8 +572,7 @@ struct IOSDocumentEditorView: View {
                 IOSHaptics.shared.tap()
                 jumpToMatch(delta: 1)
             } label: {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 13, weight: .semibold))
+                RoweIcon("chevron.down", size: 13, weight: .semibold)
                     .frame(width: 28, height: 28)
             }
             .disabled(matches.isEmpty)
@@ -588,8 +585,7 @@ struct IOSDocumentEditorView: View {
                     isFindFieldFocused = false
                 }
             } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 12, weight: .bold))
+                RoweIcon("xmark", size: 12, weight: .bold)
                     .foregroundStyle(.secondary)
                     .frame(width: 26, height: 26)
                     .background(Circle().fill(Color.primary.opacity(0.08)))
@@ -1057,8 +1053,7 @@ struct IOSDocumentEditorView: View {
     private var iosSlashCommandMenu: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Image(systemName: "command")
-                    .font(.system(size: 12, weight: .semibold))
+                RoweIcon("command", size: 12, weight: .semibold)
                     .foregroundStyle(.secondary)
                 Text(slashQuery.isEmpty ? "Commands" : "/\(slashQuery)")
                     .font(.system(size: 13, weight: .semibold))
@@ -1070,8 +1065,7 @@ struct IOSDocumentEditorView: View {
                         isSlashMenuOpen = false
                     }
                 } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 11, weight: .bold))
+                    RoweIcon("xmark", size: 11, weight: .bold)
                         .foregroundStyle(.secondary)
                         .frame(width: 24, height: 24)
                         .background(Circle().fill(Color.primary.opacity(0.10)))
@@ -1092,8 +1086,7 @@ struct IOSDocumentEditorView: View {
                             }
                         } label: {
                             HStack(spacing: 10) {
-                                Image(systemName: cmd.icon)
-                                    .font(.system(size: 14, weight: .medium))
+                                RoweIcon(cmd.icon, size: 14, weight: .medium)
                                     .foregroundStyle(cmd.id == "del" ? .red : .primary)
                                     .frame(width: 24)
                                 Text(cmd.title)
@@ -1249,8 +1242,7 @@ struct IOSDocumentEditorView: View {
                     isKeyboardVisible = false
                     IOSKeyboard.dismiss()
                 } label: {
-                    Image(systemName: "keyboard.chevron.compact.down")
-                        .font(.system(size: 16, weight: .semibold))
+                    RoweIcon("keyboard.chevron.compact.down", size: 16, weight: .semibold)
                         .foregroundStyle(.primary)
                         .frame(width: barHeight, height: barHeight)
                         .contentShape(Circle())
@@ -1277,8 +1269,7 @@ struct IOSDocumentEditorView: View {
                                 IOSHaptics.shared.tap()
                                 showPhotoPopover.toggle()
                             } label: {
-                                Image(systemName: "photo")
-                                    .font(.system(size: 16.5, weight: .medium))
+                                RoweIcon("photo", size: 16.5, weight: .medium)
                                     .foregroundStyle(.primary)
                                     .frame(width: barHeight, height: barHeight)
                                     .contentShape(Circle())
@@ -1300,8 +1291,7 @@ struct IOSDocumentEditorView: View {
                             showVoiceRecorder = true
                         }
                     } label: {
-                        Image(systemName: "mic.fill")
-                            .font(.system(size: 16, weight: .medium))
+                        RoweIcon("mic.fill", size: 16, weight: .medium)
                             .foregroundStyle(.primary)
                             .frame(width: barHeight, height: barHeight)
                             .contentShape(Circle())
@@ -1343,8 +1333,7 @@ struct IOSDocumentEditorView: View {
                         let isDark = appColorScheme == .dark
                         let accentFill = Color(hex: store.settings.accentColor.resolvedHex(isDark: isDark))
                         let plusInk: Color = store.settings.accentColor.prefersDarkForeground(isDark: isDark) ? .black : .white
-                        Image(systemName: "plus")
-                            .font(.system(size: 19, weight: .semibold))
+                        RoweIcon("plus", size: 19, weight: .semibold)
                             .foregroundStyle(plusInk)
                             .frame(width: barHeight, height: barHeight)
                             .background(accentFill, in: Circle())
@@ -1369,8 +1358,7 @@ struct IOSDocumentEditorView: View {
                     IOSKeyboard.dismiss()
                     showInsertSheet = true
                 } label: {
-                    Image(systemName: "plus.circle.fill")
-                        .font(.system(size: 17, weight: .semibold))
+                    RoweIcon("plus.circle.fill", size: 17, weight: .semibold)
                 }
 
                 Button {
@@ -1379,8 +1367,7 @@ struct IOSDocumentEditorView: View {
                         showKeyboardPhotoPicker = true
                     }
                 } label: {
-                    Image(systemName: "photo")
-                        .font(.system(size: 15, weight: .medium))
+                    RoweIcon("photo", size: 15, weight: .medium)
                 }
 
                 Button {
@@ -1390,8 +1377,7 @@ struct IOSDocumentEditorView: View {
                         showVoiceRecorder = true
                     }
                 } label: {
-                    Image(systemName: "waveform")
-                        .font(.system(size: 15, weight: .medium))
+                    RoweIcon("waveform", size: 15, weight: .medium)
                 }
 
                 Button {
@@ -1425,8 +1411,7 @@ struct IOSDocumentEditorView: View {
                     IOSHaptics.shared.tap()
                     store.toggleStyleFlagOnSelectionOrBlocks(in: document.id, flag: "code")
                 } label: {
-                    Image(systemName: "chevron.left.forwardslash.chevron.right")
-                        .font(.system(size: 14, weight: .medium))
+                    RoweIcon("chevron.left.forwardslash.chevron.right", size: 14, weight: .medium)
                 }
                 .disabled(blockFormatDisabled)
                 .opacity(blockFormatDisabled ? 0.35 : 1.0)
@@ -1438,8 +1423,7 @@ struct IOSDocumentEditorView: View {
                         if $0.listStyle == .todo && $0.task == nil { $0.task = TaskMetadata() }
                     }
                 } label: {
-                    Image(systemName: "checkmark.square")
-                        .font(.system(size: 15, weight: .medium))
+                    RoweIcon("checkmark.square", size: 15, weight: .medium)
                 }
                 .disabled(blockFormatDisabled)
                 .opacity(blockFormatDisabled ? 0.35 : 1.0)
@@ -1448,8 +1432,7 @@ struct IOSDocumentEditorView: View {
                     IOSHaptics.shared.tap()
                     updateTargetBlocks { $0.indentLevel = max(0, $0.indentLevel - 1) }
                 } label: {
-                    Image(systemName: "decrease.indent")
-                        .font(.system(size: 15, weight: .medium))
+                    RoweIcon("decrease.indent", size: 15, weight: .medium)
                 }
                 .disabled(blockFormatDisabled)
                 .opacity(blockFormatDisabled ? 0.35 : 1.0)
@@ -1458,8 +1441,7 @@ struct IOSDocumentEditorView: View {
                     IOSHaptics.shared.tap()
                     updateTargetBlocks { $0.indentLevel = min(8, $0.indentLevel + 1) }
                 } label: {
-                    Image(systemName: "increase.indent")
-                        .font(.system(size: 15, weight: .medium))
+                    RoweIcon("increase.indent", size: 15, weight: .medium)
                 }
                 .disabled(blockFormatDisabled)
                 .opacity(blockFormatDisabled ? 0.35 : 1.0)
@@ -1468,16 +1450,14 @@ struct IOSDocumentEditorView: View {
                     IOSHaptics.shared.tap()
                     store.undo(in: document.id)
                 } label: {
-                    Image(systemName: "arrow.uturn.backward")
-                        .font(.system(size: 15, weight: .medium))
+                    RoweIcon("arrow.uturn.backward", size: 15, weight: .medium)
                 }
 
                 Button {
                     IOSHaptics.shared.tap()
                     store.redo(in: document.id)
                 } label: {
-                    Image(systemName: "arrow.uturn.forward")
-                        .font(.system(size: 15, weight: .medium))
+                    RoweIcon("arrow.uturn.forward", size: 15, weight: .medium)
                 }
             }
             .foregroundStyle(.primary)
@@ -1496,8 +1476,7 @@ struct IOSDocumentEditorView: View {
                 styleSheetDetent = .height(436)
                 showStyleSheet = true
             } label: {
-                Image(systemName: "paintbrush")
-                    .font(.system(size: 17, weight: .medium))
+                RoweIcon("paintbrush", size: 17, weight: .medium)
                     .frame(width: 46, height: 46)
                     .contentShape(Rectangle())
             }
@@ -1512,8 +1491,7 @@ struct IOSDocumentEditorView: View {
                     store.selectSingleBlock(id)
                 }
             } label: {
-                Image(systemName: "textformat")
-                    .font(.system(size: 17, weight: .medium))
+                RoweIcon("textformat", size: 17, weight: .medium)
                     .frame(width: 46, height: 46)
                     .contentShape(Rectangle())
             }
@@ -1524,8 +1502,7 @@ struct IOSDocumentEditorView: View {
                 IOSKeyboard.dismiss()
                 showTOCSheet = true
             } label: {
-                Image(systemName: "list.bullet.indent")
-                    .font(.system(size: 17, weight: .medium))
+                RoweIcon("list.bullet.indent", size: 17, weight: .medium)
                     .frame(width: 46, height: 46)
                     .contentShape(Rectangle())
             }
@@ -1604,8 +1581,7 @@ struct IOSDocumentEditorView: View {
     @ViewBuilder
     private func docPhotoOverlayButton(systemImage: String, action: @escaping () -> Void) -> some View {
         let btn = Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.system(size: 13, weight: .semibold))
+            RoweIcon(systemImage, size: 13, weight: .semibold)
                 .foregroundStyle(.primary)
                 .frame(width: 32, height: 32)
                 .contentShape(Circle())
@@ -1661,8 +1637,7 @@ struct IOSDocumentEditorView: View {
                     IOSHaptics.shared.tap()
                     showInsertSheet = false
                 } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 12, weight: .bold))
+                    RoweIcon("xmark", size: 12, weight: .bold)
                         .foregroundStyle(.secondary)
                         .frame(width: 30, height: 30)
                         .background(Circle().fill(Color.primary.opacity(0.08)))
@@ -1760,8 +1735,7 @@ struct IOSDocumentEditorView: View {
             }
         } label: {
             HStack(spacing: 11) {
-                Image(systemName: icon)
-                    .font(.system(size: 17, weight: .medium))
+                RoweIcon(icon, size: 17, weight: .medium)
                     .foregroundStyle(.primary)
                     .frame(width: 36, height: 36)
                     .background(
@@ -1805,8 +1779,7 @@ struct IOSDocumentEditorView: View {
             }
         } label: {
             VStack(spacing: 7) {
-                Image(systemName: icon)
-                    .font(.system(size: 16.5, weight: .medium))
+                RoweIcon(icon, size: 16.5, weight: .medium)
                     .foregroundStyle(.primary)
                 Text(title)
                     .font(.system(size: 12, weight: .medium))
@@ -1893,8 +1866,7 @@ struct IOSDocumentEditorView: View {
                         store.moveBlocks(in: document.id, blockIds: store.selectedBlockIds, offset: -1)
                     }
                 } label: {
-                    Image(systemName: "arrow.up")
-                        .font(.system(size: 15, weight: .semibold))
+                    RoweIcon("arrow.up", size: 15, weight: .semibold)
                         .frame(width: 42, height: 44)
                         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.08)))
                 }
@@ -1906,8 +1878,7 @@ struct IOSDocumentEditorView: View {
                         store.moveBlocks(in: document.id, blockIds: store.selectedBlockIds, offset: 1)
                     }
                 } label: {
-                    Image(systemName: "arrow.down")
-                        .font(.system(size: 15, weight: .semibold))
+                    RoweIcon("arrow.down", size: 15, weight: .semibold)
                         .frame(width: 42, height: 44)
                         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.08)))
                 }
@@ -1979,8 +1950,7 @@ struct IOSDocumentEditorView: View {
                         exitBlockSelection()
                     }
                 } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 16, weight: .semibold))
+                    RoweIcon("ellipsis", size: 16, weight: .semibold)
                         .foregroundStyle(.primary)
                         .frame(width: 42, height: 44)
                         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.08)))
@@ -1999,7 +1969,7 @@ struct IOSDocumentEditorView: View {
             action()
         } label: {
             HStack(spacing: 4) {
-                if let icon { Image(systemName: icon).font(.system(size: 13)) }
+                if let icon { RoweIcon(icon, size: 13) }
                 Text(title).font(.system(size: 14.5, weight: active ? .bold : .medium))
             }
             .foregroundStyle(.primary)
@@ -2022,8 +1992,7 @@ struct IOSDocumentEditorView: View {
             IOSHaptics.shared.tap()
             action()
         } label: {
-            Image(systemName: icon)
-                .font(.system(size: 15, weight: .medium))
+            RoweIcon(icon, size: 15, weight: .medium)
                 .foregroundStyle(active ? Color.accentColor : .primary)
                 .frame(maxWidth: .infinity)
                 .frame(height: 42)
@@ -2077,8 +2046,7 @@ struct IOSDocumentEditorView: View {
                     IOSHaptics.shared.tap()
                     showTOCSheet = false
                 } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 12, weight: .bold))
+                    RoweIcon("xmark", size: 12, weight: .bold)
                         .foregroundStyle(.secondary)
                         .frame(width: 30, height: 30)
                         .background(Circle().fill(Color.primary.opacity(0.08)))
@@ -2179,8 +2147,7 @@ struct IOSDocumentEditorView: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: 6)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
+                RoweIcon("chevron.right", size: 10, weight: .semibold)
                     .foregroundStyle(.tertiary)
             }
             .padding(.horizontal, 14)
@@ -2200,8 +2167,7 @@ struct IOSDocumentEditorView: View {
                     IOSHaptics.shared.tap()
                     showColorSheet = false
                 } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 12, weight: .bold))
+                    RoweIcon("xmark", size: 12, weight: .bold)
                         .foregroundStyle(.secondary)
                         .frame(width: 28, height: 28)
                         .background(Circle().fill(Color.primary.opacity(0.08)))
@@ -2434,8 +2400,7 @@ private struct IOSBlockRowView: View, Equatable {
                             Circle()
                                 .fill(Color.accentColor)
                                 .frame(width: 24, height: 24)
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 11, weight: .bold))
+                            RoweIcon("checkmark", size: 11, weight: .bold)
                                 .foregroundStyle(.white)
                         }
                     }
@@ -2485,8 +2450,7 @@ private struct IOSBlockRowView: View, Equatable {
                         IOSHaptics.shared.taskComplete()
                         store.setTaskState(docId: documentId, blockId: block.id, state: done ? .pending : .completed)
                     } label: {
-                        Image(systemName: done ? "checkmark.square.fill" : "square")
-                            .font(.system(size: 18))
+                        RoweIcon(done ? "checkmark.square.fill" : "square", size: 18)
                             .foregroundStyle(done ? Color.accentColor : pageInkColor.opacity(0.45))
                             .padding(.top, 2)
                     }
@@ -2503,8 +2467,7 @@ private struct IOSBlockRowView: View, Equatable {
                             store.updateBlock(in: documentId, blockId: block.id) { $0.isToggleExpanded.toggle() }
                         }
                     } label: {
-                        Image(systemName: "arrowtriangle.right.fill")
-                            .font(.system(size: 10))
+                        RoweIcon("arrowtriangle.right.fill", size: 10)
                             .foregroundStyle(pageInkColor.opacity(0.55))
                             .rotationEffect(.degrees(block.isToggleExpanded ? 90 : 0))
                             .padding(.top, 6)
@@ -2705,7 +2668,7 @@ private struct IOSBlockRowView: View, Equatable {
                 .sharedElementSource(id: "doc-img-\(block.id)", in: imageSharedNamespace)
             } else {
                 HStack(spacing: 8) {
-                    Image(systemName: "photo")
+                    RoweIcon("photo", size: 15)
                         .foregroundStyle(pageInkColor.opacity(0.45))
                     Text("Image unavailable")
                         .font(.system(size: 13))
@@ -2891,7 +2854,7 @@ private struct IOSBlockRowView: View, Equatable {
                                                     }
                                                     activeTableCell = IOSTableCellCoord(row: activeCoord?.row ?? 0, col: colIdx - 1)
                                                 } label: {
-                                                    Image(systemName: "arrow.left").font(.system(size: 10, weight: .bold))
+                                                    RoweIcon("arrow.left", size: 10, weight: .bold)
                                                 }
                                                 .disabled(colIdx == 0)
                                                 .opacity(colIdx == 0 ? 0.25 : 0.9)
@@ -2910,7 +2873,7 @@ private struct IOSBlockRowView: View, Equatable {
                                                     }
                                                     activeTableCell = IOSTableCellCoord(row: activeCoord?.row ?? 0, col: colIdx + 1)
                                                 } label: {
-                                                    Image(systemName: "arrow.right").font(.system(size: 10, weight: .bold))
+                                                    RoweIcon("arrow.right", size: 10, weight: .bold)
                                                 }
                                                 .disabled(colIdx >= colCount - 1)
                                                 .opacity(colIdx >= colCount - 1 ? 0.25 : 0.9)
@@ -2940,7 +2903,7 @@ private struct IOSBlockRowView: View, Equatable {
                                                     }
                                                     activeTableCell = IOSTableCellCoord(row: rowIdx - 1, col: activeCoord?.col ?? 0)
                                                 } label: {
-                                                    Image(systemName: "chevron.up").font(.system(size: 8.5, weight: .bold))
+                                                    RoweIcon("chevron.up", size: 8.5, weight: .bold)
                                                 }
                                             }
                                             Text("\(rowIdx + 1)")
@@ -2954,7 +2917,7 @@ private struct IOSBlockRowView: View, Equatable {
                                                     }
                                                     activeTableCell = IOSTableCellCoord(row: rowIdx + 1, col: activeCoord?.col ?? 0)
                                                 } label: {
-                                                    Image(systemName: "chevron.down").font(.system(size: 8.5, weight: .bold))
+                                                    RoweIcon("chevron.down", size: 8.5, weight: .bold)
                                                 }
                                             }
                                         }
@@ -3078,8 +3041,7 @@ private struct IOSBlockRowView: View, Equatable {
                             } label: {
                                 VStack {
                                     Spacer(minLength: 4)
-                                    Image(systemName: "plus")
-                                        .font(.system(size: 12, weight: .bold))
+                                    RoweIcon("plus", size: 12, weight: .bold)
                                         .foregroundStyle(pageInkColor.opacity(0.6))
                                     Spacer(minLength: 4)
                                 }
@@ -3100,7 +3062,7 @@ private struct IOSBlockRowView: View, Equatable {
                         } label: {
                             HStack(spacing: 4) {
                                 Spacer()
-                                Image(systemName: "plus").font(.system(size: 11, weight: .bold))
+                                RoweIcon("plus", size: 11, weight: .bold)
                                 Text("Row").font(.system(size: 12, weight: .semibold))
                                 Spacer()
                             }
@@ -3211,8 +3173,7 @@ private struct IOSBlockRowView: View, Equatable {
             IOSHaptics.shared.tap()
             action()
         } label: {
-            Image(systemName: icon)
-                .font(.system(size: 12, weight: .semibold))
+            RoweIcon(icon, size: 12, weight: .semibold)
                 .foregroundStyle(disabled ? pageInkColor.opacity(0.25) : (destructive ? .red : pageInkColor))
                 .frame(width: 28, height: 26)
                 .contentShape(Rectangle())
@@ -3249,8 +3210,7 @@ private struct IOSBlockRowView: View, Equatable {
                             blk.collectionData?.appendColumn(title: "Field \(nextColNum)")
                         }
                     } label: {
-                        Image(systemName: "rectangle.split.3x1")
-                            .font(.system(size: 13, weight: .semibold))
+                        RoweIcon("rectangle.split.3x1", size: 13, weight: .semibold)
                             .frame(width: 30, height: 30)
                             .background(Circle().fill(pageInkColor.opacity(0.08)))
                     }
@@ -3266,8 +3226,7 @@ private struct IOSBlockRowView: View, Equatable {
                             blk.collectionData = col
                         }
                     } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 14, weight: .bold))
+                        RoweIcon("plus", size: 14, weight: .bold)
                             .frame(width: 30, height: 30)
                             .background(Circle().fill(pageInkColor.opacity(0.08)))
                     }
@@ -4386,8 +4345,7 @@ private struct IOSCachedDocumentImageView: View {
                         IOSHaptics.shared.tap()
                         UIPasteboard.general.image = UIImage(cgImage: cg)
                     } label: {
-                        Image(systemName: "doc.on.doc")
-                            .font(.system(size: 12, weight: .semibold))
+                        RoweIcon("doc.on.doc", size: 12, weight: .semibold)
                             .foregroundStyle(.white)
                             .frame(width: 30, height: 30)
                             .background(Circle().fill(.black.opacity(0.48)))
@@ -4398,7 +4356,7 @@ private struct IOSCachedDocumentImageView: View {
                 }
             } else if failedToDecode {
                 HStack(spacing: 8) {
-                    Image(systemName: "photo")
+                    RoweIcon("photo", size: 15)
                         .foregroundStyle(pageInkColor.opacity(0.45))
                     Text("Image unavailable")
                         .font(.system(size: 13))
@@ -4542,8 +4500,7 @@ private struct IOSDocumentPhotoViewer: View {
                             IOSHaptics.shared.tap()
                             onDismiss()
                         } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 14, weight: .bold))
+                            RoweIcon("xmark", size: 14, weight: .bold)
                                 .foregroundStyle(.white)
                                 .frame(width: 40, height: 40)
                                 .contentShape(Circle())
@@ -4569,8 +4526,7 @@ private struct IOSDocumentPhotoViewer: View {
                                     }
                                 } label: {
                                     HStack(spacing: 6) {
-                                        Image(systemName: didCopy ? "checkmark" : "doc.on.doc")
-                                            .font(.system(size: 14, weight: .semibold))
+                                        RoweIcon(didCopy ? "checkmark" : "doc.on.doc", size: 14, weight: .semibold)
                                         Text(didCopy ? "Copied" : "Copy Image")
                                             .font(.system(size: 14.5, weight: .semibold))
                                     }
@@ -4592,8 +4548,7 @@ private struct IOSDocumentPhotoViewer: View {
                                     }
                                 } label: {
                                     HStack(spacing: 6) {
-                                        Image(systemName: didSave ? "checkmark" : "square.and.arrow.down")
-                                            .font(.system(size: 14, weight: .semibold))
+                                        RoweIcon(didSave ? "checkmark" : "square.and.arrow.down", size: 14, weight: .semibold)
                                         Text(didSave ? "Saved" : "Download")
                                             .font(.system(size: 14.5, weight: .semibold))
                                     }

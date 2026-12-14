@@ -102,8 +102,7 @@ struct DocumentSidebarView: View {
 
     private var headerCard: some View {
         HStack(spacing: 10) {
-            Image(systemName: document.blocks.contains(where: { $0.kind == .objectList || $0.kind == .table }) ? "tablecells" : "doc.text")
-                .font(.system(size: 18, weight: .medium))
+            RoweIcon(document.blocks.contains(where: { $0.kind == .objectList || $0.kind == .table }) ? "tablecells" : "doc.text", size: 18, weight: .medium)
                 .foregroundStyle(.secondary)
                 .frame(width: 24, height: 24)
             VStack(alignment: .leading, spacing: 2) {
@@ -141,8 +140,7 @@ struct DocumentSidebarView: View {
                     } label: {
                         HStack(spacing: 6) {
                             if block.textStyle == .pageRegular || block.textStyle == .pageCard {
-                                Image(systemName: "doc.plaintext")
-                                    .font(.system(size: 11))
+                                RoweIcon("doc.plaintext", size: 11)
                                     .foregroundStyle(.secondary)
                             }
                             Text(block.content.isEmpty ? "Untitled Section" : block.content)
@@ -308,8 +306,7 @@ struct DocumentSidebarView: View {
                     onScrollToBlock(item.id)
                 } label: {
                     HStack(spacing: 8) {
-                        Image(systemName: item.kind == .url ? "link" : (item.kind == .image ? "photo" : "doc"))
-                            .font(.system(size: 12))
+                        RoweIcon(item.kind == .url ? "link" : (item.kind == .image ? "photo" : "doc"), size: 12)
                             .foregroundStyle(.secondary)
                         Text(item.fileName ?? item.urlString ?? item.content)
                             .font(.system(size: 12.5))
@@ -333,8 +330,7 @@ struct DocumentSidebarView: View {
                 HapticsManager.shared.tap()
                 showFindOptionsPopover.toggle()
             } label: {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 12))
+                RoweIcon("slider.horizontal.3", size: 12)
                     .foregroundStyle(.secondary)
             }
             .buttonStyle(.plain)
@@ -350,8 +346,7 @@ struct DocumentSidebarView: View {
         }
 
         HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 12))
+            RoweIcon("magnifyingglass", size: 12)
                 .foregroundStyle(.secondary)
             TextField("Text in document", text: $findQuery)
                 .textFieldStyle(.plain)
@@ -380,8 +375,7 @@ struct DocumentSidebarView: View {
                     currentMatchIndex = (currentMatchIndex - 1 + store.inDocumentMatches.count) % store.inDocumentMatches.count
                     onScrollToBlock(store.inDocumentMatches[currentMatchIndex].blockId)
                 } label: {
-                    Image(systemName: "arrow.up")
-                        .font(.system(size: 11))
+                    RoweIcon("arrow.up", size: 11)
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
@@ -392,8 +386,7 @@ struct DocumentSidebarView: View {
                     currentMatchIndex = (currentMatchIndex + 1) % store.inDocumentMatches.count
                     onScrollToBlock(store.inDocumentMatches[currentMatchIndex].blockId)
                 } label: {
-                    Image(systemName: "arrow.down")
-                        .font(.system(size: 11))
+                    RoweIcon("arrow.down", size: 11)
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)

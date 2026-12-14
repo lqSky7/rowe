@@ -271,8 +271,7 @@ struct MacPinComposerPopover: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 HStack(spacing: 6) {
-                    Image(systemName: "pin.fill")
-                        .font(.system(size: 12.5))
+                    RoweIcon("pin.fill", size: 12.5)
                         .foregroundStyle(.secondary)
                     Text("Pinboard")
                         .font(.system(size: 13, weight: .medium))
@@ -283,8 +282,7 @@ struct MacPinComposerPopover: View {
                     HapticsManager.shared.tap()
                     onClose()
                 } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .semibold))
+                    RoweIcon("xmark", size: 10, weight: .semibold)
                         .foregroundStyle(.secondary)
                         .frame(width: 24, height: 24)
                         .background(Circle().fill(Color.primary.opacity(0.08)))
@@ -337,8 +335,7 @@ struct MacPinComposerPopover: View {
                                     HapticsManager.shared.tap()
                                     draftAttachments.removeAll { $0.id == att.id }
                                 } label: {
-                                    Image(systemName: "xmark")
-                                        .font(.system(size: 9, weight: .bold))
+                                    RoweIcon("xmark", size: 9, weight: .bold)
                                         .foregroundStyle(.white)
                                         .frame(width: 18, height: 18)
                                         .background(Circle().fill(Color.black.opacity(0.72)))
@@ -360,8 +357,7 @@ struct MacPinComposerPopover: View {
                     }
                 } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: "photo.badge.plus")
-                            .font(.system(size: 12.5))
+                        RoweIcon("photo.badge.plus", size: 12.5)
                         Text("Image")
                             .font(.system(size: 13))
                     }
@@ -385,8 +381,7 @@ struct MacPinComposerPopover: View {
                     }
                 } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: "doc.on.clipboard")
-                            .font(.system(size: 12))
+                        RoweIcon("doc.on.clipboard", size: 12)
                         Text("Paste")
                             .font(.system(size: 13))
                     }

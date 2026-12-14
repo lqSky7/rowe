@@ -151,7 +151,7 @@ struct IOSConnectionsView: View {
                         activeEditor = .create(store.makeDraftConnection(kind: .api))
                     }
                 } label: {
-                    Image(systemName: "plus")
+                    RoweIcon("plus", size: 15)
                 }
             }
         }
@@ -193,8 +193,7 @@ struct IOSConnectionsView: View {
 
     private func iosBanner(icon: String, text: String, tint: Color) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: icon)
-                .font(.system(size: 14, weight: .semibold))
+            RoweIcon(icon, size: 14, weight: .semibold)
                 .foregroundStyle(tint)
             Text(text)
                 .font(.system(size: 12.5))
@@ -302,8 +301,7 @@ struct IOSConnectionsView: View {
                         .lineLimit(2)
                 }
                 Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .semibold))
+                RoweIcon("chevron.right", size: 12, weight: .semibold)
                     .foregroundStyle(.tertiary)
                     .padding(.top, 4)
             }
@@ -315,8 +313,7 @@ struct IOSConnectionsView: View {
 
             // Endpoint URL pill with dedicated 44pt sibling copy button (never nested inside card button)
             HStack(spacing: 8) {
-                Image(systemName: "link")
-                    .font(.system(size: 11))
+                RoweIcon("link", size: 11)
                     .foregroundStyle(.secondary)
                 Text(item.endpointURL)
                     .font(.system(size: 11.5, design: .monospaced))
@@ -335,8 +332,7 @@ struct IOSConnectionsView: View {
                         if copiedId == item.id { copiedId = nil }
                     }
                 } label: {
-                    Image(systemName: copiedId == item.id ? "checkmark" : "doc.on.doc")
-                        .font(.system(size: 13, weight: .semibold))
+                    RoweIcon(copiedId == item.id ? "checkmark" : "doc.on.doc", size: 13, weight: .semibold)
                         .foregroundStyle(copiedId == item.id ? Color.green : .secondary)
                         .frame(minWidth: 44, minHeight: 36)
                         .contentShape(Rectangle())
@@ -376,7 +372,7 @@ struct IOSConnectionsView: View {
 
     private func badge(_ text: String, icon: String) -> some View {
         HStack(spacing: 4) {
-            Image(systemName: icon).font(.system(size: 10))
+            RoweIcon(icon, size: 10)
             Text(text).font(.system(size: 11.5, weight: .medium)).fixedSize()
         }
         .foregroundStyle(.secondary)
@@ -671,7 +667,7 @@ private struct IOSConnectionEditorSheet: View {
                             .truncationMode(.middle)
                     }
                     Spacer()
-                    Image(systemName: copiedURL ? "checkmark" : "doc.on.doc")
+                    RoweIcon(copiedURL ? "checkmark" : "doc.on.doc", size: 15)
                         .foregroundStyle(copiedURL ? .green : .secondary)
                 }
             }
@@ -695,7 +691,7 @@ private struct IOSConnectionEditorSheet: View {
                                 .truncationMode(.middle)
                         }
                         Spacer()
-                        Image(systemName: copiedClientId ? "checkmark" : "doc.on.doc")
+                        RoweIcon(copiedClientId ? "checkmark" : "doc.on.doc", size: 15)
                             .foregroundStyle(copiedClientId ? .green : .secondary)
                     }
                 }
@@ -719,7 +715,7 @@ private struct IOSConnectionEditorSheet: View {
                                     .truncationMode(.middle)
                             }
                             Spacer()
-                            Image(systemName: copiedSecret ? "checkmark" : "doc.on.doc")
+                            RoweIcon(copiedSecret ? "checkmark" : "doc.on.doc", size: 15)
                                 .foregroundStyle(copiedSecret ? .green : .secondary)
                         }
                     }
@@ -779,12 +775,12 @@ private struct IOSConnectionEditorSheet: View {
                     }
                 } label: {
                     HStack {
-                        Image(systemName: "folder")
+                        RoweIcon("folder", size: 15)
                             .foregroundStyle(.secondary)
                         Text(folder.name)
                             .foregroundStyle(.primary)
                         Spacer()
-                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        RoweIcon(isSelected ? "checkmark.circle.fill" : "circle", size: 15)
                             .foregroundStyle(isSelected ? accent : .secondary)
                     }
                 }
@@ -814,7 +810,7 @@ private struct IOSConnectionEditorSheet: View {
                                 .truncationMode(.middle)
                         }
                         Spacer()
-                        Image(systemName: copiedSecret ? "checkmark" : "doc.on.doc")
+                        RoweIcon(copiedSecret ? "checkmark" : "doc.on.doc", size: 15)
                             .foregroundStyle(copiedSecret ? .green : .secondary)
                     }
                 }

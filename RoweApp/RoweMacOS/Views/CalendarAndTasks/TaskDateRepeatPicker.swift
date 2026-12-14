@@ -17,8 +17,7 @@ struct TaskDateRepeatPicker: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 12))
+                RoweIcon("magnifyingglass", size: 12)
                     .foregroundStyle(.secondary)
                 TextField("Date", text: $dateSearchText)
                     .textFieldStyle(.plain)
@@ -41,8 +40,7 @@ struct TaskDateRepeatPicker: View {
                     HapticsManager.shared.tap()
                     displayedMonth = calendar.date(byAdding: .month, value: -1, to: displayedMonth) ?? displayedMonth
                 } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 11, weight: .semibold))
+                    RoweIcon("chevron.left", size: 11, weight: .semibold)
                         .frame(width: 22, height: 22)
                 }
                 .buttonStyle(.plain)
@@ -53,8 +51,7 @@ struct TaskDateRepeatPicker: View {
                     displayedMonth = today
                     selectedDate = today
                 } label: {
-                    Image(systemName: "record.circle")
-                        .font(.system(size: 12))
+                    RoweIcon("record.circle", size: 12)
                         .frame(width: 22, height: 22)
                 }
                 .buttonStyle(.plain)
@@ -64,8 +61,7 @@ struct TaskDateRepeatPicker: View {
                     HapticsManager.shared.tap()
                     displayedMonth = calendar.date(byAdding: .month, value: 1, to: displayedMonth) ?? displayedMonth
                 } label: {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 11, weight: .semibold))
+                    RoweIcon("chevron.right", size: 11, weight: .semibold)
                         .frame(width: 22, height: 22)
                 }
                 .buttonStyle(.plain)
@@ -122,8 +118,7 @@ struct TaskDateRepeatPicker: View {
 
             // Remind Me
             HStack {
-                Image(systemName: "alarm")
-                    .font(.system(size: 12.5))
+                RoweIcon("alarm", size: 12.5)
                     .foregroundStyle(.secondary)
                 Text(reminderDate == nil ? "Remind Me..." : "Reminder set")
                     .font(.system(size: 12.5))
@@ -137,8 +132,7 @@ struct TaskDateRepeatPicker: View {
                         reminderDate = nil
                     }
                 } label: {
-                    Image(systemName: reminderDate == nil ? "plus" : "xmark.circle.fill")
-                        .font(.system(size: 12))
+                    RoweIcon(reminderDate == nil ? "plus" : "xmark.circle.fill", size: 12)
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
@@ -147,8 +141,7 @@ struct TaskDateRepeatPicker: View {
 
             // Repeat Rule
             HStack {
-                Image(systemName: "repeat")
-                    .font(.system(size: 12.5))
+                RoweIcon("repeat", size: 12.5)
                     .foregroundStyle(.primary)
                 RoweGlassMenuPicker(
                     items: [Optional<RepeatFrequency>.none] + RepeatFrequency.allCases.map { Optional($0) },
@@ -174,8 +167,7 @@ struct TaskDateRepeatPicker: View {
                         HapticsManager.shared.tap()
                         repeatRule = nil
                     } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 13))
+                        RoweIcon("xmark.circle.fill", size: 13)
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)

@@ -53,8 +53,7 @@ struct IOSTaskEditorSheet: View {
                 // Header
                 HStack {
                     HStack(spacing: 6) {
-                        Image(systemName: "doc.text")
-                            .font(.system(size: 13))
+                        RoweIcon("doc.text", size: 13)
                             .foregroundStyle(.secondary)
                         Text(item.isInbox ? "Inbox" : item.documentTitle)
                             .font(.system(size: 14, weight: .medium))
@@ -65,8 +64,7 @@ struct IOSTaskEditorSheet: View {
                         IOSHaptics.shared.tap()
                         persistAndClose()
                     } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 12, weight: .bold))
+                        RoweIcon("xmark", size: 12, weight: .bold)
                             .foregroundStyle(.secondary)
                             .frame(width: 28, height: 28)
                             .background(Circle().fill(Color.primary.opacity(0.10)))
@@ -92,12 +90,10 @@ struct IOSTaskEditorSheet: View {
                                         )
                                 )
                             if taskState == .completed {
-                                Image(systemName: "checkmark")
-                                    .font(.system(size: 11, weight: .bold))
+                                RoweIcon("checkmark", size: 11, weight: .bold)
                                     .foregroundStyle(store.settings.accentColor.prefersDarkForeground(isDark: colorScheme == .dark) ? Color.black.opacity(0.88) : Color.white)
                             } else if taskState == .canceled {
-                                Image(systemName: "xmark")
-                                    .font(.system(size: 11, weight: .bold))
+                                RoweIcon("xmark", size: 11, weight: .bold)
                                     .foregroundStyle(.white)
                             }
                         }
@@ -155,8 +151,7 @@ struct IOSTaskEditorSheet: View {
                                             persistChanges()
                                         }
                                     } label: {
-                                        Image(systemName: "xmark.circle.fill")
-                                            .font(.system(size: 18))
+                                        RoweIcon("xmark.circle.fill", size: 18)
                                             .foregroundStyle(.white, .black.opacity(0.65))
                                     }
                                     .offset(x: 4, y: -4)
@@ -177,8 +172,7 @@ struct IOSTaskEditorSheet: View {
                             }
                         } label: {
                             HStack(spacing: 6) {
-                                Image(systemName: repeatRule != nil ? "repeat" : "calendar")
-                                    .font(.system(size: 13))
+                                RoweIcon(repeatRule != nil ? "repeat" : "calendar", size: 13)
                                 Text(scheduleDate.map(shortDateLabel) ?? "Schedule")
                                     .font(.system(size: 14, weight: .medium))
                             }
@@ -196,8 +190,7 @@ struct IOSTaskEditorSheet: View {
                             }
                         } label: {
                             HStack(spacing: 6) {
-                                Image(systemName: "flag")
-                                    .font(.system(size: 13))
+                                RoweIcon("flag", size: 13)
                                     .foregroundStyle(deadlineDate != nil ? .orange : .secondary)
                                 Text(deadlineDate.map(shortDateLabel) ?? "Deadline")
                                     .font(.system(size: 14, weight: .medium))
@@ -210,8 +203,7 @@ struct IOSTaskEditorSheet: View {
                         .buttonStyle(RowePressScaleStyle())
 
                         PhotosPicker(selection: $photoPickerItems, maxSelectionCount: 5, matching: .images) {
-                            Image(systemName: "photo.badge.plus")
-                                .font(.system(size: 15, weight: .medium))
+                            RoweIcon("photo.badge.plus", size: 15, weight: .medium)
                                 .foregroundStyle(.primary)
                                 .frame(width: 36, height: 36)
                         }
@@ -341,8 +333,7 @@ struct IOSTaskEditorSheet: View {
 
             // Remind Me
             HStack {
-                Image(systemName: "alarm")
-                    .font(.system(size: 14))
+                RoweIcon("alarm", size: 14)
                     .foregroundStyle(.secondary)
                 if let rem = reminderDate {
                     DatePicker(
@@ -362,7 +353,7 @@ struct IOSTaskEditorSheet: View {
                         reminderDate = nil
                         persistChanges()
                     } label: {
-                        Image(systemName: "xmark.circle.fill")
+                        RoweIcon("xmark.circle.fill", size: 15)
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
@@ -377,8 +368,7 @@ struct IOSTaskEditorSheet: View {
                         reminderDate = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: base) ?? base
                         persistChanges()
                     } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 14, weight: .semibold))
+                        RoweIcon("plus", size: 14, weight: .semibold)
                             .foregroundStyle(.secondary)
                             .padding(6)
                     }
@@ -389,8 +379,7 @@ struct IOSTaskEditorSheet: View {
             // Repeat Rule (Native iOS Menu)
             HStack(alignment: .center) {
                 HStack(spacing: 8) {
-                    Image(systemName: "repeat")
-                        .font(.system(size: 14))
+                    RoweIcon("repeat", size: 14)
                         .foregroundStyle(.secondary)
                     Text("Repeat")
                         .font(.system(size: 14))
@@ -426,8 +415,7 @@ struct IOSTaskEditorSheet: View {
                         Text(repeatRule?.displayLabel ?? "None")
                             .font(.system(size: 13.5, weight: .medium))
                             .lineLimit(1)
-                        Image(systemName: "chevron.up.chevron.down")
-                            .font(.system(size: 9.5, weight: .semibold))
+                        RoweIcon("chevron.up.chevron.down", size: 9.5, weight: .semibold)
                     }
                     .foregroundStyle(.primary)
                     .padding(.horizontal, 12)

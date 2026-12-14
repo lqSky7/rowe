@@ -122,7 +122,7 @@ struct IOSGlassCircleButton: View {
             IOSHaptics.shared.tap()
             action()
         } label: {
-            Image(systemName: systemImage)
+            RoweIcon(systemImage, size: 15)
                 .font(.system(size: iconSize, weight: .semibold))
                 .foregroundStyle(tint)
                 .frame(width: size, height: size)
@@ -146,8 +146,7 @@ struct IOSGlassPillButton: View {
         } label: {
             HStack(spacing: 6) {
                 if let systemImage {
-                    Image(systemName: systemImage)
-                        .font(.system(size: 13, weight: .semibold))
+                    RoweIcon(systemImage, size: 13, weight: .semibold)
                 }
                 Text(title)
                     .font(.system(size: 14, weight: .semibold))

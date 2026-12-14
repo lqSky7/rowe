@@ -200,8 +200,7 @@ struct MacHabitCardView: View {
                 .frame(width: 17, height: 17)
 
             if isCompleted {
-                Image(systemName: "checkmark")
-                    .font(.system(size: 9.5, weight: .bold))
+                RoweIcon("checkmark", size: 9.5, weight: .bold)
                     .foregroundStyle(checkmarkForeground)
                     .transition(.scale(scale: 0.45).combined(with: .opacity))
             }
@@ -330,8 +329,7 @@ struct MacHabitCardView: View {
                     }
                     onDelete()
                 } label: {
-                    Image(systemName: "trash")
-                        .font(.system(size: 12.5, weight: .medium))
+                    RoweIcon("trash", size: 12.5, weight: .medium)
                         .foregroundStyle(.red.opacity(0.85))
                         .frame(width: 34, height: 30)
                         .contentShape(Rectangle())
@@ -479,8 +477,7 @@ struct MacHabitEditorPopover: View {
                     HapticsManager.shared.tap()
                     onDismiss()
                 } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 11.5, weight: .semibold))
+                    RoweIcon("xmark", size: 11.5, weight: .semibold)
                         .foregroundStyle(.secondary)
                         .frame(width: 28, height: 28)
                         .background(Circle().fill(Color.primary.opacity(0.07)))
@@ -598,8 +595,7 @@ struct MacHabitEditorPopover: View {
                                                 HapticsManager.shared.tap()
                                                 cycleEntries.remove(at: idx)
                                             } label: {
-                                                Image(systemName: "minus.circle")
-                                                    .font(.system(size: 13))
+                                                RoweIcon("minus.circle", size: 13)
                                                     .foregroundStyle(.secondary)
                                                     .frame(width: 26, height: 24)
                                                     .contentShape(Rectangle())

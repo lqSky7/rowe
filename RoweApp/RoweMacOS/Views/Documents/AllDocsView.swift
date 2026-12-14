@@ -431,8 +431,7 @@ struct AllDocsView: View {
 
             if isSearchExpanded {
                 HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 12))
+                    RoweIcon("magnifyingglass", size: 12)
                         .foregroundStyle(.secondary)
                     TextField("Filter documents…", text: $searchText)
                         .textFieldStyle(.plain)
@@ -442,8 +441,7 @@ struct AllDocsView: View {
                         Button {
                             searchText = ""
                         } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 12))
+                            RoweIcon("xmark.circle.fill", size: 12)
                                 .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.plain)
@@ -543,8 +541,7 @@ struct AllDocsView: View {
             Button {
                 handleDocumentClick(doc, in: docs, forceToggle: true)
             } label: {
-                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 15, weight: .medium))
+                RoweIcon(isSelected ? "checkmark.circle.fill" : "circle", size: 15, weight: .medium)
                     .foregroundStyle(isSelected ? selectedAccent : .secondary.opacity(0.75))
                     .frame(width: 20, height: 20)
                     .contentShape(Rectangle())
@@ -553,8 +550,7 @@ struct AllDocsView: View {
             .opacity(showCheckbox ? 1.0 : 0.0)
 
             if !isTrashMode {
-                Image(systemName: "line.3.horizontal")
-                    .font(.system(size: 11))
+                RoweIcon("line.3.horizontal", size: 11)
                     .foregroundStyle(.tertiary)
                     .opacity(isHovered ? 0.9 : 0.0)
                     .frame(width: 12)
@@ -565,13 +561,11 @@ struct AllDocsView: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
                     if doc.isLocked {
-                        Image(systemName: "lock.fill")
-                            .font(.system(size: 10.5))
+                        RoweIcon("lock.fill", size: 10.5)
                             .foregroundStyle(.orange)
                     }
                     if doc.isStarred {
-                        Image(systemName: "star.fill")
-                            .font(.system(size: 11))
+                        RoweIcon("star.fill", size: 11)
                             .foregroundStyle(.yellow)
                     }
                     Text(doc.displayTitle)
@@ -582,8 +576,7 @@ struct AllDocsView: View {
 
                 HStack(spacing: 5) {
                     if let folderName {
-                        Image(systemName: "folder")
-                            .font(.system(size: 10.5))
+                        RoweIcon("folder", size: 10.5)
                             .foregroundStyle(.secondary)
                         Text(folderName)
                             .font(.system(size: 11.5))
@@ -698,8 +691,7 @@ struct AllDocsView: View {
                     if doc.isLocked {
                         VStack(spacing: 6) {
                             Spacer(minLength: 4)
-                            Image(systemName: "lock.fill")
-                                .font(.system(size: 18, weight: .semibold))
+                            RoweIcon("lock.fill", size: 18, weight: .semibold)
                                 .foregroundStyle(.orange.opacity(0.85))
                             Text("Locked Note")
                                 .font(.system(size: 10.5, weight: .medium))
@@ -741,8 +733,7 @@ struct AllDocsView: View {
             .overlay(alignment: .topTrailing) {
                 HStack(spacing: 5) {
                     if doc.isStarred && !isSelected {
-                        Image(systemName: "star.fill")
-                            .font(.system(size: 10.5))
+                        RoweIcon("star.fill", size: 10.5)
                             .foregroundStyle(.yellow)
                             .padding(5)
                             .background(.ultraThinMaterial, in: Circle())
@@ -756,8 +747,7 @@ struct AllDocsView: View {
                                     .fill(isSelected ? selectedAccent : Color.black.opacity(0.32))
                                     .frame(width: 22, height: 22)
                                 if isSelected {
-                                    Image(systemName: "checkmark")
-                                        .font(.system(size: 10.5, weight: .bold))
+                                    RoweIcon("checkmark", size: 10.5, weight: .bold)
                                         .foregroundStyle(.white)
                                 } else {
                                     Circle()
@@ -836,8 +826,7 @@ struct AllDocsView: View {
     private func dragPreviewBadge(for doc: RoweDocument) -> some View {
         let count = (selectedDocIds.contains(doc.id) && selectedDocIds.count > 1) ? selectedDocIds.count : 1
         return HStack(spacing: 7) {
-            Image(systemName: count > 1 ? "doc.on.doc.fill" : "doc.text.fill")
-                .font(.system(size: 12))
+            RoweIcon(count > 1 ? "doc.on.doc.fill" : "doc.text.fill", size: 12)
                 .foregroundStyle(selectedAccent)
             Text(count > 1 ? "\(count) Documents" : doc.displayTitle)
                 .font(.system(size: 12.5, weight: .semibold))
@@ -866,8 +855,7 @@ struct AllDocsView: View {
                 .background(RoundedRectangle(cornerRadius: 4).fill(palette.primaryInk.opacity(0.06)))
         case .table, .objectList:
             HStack(spacing: 4) {
-                Image(systemName: "tablecells")
-                    .font(.system(size: 8.5))
+                RoweIcon("tablecells", size: 8.5)
                 Text(block.collectionData?.title ?? "Table")
                     .font(.system(size: 10, weight: .medium))
                     .lineLimit(1)
@@ -880,8 +868,7 @@ struct AllDocsView: View {
             HStack(alignment: .center, spacing: 5) {
                 if block.listStyle == .todo {
                     let done = (block.task?.state ?? .pending) != .pending
-                    Image(systemName: done ? "checkmark.square.fill" : "square")
-                        .font(.system(size: 8.5))
+                    RoweIcon(done ? "checkmark.square.fill" : "square", size: 8.5)
                         .foregroundStyle(done ? palette.secondaryInk.opacity(0.75) : palette.secondaryInk)
                 } else if block.listStyle == .bullet {
                     Circle()
@@ -1119,8 +1106,7 @@ struct AllDocsView: View {
                                     store.moveDocumentByOffset(docId: onlyId, delta: -1, in: docs)
                                 }
                             } label: {
-                                Image(systemName: viewStyle == .list ? "arrow.up" : "arrow.left")
-                                    .font(.system(size: 12, weight: .semibold))
+                                RoweIcon(viewStyle == .list ? "arrow.up" : "arrow.left", size: 12, weight: .semibold)
                                     .frame(width: 28, height: 28)
                                     .contentShape(Circle())
                             }
@@ -1134,8 +1120,7 @@ struct AllDocsView: View {
                                     store.moveDocumentByOffset(docId: onlyId, delta: 1, in: docs)
                                 }
                             } label: {
-                                Image(systemName: viewStyle == .list ? "arrow.down" : "arrow.right")
-                                    .font(.system(size: 12, weight: .semibold))
+                                RoweIcon(viewStyle == .list ? "arrow.down" : "arrow.right", size: 12, weight: .semibold)
                                     .frame(width: 28, height: 28)
                                     .contentShape(Circle())
                             }
@@ -1199,8 +1184,7 @@ struct AllDocsView: View {
                 HapticsManager.shared.tap()
                 clearSelection()
             } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 11, weight: .bold))
+                RoweIcon("xmark", size: 11, weight: .bold)
                     .foregroundStyle(.secondary)
                     .frame(width: 30, height: 30)
                     .background(Circle().fill(Color.primary.opacity(0.08)))

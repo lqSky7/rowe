@@ -439,8 +439,7 @@ struct IOSDayCalendarView: View {
                         selectDate(Date(), animated: true)
                     } label: {
                         HStack(spacing: 5) {
-                            Image(systemName: isSelectedDateInFuture ? "arrow.uturn.backward" : "arrow.uturn.forward")
-                                .font(.system(size: 11.5, weight: .bold))
+                            RoweIcon(isSelectedDateInFuture ? "arrow.uturn.backward" : "arrow.uturn.forward", size: 11.5, weight: .bold)
                             Text("Today")
                                 .font(.system(size: 14, weight: .semibold, design: .rounded))
                         }

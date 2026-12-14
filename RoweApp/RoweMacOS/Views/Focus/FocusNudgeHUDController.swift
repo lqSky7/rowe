@@ -146,8 +146,7 @@ private struct FocusNudgeHUDView: View {
         VStack(alignment: .leading, spacing: 11) {
             // Calm editorial header row
             HStack(spacing: 8) {
-                Image(systemName: suggestion.iconName)
-                    .font(.system(size: 11.5, weight: .semibold))
+                RoweIcon(suggestion.iconName, size: 11.5, weight: .semibold)
                     .foregroundStyle(.secondary)
                     .frame(width: 22, height: 22)
                     .background(Circle().fill(Color.primary.opacity(0.07)))
@@ -160,8 +159,7 @@ private struct FocusNudgeHUDView: View {
                 Spacer(minLength: 4)
 
                 Button(action: onDismiss) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .semibold))
+                    RoweIcon("xmark", size: 10, weight: .semibold)
                         .foregroundStyle(.secondary)
                         .frame(width: 22, height: 22)
                         .background(Circle().fill(Color.primary.opacity(0.06)))
@@ -194,8 +192,7 @@ private struct FocusNudgeHUDView: View {
             HStack(spacing: 8) {
                 Button(action: onAccept) {
                     HStack(spacing: 5) {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 10.5, weight: .bold))
+                        RoweIcon("checkmark", size: 10.5, weight: .bold)
                         Text("Do this first")
                             .font(.system(size: 12, weight: .semibold))
                     }

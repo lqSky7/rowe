@@ -59,13 +59,11 @@ struct TaskCheckboxControl: View {
                     .animation(.easeOut(duration: 0.16), value: isFlashingAccent)
 
                 if state == .completed && !isFlashingRed {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 10, weight: .bold))
+                    RoweIcon("checkmark", size: 10, weight: .bold)
                         .foregroundStyle(prefersDarkCheckmark ? Color.black.opacity(0.88) : Color.white)
                         .transition(.scale(scale: 0.35).combined(with: .opacity))
                 } else if state == .canceled || isFlashingRed {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 9.5, weight: .bold))
+                    RoweIcon("xmark", size: 9.5, weight: .bold)
                         .foregroundStyle(.white)
                         .transition(.scale(scale: 0.35).combined(with: .opacity))
                 }

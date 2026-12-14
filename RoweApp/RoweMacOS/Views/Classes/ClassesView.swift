@@ -47,8 +47,7 @@ struct ClassesView: View {
 
                 if isSearchExpanded {
                     HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 12))
+                        RoweIcon("magnifyingglass", size: 12)
                             .foregroundStyle(.secondary)
                         TextField("Filter classes…", text: $searchText)
                             .textFieldStyle(.plain)
@@ -58,8 +57,7 @@ struct ClassesView: View {
                             Button {
                                 searchText = ""
                             } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .font(.system(size: 12))
+                                RoweIcon("xmark.circle.fill", size: 12)
                                     .foregroundStyle(.secondary)
                             }
                             .buttonStyle(.plain)

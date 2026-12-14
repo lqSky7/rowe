@@ -241,8 +241,7 @@ struct TaskEditorPopover: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 HStack(spacing: 6) {
-                    Image(systemName: "doc.text")
-                        .font(.system(size: 12.5))
+                    RoweIcon("doc.text", size: 12.5)
                         .foregroundStyle(.secondary)
                     Text(existingItem.map { $0.isInbox ? "Inbox" : $0.documentTitle } ?? "Inbox")
                         .font(.system(size: 13, weight: .medium))
@@ -253,8 +252,7 @@ struct TaskEditorPopover: View {
                     HapticsManager.shared.tap()
                     commitAndClose()
                 } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .semibold))
+                    RoweIcon("xmark", size: 10, weight: .semibold)
                         .foregroundStyle(.secondary)
                         .frame(width: 24, height: 24)
                         .background(Circle().fill(Color.primary.opacity(0.08)))
@@ -332,8 +330,7 @@ struct TaskEditorPopover: View {
                     showSchedulePicker.toggle()
                 } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: repeatRule != nil ? "repeat" : "calendar")
-                            .font(.system(size: 12))
+                        RoweIcon(repeatRule != nil ? "repeat" : "calendar", size: 12)
                         Text(scheduleLabel)
                             .font(.system(size: 13, weight: .medium))
                         if repeatRule != nil {
@@ -366,8 +363,7 @@ struct TaskEditorPopover: View {
                     showDeadlinePicker.toggle()
                 } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: "flag")
-                            .font(.system(size: 12))
+                        RoweIcon("flag", size: 12)
                         Text(deadlineDate.map(shortDateLabel) ?? "Deadline")
                             .font(.system(size: 13))
                     }
@@ -393,8 +389,7 @@ struct TaskEditorPopover: View {
                     pickImageFromDisk()
                 } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: "photo.badge.plus")
-                            .font(.system(size: 12.5))
+                        RoweIcon("photo.badge.plus", size: 12.5)
                         Text("Image")
                             .font(.system(size: 13))
                     }

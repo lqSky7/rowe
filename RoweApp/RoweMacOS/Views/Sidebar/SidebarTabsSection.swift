@@ -29,7 +29,7 @@ struct SidebarTabsSection: View {
                     let showClose = isActive || hoveredTabId == tab.id
 
                     HStack(spacing: 8) {
-                        Image(systemName: iconForDestination(tab.destination))
+                        RoweIcon(iconForDestination(tab.destination), size: 15)
                             .font(.system(size: 12, weight: isActive ? .semibold : .regular))
                             .foregroundStyle(isActive ? Color.primary : Color.secondary)
                             .frame(width: 16)
@@ -47,8 +47,7 @@ struct SidebarTabsSection: View {
                                 store.closeTab(id: tab.id)
                             }
                         } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 9, weight: .bold))
+                            RoweIcon("xmark", size: 9, weight: .bold)
                                 .foregroundStyle(.secondary)
                                 .frame(width: 18, height: 18)
                                 .contentShape(Circle())

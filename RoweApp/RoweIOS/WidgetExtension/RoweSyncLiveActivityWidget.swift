@@ -394,8 +394,7 @@ struct RoweSyncLiveActivityWidget: Widget {
                     animationSeed: seed
                 )
             } compactTrailing: {
-                Image(systemName: compactSymbol(context.state.phase))
-                    .font(.system(size: 11.5, weight: .bold))
+                RoweIcon(compactSymbol(context.state.phase), size: 11.5, weight: .bold)
                     .foregroundStyle(.white)
                     .frame(width: 24, height: 24)
                     .background(Circle().fill(palette.background))
@@ -430,8 +429,7 @@ struct RoweSyncLiveActivityWidget: Widget {
     private func statusBadge(_ phase: RoweSyncActivityAttributes.SyncPhase, onPureColor: Bool) -> some View {
         let palette = RoweLiveActivityPalette.forPhase(phase)
         return HStack(spacing: 4) {
-            Image(systemName: compactSymbol(phase))
-                .font(.system(size: 11, weight: .bold))
+            RoweIcon(compactSymbol(phase), size: 11, weight: .bold)
             Text(phase == .syncing ? "Sync" : (phase == .synced ? "Done" : "Queued"))
                 .font(.system(size: 11.5, weight: .bold, design: .rounded))
         }

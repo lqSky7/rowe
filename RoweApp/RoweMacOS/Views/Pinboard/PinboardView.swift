@@ -376,8 +376,7 @@ struct PinboardView: View {
             Spacer()
 
             HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 12, weight: .medium))
+                RoweIcon("magnifyingglass", size: 12, weight: .medium)
                     .foregroundStyle(.secondary)
                 TextField("Search pins, #tags, or OCR…", text: $searchText)
                     .textFieldStyle(.plain)
@@ -387,8 +386,7 @@ struct PinboardView: View {
                     Button {
                         searchText = ""
                     } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 12))
+                        RoweIcon("xmark.circle.fill", size: 12)
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
@@ -435,8 +433,7 @@ struct PinboardView: View {
         return VStack(spacing: 8) {
             if showBatchTagField {
                 HStack(spacing: 8) {
-                    Image(systemName: "number")
-                        .font(.system(size: 12, weight: .semibold))
+                    RoweIcon("number", size: 12, weight: .semibold)
                         .foregroundStyle(.secondary)
                     TextField("Add tag to \(count) pins…", text: $batchTagDraft)
                         .textFieldStyle(.plain)
@@ -528,8 +525,7 @@ struct PinboardView: View {
                     HapticsManager.shared.tap()
                     exitSelectionMode()
                 } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 11, weight: .bold))
+                    RoweIcon("xmark", size: 11, weight: .bold)
                         .foregroundStyle(.secondary)
                         .frame(width: 30, height: 30)
                         .background(Circle().fill(Color.primary.opacity(0.08)))
@@ -882,8 +878,7 @@ private struct MacPinMasonryCard: View, Equatable {
 
                     if pin.attachments.count > 1 {
                         HStack(spacing: 3) {
-                            Image(systemName: "square.stack.fill")
-                                .font(.system(size: 9.5, weight: .bold))
+                            RoweIcon("square.stack.fill", size: 9.5, weight: .bold)
                             Text("\(pin.attachments.count)")
                                 .font(.system(size: 10.5, weight: .bold))
                         }
@@ -900,8 +895,7 @@ private struct MacPinMasonryCard: View, Equatable {
                 VStack(alignment: .leading, spacing: 7) {
                     if let link = pin.link {
                         HStack(spacing: 4) {
-                            Image(systemName: "link")
-                                .font(.system(size: 10, weight: .semibold))
+                            RoweIcon("link", size: 10, weight: .semibold)
                                 .foregroundStyle(resolvedAccent)
                             Text(link.domain)
                                 .font(.system(size: 11, weight: .semibold))
@@ -963,8 +957,7 @@ private struct MacPinMasonryCard: View, Equatable {
                             .fill(isSelected ? resolvedAccent : Color.black.opacity(0.36))
                             .frame(width: 22, height: 22)
                         if isSelected {
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 10.5, weight: .bold))
+                            RoweIcon("checkmark", size: 10.5, weight: .bold)
                                 .foregroundStyle(onAccentForeground)
                         } else {
                             Circle()
@@ -1146,8 +1139,7 @@ private struct MacPinDetailModal: View {
                     store.deletePin(id: doc.id)
                     onDeleted()
                 } label: {
-                    Image(systemName: "trash")
-                        .font(.system(size: 12.5, weight: .medium))
+                    RoweIcon("trash", size: 12.5, weight: .medium)
                         .foregroundStyle(isTrashHovered ? Color.red : .secondary)
                         .frame(width: 32, height: 32)
                         .background(Circle().fill(Color.primary.opacity(isDark ? 0.10 : 0.06)))
@@ -1161,8 +1153,7 @@ private struct MacPinDetailModal: View {
                     HapticsManager.shared.tap()
                     onClose()
                 } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 11.5, weight: .bold))
+                    RoweIcon("xmark", size: 11.5, weight: .bold)
                         .foregroundStyle(.secondary)
                         .frame(width: 32, height: 32)
                         .background(Circle().fill(Color.primary.opacity(isDark ? 0.10 : 0.06)))
@@ -1244,8 +1235,7 @@ private struct MacPinDetailModal: View {
                         HapticsManager.shared.tap()
                         currentPhotoIndex = (safeIndex - 1 + attachments.count) % attachments.count
                     } label: {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 12, weight: .bold))
+                        RoweIcon("chevron.left", size: 12, weight: .bold)
                             .frame(width: 34, height: 34)
                             .contentShape(Circle())
                     }
@@ -1258,8 +1248,7 @@ private struct MacPinDetailModal: View {
                         HapticsManager.shared.tap()
                         currentPhotoIndex = (safeIndex + 1) % attachments.count
                     } label: {
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 12, weight: .bold))
+                        RoweIcon("chevron.right", size: 12, weight: .bold)
                             .frame(width: 34, height: 34)
                             .contentShape(Circle())
                     }
@@ -1299,8 +1288,7 @@ private struct MacPinDetailModal: View {
                 Button {
                     NSWorkspace.shared.open(url)
                 } label: {
-                    Image(systemName: "arrow.up.right")
-                        .font(.system(size: 12, weight: .bold))
+                    RoweIcon("arrow.up.right", size: 12, weight: .bold)
                         .frame(width: 32, height: 32)
                         .background(Circle().fill(Color.primary.opacity(isDark ? 0.12 : 0.07)))
                         .contentShape(Circle())
@@ -1330,8 +1318,7 @@ private struct MacPinDetailModal: View {
                                 store.removePinTag(id: doc.id, tag: tag)
                             }
                         } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 8.5, weight: .bold))
+                            RoweIcon("xmark", size: 8.5, weight: .bold)
                                 .foregroundStyle(.secondary)
                                 .frame(width: 14, height: 14)
                                 .contentShape(Circle())
@@ -1368,8 +1355,7 @@ private struct MacPinDetailModal: View {
                                 isAddingTag = false
                             }
                         } label: {
-                            Image(systemName: newTagDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "xmark" : "checkmark")
-                                .font(.system(size: 9.5, weight: .bold))
+                            RoweIcon(newTagDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "xmark" : "checkmark", size: 9.5, weight: .bold)
                                 .foregroundStyle(.primary)
                         }
                         .buttonStyle(.plain)
@@ -1389,8 +1375,7 @@ private struct MacPinDetailModal: View {
                         }
                     } label: {
                         HStack(spacing: 3) {
-                            Image(systemName: "plus")
-                                .font(.system(size: 10, weight: .bold))
+                            RoweIcon("plus", size: 10, weight: .bold)
                             if pin.effectiveTags.isEmpty {
                                 Text("Tag")
                                     .font(.system(size: 11.5, weight: .medium))
@@ -1417,8 +1402,7 @@ private struct MacPinDetailModal: View {
                     copyImageAttachment(pin.attachments[safeIndex])
                 } label: {
                     VStack(spacing: 2) {
-                        Image(systemName: imageCopiedFeedback ? "checkmark" : "photo.on.rectangle")
-                            .font(.system(size: 14.5, weight: .semibold))
+                        RoweIcon(imageCopiedFeedback ? "checkmark" : "photo.on.rectangle", size: 14.5, weight: .semibold)
                             .foregroundStyle(imageCopiedFeedback ? .green : .primary)
                         Text(imageCopiedFeedback ? "Copied" : "Image")
                             .font(.system(size: 9.5, weight: .medium))
@@ -1439,8 +1423,7 @@ private struct MacPinDetailModal: View {
                     HStack(spacing: 7) {
                         switch ocrState {
                         case .idle:
-                            Image(systemName: "text.viewfinder")
-                                .font(.system(size: 14, weight: .semibold))
+                            RoweIcon("text.viewfinder", size: 14, weight: .semibold)
                             Text("Copy Text")
                                 .font(.system(size: 14, weight: .semibold))
                         case .scanning:
@@ -1449,13 +1432,11 @@ private struct MacPinDetailModal: View {
                             Text("Reading…")
                                 .font(.system(size: 14, weight: .semibold))
                         case .copied:
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 13.5, weight: .bold))
+                            RoweIcon("checkmark", size: 13.5, weight: .bold)
                             Text("Copied Text")
                                 .font(.system(size: 14, weight: .semibold))
                         case .empty:
-                            Image(systemName: "text.magnifyingglass")
-                                .font(.system(size: 13.5, weight: .semibold))
+                            RoweIcon("text.magnifyingglass", size: 13.5, weight: .semibold)
                             Text("No Text Found")
                                 .font(.system(size: 13.5, weight: .semibold))
                         }
@@ -1478,8 +1459,7 @@ private struct MacPinDetailModal: View {
                     onClose()
                 } label: {
                     VStack(spacing: 2) {
-                        Image(systemName: "doc.text")
-                            .font(.system(size: 14.5, weight: .semibold))
+                        RoweIcon("doc.text", size: 14.5, weight: .semibold)
                             .foregroundStyle(.primary)
                         Text("Doc")
                             .font(.system(size: 9.5, weight: .medium))
@@ -1510,8 +1490,7 @@ private struct MacPinDetailModal: View {
                     }
                 } label: {
                     VStack(spacing: 2) {
-                        Image(systemName: noteCopiedFeedback ? "checkmark" : "doc.on.doc")
-                            .font(.system(size: 14.5, weight: .semibold))
+                        RoweIcon(noteCopiedFeedback ? "checkmark" : "doc.on.doc", size: 14.5, weight: .semibold)
                             .foregroundStyle(noteCopiedFeedback ? .green : .primary)
                         Text(noteCopiedFeedback ? "Copied" : "Copy")
                             .font(.system(size: 9.5, weight: .medium))
@@ -1530,8 +1509,7 @@ private struct MacPinDetailModal: View {
                     onClose()
                 } label: {
                     HStack(spacing: 7) {
-                        Image(systemName: "doc.text")
-                            .font(.system(size: 14, weight: .semibold))
+                        RoweIcon("doc.text", size: 14, weight: .semibold)
                         Text("Open as Doc")
                             .font(.system(size: 14, weight: .semibold))
                     }
@@ -1549,8 +1527,7 @@ private struct MacPinDetailModal: View {
                         NSWorkspace.shared.open(url)
                     } label: {
                         VStack(spacing: 2) {
-                            Image(systemName: "safari")
-                                .font(.system(size: 14.5, weight: .semibold))
+                            RoweIcon("safari", size: 14.5, weight: .semibold)
                                 .foregroundStyle(.primary)
                             Text("Open")
                                 .font(.system(size: 9.5, weight: .medium))
@@ -1569,8 +1546,7 @@ private struct MacPinDetailModal: View {
                         onDeleted()
                     } label: {
                         VStack(spacing: 2) {
-                            Image(systemName: "trash")
-                                .font(.system(size: 14.5, weight: .semibold))
+                            RoweIcon("trash", size: 14.5, weight: .semibold)
                                 .foregroundStyle(.red)
                             Text("Delete")
                                 .font(.system(size: 9.5, weight: .medium))

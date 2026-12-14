@@ -867,14 +867,12 @@ struct IOSCalendarTaskComposerOverlay: View {
                     }
                 } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: "calendar")
-                            .font(.system(size: 14))
+                        RoweIcon("calendar", size: 14)
                             .foregroundStyle(resolvedAccent)
                         Text(dateLabel)
                             .font(.system(size: 15, weight: .medium))
                             .contentTransition(.numericText())
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 10, weight: .semibold))
+                        RoweIcon("chevron.down", size: 10, weight: .semibold)
                     }
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 4)
@@ -887,8 +885,7 @@ struct IOSCalendarTaskComposerOverlay: View {
                     IOSHaptics.shared.tap()
                     tuckBackToResting(screenSize: screenSize, releaseVelocity: .zero)
                 } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 12, weight: .bold))
+                    RoweIcon("xmark", size: 12, weight: .bold)
                         .foregroundStyle(.secondary)
                         .frame(width: 28, height: 28)
                         .background(Circle().fill(Color.primary.opacity(0.10)))
@@ -983,8 +980,7 @@ struct IOSCalendarTaskComposerOverlay: View {
                     }
                 } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: "repeat")
-                            .font(.system(size: 13.5, weight: .medium))
+                        RoweIcon("repeat", size: 13.5, weight: .medium)
                         if let freq = coordinator.repeatRule?.frequency {
                             Text(freq.rawValue)
                                 .font(.system(size: 12.5, weight: .semibold))
@@ -1009,8 +1005,7 @@ struct IOSCalendarTaskComposerOverlay: View {
                         coordinator.animatedMetrics = photoPickerMetrics(for: screenSize)
                     }
                 } label: {
-                    Image(systemName: coordinator.attachedImagesBase64.isEmpty ? "photo.badge.plus" : "photo.fill")
-                        .font(.system(size: 14, weight: .medium))
+                    RoweIcon(coordinator.attachedImagesBase64.isEmpty ? "photo.badge.plus" : "photo.fill", size: 14, weight: .medium)
                         .foregroundStyle(coordinator.attachedImagesBase64.isEmpty ? .secondary : resolvedAccent)
                         .frame(width: 32, height: 32)
                         .background(
@@ -1031,8 +1026,7 @@ struct IOSCalendarTaskComposerOverlay: View {
                             coordinator.animatedMetrics = deleteConfirmMetrics(for: screenSize)
                         }
                     } label: {
-                        Image(systemName: "trash")
-                            .font(.system(size: 14, weight: .medium))
+                        RoweIcon("trash", size: 14, weight: .medium)
                             .foregroundStyle(.red)
                             .frame(width: 32, height: 32)
                             .background(Circle().fill(Color.red.opacity(0.10)))
@@ -1048,8 +1042,7 @@ struct IOSCalendarTaskComposerOverlay: View {
                         coordinator.draftText = prev
                         DispatchQueue.main.async { isApplyingHistory = false }
                     } label: {
-                        Image(systemName: "arrow.uturn.backward")
-                            .font(.system(size: 13.5, weight: .medium))
+                        RoweIcon("arrow.uturn.backward", size: 13.5, weight: .medium)
                             .foregroundStyle(coordinator.undoStack.isEmpty ? Color.secondary.opacity(0.35) : .primary)
                             .frame(width: 28, height: 28)
                     }
@@ -1064,8 +1057,7 @@ struct IOSCalendarTaskComposerOverlay: View {
                         coordinator.draftText = next
                         DispatchQueue.main.async { isApplyingHistory = false }
                     } label: {
-                        Image(systemName: "arrow.uturn.forward")
-                            .font(.system(size: 13.5, weight: .medium))
+                        RoweIcon("arrow.uturn.forward", size: 13.5, weight: .medium)
                             .foregroundStyle(coordinator.redoStack.isEmpty ? Color.secondary.opacity(0.35) : .primary)
                             .frame(width: 28, height: 28)
                     }
@@ -1131,8 +1123,7 @@ struct IOSCalendarTaskComposerOverlay: View {
                             IOSHaptics.shared.tap()
                             coordinator.attachedImagesBase64.remove(at: idx)
                         } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 9, weight: .bold))
+                            RoweIcon("xmark", size: 9, weight: .bold)
                                 .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.plain)
@@ -1218,8 +1209,7 @@ struct IOSCalendarTaskComposerOverlay: View {
     @ViewBuilder
     private func photoOverlayButton(systemImage: String, action: @escaping () -> Void) -> some View {
         let btn = Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.system(size: 13, weight: .semibold))
+            RoweIcon(systemImage, size: 13, weight: .semibold)
                 .foregroundStyle(.primary)
                 .frame(width: 32, height: 32)
                 .contentShape(Circle())
@@ -1234,8 +1224,7 @@ struct IOSCalendarTaskComposerOverlay: View {
     private func deleteConfirmContent(screenSize: CGSize) -> some View {
         let trimmed = coordinator.draftText.trimmingCharacters(in: .whitespacesAndNewlines)
         return VStack(spacing: 14) {
-            Image(systemName: "trash.circle.fill")
-                .font(.system(size: 46))
+            RoweIcon("trash.circle.fill", size: 46)
                 .foregroundStyle(.red)
                 .padding(.top, 4)
 

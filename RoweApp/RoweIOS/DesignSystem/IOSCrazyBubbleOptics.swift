@@ -130,7 +130,7 @@ struct CrazyBubbleOpticalGlyphView: View {
         let offsetY = (isResting ? cornerOffset : 0) + (isResting ? 0 : parallaxOffset.height)
 
         let rawGlyph = ZStack {
-            Image(systemName: systemName)
+            RoweIcon(systemName, size: 15)
                 .font(.system(size: activeFontSize, weight: .semibold))
                 .foregroundStyle(.primary)
                 .scaleEffect(glyphScale)

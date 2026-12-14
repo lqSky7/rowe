@@ -200,8 +200,7 @@ struct IOSHabitCardView: View {
                 .frame(width: 21, height: 21)
 
             if isCompleted {
-                Image(systemName: "checkmark")
-                    .font(.system(size: 10.5, weight: .bold))
+                RoweIcon("checkmark", size: 10.5, weight: .bold)
                     .foregroundStyle(checkmarkForeground)
                     .transition(.scale(scale: 0.45).combined(with: .opacity))
             }
@@ -329,8 +328,7 @@ struct IOSHabitCardView: View {
                     }
                     onDelete()
                 } label: {
-                    Image(systemName: "trash")
-                        .font(.system(size: 13.5, weight: .medium))
+                    RoweIcon("trash", size: 13.5, weight: .medium)
                         .foregroundStyle(.red.opacity(0.85))
                         .frame(width: 34, height: 34)
                         .contentShape(Rectangle())
@@ -536,8 +534,7 @@ struct IOSHabitEditorSheet: View {
                                             IOSHaptics.shared.tap()
                                             cycleEntries.remove(at: idx)
                                         } label: {
-                                            Image(systemName: "minus.circle")
-                                                .font(.system(size: 14))
+                                            RoweIcon("minus.circle", size: 14)
                                                 .foregroundStyle(.secondary)
                                         }
                                         .buttonStyle(.plain)

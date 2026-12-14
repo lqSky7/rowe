@@ -292,7 +292,7 @@ struct IOSFocusPatternsView: View {
 
             ForEach(store.focusBehavior.allowlistedDomains, id: \.self) { domain in
                 HStack(spacing: 10) {
-                    Image(systemName: RoweAllowlistPreset.icon(for: domain))
+                    RoweIcon(RoweAllowlistPreset.icon(for: domain), size: 15)
                         .foregroundStyle(.secondary)
                         .frame(width: 20)
                     Text(RoweAllowlistPreset.displayName(for: domain))
@@ -306,7 +306,7 @@ struct IOSFocusPatternsView: View {
                         IOSHaptics.shared.tap()
                         store.removeFocusAllowlistedDomain(domain)
                     } label: {
-                        Image(systemName: "xmark.circle.fill")
+                        RoweIcon("xmark.circle.fill", size: 15)
                             .foregroundStyle(.tertiary)
                     }
                     .buttonStyle(.plain)
@@ -331,8 +331,7 @@ struct IOSFocusPatternsView: View {
                 IOSHaptics.shared.tap()
                 activeInfo = info
             } label: {
-                Image(systemName: "info.circle")
-                    .font(.system(size: 13))
+                RoweIcon("info.circle", size: 13)
                     .foregroundStyle(.secondary)
                     .textCase(nil)
             }
@@ -393,7 +392,7 @@ private struct IOSAllowlistSelectorSheet: View {
                                     }
                                 } label: {
                                     HStack(spacing: 12) {
-                                        Image(systemName: preset.icon)
+                                        RoweIcon(preset.icon, size: 15)
                                             .foregroundStyle(isSelected ? Color.accentColor : .secondary)
                                             .frame(width: 22)
                                         VStack(alignment: .leading, spacing: 2) {
@@ -405,7 +404,7 @@ private struct IOSAllowlistSelectorSheet: View {
                                         }
                                         Spacer()
                                         if isSelected {
-                                            Image(systemName: "checkmark")
+                                            RoweIcon("checkmark", size: 15)
                                                 .fontWeight(.semibold)
                                                 .foregroundStyle(Color.accentColor)
                                         }

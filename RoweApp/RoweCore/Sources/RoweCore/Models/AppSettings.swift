@@ -157,40 +157,58 @@ public enum SearchMaxDepth: Int, Codable, CaseIterable, Comparable, Sendable {
 
 public enum IconPackChoice: String, Codable, CaseIterable, Hashable, Sendable, Identifiable {
     case sfSymbols = "sf_symbols"
-    case runeOutline = "rune_outline"
-    case runeDuotone = "rune_duotone"
-    case runeFill = "rune_fill"
-    case runePixelated = "rune_pixelated"
+    case mingcuteLine = "mingcute_line"
+    case mingcuteDuotone = "mingcute_duotone"
+    case mingcuteFill = "mingcute_fill"
+    case pastel = "pastel"
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        if let direct = IconPackChoice(rawValue: raw) {
+            self = direct
+            return
+        }
+        switch raw {
+        case "rune_outline", "rune_pixelated": self = .mingcuteLine
+        case "rune_duotone": self = .mingcuteDuotone
+        case "rune_fill": self = .mingcuteFill
+        default: self = .sfSymbols
+        }
+    }
 
     public var id: String { rawValue }
 
     public var label: String {
         switch self {
         case .sfSymbols: return "SF Symbols"
-        case .runeOutline: return "Rune Outline"
-        case .runeDuotone: return "Rune Duotone"
-        case .runeFill: return "Rune Fill"
-        case .runePixelated: return "Rune Pixelated"
+        case .mingcuteLine: return "MingCute Line"
+        case .mingcuteDuotone: return "MingCute Duotone"
+        case .mingcuteFill: return "MingCute Fill"
+        case .pastel: return "Pastel"
         }
     }
 
     public var subtitle: String {
         switch self {
         case .sfSymbols: return "Apple native"
-        case .runeOutline: return "Crisp 2px stroke"
-        case .runeDuotone: return "Two-tone layered"
-        case .runeFill: return "Soft filled body"
-        case .runePixelated: return "Retro pixel grid"
+        case .mingcuteLine: return "Soft rounded outline"
+        case .mingcuteDuotone: return "Two-tone layered"
+        case .mingcuteFill: return "Soft solid fill"
+        case .pastel: return "Flat pastel color"
         }
+    }
+
+    public var isColored: Bool {
+        self == .pastel
     }
 
     public var runeStyleKey: String? {
         switch self {
         case .sfSymbols: return nil
-        case .runeOutline: return "normal"
-        case .runeDuotone: return "duotone"
-        case .runeFill: return "fill"
-        case .runePixelated: return "pixelated"
+        case .mingcuteLine: return "mingcute_line"
+        case .mingcuteDuotone: return "mingcute_duotone"
+        case .mingcuteFill: return "mingcute_fill"
+        case .pastel: return "pastel"
         }
     }
 }

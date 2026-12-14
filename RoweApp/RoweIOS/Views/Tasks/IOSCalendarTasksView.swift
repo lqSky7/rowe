@@ -127,7 +127,7 @@ struct IOSCalendarTasksView: View {
                         store.activeHabitEditor = .create
                     }
                 } label: {
-                    Image(systemName: "ellipsis")
+                    RoweIcon("ellipsis", size: 15)
                 }
             }
         }
@@ -252,8 +252,7 @@ struct IOSCalendarTasksView: View {
                         IOSHaptics.shared.tap()
                         onOpenQuickAdd(day)
                     } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 14, weight: .semibold))
+                        RoweIcon("plus", size: 14, weight: .semibold)
                             .foregroundStyle(.secondary)
                             .padding(6)
                     }
@@ -339,8 +338,7 @@ struct IOSCalendarTasksView: View {
                             .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: flightCoordinator?.isEditingRow(item.block.id) == true)
                             .draggable("task:\(item.block.id)") {
                                 HStack(spacing: 8) {
-                                    Image(systemName: "checkmark.square")
-                                        .font(.system(size: 13, weight: .semibold))
+                                    RoweIcon("checkmark.square", size: 13, weight: .semibold)
                                         .foregroundStyle(selectedAccent)
                                     Text(item.block.content.isEmpty ? "Task" : String(item.block.content.prefix(40)))
                                         .font(.system(size: 14, weight: .medium))
@@ -395,8 +393,7 @@ struct IOSCalendarTasksView: View {
                     }
                 } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: "tray.full")
-                            .font(.system(size: 12))
+                        RoweIcon("tray.full", size: 12)
                         Text(showDayCompleted ? "Hide Completed (\(totalFinishedCount))" : "View Completed (\(totalFinishedCount))")
                             .font(.system(size: 13, weight: .medium))
                     }
@@ -770,13 +767,11 @@ struct IOSTaskRow: View, Equatable {
                             )
                     )
                 if state == .completed && !redFlash {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 10.5, weight: .bold))
+                    RoweIcon("checkmark", size: 10.5, weight: .bold)
                         .foregroundStyle(store.settings.accentColor.prefersDarkForeground(isDark: colorScheme == .dark) ? Color.black.opacity(0.88) : Color.white)
                         .transition(.scale(scale: 0.4).combined(with: .opacity))
                 } else if state == .canceled || redFlash {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .bold))
+                    RoweIcon("xmark", size: 10, weight: .bold)
                         .foregroundStyle(.white)
                         .transition(.scale(scale: 0.4).combined(with: .opacity))
                 }
@@ -821,8 +816,7 @@ struct IOSTaskRow: View, Equatable {
 
                 if let imgs = item.block.task?.attachedImagesBase64, !imgs.isEmpty {
                     HStack(spacing: 3) {
-                        Image(systemName: "photo")
-                            .font(.system(size: 10.5))
+                        RoweIcon("photo", size: 10.5)
                         Text("\(imgs.count)")
                             .font(.system(size: 11, weight: .medium))
                             .contentTransition(.numericText())
@@ -835,8 +829,7 @@ struct IOSTaskRow: View, Equatable {
                 }
 
                 if item.block.task?.repeatRule != nil {
-                    Image(systemName: "repeat")
-                        .font(.system(size: 11.5))
+                    RoweIcon("repeat", size: 11.5)
                         .foregroundStyle(.secondary)
                         .padding(5)
                         .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.08)))
@@ -926,14 +919,13 @@ struct IOSTaskRow: View, Equatable {
                     }
                 } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: "calendar")
+                        RoweIcon("calendar", size: 15)
                             .font(.system(size: isRescheduleLiftOpen ? 13 : 11.5, weight: .semibold))
                         if isRescheduleLiftOpen {
                             Text("Reschedule")
                                 .font(.system(size: 13.5, weight: .semibold))
                             Spacer()
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 15))
+                            RoweIcon("xmark.circle.fill", size: 15)
                                 .foregroundStyle(.tertiary)
                         }
                     }
@@ -1384,14 +1376,12 @@ struct IOSQuickAddTaskCard: View {
                     }
                 } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: "calendar")
-                            .font(.system(size: 14))
+                        RoweIcon("calendar", size: 14)
                             .foregroundStyle(resolvedAccent)
                         Text(dateLabel)
                             .font(.system(size: 15, weight: .medium))
                             .contentTransition(.numericText())
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 10, weight: .semibold))
+                        RoweIcon("chevron.down", size: 10, weight: .semibold)
                     }
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 4)
@@ -1404,8 +1394,7 @@ struct IOSQuickAddTaskCard: View {
                     IOSHaptics.shared.tap()
                     dismissCard()
                 } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 12, weight: .bold))
+                    RoweIcon("xmark", size: 12, weight: .bold)
                         .foregroundStyle(.secondary)
                         .frame(width: 28, height: 28)
                         .background(Circle().fill(Color.primary.opacity(0.10)))
@@ -1532,8 +1521,7 @@ struct IOSQuickAddTaskCard: View {
     @ViewBuilder
     private func taskPhotoOverlayButton(systemImage: String, action: @escaping () -> Void) -> some View {
         let btn = Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.system(size: 13, weight: .semibold))
+            RoweIcon(systemImage, size: 13, weight: .semibold)
                 .foregroundStyle(.primary)
                 .frame(width: 32, height: 32)
                 .contentShape(Circle())
@@ -1633,8 +1621,7 @@ struct IOSQuickAddTaskCard: View {
                             IOSHaptics.shared.tap()
                             attachedImagesBase64.remove(at: idx)
                         } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 9, weight: .bold))
+                            RoweIcon("xmark", size: 9, weight: .bold)
                                 .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.plain)
@@ -1686,8 +1673,7 @@ struct IOSQuickAddTaskCard: View {
                 }
             } label: {
                 HStack(spacing: 5) {
-                    Image(systemName: "repeat")
-                        .font(.system(size: 13.5, weight: .medium))
+                    RoweIcon("repeat", size: 13.5, weight: .medium)
                     if let freq = repeatRule?.frequency {
                         Text(freq.rawValue)
                             .font(.system(size: 12.5, weight: .semibold))
@@ -1705,8 +1691,7 @@ struct IOSQuickAddTaskCard: View {
                 IOSHaptics.shared.tap()
                 switchMode(to: .photoPicker)
             } label: {
-                Image(systemName: attachedImagesBase64.isEmpty ? "photo.badge.plus" : "photo.fill")
-                    .font(.system(size: 14, weight: .medium))
+                RoweIcon(attachedImagesBase64.isEmpty ? "photo.badge.plus" : "photo.fill", size: 14, weight: .medium)
                     .foregroundStyle(attachedImagesBase64.isEmpty ? .secondary : resolvedAccent)
                     .frame(width: 32, height: 32)
                     .background(
@@ -1721,8 +1706,7 @@ struct IOSQuickAddTaskCard: View {
                     IOSHaptics.shared.tap()
                     switchMode(to: .deleteConfirm)
                 } label: {
-                    Image(systemName: "trash")
-                        .font(.system(size: 14, weight: .medium))
+                    RoweIcon("trash", size: 14, weight: .medium)
                         .foregroundStyle(.red)
                         .frame(width: 32, height: 32)
                         .background(Circle().fill(Color.red.opacity(0.10)))
@@ -1738,8 +1722,7 @@ struct IOSQuickAddTaskCard: View {
                     text = prev
                     DispatchQueue.main.async { isApplyingHistory = false }
                 } label: {
-                    Image(systemName: "arrow.uturn.backward")
-                        .font(.system(size: 13.5, weight: .medium))
+                    RoweIcon("arrow.uturn.backward", size: 13.5, weight: .medium)
                         .foregroundStyle(undoStack.isEmpty ? Color.secondary.opacity(0.35) : .primary)
                         .frame(width: 28, height: 28)
                 }
@@ -1754,8 +1737,7 @@ struct IOSQuickAddTaskCard: View {
                     text = next
                     DispatchQueue.main.async { isApplyingHistory = false }
                 } label: {
-                    Image(systemName: "arrow.uturn.forward")
-                        .font(.system(size: 13.5, weight: .medium))
+                    RoweIcon("arrow.uturn.forward", size: 13.5, weight: .medium)
                         .foregroundStyle(redoStack.isEmpty ? Color.secondary.opacity(0.35) : .primary)
                         .frame(width: 28, height: 28)
                 }

@@ -102,8 +102,7 @@ struct IOSWorkspaceStatusPill: View {
                                 .frame(width: 9.5, height: 9.5)
                                 .scaleEffect(dotScale)
 
-                            Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                                .font(.system(size: 10.5, weight: .bold))
+                            RoweIcon(isExpanded ? "chevron.up" : "chevron.down", size: 10.5, weight: .bold)
                                 .foregroundStyle(.tertiary)
                         }
                         .padding(.horizontal, 14)
@@ -225,8 +224,7 @@ struct IOSWorkspaceStatusPill: View {
             action()
         } label: {
             HStack(spacing: 10) {
-                Image(systemName: "checkmark")
-                    .font(.system(size: 11.5, weight: .bold))
+                RoweIcon("checkmark", size: 11.5, weight: .bold)
                     .foregroundStyle(.primary)
                     .opacity(isChecked ? 1 : 0)
                     .frame(width: 16)

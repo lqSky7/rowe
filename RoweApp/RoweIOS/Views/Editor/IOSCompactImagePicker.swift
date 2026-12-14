@@ -192,8 +192,7 @@ struct IOSInlineCameraView: View {
 
                 if permissionDenied {
                     VStack(spacing: 10) {
-                        Image(systemName: "camera.fill")
-                            .font(.system(size: 24, weight: .semibold))
+                        RoweIcon("camera.fill", size: 24, weight: .semibold)
                             .foregroundStyle(.white.opacity(0.75))
                         Text("Camera Access Required")
                             .font(.system(size: 13.5, weight: .semibold))
@@ -326,8 +325,7 @@ struct IOSInlineCameraView: View {
     @ViewBuilder
     private func inlineCameraIconButton(systemImage: String, action: @escaping () -> Void) -> some View {
         let btn = Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.system(size: 13, weight: .semibold))
+            RoweIcon(systemImage, size: 13, weight: .semibold)
                 .foregroundStyle(.white)
                 .frame(width: 32, height: 32)
                 .contentShape(Circle())
@@ -441,8 +439,7 @@ struct IOSCompactImagePicker<Label: View, S: InsettableShape>: View {
                 showInlineCamera = true
             }
         } label: {
-            Image(systemName: "camera.fill")
-                .font(.system(size: 13, weight: .semibold))
+            RoweIcon("camera.fill", size: 13, weight: .semibold)
                 .foregroundStyle(.primary)
                 .frame(width: 30, height: 30)
                 .contentShape(Circle())
@@ -463,8 +460,7 @@ struct IOSCompactImagePicker<Label: View, S: InsettableShape>: View {
             IOSHaptics.shared.tap()
             expandPicker.toggle()
         } label: {
-            Image(systemName: "arrow.up.left.and.arrow.down.right")
-                .font(.system(size: 13, weight: .semibold))
+            RoweIcon("arrow.up.left.and.arrow.down.right", size: 13, weight: .semibold)
                 .foregroundStyle(.primary)
                 .frame(width: 30, height: 30)
                 .contentShape(Circle())

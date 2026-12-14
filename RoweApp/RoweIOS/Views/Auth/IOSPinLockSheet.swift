@@ -127,8 +127,7 @@ struct IOSPinLockSheet: View {
                     size: 118,
                     isPaused: store.settings.reduceAnimations
                 )
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 26, weight: .semibold))
+                RoweIcon("checkmark.circle.fill", size: 26, weight: .semibold)
                     .foregroundStyle(.green)
                     .background(Circle().fill(Color(uiColor: .systemBackground)).padding(2))
                     .offset(x: -6, y: -6)
@@ -180,8 +179,7 @@ struct IOSPinLockSheet: View {
                 .animation(.spring(response: 0.22, dampingFraction: 0.65), value: showErrorFlash)
 
                 if showErrorFlash {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 24, weight: .semibold))
+                    RoweIcon("xmark.circle.fill", size: 24, weight: .semibold)
                         .foregroundStyle(.red)
                         .background(Circle().fill(Color(uiColor: .systemBackground)).padding(2))
                         .transition(.scale(scale: 0.4).combined(with: .opacity))
@@ -255,8 +253,7 @@ struct IOSPinLockSheet: View {
                         IOSHaptics.shared.tap()
                         enteredPin.removeLast()
                     } label: {
-                        Image(systemName: "delete.left")
-                            .font(.system(size: 24, weight: .medium))
+                        RoweIcon("delete.left", size: 24, weight: .medium)
                             .foregroundStyle(enteredPin.isEmpty ? Color.secondary.opacity(0.35) : .primary)
                             .frame(width: 82, height: 82)
                             .contentShape(Circle())

@@ -56,8 +56,7 @@ struct CalendarTasksView: View {
                         }
                     } label: {
                         HStack(spacing: 6) {
-                            Image(systemName: "clock.arrow.circlepath")
-                                .font(.system(size: 11.5))
+                            RoweIcon("clock.arrow.circlepath", size: 11.5)
                             Text(showPreviousDays ? "Hide Previous Days" : "Show Previous Days")
                                 .font(.system(size: 12.5))
                         }
@@ -254,8 +253,7 @@ struct CalendarTasksView: View {
                             }
                         } label: {
                             HStack(spacing: 6) {
-                                Image(systemName: "tray.full")
-                                    .font(.system(size: 11.5))
+                                RoweIcon("tray.full", size: 11.5)
                                 Text(showDayCompleted ? "Hide Completed (\(totalFinishedCount))" : "View Completed (\(totalFinishedCount))")
                                     .font(.system(size: 12.5, weight: .medium))
                             }
@@ -418,8 +416,7 @@ struct CalendarTasksView: View {
             }
 
             HStack(spacing: 7) {
-                Image(systemName: "sparkles")
-                    .font(.system(size: 12.5, weight: .medium))
+                RoweIcon("sparkles", size: 12.5, weight: .medium)
                     .foregroundStyle(selectedAccent)
                 Text("All clear for today")
                     .font(.system(size: 13, weight: .medium))
@@ -493,8 +490,7 @@ struct CalendarTasksView: View {
                     }
 
                     if !(item.block.task?.notes.isEmpty ?? true) {
-                        Image(systemName: "doc.text")
-                            .font(.system(size: 10.5))
+                        RoweIcon("doc.text", size: 10.5)
                             .foregroundStyle(.tertiary)
                             .transition(.scale(scale: 0.78).combined(with: .opacity))
                     }
@@ -510,15 +506,13 @@ struct CalendarTasksView: View {
                     }
 
                     if item.block.task?.reminderDate != nil {
-                        Image(systemName: "alarm")
-                            .font(.system(size: 11))
+                        RoweIcon("alarm", size: 11)
                             .foregroundStyle(.secondary)
                             .transition(.scale(scale: 0.78).combined(with: .opacity))
                     }
 
                     if item.block.task?.repeatRule != nil {
-                        Image(systemName: "repeat")
-                            .font(.system(size: 11))
+                        RoweIcon("repeat", size: 11)
                             .foregroundStyle(.secondary)
                             .transition(.scale(scale: 0.78).combined(with: .opacity))
                     }
@@ -532,8 +526,7 @@ struct CalendarTasksView: View {
                 .contentShape(Rectangle())
                 .draggable("task:\(item.block.id)") {
                     HStack(spacing: 6) {
-                        Image(systemName: "checkmark.square")
-                            .font(.system(size: 11))
+                        RoweIcon("checkmark.square", size: 11)
                             .foregroundStyle(.secondary)
                         Text(item.block.content.isEmpty ? "Task" : String(item.block.content.prefix(36)))
                             .font(.system(size: 12, weight: .medium))

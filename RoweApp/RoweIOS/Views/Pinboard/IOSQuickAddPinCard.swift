@@ -119,8 +119,7 @@ struct IOSQuickAddPinCard: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 HStack(spacing: 6) {
-                    Image(systemName: "pin.fill")
-                        .font(.system(size: 13.5))
+                    RoweIcon("pin.fill", size: 13.5)
                         .foregroundStyle(resolvedAccent)
                     Text("New Pin")
                         .font(.system(size: 15, weight: .medium))
@@ -133,8 +132,7 @@ struct IOSQuickAddPinCard: View {
                     IOSHaptics.shared.tap()
                     onClose()
                 } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 12, weight: .bold))
+                    RoweIcon("xmark", size: 12, weight: .bold)
                         .foregroundStyle(.secondary)
                         .frame(width: 28, height: 28)
                         .background(Circle().fill(Color.primary.opacity(0.10)))
@@ -184,8 +182,7 @@ struct IOSQuickAddPinCard: View {
                                 attachments.removeAll { $0.id == att.id }
                             }
                         } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 9, weight: .bold))
+                            RoweIcon("xmark", size: 9, weight: .bold)
                                 .foregroundStyle(.white)
                                 .frame(width: 18, height: 18)
                                 .background(Circle().fill(.black.opacity(0.68)))
@@ -205,8 +202,7 @@ struct IOSQuickAddPinCard: View {
                 IOSHaptics.shared.tap()
                 switchMode(to: .photoPicker)
             } label: {
-                Image(systemName: attachments.isEmpty ? "photo.badge.plus" : "photo.fill")
-                    .font(.system(size: 14, weight: .medium))
+                RoweIcon(attachments.isEmpty ? "photo.badge.plus" : "photo.fill", size: 14, weight: .medium)
                     .foregroundStyle(attachments.isEmpty ? .secondary : resolvedAccent)
                     .frame(width: 32, height: 32)
                     .background(
@@ -219,8 +215,7 @@ struct IOSQuickAddPinCard: View {
             Button {
                 pasteClipboardImage()
             } label: {
-                Image(systemName: "doc.on.clipboard")
-                    .font(.system(size: 13.5, weight: .medium))
+                RoweIcon("doc.on.clipboard", size: 13.5, weight: .medium)
                     .foregroundStyle(.secondary)
                     .frame(width: 32, height: 32)
                     .background(Circle().fill(Color.primary.opacity(0.06)))
@@ -236,8 +231,7 @@ struct IOSQuickAddPinCard: View {
                 text = prev
                 DispatchQueue.main.async { isApplyingHistory = false }
             } label: {
-                Image(systemName: "arrow.uturn.backward")
-                    .font(.system(size: 13.5, weight: .medium))
+                RoweIcon("arrow.uturn.backward", size: 13.5, weight: .medium)
                     .foregroundStyle(undoStack.isEmpty ? Color.secondary.opacity(0.35) : .primary)
                     .frame(width: 28, height: 28)
             }
@@ -252,8 +246,7 @@ struct IOSQuickAddPinCard: View {
                 text = next
                 DispatchQueue.main.async { isApplyingHistory = false }
             } label: {
-                Image(systemName: "arrow.uturn.forward")
-                    .font(.system(size: 13.5, weight: .medium))
+                RoweIcon("arrow.uturn.forward", size: 13.5, weight: .medium)
                     .foregroundStyle(redoStack.isEmpty ? Color.secondary.opacity(0.35) : .primary)
                     .frame(width: 28, height: 28)
             }
@@ -321,8 +314,7 @@ struct IOSQuickAddPinCard: View {
     @ViewBuilder
     private func overlayCircleButton(systemImage: String, action: @escaping () -> Void) -> some View {
         let btn = Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.system(size: 13, weight: .semibold))
+            RoweIcon(systemImage, size: 13, weight: .semibold)
                 .foregroundStyle(.primary)
                 .frame(width: 32, height: 32)
                 .contentShape(Circle())

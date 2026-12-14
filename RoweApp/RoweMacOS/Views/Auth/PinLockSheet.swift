@@ -156,8 +156,7 @@ struct PinLockSheet: View {
                     Button {
                         deleteDigit()
                     } label: {
-                        Image(systemName: "delete.left")
-                            .font(.system(size: 15, weight: .medium))
+                        RoweIcon("delete.left", size: 15, weight: .medium)
                             .foregroundStyle(.secondary)
                             .frame(width: 56, height: 42)
                             .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))

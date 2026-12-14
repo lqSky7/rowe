@@ -174,8 +174,7 @@ struct DocumentEditorView: View {
                                                     }
                                                 } label: {
                                                     HStack(spacing: 4) {
-                                                        Image(systemName: "xmark")
-                                                            .font(.system(size: 9, weight: .bold))
+                                                        RoweIcon("xmark", size: 9, weight: .bold)
                                                         Text("Remove Page Break")
                                                             .font(.system(size: 10.5, weight: .medium))
                                                     }
@@ -571,8 +570,7 @@ struct DocumentEditorView: View {
             action()
         } label: {
             VStack(spacing: 3) {
-                Image(systemName: icon)
-                    .font(.system(size: 13.5, weight: .medium))
+                RoweIcon(icon, size: 13.5, weight: .medium)
                 Text(label)
                     .font(.system(size: 10, weight: .medium))
             }
@@ -645,8 +643,7 @@ struct DocumentEditorView: View {
             } label: {
                 HStack(spacing: 5)
                 {
-                    Image(systemName: "lock")
-                        .font(.system(size: 12, weight: .medium))
+                    RoweIcon("lock", size: 12, weight: .medium)
                     Text("Share")
                         .font(.system(size: 13, weight: .medium))
                 }
@@ -684,7 +681,7 @@ struct DocumentEditorView: View {
                 }
             }
         } label: {
-            Image(systemName: icon)
+            RoweIcon(icon, size: 15)
                 .font(.system(size: 13, weight: isActive ? .semibold : .medium))
                 .foregroundStyle(isActive ? .primary : .secondary)
                 .frame(width: 30, height: 26)
@@ -1334,8 +1331,7 @@ struct DocumentEditorView: View {
             if !store.selectedBlockIds.isEmpty {
                 HStack(spacing: 14) {
                     HStack(spacing: 6) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 15))
+                        RoweIcon("checkmark.circle.fill", size: 15)
                             .foregroundStyle(Color(hex: store.settings.accentColor.hex))
                         Text("\(store.selectedBlockIds.count) Selected")
                             .font(.system(size: 13.5, weight: .semibold))
@@ -1424,8 +1420,7 @@ struct DocumentEditorView: View {
                             isSlashMenuOpen.toggle()
                         }
                     } label: {
-                        Image(systemName: "arrow.right.circle.fill")
-                            .font(.system(size: 15.5, weight: .medium))
+                        RoweIcon("arrow.right.circle.fill", size: 15.5, weight: .medium)
                             .frame(width: 36, height: 32)
                             .contentShape(Capsule())
                     }
@@ -1438,8 +1433,7 @@ struct DocumentEditorView: View {
                         HapticsManager.shared.tap()
                         pickAndInsertImage(after: store.activeBlockId ?? visibleBlocks.last?.id)
                     } label: {
-                        Image(systemName: "photo")
-                            .font(.system(size: 15, weight: .medium))
+                        RoweIcon("photo", size: 15, weight: .medium)
                             .frame(width: 36, height: 32)
                             .contentShape(Capsule())
                     }
@@ -1453,8 +1447,7 @@ struct DocumentEditorView: View {
                             isVoiceRecorderOpen = true
                         }
                     } label: {
-                        Image(systemName: "waveform")
-                            .font(.system(size: 15, weight: .medium))
+                        RoweIcon("waveform", size: 15, weight: .medium)
                             .frame(width: 36, height: 32)
                             .contentShape(Capsule())
                     }
@@ -1469,8 +1462,7 @@ struct DocumentEditorView: View {
                             store.isRightInspectorVisible.toggle()
                         }
                     } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 15, weight: .semibold))
+                        RoweIcon("ellipsis", size: 15, weight: .semibold)
                             .frame(width: 36, height: 32)
                             .contentShape(Capsule())
                     }

@@ -186,14 +186,13 @@ struct SharePopoverView: View {
                     statusBanner = "Moved to \(folder.name)"
                 } label: {
                     HStack {
-                        Image(systemName: folder.iconName)
+                        RoweIcon(folder.iconName, size: 15)
                             .foregroundStyle(.secondary)
                         Text(folder.name)
                             .font(.system(size: 13))
                         Spacer()
                         if document.folderId == folder.id {
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 11, weight: .semibold))
+                            RoweIcon("checkmark", size: 11, weight: .semibold)
                         }
                     }
                     .padding(.horizontal, 10)
@@ -211,8 +210,7 @@ struct SharePopoverView: View {
             action()
         } label: {
             HStack(spacing: 10) {
-                Image(systemName: icon)
-                    .font(.system(size: 13))
+                RoweIcon(icon, size: 13)
                     .foregroundStyle(.secondary)
                     .frame(width: 20)
                 Text(title)

@@ -156,8 +156,7 @@ struct SlashMenuView: View {
         VStack(alignment: .leading, spacing: 0) {
             if !filterText.isEmpty {
                 HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 11))
+                    RoweIcon("magnifyingglass", size: 11)
                         .foregroundStyle(.secondary)
                     Text(submenu == .root ? "/\(filterText)" : "\(submenu.title) · \(filterText)")
                         .font(.system(size: 12.5, weight: .medium))
@@ -174,8 +173,7 @@ struct SlashMenuView: View {
                     popSubmenu()
                 } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 10.5, weight: .semibold))
+                        RoweIcon("chevron.left", size: 10.5, weight: .semibold)
                         Text(submenu.title)
                             .font(.system(size: 12.5, weight: .semibold))
                         Spacer()
@@ -221,8 +219,7 @@ struct SlashMenuView: View {
                                                 .foregroundStyle(isSelected ? .primary : .secondary)
                                                 .frame(width: 20)
                                         } else if let icon = item.icon {
-                                            Image(systemName: icon)
-                                                .font(.system(size: 13))
+                                            RoweIcon(icon, size: 13)
                                                 .foregroundStyle(isSelected ? .primary : .secondary)
                                                 .frame(width: 20)
                                         }
@@ -234,8 +231,7 @@ struct SlashMenuView: View {
                                         Spacer()
 
                                         if item.submenu != nil {
-                                            Image(systemName: "chevron.right")
-                                                .font(.system(size: 10, weight: .semibold))
+                                            RoweIcon("chevron.right", size: 10, weight: .semibold)
                                                 .foregroundStyle(.tertiary)
                                         }
                                     }

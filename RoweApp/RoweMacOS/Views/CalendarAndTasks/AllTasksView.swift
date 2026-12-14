@@ -64,8 +64,7 @@ struct AllTasksView: View {
                         store.activeTaskEditor = .create(defaultDate: Calendar.current.startOfDay(for: Date()))
                     } label: {
                         HStack(spacing: 10) {
-                            Image(systemName: "plus.circle.fill")
-                                .font(.system(size: 16))
+                            RoweIcon("plus.circle.fill", size: 16)
                                 .foregroundStyle(Color.accentColor)
                             Text("Add Task… (⌘J)")
                                 .font(.system(size: 14))

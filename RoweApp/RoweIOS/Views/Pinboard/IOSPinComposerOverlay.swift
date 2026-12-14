@@ -739,8 +739,7 @@ struct IOSPinComposerOverlay: View {
 
             if let domain = coordinator.detectedLinkDomain {
                 HStack(spacing: 5) {
-                    Image(systemName: "link")
-                        .font(.system(size: 11, weight: .bold))
+                    RoweIcon("link", size: 11, weight: .bold)
                         .foregroundStyle(resolvedAccent)
                     Text(domain)
                         .font(.system(size: 12, weight: .semibold))
@@ -779,8 +778,7 @@ struct IOSPinComposerOverlay: View {
                 HStack(spacing: 10) {
                     if coordinator.isArmedForLaunch && coordinator.hasReadyContent {
                         HStack(spacing: 4) {
-                            Image(systemName: "arrow.up")
-                                .font(.system(size: 11, weight: .bold))
+                            RoweIcon("arrow.up", size: 11, weight: .bold)
                             Text("Swipe up to pin")
                                 .font(.system(size: 12, weight: .medium))
                         }
@@ -794,8 +792,7 @@ struct IOSPinComposerOverlay: View {
                     ZStack {
                         Circle()
                             .fill(Color.primary.opacity(0.09))
-                        Image(systemName: "doc.on.clipboard")
-                            .font(.system(size: 15, weight: .semibold))
+                        RoweIcon("doc.on.clipboard", size: 15, weight: .semibold)
                             .foregroundStyle(.primary)
                     }
                     .frame(width: 36, height: 36)
@@ -804,8 +801,7 @@ struct IOSPinComposerOverlay: View {
                     ZStack {
                         Circle()
                             .fill(Color.primary.opacity(0.09))
-                        Image(systemName: "photo.on.rectangle.angled")
-                            .font(.system(size: 15.5, weight: .semibold))
+                        RoweIcon("photo.on.rectangle.angled", size: 15.5, weight: .semibold)
                             .foregroundStyle(.primary)
                     }
                     .frame(width: 36, height: 36)
@@ -815,8 +811,7 @@ struct IOSPinComposerOverlay: View {
                         ZStack {
                             Circle()
                                 .fill(resolvedAccent)
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 14.5, weight: .bold))
+                            RoweIcon("checkmark", size: 14.5, weight: .bold)
                                 .foregroundStyle(onAccentForeground)
                         }
                         .frame(width: 36, height: 36)
@@ -869,8 +864,7 @@ struct IOSPinComposerOverlay: View {
                                         coordinator.draftAttachments.removeAll { $0.id == att.id }
                                     }
                                 } label: {
-                                    Image(systemName: "xmark")
-                                        .font(.system(size: 9.5, weight: .bold))
+                                    RoweIcon("xmark", size: 9.5, weight: .bold)
                                         .foregroundStyle(.white)
                                         .frame(width: 22, height: 22)
                                         .background(Circle().fill(.black.opacity(0.62)))

@@ -602,8 +602,7 @@ private struct CrazyStackCardContent: View {
                 VStack {
                     HStack {
                         Spacer()
-                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                            .font(.system(size: 20))
+                        RoweIcon(isSelected ? "checkmark.circle.fill" : "circle", size: 20)
                             .foregroundStyle(isSelected ? accentColor : .secondary)
                             .padding(14)
                     }
@@ -677,8 +676,7 @@ private struct CrazyStackCardContent: View {
     private var pillLayout: some View {
         HStack(spacing: 8) {
             if doc.isLocked {
-                Image(systemName: "lock.fill")
-                    .font(.system(size: 12.5))
+                RoweIcon("lock.fill", size: 12.5)
                     .foregroundStyle(.secondary)
             }
             if let code = classCourseCode {
@@ -694,8 +692,7 @@ private struct CrazyStackCardContent: View {
                 .foregroundStyle(isDark ? Color.white.opacity(0.84) : .primary)
                 .lineLimit(1)
             if doc.isStarred {
-                Image(systemName: "star.fill")
-                    .font(.system(size: 11))
+                RoweIcon("star.fill", size: 11)
                     .foregroundStyle(auraColor)
             }
         }
@@ -924,8 +921,7 @@ private struct CrazyStackCardContent: View {
 
     private var miniLockedPill: some View {
         HStack(spacing: 6) {
-            Image(systemName: "lock.fill")
-                .font(.system(size: 12))
+            RoweIcon("lock.fill", size: 12)
             Text("PIN Locked")
                 .font(.system(size: 12, weight: .semibold))
         }
@@ -1487,8 +1483,7 @@ private struct CrazyHomeSectionCardContent: View {
 
     private var pillLayout: some View {
         HStack(spacing: 9) {
-            Image(systemName: item.icon)
-                .font(.system(size: 14, weight: .semibold))
+            RoweIcon(item.icon, size: 14, weight: .semibold)
                 .foregroundStyle(auraColor)
             Text(item.title)
                 .font(.system(size: 16, weight: .semibold))
@@ -1502,8 +1497,7 @@ private struct CrazyHomeSectionCardContent: View {
     private var mediumLayout: some View {
         VStack(spacing: 10) {
             HStack(spacing: 8) {
-                Image(systemName: item.icon)
-                    .font(.system(size: 15, weight: .semibold))
+                RoweIcon(item.icon, size: 15, weight: .semibold)
                     .foregroundStyle(auraColor)
                 Text(item.title)
                     .font(.system(size: 17.5, weight: .semibold))
@@ -1525,8 +1519,7 @@ private struct CrazyHomeSectionCardContent: View {
         VStack(spacing: 12) {
             VStack(spacing: 5) {
                 HStack(spacing: 8) {
-                    Image(systemName: item.icon)
-                        .font(.system(size: 16, weight: .semibold))
+                    RoweIcon(item.icon, size: 16, weight: .semibold)
                         .foregroundStyle(auraColor)
                     Text(item.title)
                         .font(.system(size: 20, weight: .semibold))
@@ -1651,8 +1644,7 @@ private struct CrazyHomeSectionCardContent: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 4) {
                     if doc.isLocked {
-                        Image(systemName: "lock.fill")
-                            .font(.system(size: 8.5))
+                        RoweIcon("lock.fill", size: 8.5)
                             .foregroundStyle(Color(white: 0.45))
                     }
                     Text(doc.displayTitle)
@@ -1693,8 +1685,7 @@ private struct CrazyHomeSectionCardContent: View {
                 .foregroundStyle(Color(white: 0.12))
                 .lineLimit(2)
             Spacer(minLength: 0)
-            Image(systemName: "bolt.horizontal.fill")
-                .font(.system(size: 11))
+            RoweIcon("bolt.horizontal.fill", size: 11)
                 .foregroundStyle(auraColor)
         }
         .padding(11)
@@ -1739,7 +1730,7 @@ private struct CrazyHomeSectionCardContent: View {
 
     private func emptySectionMiniCard(compact: Bool) -> some View {
         VStack(spacing: 6) {
-            Image(systemName: item.icon)
+            RoweIcon(item.icon, size: 15)
                 .font(.system(size: compact ? 20 : 24, weight: .medium))
                 .foregroundStyle(auraColor)
             Text(count == 0 ? "Empty" : "\(count) items")

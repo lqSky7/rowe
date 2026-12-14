@@ -113,13 +113,13 @@ struct IOSClassesView: View {
                         Label("Crazy Class View", systemImage: "sparkles.rectangle.stack")
                     }
                 } label: {
-                    Image(systemName: isCrazyClass ? "ellipsis" : "arrow.up.arrow.down")
+                    RoweIcon(isCrazyClass ? "ellipsis" : "arrow.up.arrow.down", size: 15)
                 }
                 Button {
                     IOSHaptics.shared.tap()
                     onCreateClass()
                 } label: {
-                    Image(systemName: "plus")
+                    RoweIcon("plus", size: 15)
                 }
             }
         }

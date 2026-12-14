@@ -105,8 +105,7 @@ struct IOSSettingsView: View {
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 12, weight: .semibold))
+                        RoweIcon("chevron.right", size: 12, weight: .semibold)
                             .foregroundStyle(.tertiary)
                     }
                     .padding(16)
@@ -137,8 +136,7 @@ struct IOSSettingsView: View {
 
     private func settingsRow(_ title: String, icon: String, badge: String? = nil) -> some View {
         HStack(spacing: 14) {
-            Image(systemName: icon)
-                .font(.system(size: 17))
+            RoweIcon(icon, size: 17)
                 .foregroundStyle(.secondary)
                 .frame(width: 24)
             Text(title)
@@ -153,8 +151,7 @@ struct IOSSettingsView: View {
                     .background(Capsule().fill(Color.primary.opacity(0.08)))
             }
             Spacer()
-            Image(systemName: "chevron.right")
-                .font(.system(size: 12, weight: .semibold))
+            RoweIcon("chevron.right", size: 12, weight: .semibold)
                 .foregroundStyle(.tertiary)
         }
         .padding(.vertical, 14)
@@ -239,8 +236,7 @@ private struct IOSSpaceDetailView: View {
                 PhotosPicker(selection: $selectedPhoto, matching: .images) {
                     ZStack(alignment: .bottomTrailing) {
                         IOSSpaceAvatar(space: store.space, size: 108, cornerRadius: 26)
-                        Image(systemName: "camera.fill")
-                            .font(.system(size: 14))
+                        RoweIcon("camera.fill", size: 14)
                             .foregroundStyle(.white)
                             .frame(width: 34, height: 34)
                             .background(Circle().fill(Color.black.opacity(0.8)))
@@ -703,7 +699,7 @@ private struct IOSAccountSettingsView: View {
                                 .font(.system(size: 15.5, weight: .medium))
                                 .foregroundStyle(Color.accentColor)
                             Spacer()
-                            Image(systemName: "arrow.triangle.2.circlepath")
+                            RoweIcon("arrow.triangle.2.circlepath", size: 15)
                                 .foregroundStyle(Color.accentColor)
                         }
                         .padding(16)
@@ -735,7 +731,7 @@ private struct IOSAccountSettingsView: View {
                                 .font(.system(size: 16, weight: .semibold))
                                 .foregroundStyle(Color.accentColor)
                             Spacer()
-                            Image(systemName: "person.badge.key")
+                            RoweIcon("person.badge.key", size: 15)
                                 .foregroundStyle(Color.accentColor)
                         }
                         .padding(16)

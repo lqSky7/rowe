@@ -282,8 +282,7 @@ struct ConnectionsView: View {
 
     private func serverStatusBanner(icon: String, text: String, tint: Color) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: icon)
-                .font(.system(size: 13, weight: .semibold))
+            RoweIcon(icon, size: 13, weight: .semibold)
                 .foregroundStyle(tint)
             Text(text)
                 .font(.system(size: 12.5))
@@ -341,8 +340,7 @@ struct ConnectionsView: View {
 
             // Endpoint URL pill with sibling quick-copy button (no nested Button inside Button)
             HStack(spacing: 8) {
-                Image(systemName: "link")
-                    .font(.system(size: 10.5))
+                RoweIcon("link", size: 10.5)
                     .foregroundStyle(.secondary)
                 Text(item.endpointURL)
                     .font(.system(size: 11.5, design: .monospaced))
@@ -359,8 +357,7 @@ struct ConnectionsView: View {
                         if copiedId == item.id { copiedId = nil }
                     }
                 } label: {
-                    Image(systemName: copiedId == item.id ? "checkmark" : "doc.on.doc")
-                        .font(.system(size: 11, weight: .semibold))
+                    RoweIcon(copiedId == item.id ? "checkmark" : "doc.on.doc", size: 11, weight: .semibold)
                         .foregroundStyle(copiedId == item.id ? Color.green : .secondary)
                         .frame(width: 26, height: 24)
                         .contentShape(Rectangle())
@@ -408,8 +405,7 @@ struct ConnectionsView: View {
 
     private func badgePill(_ text: String, icon: String) -> some View {
         HStack(spacing: 4) {
-            Image(systemName: icon)
-                .font(.system(size: 9.5))
+            RoweIcon(icon, size: 9.5)
             Text(text)
                 .font(.system(size: 11, weight: .medium))
                 .fixedSize()
@@ -513,8 +509,7 @@ private struct ConnectionDetailsPopover: View {
                     HapticsManager.shared.tap()
                     onClose()
                 } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 17))
+                    RoweIcon("xmark.circle.fill", size: 17)
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
@@ -637,8 +632,7 @@ private struct ConnectionDetailsPopover: View {
                                 .foregroundStyle(copiedURL ? .green : .secondary)
                                 .multilineTextAlignment(.trailing)
                                 .lineLimit(2)
-                            Image(systemName: copiedURL ? "checkmark" : "doc.on.doc")
-                                .font(.system(size: 10.5))
+                            RoweIcon(copiedURL ? "checkmark" : "doc.on.doc", size: 10.5)
                                 .foregroundStyle(copiedURL ? .green : .secondary)
                         }
                     }
@@ -729,7 +723,7 @@ private struct ConnectionDetailsPopover: View {
                             }
                         } label: {
                             HStack(spacing: 8) {
-                                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                RoweIcon(isSelected ? "checkmark.circle.fill" : "circle", size: 15)
                                     .foregroundStyle(isSelected ? Color.accentColor : .secondary)
                                     .font(.system(size: 13))
                                 Text(folder.name)
@@ -817,8 +811,7 @@ private struct ConnectionDetailsPopover: View {
                                 copiedSecret = true
                                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { copiedSecret = false }
                             } label: {
-                                Image(systemName: copiedSecret ? "checkmark" : "doc.on.doc")
-                                    .font(.system(size: 11, weight: .semibold))
+                                RoweIcon(copiedSecret ? "checkmark" : "doc.on.doc", size: 11, weight: .semibold)
                                     .foregroundStyle(copiedSecret ? .green : .secondary)
                                     .frame(width: 24, height: 22)
                             }
@@ -880,8 +873,7 @@ private struct ConnectionDetailsPopover: View {
                     HapticsManager.shared.tap()
                     onCopy()
                 } label: {
-                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                        .font(.system(size: 11, weight: .semibold))
+                    RoweIcon(copied ? "checkmark" : "doc.on.doc", size: 11, weight: .semibold)
                         .foregroundStyle(copied ? .green : .secondary)
                         .frame(width: 24, height: 22)
                 }
@@ -1044,8 +1036,7 @@ private struct ConnectionDetailsPopover: View {
 
     private func detailRow<Content: View>(icon: String, label: String, @ViewBuilder trailing: () -> Content) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: icon)
-                .font(.system(size: 12.5))
+            RoweIcon(icon, size: 12.5)
                 .foregroundStyle(.secondary)
                 .frame(width: 18)
             Text(label)

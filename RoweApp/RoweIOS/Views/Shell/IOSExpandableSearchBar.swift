@@ -185,8 +185,7 @@ struct IOSExpandableSearchBar: View {
                         store.rebuildSearchIndex()
                     }
                 } label: {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 13.5, weight: .medium))
+                    RoweIcon("slider.horizontal.3", size: 13.5, weight: .medium)
                         .foregroundStyle(.secondary)
                         .frame(width: 28, height: 28)
                         .background(Circle().fill(Color.primary.opacity(0.08)))
@@ -200,8 +199,7 @@ struct IOSExpandableSearchBar: View {
                         onCollapse()
                     }
                 } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 11.5, weight: .bold))
+                    RoweIcon("xmark", size: 11.5, weight: .bold)
                         .foregroundStyle(.secondary)
                         .frame(width: 28, height: 28)
                         .background(Circle().fill(Color.primary.opacity(0.10)))

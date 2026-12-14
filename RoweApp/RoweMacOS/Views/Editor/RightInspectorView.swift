@@ -74,8 +74,7 @@ struct RightInspectorView: View {
             .foregroundStyle(.secondary)
 
         HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 11.5))
+            RoweIcon("magnifyingglass", size: 11.5)
                 .foregroundStyle(.secondary)
             TextField("Search", text: $insertSearchText)
                 .textFieldStyle(.plain)
@@ -135,8 +134,7 @@ struct RightInspectorView: View {
                             .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75)
                     )
                     .overlay(
-                        Image(systemName: icon)
-                            .font(.system(size: 16, weight: .medium))
+                        RoweIcon(icon, size: 16, weight: .medium)
                             .foregroundStyle(.primary)
                     )
                 Text(label)
@@ -311,8 +309,7 @@ struct RightInspectorView: View {
                 store.isStyleGalleryPresented = true
             } label: {
                 HStack(spacing: 5) {
-                    Image(systemName: "square.grid.2x2.fill")
-                        .font(.system(size: 11))
+                    RoweIcon("square.grid.2x2.fill", size: 11)
                     Text("All Styles")
                         .font(.system(size: 12, weight: .medium))
                 }
@@ -329,8 +326,7 @@ struct RightInspectorView: View {
                 }
             } label: {
                 HStack(spacing: 5) {
-                    Image(systemName: "paintbrush.pointed.fill")
-                        .font(.system(size: 11))
+                    RoweIcon("paintbrush.pointed.fill", size: 11)
                     Text("Tailored Style")
                         .font(.system(size: 12, weight: .medium))
                 }
@@ -375,8 +371,7 @@ struct RightInspectorView: View {
                 store.updateDocumentStyle(docId: document.id) { $0.separatorStyle = .doodle }
             } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: "scribble")
-                        .font(.system(size: 13, weight: .semibold))
+                    RoweIcon("scribble", size: 13, weight: .semibold)
                     Text("Doodle")
                         .font(.system(size: 12.5, weight: .medium))
                 }
@@ -589,7 +584,7 @@ struct RightInspectorView: View {
     private func formatIconPill(_ title: String, icon: String, active: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 6) {
-                Image(systemName: icon).font(.system(size: 12))
+                RoweIcon(icon, size: 12)
                 Text(title).font(.system(size: 12.5, weight: active ? .semibold : .regular))
             }
             .frame(maxWidth: .infinity)
@@ -612,8 +607,7 @@ struct RightInspectorView: View {
 
     private func iconSegment(_ icon: String, active: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 12))
+            RoweIcon(icon, size: 12)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 5)
                 .background(RoundedRectangle(cornerRadius: 6).fill(active ? Color.primary.opacity(0.14) : Color.clear))
@@ -623,7 +617,7 @@ struct RightInspectorView: View {
 
     private func propertyRow(icon: String, label: String, value: String) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: icon).font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 16)
+            RoweIcon(icon, size: 12).foregroundStyle(.secondary).frame(width: 16)
             Text(label).font(.system(size: 12)).foregroundStyle(.secondary)
             Text(value).font(.system(size: 12, weight: .medium))
             Spacer()
@@ -636,7 +630,7 @@ struct RightInspectorView: View {
             action()
         } label: {
             HStack(spacing: 8) {
-                Image(systemName: icon).font(.system(size: 12))
+                RoweIcon(icon, size: 12)
                 Text(title).font(.system(size: 12.5, weight: .medium))
                 Spacer()
             }
@@ -654,7 +648,7 @@ struct RightInspectorView: View {
             action()
         } label: {
             HStack(spacing: 8) {
-                Image(systemName: icon).font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 18)
+                RoweIcon(icon, size: 12).foregroundStyle(.secondary).frame(width: 18)
                 Text(title).font(.system(size: 12.5))
                 Spacer()
                 if !shortcut.isEmpty {

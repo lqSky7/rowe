@@ -281,7 +281,7 @@ struct IOSPinboardView: View {
                             }
                         }
                     } label: {
-                        Image(systemName: "ellipsis.circle")
+                        RoweIcon("ellipsis.circle", size: 15)
                     }
                 }
             }
@@ -360,16 +360,14 @@ struct IOSPinboardView: View {
                             showBatchTagField = false
                         }
                     } label: {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 13, weight: .semibold))
+                        RoweIcon("chevron.left", size: 13, weight: .semibold)
                             .foregroundStyle(.secondary)
                             .frame(width: 30, height: 30)
                             .background(Circle().fill(Color.primary.opacity(0.08)))
                     }
                     .buttonStyle(.plain)
 
-                    Image(systemName: "number")
-                        .font(.system(size: 13, weight: .semibold))
+                    RoweIcon("number", size: 13, weight: .semibold)
                         .foregroundStyle(.secondary)
                     TextField("Add tag to \(count) pins…", text: $batchTagDraft)
                         .textInputAutocapitalization(.never)
@@ -410,8 +408,7 @@ struct IOSPinboardView: View {
                             showBatchTagField.toggle()
                         }
                     } label: {
-                        Image(systemName: showBatchTagField ? "tag.fill" : "tag")
-                            .font(.system(size: 16, weight: .medium))
+                        RoweIcon(showBatchTagField ? "tag.fill" : "tag", size: 16, weight: .medium)
                             .foregroundStyle(showBatchTagField ? resolvedAccent : .primary)
                             .frame(width: 38, height: 36)
                             .contentShape(Circle())
@@ -426,8 +423,7 @@ struct IOSPinboardView: View {
                             onOpenDoc(created.id)
                         }
                     } label: {
-                        Image(systemName: "doc.text")
-                            .font(.system(size: 16, weight: .medium))
+                        RoweIcon("doc.text", size: 16, weight: .medium)
                             .frame(width: 38, height: 36)
                             .contentShape(Circle())
                     }
@@ -437,8 +433,7 @@ struct IOSPinboardView: View {
                         IOSHaptics.shared.tap()
                         copySelectedPins(pins: pins)
                     } label: {
-                        Image(systemName: batchCopyConfirmed ? "checkmark" : "doc.on.doc")
-                            .font(.system(size: 16, weight: .medium))
+                        RoweIcon(batchCopyConfirmed ? "checkmark" : "doc.on.doc", size: 16, weight: .medium)
                             .foregroundStyle(batchCopyConfirmed ? .green : .primary)
                             .frame(width: 38, height: 36)
                             .contentShape(Circle())
@@ -452,8 +447,7 @@ struct IOSPinboardView: View {
                         exitSelectionMode()
                         showUndoToast(for: toDelete)
                     } label: {
-                        Image(systemName: "trash")
-                            .font(.system(size: 16, weight: .medium))
+                        RoweIcon("trash", size: 16, weight: .medium)
                             .foregroundStyle(hasSelection ? .red : .secondary)
                             .frame(width: 38, height: 36)
                             .contentShape(Circle())
@@ -548,16 +542,14 @@ struct IOSPinboardView: View {
                             }
                         } label: {
                             HStack(spacing: 5) {
-                                Image(systemName: "number")
-                                    .font(.system(size: 11.5, weight: .bold))
+                                RoweIcon("number", size: 11.5, weight: .bold)
                                 Text(selectedTag ?? "Tags")
                                     .font(.system(size: 12.5, weight: .semibold))
                                     .lineLimit(1)
                                 if isTagLiftPresented {
                                     Spacer()
                                 }
-                                Image(systemName: isTagLiftPresented ? "chevron.up" : "chevron.down")
-                                    .font(.system(size: 9.5, weight: .bold))
+                                RoweIcon(isTagLiftPresented ? "chevron.up" : "chevron.down", size: 9.5, weight: .bold)
                             }
                             .foregroundStyle(selectedTag != nil ? resolvedAccent : .primary)
                             .padding(.horizontal, 12)
@@ -888,8 +880,7 @@ private struct IOSPinMasonryCard: View, Equatable {
                         .fill(isSelected ? resolvedAccent : Color.black.opacity(0.36))
                         .frame(width: 24, height: 24)
                     if isSelected {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 11.5, weight: .bold))
+                        RoweIcon("checkmark", size: 11.5, weight: .bold)
                             .foregroundStyle(onAccentForeground)
                     } else {
                         Circle()
@@ -1029,8 +1020,7 @@ private struct IOSPinMasonryCard: View, Equatable {
 
             if totalCount > 1 {
                 HStack(spacing: 3) {
-                    Image(systemName: "square.stack.fill")
-                        .font(.system(size: 10, weight: .bold))
+                    RoweIcon("square.stack.fill", size: 10, weight: .bold)
                     Text("\(totalCount)")
                         .font(.system(size: 11, weight: .bold))
                 }
@@ -1050,8 +1040,7 @@ private struct IOSPinMasonryCard: View, Equatable {
         return VStack(alignment: .leading, spacing: 7) {
             if let link = pin.link {
                 HStack(spacing: 4) {
-                    Image(systemName: "link")
-                        .font(.system(size: 10.5, weight: .semibold))
+                    RoweIcon("link", size: 10.5, weight: .semibold)
                         .foregroundStyle(resolvedAccent)
                     Text(link.domain)
                         .font(.system(size: 11, weight: .semibold))
@@ -1175,8 +1164,7 @@ private struct IOSPinDetailSheet: View {
                             IOSHaptics.shared.tap()
                             dismiss()
                         } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 13, weight: .bold))
+                            RoweIcon("xmark", size: 13, weight: .bold)
                                 .foregroundStyle(.secondary)
                                 .frame(width: 36, height: 36)
                                 .contentShape(Circle())
@@ -1299,8 +1287,7 @@ private struct IOSPinDetailSheet: View {
                     IOSHaptics.shared.tap()
                     openURL(url)
                 } label: {
-                    Image(systemName: "arrow.up.right")
-                        .font(.system(size: 13, weight: .bold))
+                    RoweIcon("arrow.up.right", size: 13, weight: .bold)
                         .foregroundStyle(.primary)
                         .frame(width: 34, height: 34)
                         .background(Circle().fill(Color.primary.opacity(isDark ? 0.12 : 0.07)))
@@ -1329,8 +1316,7 @@ private struct IOSPinDetailSheet: View {
                                 store.removePinTag(id: doc.id, tag: tag)
                             }
                         } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 8.5, weight: .bold))
+                            RoweIcon("xmark", size: 8.5, weight: .bold)
                                 .foregroundStyle(.secondary)
                         }
                     }
@@ -1366,8 +1352,7 @@ private struct IOSPinDetailSheet: View {
                                 isAddingTag = false
                             }
                         } label: {
-                            Image(systemName: newTagDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "xmark" : "checkmark")
-                                .font(.system(size: 10, weight: .bold))
+                            RoweIcon(newTagDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "xmark" : "checkmark", size: 10, weight: .bold)
                                 .foregroundStyle(.primary)
                         }
                     }
@@ -1386,8 +1371,7 @@ private struct IOSPinDetailSheet: View {
                         }
                     } label: {
                         HStack(spacing: 3) {
-                            Image(systemName: "plus")
-                                .font(.system(size: 10.5, weight: .bold))
+                            RoweIcon("plus", size: 10.5, weight: .bold)
                             if pin.effectiveTags.isEmpty {
                                 Text("Tag")
                                     .font(.system(size: 12, weight: .medium))
@@ -1427,8 +1411,7 @@ private struct IOSPinDetailSheet: View {
                         copyImageAttachment(pin.attachments[safeIdx])
                     } label: {
                         VStack(spacing: 3) {
-                            Image(systemName: imageCopiedFeedback ? "checkmark" : "photo.on.rectangle")
-                                .font(.system(size: 16, weight: .semibold))
+                            RoweIcon(imageCopiedFeedback ? "checkmark" : "photo.on.rectangle", size: 16, weight: .semibold)
                             Text(imageCopiedFeedback ? "Copied" : "Image")
                                 .font(.system(size: 10, weight: .semibold))
                         }
@@ -1452,8 +1435,7 @@ private struct IOSPinDetailSheet: View {
                         HStack(spacing: 7) {
                             switch ocrState {
                             case .idle:
-                                Image(systemName: "text.viewfinder")
-                                    .font(.system(size: 15, weight: .semibold))
+                                RoweIcon("text.viewfinder", size: 15, weight: .semibold)
                                 Text("Copy Text")
                                     .font(.system(size: 15, weight: .semibold))
                             case .scanning:
@@ -1463,13 +1445,11 @@ private struct IOSPinDetailSheet: View {
                                 Text("Reading…")
                                     .font(.system(size: 15, weight: .semibold))
                             case .copied:
-                                Image(systemName: "checkmark")
-                                    .font(.system(size: 14, weight: .bold))
+                                RoweIcon("checkmark", size: 14, weight: .bold)
                                 Text("Copied Text")
                                     .font(.system(size: 15, weight: .semibold))
                             case .empty:
-                                Image(systemName: "text.magnifyingglass")
-                                    .font(.system(size: 14, weight: .semibold))
+                                RoweIcon("text.magnifyingglass", size: 14, weight: .semibold)
                                 Text("No Text Found")
                                     .font(.system(size: 14.5, weight: .semibold))
                             }
@@ -1491,8 +1471,7 @@ private struct IOSPinDetailSheet: View {
                         }
                     } label: {
                         VStack(spacing: 3) {
-                            Image(systemName: "doc.text")
-                                .font(.system(size: 16, weight: .semibold))
+                            RoweIcon("doc.text", size: 16, weight: .semibold)
                             Text("Doc")
                                 .font(.system(size: 10, weight: .semibold))
                         }
@@ -1520,8 +1499,7 @@ private struct IOSPinDetailSheet: View {
                         }
                     } label: {
                         VStack(spacing: 3) {
-                            Image(systemName: noteCopiedFeedback ? "checkmark" : "doc.on.doc")
-                                .font(.system(size: 16, weight: .semibold))
+                            RoweIcon(noteCopiedFeedback ? "checkmark" : "doc.on.doc", size: 16, weight: .semibold)
                             Text(noteCopiedFeedback ? "Copied" : "Copy")
                                 .font(.system(size: 10, weight: .semibold))
                         }
@@ -1539,8 +1517,7 @@ private struct IOSPinDetailSheet: View {
                         }
                     } label: {
                         HStack(spacing: 7) {
-                            Image(systemName: "doc.text")
-                                .font(.system(size: 15, weight: .semibold))
+                            RoweIcon("doc.text", size: 15, weight: .semibold)
                             Text("Open as Doc")
                                 .font(.system(size: 15, weight: .semibold))
                         }
@@ -1558,8 +1535,7 @@ private struct IOSPinDetailSheet: View {
                             openURL(url)
                         } label: {
                             VStack(spacing: 3) {
-                                Image(systemName: "safari")
-                                    .font(.system(size: 16, weight: .semibold))
+                                RoweIcon("safari", size: 16, weight: .semibold)
                                 Text("Open")
                                     .font(.system(size: 10, weight: .semibold))
                             }
@@ -1576,8 +1552,7 @@ private struct IOSPinDetailSheet: View {
                             onDeleted()
                         } label: {
                             VStack(spacing: 3) {
-                                Image(systemName: "trash")
-                                    .font(.system(size: 16, weight: .semibold))
+                                RoweIcon("trash", size: 16, weight: .semibold)
                                 Text("Delete")
                                     .font(.system(size: 10, weight: .semibold))
                             }

@@ -171,8 +171,7 @@ struct BlockRowView: View, Equatable {
                 Circle()
                     .fill(Color.accentColor)
                     .frame(width: 17, height: 17)
-                Image(systemName: "checkmark")
-                    .font(.system(size: 9, weight: .bold))
+                RoweIcon("checkmark", size: 9, weight: .bold)
                     .foregroundStyle(prefersDarkCheck ? Color.black.opacity(0.88) : Color.white)
                     .transition(.scale(scale: 0.5).combined(with: .opacity))
             } else {
@@ -201,8 +200,7 @@ struct BlockRowView: View, Equatable {
         }
         .draggable("block:\(block.id)") {
             HStack(spacing: 6) {
-                Image(systemName: "line.3.horizontal")
-                    .font(.system(size: 11))
+                RoweIcon("line.3.horizontal", size: 11)
                     .foregroundStyle(.secondary)
                 Text(block.content.isEmpty ? "Block" : String(block.content.prefix(36)))
                     .font(.system(size: 12, weight: .medium))
@@ -445,8 +443,7 @@ struct BlockRowView: View, Equatable {
                     VStack(alignment: .leading, spacing: 6) {
                         ForEach(Array(formulas.enumerated()), id: \.offset) { _, latex in
                             HStack(spacing: 8) {
-                                Image(systemName: "function")
-                                    .font(.system(size: 11, weight: .medium))
+                                RoweIcon("function", size: 11, weight: .medium)
                                     .foregroundStyle(pageInkColor.opacity(0.45))
                                 RowePassThroughHorizontalScrollContainer(showsIndicators: false) {
                                     RoweMathView(latex: latex, fontSize: 15.5, inkColor: pageInkColor)
@@ -549,8 +546,7 @@ struct BlockRowView: View, Equatable {
                     store.updateBlock(in: documentId, blockId: block.id) { $0.isToggleExpanded.toggle() }
                 }
             } label: {
-                Image(systemName: "arrowtriangle.right.fill")
-                    .font(.system(size: 9))
+                RoweIcon("arrowtriangle.right.fill", size: 9)
                     .foregroundStyle(.secondary)
                     .rotationEffect(.degrees(block.isToggleExpanded ? 90 : 0))
                     .animation(.spring(response: 0.25, dampingFraction: 0.78), value: block.isToggleExpanded)
@@ -710,7 +706,7 @@ struct BlockRowView: View, Equatable {
                 )
             } else {
                 HStack(spacing: 8) {
-                    Image(systemName: "photo")
+                    RoweIcon("photo", size: 15)
                         .foregroundStyle(pageInkColor.opacity(0.45))
                     Text("Image unavailable")
                         .font(.system(size: 12.5))
@@ -752,8 +748,7 @@ struct BlockRowView: View, Equatable {
 
     private var urlBlockView: some View {
         HStack(spacing: 10) {
-            Image(systemName: "link.circle.fill")
-                .font(.system(size: 18))
+            RoweIcon("link.circle.fill", size: 18)
                 .foregroundStyle(.secondary)
             TextField("https://...", text: Binding(
                 get: { block.urlString ?? block.content },
@@ -937,8 +932,7 @@ struct BlockRowView: View, Equatable {
                                                     editingCellCoord = TableCellCoord(row: activeCoord?.row ?? 0, col: colIdx - 1)
                                                     focusedTableCell = editingCellCoord
                                                 } label: {
-                                                    Image(systemName: "arrow.left")
-                                                        .font(.system(size: 8.5, weight: .bold))
+                                                    RoweIcon("arrow.left", size: 8.5, weight: .bold)
                                                 }
                                                 .buttonStyle(.plain)
                                                 .disabled(colIdx == 0)
@@ -962,8 +956,7 @@ struct BlockRowView: View, Equatable {
                                                     editingCellCoord = TableCellCoord(row: activeCoord?.row ?? 0, col: colIdx + 1)
                                                     focusedTableCell = editingCellCoord
                                                 } label: {
-                                                    Image(systemName: "arrow.right")
-                                                        .font(.system(size: 8.5, weight: .bold))
+                                                    RoweIcon("arrow.right", size: 8.5, weight: .bold)
                                                 }
                                                 .buttonStyle(.plain)
                                                 .disabled(colIdx >= colCount - 1)
@@ -996,8 +989,7 @@ struct BlockRowView: View, Equatable {
                                                     editingCellCoord = TableCellCoord(row: rowIdx - 1, col: activeCoord?.col ?? 0)
                                                     focusedTableCell = editingCellCoord
                                                 } label: {
-                                                    Image(systemName: "chevron.up")
-                                                        .font(.system(size: 7.5, weight: .bold))
+                                                    RoweIcon("chevron.up", size: 7.5, weight: .bold)
                                                 }
                                                 .buttonStyle(.plain)
                                                 .help("Move Row Up")
@@ -1014,8 +1006,7 @@ struct BlockRowView: View, Equatable {
                                                     editingCellCoord = TableCellCoord(row: rowIdx + 1, col: activeCoord?.col ?? 0)
                                                     focusedTableCell = editingCellCoord
                                                 } label: {
-                                                    Image(systemName: "chevron.down")
-                                                        .font(.system(size: 7.5, weight: .bold))
+                                                    RoweIcon("chevron.down", size: 7.5, weight: .bold)
                                                 }
                                                 .buttonStyle(.plain)
                                                 .help("Move Row Down")
@@ -1120,8 +1111,7 @@ struct BlockRowView: View, Equatable {
                             } label: {
                                 VStack {
                                     Spacer(minLength: 4)
-                                    Image(systemName: "plus")
-                                        .font(.system(size: 11, weight: .semibold))
+                                    RoweIcon("plus", size: 11, weight: .semibold)
                                         .foregroundStyle(.secondary)
                                     Spacer(minLength: 4)
                                 }
@@ -1145,8 +1135,7 @@ struct BlockRowView: View, Equatable {
                         } label: {
                             HStack(spacing: 4) {
                                 Spacer()
-                                Image(systemName: "plus")
-                                    .font(.system(size: 10, weight: .semibold))
+                                RoweIcon("plus", size: 10, weight: .semibold)
                                 Text("Row")
                                     .font(.system(size: 11, weight: .medium))
                                 Spacer()
@@ -1277,8 +1266,7 @@ struct BlockRowView: View, Equatable {
                 minWidth: 165,
                 helpText: "Table Header Options"
             ) {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 11, weight: .medium))
+                RoweIcon("slider.horizontal.3", size: 11, weight: .medium)
                     .foregroundStyle(.secondary)
                     .frame(width: 24, height: 22)
                     .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.05)))
@@ -1292,8 +1280,7 @@ struct BlockRowView: View, Equatable {
             HapticsManager.shared.tap()
             action()
         } label: {
-            Image(systemName: icon)
-                .font(.system(size: 10, weight: .semibold))
+            RoweIcon(icon, size: 10, weight: .semibold)
                 .foregroundStyle(disabled ? Color.secondary.opacity(0.35) : (destructive ? Color.red : Color.primary))
                 .frame(width: 20, height: 20)
                 .contentShape(Rectangle())
@@ -1382,7 +1369,7 @@ struct BlockRowView: View, Equatable {
                     Spacer()
 
                     HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(.secondary)
+                        RoweIcon("magnifyingglass", size: 11).foregroundStyle(.secondary)
                         TextField("Filter…", text: $collectionSearch)
                             .textFieldStyle(.plain)
                             .font(.system(size: 12))
@@ -1432,8 +1419,7 @@ struct BlockRowView: View, Equatable {
                                     .frame(width: 34)
                                 ForEach(Array(collection.columns.enumerated()), id: \.element.id) { colIdx, col in
                                     HStack(spacing: 4) {
-                                        Image(systemName: iconForFieldType(col.type))
-                                            .font(.system(size: 10.5))
+                                        RoweIcon(iconForFieldType(col.type), size: 10.5)
                                             .foregroundStyle(.secondary)
                                         Text(col.title)
                                             .font(.system(size: 12, weight: .medium))
@@ -1444,7 +1430,7 @@ struct BlockRowView: View, Equatable {
                                             Button {
                                                 store.updateBlock(in: documentId, blockId: block.id) { $0.collectionData?.moveColumn(id: col.id, delta: -1) }
                                             } label: {
-                                                Image(systemName: "arrow.left").font(.system(size: 8.5, weight: .semibold))
+                                                RoweIcon("arrow.left", size: 8.5, weight: .semibold)
                                             }
                                             .buttonStyle(.plain)
                                             .disabled(colIdx == 0)
@@ -1453,7 +1439,7 @@ struct BlockRowView: View, Equatable {
                                             Button {
                                                 store.updateBlock(in: documentId, blockId: block.id) { $0.collectionData?.moveColumn(id: col.id, delta: 1) }
                                             } label: {
-                                                Image(systemName: "arrow.right").font(.system(size: 8.5, weight: .semibold))
+                                                RoweIcon("arrow.right", size: 8.5, weight: .semibold)
                                             }
                                             .buttonStyle(.plain)
                                             .disabled(colIdx >= collection.columns.count - 1)
@@ -1518,8 +1504,7 @@ struct BlockRowView: View, Equatable {
                                                         }
                                                     }
                                                 } label: {
-                                                    Image(systemName: checked ? "checkmark.square.fill" : "square")
-                                                        .font(.system(size: 13.5))
+                                                    RoweIcon(checked ? "checkmark.square.fill" : "square", size: 13.5)
                                                         .foregroundStyle(checked ? Color.accentColor : .secondary)
                                                 }
                                                 .buttonStyle(.plain)
@@ -1772,7 +1757,7 @@ private struct MacCachedDocumentImageView: View {
                     }
             } else if failedToDecode {
                 HStack(spacing: 8) {
-                    Image(systemName: "photo")
+                    RoweIcon("photo", size: 15)
                         .foregroundStyle(pageInkColor.opacity(0.45))
                     Text("Image unavailable")
                         .font(.system(size: 12.5))

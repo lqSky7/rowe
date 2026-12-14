@@ -1200,8 +1200,7 @@ public struct RoweIsometricEmptyStateView: View {
                         HStack(spacing: 7) {
                             Text(actionTitle)
                                 .font(.system(size: 13.5, weight: .medium))
-                            Image(systemName: "arrow.right")
-                                .font(.system(size: 11.5, weight: .semibold))
+                            RoweIcon("arrow.right", size: 11.5, weight: .semibold)
                         }
                         .foregroundStyle(.primary)
                         .padding(.horizontal, 16)
@@ -1242,8 +1241,7 @@ public struct RoweIsometricEmptyStateView: View {
                             HStack(spacing: 5) {
                                 Text(actionTitle)
                                     .font(.system(size: 12, weight: .medium))
-                                Image(systemName: "arrow.right")
-                                    .font(.system(size: 10, weight: .semibold))
+                                RoweIcon("arrow.right", size: 10, weight: .semibold)
                             }
                             .foregroundStyle(.primary)
                             .padding(.top, 3)

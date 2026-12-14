@@ -177,8 +177,7 @@ public struct RoweOnboardingView: View {
                             }
                         } label: {
                             HStack(spacing: 4) {
-                                Image(systemName: "chevron.left")
-                                    .font(.system(size: 11, weight: .semibold))
+                                RoweIcon("chevron.left", size: 11, weight: .semibold)
                                 Text("Back")
                                     .font(.system(size: 12.5, weight: .medium))
                             }
@@ -246,8 +245,7 @@ public struct RoweOnboardingView: View {
                         HStack(spacing: 8) {
                             Text("Continue")
                                 .font(.system(size: 15.5, weight: .semibold))
-                            Image(systemName: "arrow.right")
-                                .font(.system(size: 14, weight: .semibold))
+                            RoweIcon("arrow.right", size: 14, weight: .semibold)
                         }
                         .foregroundStyle(colorScheme == .dark ? Color.black : Color.white)
                         .frame(maxWidth: .infinity)
@@ -430,8 +428,7 @@ public struct RoweOnboardingView: View {
     ) -> some View {
         Button(action: action) {
             HStack(spacing: 6) {
-                Image(systemName: icon)
-                    .font(.system(size: 12, weight: .semibold))
+                RoweIcon(icon, size: 12, weight: .semibold)
                 Text(title)
                     .font(.system(size: 13, weight: .medium))
             }
@@ -580,8 +577,7 @@ public struct RoweOnboardingView: View {
 
             if let err = store.authErrorMessage, !err.isEmpty {
                 HStack(spacing: 6) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 11.5))
+                    RoweIcon("exclamationmark.triangle.fill", size: 11.5)
                     Text(err)
                         .font(.system(size: 12, weight: .medium))
                 }
@@ -668,8 +664,7 @@ public struct RoweOnboardingView: View {
 
     private func authFieldRow<Content: View>(icon: String, @ViewBuilder field: () -> Content) -> some View {
         HStack(spacing: 11) {
-            Image(systemName: icon)
-                .font(.system(size: 13.5, weight: .medium))
+            RoweIcon(icon, size: 13.5, weight: .medium)
                 .foregroundStyle(.secondary)
                 .frame(width: 18)
             field()

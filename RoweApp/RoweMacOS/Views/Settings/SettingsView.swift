@@ -150,8 +150,7 @@ struct SettingsView: View {
             store.selectedSettingsSectionId = cat.rawValue
         } label: {
             HStack(spacing: 9) {
-                Image(systemName: cat.icon)
-                    .font(.system(size: 13))
+                RoweIcon(cat.icon, size: 13)
                     .foregroundStyle(selected ? .primary : .secondary)
                     .frame(width: 18)
                 Text(cat.rawValue)
