@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.67",
+          "buildVersion": "63",
+          "date": "2026-12-14",
+          "localizedDescription": "Crazy All Docs View now transforms the entire Home tab + fixed mid-screen stuck drag in both CrazyTask and Crazy Pinboard composers when pausing or slowing down",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.67/Rowe-1.0.67.ipa",
+          "size": 10920688,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.66",
           "buildVersion": "62",
           "date": "2026-12-13",
