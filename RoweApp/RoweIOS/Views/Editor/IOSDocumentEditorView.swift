@@ -106,7 +106,6 @@ struct IOSDocumentEditorView: View {
 
     var body: some View {
         let isPinchingOutOfDoc = pinchDismissScale < 0.995
-        let pinchCornerRadius = max(0, (1.0 - pinchDismissScale) * 120)
 
         ZStack {
             if isPinchingOutOfDoc {
@@ -127,7 +126,6 @@ struct IOSDocumentEditorView: View {
                         .transition(.opacity.combined(with: .scale(scale: 0.985)))
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: pinchCornerRadius, style: .continuous))
             .scaleEffect(pinchDismissScale)
             .shadow(color: .black.opacity(isPinchingOutOfDoc ? 0.45 : 0), radius: 28, y: 12)
         }
@@ -171,6 +169,7 @@ struct IOSDocumentEditorView: View {
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(isBlockSelectionMode)
         .toolbarColorScheme(chromeColorScheme, for: .navigationBar)
+        .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
         .background(IOSTabBarDismissRevealBridge())
         .toolbar {
             editorToolbarContent
@@ -827,6 +826,7 @@ struct IOSDocumentEditorView: View {
                 DocumentScrollPositionStore.shared.save(offset: scrollState.currentScrollY, for: document.id, immediate: true)
             }
             .scrollDismissesKeyboard(.interactively)
+            .iosEditorNoScrollEdgeEffect()
             .iosPullDownToSearch(isPresented: $store.isQuickOpenPresented, reduceMotion: reduceMotion)
             .onChange(of: pendingScrollBlockId) { _, target in
                 guard let target else { return }
@@ -4505,5 +4505,20 @@ private struct IOSDocumentPhotoViewer: View {
                 decodedImage = UIImage(cgImage: cg)
             }
         }
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func iosEditorNoScrollEdgeEffect() -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            self.scrollEdgeEffectHidden(true, for: [.top, .bottom])
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
     }
 }
