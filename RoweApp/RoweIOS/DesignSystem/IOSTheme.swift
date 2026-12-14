@@ -62,7 +62,7 @@ enum IOSTheme {
         }
     }
 
-    private static let uiFontCache: NSCache<NSString, UIFont> = {
+    nonisolated(unsafe) private static let uiFontCache: NSCache<NSString, UIFont> = {
         let c = NSCache<NSString, UIFont>()
         c.countLimit = 256
         return c
