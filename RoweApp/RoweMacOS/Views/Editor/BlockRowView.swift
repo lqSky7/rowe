@@ -1818,7 +1818,7 @@ private struct MacCachedDocumentImageView: View {
 
 /// Horizontal-only `NSScrollView` wrapper that forwards all vertical `scrollWheel` events directly
 /// to the outer document `NSScrollView`, eliminating trackpad scroll resistance over tables & collections.
-private final class RowePassThroughHorizontalNSScrollView: NSScrollView {
+final class RowePassThroughHorizontalNSScrollView: NSScrollView {
     override func scrollWheel(with event: NSEvent) {
         let canScrollH = (documentView?.frame.width ?? 0) > contentView.bounds.width + 1
         if !canScrollH || abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX) {
@@ -1902,7 +1902,7 @@ private struct RoweStaticTableView: NSViewRepresentable {
     }
 }
 
-private final class RoweStaticTableNSView: NSView {
+final class RoweStaticTableNSView: NSView {
     private var table: TableData = TableData()
     private var evaluated: [[EvaluatedTableCell]]?
     private var colWidths: [CGFloat] = []
