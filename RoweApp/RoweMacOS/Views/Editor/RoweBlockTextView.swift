@@ -1409,6 +1409,8 @@ final class RoweStaticTextNSView: NSView {
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
         textContainer.lineFragmentPadding = 2
         layoutManager.addTextContainer(textContainer)
         textStorage.addLayoutManager(layoutManager)

@@ -1915,9 +1915,35 @@ final class RoweStaticTableNSView: NSView {
     private let headerH: CGFloat = 22
     private let minRowH: CGFloat = 30
 
+    private var lastTableSig: Int = 0
+
     override var isFlipped: Bool { true }
 
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
     func update(table: TableData, evaluated: [[EvaluatedTableCell]]?, colWidths: [CGFloat], inkColor: NSColor) {
+        var hasher = Hasher()
+        hasher.combine(table.cells.count)
+        hasher.combine(colWidths.count)
+        hasher.combine(table.hasHeaderRow)
+        hasher.combine(table.hasHeaderColumn)
+        hasher.combine(evaluated?.count ?? 0)
+        for r in 0..<table.cells.count {
+            for c in 0..<table.cells[r].count {
+                hasher.combine(table.cells[r][c].rawContent)
+            }
+        }
+        let sig = hasher.finalize()
+        if sig == lastTableSig && !rowHeights.isEmpty {
+            return
+        }
+        lastTableSig = sig
         self.table = table
         self.evaluated = evaluated
         self.colWidths = colWidths

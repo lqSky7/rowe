@@ -1097,7 +1097,7 @@ struct MacVirtualizedDocumentCanvas: NSViewRepresentable {
 
         // Active recycled subviews keyed by block.id
         private var mountedViews: [String: NSView] = [:]
-        private var titleHostingView: NSHostingView<AnyView>?
+        private var titleField: NSTextField?
 
         // Pools for native NSView recycling
         private var textPool: [RoweStaticTextNSView] = []
@@ -1125,7 +1125,7 @@ struct MacVirtualizedDocumentCanvas: NSViewRepresentable {
                 object: scrollView.contentView,
                 queue: .main
             ) { [weak self] _ in
-                Task { @MainActor in
+                MainActor.assumeIsolated {
                     guard let self else { return }
                     self.layoutVisibleRows()
                     if !self.isRestoringScroll, let sv = self.scrollView {
@@ -1275,28 +1275,25 @@ struct MacVirtualizedDocumentCanvas: NSViewRepresentable {
                 lastIdx += 1
             }
 
-            // Title view at top
+            // Native NSTextField title at top (zero NSHostingView)
             if minY < 120 {
-                if titleHostingView == nil {
-                    let titleView = TextField(
-                        "Page Title",
-                        text: Binding(
-                            get: { self.parent.document.title },
-                            set: { self.parent.store.updateDocumentTitle(docId: self.parent.document.id, title: $0) }
-                        ),
-                        axis: .vertical
-                    )
-                    .textFieldStyle(.plain)
-                    .font(CraftTheme.font(for: .title, family: self.parent.document.style.fontFamily, isBold: true))
-                    .foregroundStyle(self.parent.pageTextColor)
-                    let hv = NSHostingView(rootView: AnyView(titleView))
-                    cv.addSubview(hv)
-                    titleHostingView = hv
+                if titleField == nil {
+                    let tf = NSTextField(string: parent.document.title)
+                    tf.isBordered = false
+                    tf.drawsBackground = false
+                    tf.focusRingType = .none
+                    tf.font = CraftTheme.nsFont(for: .title, family: parent.document.style.fontFamily, isBold: true)
+                    tf.textColor = NSColor(parent.pageTextColor)
+                    cv.addSubview(tf)
+                    titleField = tf
                 }
-                titleHostingView?.frame = NSRect(x: originX + 27, y: 56, width: rowW - 27, height: 42)
-                titleHostingView?.isHidden = false
+                if titleField?.stringValue != parent.document.title && titleField?.currentEditor() == nil {
+                    titleField?.stringValue = parent.document.title
+                }
+                titleField?.frame = NSRect(x: originX + 27, y: 56, width: rowW - 27, height: 42)
+                titleField?.isHidden = false
             } else {
-                titleHostingView?.isHidden = true
+                titleField?.isHidden = true
             }
 
             var neededIds = Set<String>()
@@ -1496,7 +1493,14 @@ private final class MacNativeCardNSView: NSView {
 
 private final class MacNativeSeparatorNSView: NSView {
     private var inkColor: NSColor = .labelColor
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
+    }
+    required init?(coder: NSCoder) { fatalError() }
     func configure(inkColor: NSColor) {
+        guard self.inkColor != inkColor else { return }
         self.inkColor = inkColor
         needsDisplay = true
     }
@@ -1512,7 +1516,15 @@ private final class MacNativeCodeNSView: NSView {
     var onTap: (() -> Void)?
     override var isFlipped: Bool { true }
 
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
     func configure(code: String, inkColor: NSColor) {
+        guard self.code != code || self.inkColor != inkColor else { return }
         self.code = code
         self.inkColor = inkColor
         needsDisplay = true
@@ -1534,50 +1546,51 @@ private final class MacNativeCodeNSView: NSView {
 }
 
 private final class MacNativeImageNSView: NSView {
-    private var cgImage: CGImage?
     private var currentCacheId: String = ""
     private var decodeTask: Task<Void, Never>?
+    private let imgLayer = CALayer()
     override var isFlipped: Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.addSublayer(imgLayer)
+        imgLayer.cornerRadius = 12
+        imgLayer.masksToBounds = true
+        imgLayer.contentsGravity = .resizeAspectFill
+        imgLayer.backgroundColor = NSColor.labelColor.withAlphaComponent(0.06).cgColor
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        imgLayer.frame = NSRect(x: 0, y: 0, width: bounds.width, height: max(1, bounds.height - 24))
+        CATransaction.commit()
+    }
 
     func configure(block: Block, largeImages: Bool, inkColor: NSColor) {
         _ = inkColor
         guard let b64 = block.imageBase64, !b64.isEmpty else {
-            cgImage = nil
+            imgLayer.contents = nil
             currentCacheId = ""
-            needsDisplay = true
             return
         }
         let maxPixel = largeImages ? 1800 : 960
         let cid = "mac-doc-img-\(block.id)-\(maxPixel)-\(b64.count)-\(b64.prefix(16))"
-        if cid == currentCacheId && cgImage != nil { return }
+        if cid == currentCacheId && imgLayer.contents != nil { return }
         currentCacheId = cid
         if let hit = PinDecodedImageCache.shared.cachedCGImage(id: cid, maxPixel: maxPixel) {
-            cgImage = hit
-            needsDisplay = true
+            imgLayer.contents = hit
             return
         }
-        cgImage = nil
-        needsDisplay = true
+        imgLayer.contents = nil
         decodeTask?.cancel()
         decodeTask = Task { @MainActor [weak self] in
             let decoded = await PinDecodedImageCache.shared.decodeIfNeeded(id: cid, base64: b64, maxPixel: maxPixel)
             guard !Task.isCancelled, let self, self.currentCacheId == cid else { return }
-            self.cgImage = decoded
-            self.needsDisplay = true
-        }
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let imgRect = NSRect(x: 0, y: 0, width: bounds.width, height: max(1, bounds.height - 24))
-        let path = NSBezierPath(roundedRect: imgRect, xRadius: 12, yRadius: 12)
-        if let cg = cgImage, let ctx = NSGraphicsContext.current?.cgContext {
-            ctx.saveGState()
-            path.addClip()
-            ctx.draw(cg, in: imgRect)
-            ctx.restoreGState()
-        } else {
-            NSColor.labelColor.withAlphaComponent(0.06).setFill()
-            path.fill()
+            self.imgLayer.contents = decoded
         }
     }
 }
