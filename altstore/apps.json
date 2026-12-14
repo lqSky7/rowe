@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.70",
+          "buildVersion": "66",
+          "date": "2026-12-14",
+          "localizedDescription": "Crazy Home two-level pinch-in Sections stack (All Docs, Folders, MCP Connections, Shared, Deleted), toggleable Crazy Class View, and subtle native spring iOS tab switch transitions",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.70/Rowe-1.0.70.ipa",
+          "size": 11106993,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.69",
           "buildVersion": "65",
           "date": "2026-12-14",
