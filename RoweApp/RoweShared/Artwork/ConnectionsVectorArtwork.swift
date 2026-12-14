@@ -83,7 +83,7 @@ public struct RowePaperPatternOverlay: View {
     public var body: some View {
         if pattern != .none, let tile = Self.cachedTile(pattern: pattern, spacing: spacing, opacityBoost: opacityBoost) {
             Rectangle()
-                .fill(ImagePaint(image: Image(decorative: tile, scale: 1.0), scale: 1.0))
+                .fill(ImagePaint(image: Image(decorative: tile, scale: 1.0).renderingMode(.template), scale: 1.0))
                 .foregroundStyle(inkColor)
                 .allowsHitTesting(false)
         }

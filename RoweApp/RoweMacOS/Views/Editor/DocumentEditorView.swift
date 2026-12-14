@@ -23,7 +23,6 @@ struct DocumentEditorView: View {
     @State private var slashTargetBlockId: String?
     @State private var slashCaretWindowRect: CGRect?
     @State private var frameStore = BlockFrameStore()
-    @State private var scrollPosition = ScrollPosition()
     @State private var isSharePopoverOpen = false
     @State private var isVoiceRecorderOpen = false
     @State private var voiceTargetBlockId: String? = nil
@@ -175,11 +174,6 @@ struct DocumentEditorView: View {
                                                             )
                                                             .equatable()
                                                             .id(block.id)
-                                                            .onGeometryChange(for: CGRect.self) { geo in
-                                                                geo.frame(in: .named("editorScrollContent"))
-                                                            } action: { rect in
-                                                                frameStore.frames[block.id] = rect
-                                                            }
                                                         }
                                                     }
 
@@ -279,21 +273,16 @@ struct DocumentEditorView: View {
                                             }
                                     )
                                 }
-                                .scrollPosition($scrollPosition)
-                                .onScrollGeometryChange(for: Double.self) { geo in
-                                    max(0, Double(geo.contentOffset.y + geo.contentInsets.top))
-                                } action: { _, newY in
-                                    guard !frameStore.isRestoringScroll else { return }
-                                    frameStore.currentScrollY = newY
-                                    DocumentScrollPositionStore.shared.save(offset: newY, for: document.id)
-                                }
-                                .onAppear {
-                                    restoreScrollPosition(for: document.id)
-                                }
-                                .onChange(of: document.id) { oldId, newId in
+                                .background(
+                                    MacScrollControllerBridge(
+                                        documentId: document.id,
+                                        hasExplicitScrollTarget: scrollTargetBlockId != nil,
+                                        frameStore: frameStore
+                                    )
+                                )
+                                .onChange(of: document.id) { oldId, _ in
                                     store.flushPendingTextEdit()
                                     DocumentScrollPositionStore.shared.save(offset: frameStore.currentScrollY, for: oldId, immediate: true)
-                                    restoreScrollPosition(for: newId)
                                 }
                                 .onDisappear {
                                     store.flushPendingTextEdit()
@@ -983,33 +972,89 @@ struct DocumentEditorView: View {
         _ = store.insertImageBlock(in: document.id, after: targetId, imageBase64: b64)
     }
 
-    private func restoreScrollPosition(for docId: String) {
-        frameStore.activeDocumentId = docId
-        guard scrollTargetBlockId == nil else {
-            frameStore.isRestoringScroll = false
-            return
+    private struct MacScrollControllerBridge: NSViewRepresentable {
+        let documentId: String
+        let hasExplicitScrollTarget: Bool
+        let frameStore: BlockFrameStore
+
+        func makeCoordinator() -> Coordinator {
+            Coordinator(frameStore: frameStore)
         }
-        let savedY = DocumentScrollPositionStore.shared.offset(for: docId)
-        frameStore.currentScrollY = savedY
-        frameStore.isRestoringScroll = true
-        if savedY > 1 {
-            DispatchQueue.main.async {
-                guard frameStore.activeDocumentId == docId else { return }
-                scrollPosition.scrollTo(y: CGFloat(savedY))
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                    guard frameStore.activeDocumentId == docId else { return }
-                    scrollPosition.scrollTo(y: CGFloat(savedY))
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
-                        if frameStore.activeDocumentId == docId {
-                            frameStore.isRestoringScroll = false
-                        }
-                    }
+
+        func makeNSView(context: Context) -> NSView {
+            let v = NSView(frame: .zero)
+            v.isHidden = true
+            return v
+        }
+
+        func updateNSView(_ nsView: NSView, context: Context) {
+            context.coordinator.attachIfNeeded(to: nsView, documentId: documentId, hasExplicitScrollTarget: hasExplicitScrollTarget)
+        }
+
+        @MainActor
+        final class Coordinator: NSObject {
+            let frameStore: BlockFrameStore
+            private weak var scrollView: NSScrollView?
+            nonisolated(unsafe) private var boundsObserver: NSObjectProtocol?
+            private var lastRestoredDocId: String?
+
+            init(frameStore: BlockFrameStore) {
+                self.frameStore = frameStore
+            }
+
+            deinit {
+                if let obs = boundsObserver {
+                    NotificationCenter.default.removeObserver(obs)
                 }
             }
-        } else {
-            DispatchQueue.main.async {
-                scrollPosition.scrollTo(edge: .top)
-                frameStore.isRestoringScroll = false
+
+            func attachIfNeeded(to view: NSView, documentId: String, hasExplicitScrollTarget: Bool) {
+                if scrollView == nil {
+                    var cur: NSView? = view.superview
+                    while let v = cur {
+                        if let sv = v as? NSScrollView {
+                            scrollView = sv
+                            sv.contentView.postsBoundsChangedNotifications = true
+                            boundsObserver = NotificationCenter.default.addObserver(
+                                forName: NSView.boundsDidChangeNotification,
+                                object: sv.contentView,
+                                queue: .main
+                            ) { [weak self, weak sv] _ in
+                                Task { @MainActor in
+                                    guard let self, let sv, !self.frameStore.isRestoringScroll else { return }
+                                    let y = max(0, Double(sv.contentView.bounds.origin.y + sv.contentInsets.top))
+                                    self.frameStore.currentScrollY = y
+                                    DocumentScrollPositionStore.shared.save(offset: y, for: self.frameStore.activeDocumentId)
+                                }
+                            }
+                            break
+                        }
+                        cur = v.superview
+                    }
+                }
+
+                guard lastRestoredDocId != documentId else { return }
+                lastRestoredDocId = documentId
+                frameStore.activeDocumentId = documentId
+
+                guard !hasExplicitScrollTarget, let sv = scrollView else {
+                    frameStore.isRestoringScroll = false
+                    return
+                }
+                let savedY = DocumentScrollPositionStore.shared.offset(for: documentId)
+                frameStore.currentScrollY = savedY
+                guard savedY > 1 else {
+                    frameStore.isRestoringScroll = false
+                    return
+                }
+                frameStore.isRestoringScroll = true
+                DispatchQueue.main.async { [weak self, weak sv] in
+                    guard let self, let sv, self.frameStore.activeDocumentId == documentId else { return }
+                    let targetY = CGFloat(savedY) - sv.contentInsets.top
+                    sv.contentView.scroll(to: NSPoint(x: 0, y: max(0, targetY)))
+                    sv.reflectScrolledClipView(sv.contentView)
+                    self.frameStore.isRestoringScroll = false
+                }
             }
         }
     }

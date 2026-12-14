@@ -448,7 +448,7 @@ struct BlockRowView: View, Equatable {
                                 Image(systemName: "function")
                                     .font(.system(size: 11, weight: .medium))
                                     .foregroundStyle(pageInkColor.opacity(0.45))
-                                ScrollView(.horizontal, showsIndicators: false) {
+                                RowePassThroughHorizontalScrollContainer(showsIndicators: false) {
                                     RoweMathView(latex: latex, fontSize: 15.5, inkColor: pageInkColor)
                                         .padding(.vertical, 2)
                                 }
@@ -896,7 +896,7 @@ struct BlockRowView: View, Equatable {
             let colWidths = computedTableColumnWidths(table: table, evaluated: evaluated)
             let totalGridWidth = colWidths.reduce(0, +) + 28
             let activeCoord = editingCellCoord
-            let showControls = activeCoord != nil || isHovered || isActiveBlock
+            let showControls = activeCoord != nil
 
             VStack(alignment: .leading, spacing: 6) {
                 if showControls {
@@ -904,7 +904,7 @@ struct BlockRowView: View, Equatable {
                         .transition(.opacity)
                 }
 
-                ScrollView(.horizontal, showsIndicators: true) {
+                RowePassThroughHorizontalScrollContainer(showsIndicators: true) {
                     VStack(alignment: .leading, spacing: 0) {
                         HStack(alignment: .top, spacing: 4) {
                             VStack(spacing: 0) {
@@ -1410,7 +1410,7 @@ struct BlockRowView: View, Equatable {
 
                 switch collection.viewMode {
                 case .table:
-                    ScrollView(.horizontal, showsIndicators: true) {
+                    RowePassThroughHorizontalScrollContainer(showsIndicators: true) {
                         VStack(alignment: .leading, spacing: 0) {
                             HStack(spacing: 0) {
                                 Text("#")
@@ -1606,7 +1606,7 @@ struct BlockRowView: View, Equatable {
                 case .kanban:
                     let groupCol = collection.columns.first(where: { $0.type == .singleSelect }) ?? collection.columns.first
                     let groups = Array(Set(visibleRows.compactMap { row in groupCol.flatMap { row.values[$0.id] } })).sorted()
-                    ScrollView(.horizontal, showsIndicators: false) {
+                    RowePassThroughHorizontalScrollContainer(showsIndicators: false) {
                         HStack(alignment: .top, spacing: 12) {
                             ForEach(groups, id: \.self) { group in
                                 VStack(alignment: .leading, spacing: 8) {
@@ -1769,11 +1769,14 @@ private struct MacCachedDocumentImageView: View {
                 .frame(maxWidth: 360, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(pageInkColor.opacity(0.05)))
             } else {
+                let probedSize = RoweImageDimensionProbe.probeBase64(base64)
                 let knownAspect = MacDocumentImageAspectCache.shared.aspect(for: cacheId)
+                    ?? probedSize.map { max(1, $0.width) / max(1, $0.height) }
                 let maxH: CGFloat = largeDocumentImages ? 820 : 320
-                let maxW: CGFloat = largeDocumentImages ? 680 : 440
-                let placeholderW = knownAspect.map { min(maxW, maxH * $0) } ?? (largeDocumentImages ? 520 : 320)
-                let placeholderH = knownAspect.map { min(maxH, placeholderW / max(0.2, $0)) } ?? 200
+                let maxW: CGFloat = largeDocumentImages ? .infinity : 440
+                let aspect = knownAspect ?? 1.6
+                let placeholderW = min(maxW, maxH * aspect)
+                let placeholderH = knownAspect != nil ? min(maxH, placeholderW / max(0.2, aspect)) : 200
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(pageInkColor.opacity(0.06))
                     .frame(maxWidth: placeholderW, minHeight: placeholderH, maxHeight: placeholderH)
@@ -1797,5 +1800,55 @@ private struct MacCachedDocumentImageView: View {
             cgImage = decoded
             failedToDecode = (decoded == nil)
         }
+    }
+}
+
+/// Horizontal-only `NSScrollView` wrapper that forwards all vertical `scrollWheel` events directly
+/// to the outer document `NSScrollView`, eliminating trackpad scroll resistance over tables & collections.
+private final class RowePassThroughHorizontalNSScrollView: NSScrollView {
+    override func scrollWheel(with event: NSEvent) {
+        let canScrollH = (documentView?.frame.width ?? 0) > contentView.bounds.width + 1
+        if !canScrollH || abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX) {
+            nextResponder?.scrollWheel(with: event)
+            return
+        }
+        super.scrollWheel(with: event)
+    }
+}
+
+private struct RowePassThroughHorizontalScrollContainer<Content: View>: NSViewRepresentable {
+    let showsIndicators: Bool
+    @ViewBuilder let content: () -> Content
+
+    func makeNSView(context: Context) -> RowePassThroughHorizontalNSScrollView {
+        let sv = RowePassThroughHorizontalNSScrollView()
+        sv.drawsBackground = false
+        sv.hasHorizontalScroller = showsIndicators
+        sv.hasVerticalScroller = false
+        sv.autohidesScrollers = true
+        sv.usesPredominantAxisScrolling = true
+        let hosting = NSHostingView(rootView: content())
+        let fit = hosting.fittingSize
+        hosting.frame = NSRect(origin: .zero, size: fit)
+        sv.documentView = hosting
+        return sv
+    }
+
+    func updateNSView(_ sv: RowePassThroughHorizontalNSScrollView, context: Context) {
+        if let hosting = sv.documentView as? NSHostingView<Content> {
+            hosting.rootView = content()
+            let fit = hosting.fittingSize
+            if abs(hosting.frame.size.width - fit.width) > 0.5 || abs(hosting.frame.size.height - fit.height) > 0.5 {
+                hosting.frame = NSRect(origin: .zero, size: fit)
+                sv.invalidateIntrinsicContentSize()
+            }
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: RowePassThroughHorizontalNSScrollView, context: Context) -> CGSize? {
+        guard let hosting = nsView.documentView as? NSHostingView<Content> else { return nil }
+        let fit = hosting.fittingSize
+        let w = proposal.width ?? fit.width
+        return CGSize(width: w, height: fit.height)
     }
 }
