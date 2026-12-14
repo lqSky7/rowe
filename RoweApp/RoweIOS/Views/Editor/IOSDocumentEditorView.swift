@@ -132,7 +132,7 @@ struct IOSDocumentEditorView: View {
         .simultaneousGesture(
             MagnifyGesture(minimumScaleDelta: 0.02)
                 .onChanged { value in
-                    guard store.settings.crazyAllDocsView else { return }
+                    guard store.settings.crazyAllDocsView || store.settings.crazyClassView else { return }
                     let mag = value.magnification
                     guard mag < 0.97 else {
                         if pinchDismissScale != 1.0 {
@@ -148,7 +148,7 @@ struct IOSDocumentEditorView: View {
                     }
                 }
                 .onEnded { value in
-                    guard store.settings.crazyAllDocsView else { return }
+                    guard store.settings.crazyAllDocsView || store.settings.crazyClassView else { return }
                     let shouldDismiss = value.magnification <= 0.82 || pinchDismissScale <= 0.80
                     didTriggerPinchDismissHaptic = false
                     if shouldDismiss {
@@ -2579,6 +2579,7 @@ private struct IOSBlockRowView: View, Equatable {
                         )
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.leading, block.decoration == .focus ? 12 : (block.decoration == .block ? 12 : 0))
             .padding(.vertical, block.decoration == .block || block.textStyle == .pageCard ? 10 : 1)
@@ -3433,6 +3434,7 @@ private enum IOSBlockTextStyleHelper {
     ) -> [NSAttributedString.Key: Any] {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineHeightMultiple = lineHeightMultiple(for: block.textStyle)
+        paragraph.lineBreakMode = .byWordWrapping
         var attrs: [NSAttributedString.Key: Any] = [
             .font: font,
             .foregroundColor: inkColor,
@@ -3524,8 +3526,15 @@ private struct RoweIOSStaticTextView: UIViewRepresentable {
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: RoweIOSStaticTextUIView, context: Context) -> CGSize? {
-        let targetWidth = proposal.width ?? uiView.bounds.width
-        guard targetWidth > 0 else { return nil }
+        let proposed = proposal.width
+        let targetWidth: CGFloat
+        if let w = proposed, w.isFinite, w > 0 {
+            targetWidth = w
+        } else if uiView.bounds.width.isFinite, uiView.bounds.width > 0 {
+            targetWidth = uiView.bounds.width
+        } else {
+            return nil
+        }
         return uiView.measuredSize(forWidth: targetWidth)
     }
 }
@@ -3737,8 +3746,15 @@ private struct IOSBlockTextView: UIViewRepresentable {
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: RoweIOSUITextView, context: Context) -> CGSize? {
-        let targetWidth = proposal.width ?? uiView.bounds.width
-        guard targetWidth > 0 else { return nil }
+        let proposed = proposal.width
+        let targetWidth: CGFloat
+        if let w = proposed, w.isFinite, w > 0 {
+            targetWidth = w
+        } else if uiView.bounds.width.isFinite, uiView.bounds.width > 0 {
+            targetWidth = uiView.bounds.width
+        } else {
+            return nil
+        }
         return uiView.measuredSize(forWidth: targetWidth)
     }
 
@@ -3914,7 +3930,13 @@ private final class RoweIOSUITextView: UITextView {
     var focusCoordinator = IOSEditorFocusScrollCoordinator()
     var pendingFocusOnAttach: Bool {
         get { focusCoordinator.pendingFocusOnAttach }
-        set { if newValue { focusCoordinator.requestFocus(caretOffset: focusCoordinator.pendingCaretOffset) } }
+        set {
+            if newValue {
+                focusCoordinator.requestFocus(caretOffset: focusCoordinator.pendingCaretOffset)
+            } else {
+                focusCoordinator.clearPendingFocus()
+            }
+        }
     }
     var pendingCaretOffset: Int? {
         get { focusCoordinator.pendingCaretOffset }
@@ -3935,12 +3957,23 @@ private final class RoweIOSUITextView: UITextView {
         // Explicit TextKit-1 stack so layout & glyph metrics are 100% identical to RoweIOSStaticTextUIView.
         let storage = NSTextStorage()
         let lm = NSLayoutManager()
-        let tc = NSTextContainer(size: CGSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
+        let tc = NSTextContainer(size: CGSize(width: 300, height: CGFloat.greatestFiniteMagnitude))
         tc.widthTracksTextView = true
+        tc.lineBreakMode = .byWordWrapping
+        tc.maximumNumberOfLines = 0
         tc.lineFragmentPadding = 0
         lm.addTextContainer(tc)
         storage.addLayoutManager(lm)
         self.init(frame: .zero, textContainer: tc)
+    }
+
+    override var intrinsicContentSize: CGSize {
+        let w = bounds.width > 0 ? bounds.width : cachedWidth
+        guard w.isFinite, w > 0 else {
+            return super.intrinsicContentSize
+        }
+        let measured = measuredSize(forWidth: w)
+        return CGSize(width: UIView.noIntrinsicMetric, height: measured.height)
     }
 
     private func enclosingScrollView() -> UIScrollView? {
@@ -3956,22 +3989,20 @@ private final class RoweIOSUITextView: UITextView {
 
     func focusPreservingScroll(caretOffset: Int?) {
         guard isEditable else { return }
-        guard window != nil, bounds.width >= 1, frame.height >= 1 else {
-            pendingFocusOnAttach = true
-            if let caretOffset {
-                pendingCaretOffset = caretOffset
-            }
+        guard focusCoordinator.canAcquireFocus(hasWindow: window != nil, isEditable: isEditable, boundsSize: bounds.size) else {
+            focusCoordinator.requestFocus(caretOffset: caretOffset)
             return
         }
-        pendingFocusOnAttach = false
-        pendingCaretOffset = nil
+        if let caretOffset {
+            focusCoordinator.requestFocus(caretOffset: caretOffset)
+        }
+        let len = (text as NSString).length
+        let clamped = focusCoordinator.consumePendingCaretOffset(textLength: len)
         let scrollView = enclosingScrollView()
         let savedOffset = scrollView?.contentOffset
         if !isFirstResponder {
             becomeFirstResponder()
         }
-        let len = (text as NSString).length
-        let clamped = min(max(0, caretOffset ?? len), len)
         selectedRange = NSRange(location: clamped, length: 0)
         if let scrollView, let savedOffset {
             if abs(scrollView.contentOffset.y - savedOffset.y) > 2 {
@@ -3988,11 +4019,14 @@ private final class RoweIOSUITextView: UITextView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        guard window != nil, pendingFocusOnAttach, isEditable else { return }
-        guard bounds.width >= 1, frame.height >= 1 else { return }
-        let target = pendingCaretOffset
+        guard focusCoordinator.pendingFocusOnAttach,
+              focusCoordinator.canAcquireFocus(hasWindow: window != nil, isEditable: isEditable, boundsSize: bounds.size) else {
+            return
+        }
+        let target = focusCoordinator.pendingCaretOffset
+        focusCoordinator.clearPendingFocus()
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.window != nil, self.pendingFocusOnAttach else { return }
+            guard let self, self.window != nil else { return }
             self.focusPreservingScroll(caretOffset: target)
         }
     }
@@ -4006,41 +4040,50 @@ private final class RoweIOSUITextView: UITextView {
         let prev = cachedHeight
         let w = bounds.width > 0 ? bounds.width : cachedWidth
         cachedHeight = nil
-        if w > 0 {
+        if w.isFinite, w > 0 {
             let next = measuredSize(forWidth: w).height
             if let prev, abs(next - prev) < 0.5 {
                 return
             }
         }
         invalidateIntrinsicContentSize()
+        setNeedsLayout()
     }
 
     func measuredSize(forWidth width: CGFloat) -> CGSize {
-        if let h = cachedHeight, abs(width - cachedWidth) < 0.5 {
-            return CGSize(width: width, height: h)
+        let safeWidth = (width.isFinite && width > 0) ? width : 300
+        if let h = cachedHeight, abs(safeWidth - cachedWidth) < 0.5 {
+            return CGSize(width: safeWidth, height: h)
         }
-        let targetWidth = max(20, width)
-        if abs(textContainer.size.width - targetWidth) > 0.5 {
+        let targetWidth = max(20, safeWidth - textContainerInset.left - textContainerInset.right)
+        if !textContainer.size.width.isFinite || abs(textContainer.size.width - targetWidth) > 0.5 {
             textContainer.size = CGSize(width: targetWidth, height: CGFloat.greatestFiniteMagnitude)
         }
         layoutManager.ensureLayout(for: textContainer)
         let used = layoutManager.usedRect(for: textContainer)
         let h = IOSBlockTextStyleHelper.measuredHeight(usedHeight: used.height, font: currentFont, textStyle: currentTextStyle)
-        cachedWidth = width
+        cachedWidth = safeWidth
         cachedHeight = h
-        return CGSize(width: width, height: h)
+        return CGSize(width: safeWidth, height: h)
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        if bounds.width > 0, cachedWidth > 0, abs(bounds.width - cachedWidth) >= 0.5 {
-            cachedHeight = nil
-            cachedWidth = -1
-            invalidateIntrinsicContentSize()
+        if bounds.width.isFinite, bounds.width > 0 {
+            let targetWidth = max(20, bounds.width - textContainerInset.left - textContainerInset.right)
+            if !textContainer.size.width.isFinite || abs(textContainer.size.width - targetWidth) > 0.5 {
+                textContainer.size = CGSize(width: targetWidth, height: CGFloat.greatestFiniteMagnitude)
+            }
+            if cachedWidth > 0, abs(bounds.width - cachedWidth) >= 0.5 {
+                cachedHeight = nil
+                cachedWidth = -1
+                invalidateIntrinsicContentSize()
+            }
         }
-        if pendingFocusOnAttach, window != nil, isEditable, bounds.width >= 1, frame.height >= 1 {
-            let target = pendingCaretOffset
-            pendingFocusOnAttach = false
+        if focusCoordinator.pendingFocusOnAttach,
+           focusCoordinator.canAcquireFocus(hasWindow: window != nil, isEditable: isEditable, boundsSize: bounds.size) {
+            let target = focusCoordinator.pendingCaretOffset
+            focusCoordinator.clearPendingFocus()
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.window != nil else { return }
                 self.focusPreservingScroll(caretOffset: target)

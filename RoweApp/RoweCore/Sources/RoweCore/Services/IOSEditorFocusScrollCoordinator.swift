@@ -17,6 +17,11 @@ public struct IOSEditorFocusScrollCoordinator: Sendable, Equatable {
         }
     }
 
+    public mutating func clearPendingFocus() {
+        pendingFocusOnAttach = false
+        pendingCaretOffset = nil
+    }
+
     /// Returns `true` only when the view is attached to a window, editable, and laid out with
     /// non-zero bounds inside its enclosing scroll view.
     public func canAcquireFocus(

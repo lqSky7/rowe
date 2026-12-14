@@ -50,4 +50,16 @@ struct EditorPerfAndFocusTests {
         #expect(IOSEditorFocusScrollCoordinator.preservedScrollOffsetY(savedY: 1840, currentY: 0) == 1840)
         #expect(IOSEditorFocusScrollCoordinator.preservedScrollOffsetY(savedY: 1840, currentY: 1841) == nil)
     }
+
+    @Test("IOSEditorFocusScrollCoordinator.clearPendingFocus resets focus and caret so layout passes cannot snap caret")
+    func testIOSFocusScrollCoordinatorClearPendingFocus() {
+        var coord = IOSEditorFocusScrollCoordinator()
+        coord.requestFocus(caretOffset: 17)
+        #expect(coord.pendingFocusOnAttach == true)
+        #expect(coord.pendingCaretOffset == 17)
+
+        coord.clearPendingFocus()
+        #expect(coord.pendingFocusOnAttach == false)
+        #expect(coord.pendingCaretOffset == nil)
+    }
 }
