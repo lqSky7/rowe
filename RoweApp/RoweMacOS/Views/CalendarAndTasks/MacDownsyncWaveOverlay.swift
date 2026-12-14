@@ -11,7 +11,7 @@ enum MacDownsyncWavePhase {
     case expanding(id: UUID, taskIds: Set<String>, startTime: Date, isDarkMode: Bool, backdropNSImage: NSImage?)
 }
 
-/// Coordinates the 2-phase optical sync choreography on macOS (Calendar page only),
+/// Coordinates the 2-phase optical sync choreography across all views on macOS,
 /// powered by the exact same `DistortionWavesKit` Metal wave shaders as iOS.
 @MainActor
 @Observable
@@ -367,7 +367,7 @@ private struct MacDistortionSyncPass: View {
     }
 }
 
-/// Calendar-page-only macOS `DistortionWavesKit` Crazy Sync overlay (exact parity with iOS).
+/// Workspace-wide macOS `DistortionWavesKit` Crazy Sync overlay (exact parity with iOS).
 struct MacDownsyncWaveOverlay: View {
     @Bindable var waveCoordinator: MacDownsyncWaveCoordinator
     @Bindable var flightCoordinator: MacTaskFlightCoordinator

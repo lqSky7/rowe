@@ -354,8 +354,13 @@ struct IOSRootShellView: View {
 
     private var shellWithSyncObservers: some View {
         shellWithNavigationObservers
-            .onChange(of: isCalendarPageOpen) { _, open in
-                if !open {
+            .onChange(of: showOnboarding) { _, onboarding in
+                if onboarding {
+                    downsyncWaveCoordinator.reset()
+                }
+            }
+            .onChange(of: store.isSignedIn) { _, signedIn in
+                if !signedIn {
                     downsyncWaveCoordinator.reset()
                 }
             }
@@ -410,7 +415,7 @@ struct IOSRootShellView: View {
 
     private func handleManualSyncWaveTrigger() {
         guard store.isSignedIn,
-              isCalendarPageOpen,
+              !showOnboarding,
               !store.settings.reduceAnimations,
               store.settings.crazySyncAnimation,
               flightCoordinator.activeFlight == nil else { return }
@@ -809,8 +814,8 @@ struct IOSRootShellView: View {
                 )
             }
 
-            // Calendar-page-only full-rainbow sync wave (never shown on Home, Docs, Tasks, or Settings)
-            if isCalendarPageOpen {
+            // Workspace-wide full-rainbow sync wave across all tabs and pushed routes
+            if !showOnboarding {
                 IOSDownsyncWaveOverlay(
                     waveCoordinator: downsyncWaveCoordinator,
                     flightCoordinator: flightCoordinator
@@ -918,13 +923,14 @@ struct IOSRootShellView: View {
     }
 
     private func handleDownsyncWaveTrigger() {
-        guard isCalendarPageOpen,
+        guard !showOnboarding,
               !store.settings.reduceAnimations,
-              store.settings.crazySyncAnimation else { return }
+              store.settings.crazySyncAnimation,
+              flightCoordinator.activeFlight == nil else { return }
         downsyncWaveCoordinator.trigger(
-            taskIds: store.downsyncedTaskIds,
-            addedTaskIds: store.downsyncedAddedTaskIds,
-            rowFrames: flightCoordinator.rowFrames,
+            taskIds: isCalendarPageOpen ? store.downsyncedTaskIds : [],
+            addedTaskIds: isCalendarPageOpen ? store.downsyncedAddedTaskIds : [],
+            rowFrames: isCalendarPageOpen ? flightCoordinator.rowFrames : [:],
             isDarkMode: isDarkMode,
             sourceView: flightCoordinator.snapshotSourceView
         )

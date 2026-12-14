@@ -14,7 +14,7 @@ enum IOSDownsyncWavePhase {
     case expanding(id: UUID, taskIds: Set<String>, startTime: Date, isDarkMode: Bool, backdropSnapshot: UIImage?)
 }
 
-/// Coordinates the 2-phase optical sync choreography on iOS (Calendar page only),
+/// Coordinates the 2-phase optical sync choreography across all views on iOS,
 /// powered by `DistortionWavesKit` with `DistortionWavePressure` enabled.
 @MainActor
 @Observable
@@ -350,7 +350,7 @@ private struct IOSDistortionSyncPass: View {
     }
 }
 
-/// Calendar-page-only `DistortionWavesKit` sync overlay.
+/// Workspace-wide `DistortionWavesKit` sync overlay.
 struct IOSDownsyncWaveOverlay: View {
     @Bindable var waveCoordinator: IOSDownsyncWaveCoordinator
     @Bindable var flightCoordinator: IOSTaskFlightCoordinator

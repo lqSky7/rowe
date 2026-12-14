@@ -222,6 +222,10 @@ public final class WorkspaceStore {
     public var downsyncedAddedTaskIds: Set<String> = []
     public var downsyncedStateChangedTaskIds: Set<String> = []
     public var downsyncedDeletedTaskIds: Set<String> = []
+    public var downsyncedDocIds: Set<String> = []
+    public var downsyncedAddedDocIds: Set<String> = []
+    public var downsyncedPinIds: Set<String> = []
+    public var downsyncedHabitIds: Set<String> = []
     public var hasLoadedFromDisk: Bool = false
     public var isSyncing: Bool = false
     public var isRealtimeSyncConnected: Bool = false
@@ -4192,6 +4196,7 @@ public final class WorkspaceStore {
             }
             let remoteDoc = resp.document
             let predecoded = await decodeSyncEnvelopesOffMain(for: [remoteDoc])
+            let docIdsBeforeMerge = Set(documents.map(\.id))
             let mayAffectTasks = isLikelyTaskRemoteDoc(remoteDoc)
             let tasksBeforeMerge = mayAffectTasks ? allTasks().map(\.block) : []
             let mergedAny = mergeRemoteDocuments(
@@ -4224,16 +4229,12 @@ public final class WorkspaceStore {
                 } else {
                     reindexDocumentsIncrementally(changedIds: [remoteDoc.id], deletedIds: [])
                 }
-                if mayAffectTasks {
-                    let delta = Self.computeDetailedTaskSyncDelta(before: tasksBeforeMerge, after: allTasks().map(\.block))
-                    if !delta.addedOrUpdated.isEmpty || !delta.deleted.isEmpty {
-                        downsyncedTaskIds = delta.addedOrUpdated
-                        downsyncedAddedTaskIds = delta.added
-                        downsyncedStateChangedTaskIds = delta.stateChanged
-                        downsyncedDeletedTaskIds = delta.deleted
-                        downsyncWaveId = UUID()
-                    }
-                }
+                emitDownsyncWave(
+                    remoteDocs: [remoteDoc],
+                    beforeDocIds: docIdsBeforeMerge,
+                    tasksBefore: tasksBeforeMerge,
+                    mayAffectTasks: mayAffectTasks
+                )
             }
             let now = Date()
             lastSuccessfulSyncAt = now
@@ -4329,6 +4330,7 @@ public final class WorkspaceStore {
                     deletedRemoteIds = Set(pulled.documents.filter { $0.deletedAt != nil }.map(\.id))
                     let pulledRemoteIds = Set(pulled.documents.map(\.id))
                     let predecoded = await decodeSyncEnvelopesOffMain(for: pulled.documents)
+                    let docIdsBeforeMerge = Set(documents.map(\.id))
                     let mayAffectTasks = previousWatermark > 0 && pulled.documents.contains(where: { isLikelyTaskRemoteDoc($0) })
                     let tasksBeforeMerge = mayAffectTasks ? allTasks().map(\.block) : []
                     let mergedAnyRemoteChange = mergeRemoteDocuments(
@@ -4351,15 +4353,13 @@ public final class WorkspaceStore {
                         syncPulseId = UUID()
                         let changedIds = pulledRemoteIds.subtracting(deletedRemoteIds)
                         reindexDocumentsIncrementally(changedIds: changedIds, deletedIds: deletedRemoteIds)
-                        if mayAffectTasks {
-                            let delta = Self.computeDetailedTaskSyncDelta(before: tasksBeforeMerge, after: allTasks().map(\.block))
-                            if !delta.addedOrUpdated.isEmpty || !delta.deleted.isEmpty {
-                                downsyncedTaskIds = delta.addedOrUpdated
-                                downsyncedAddedTaskIds = delta.added
-                                downsyncedStateChangedTaskIds = delta.stateChanged
-                                downsyncedDeletedTaskIds = delta.deleted
-                                downsyncWaveId = UUID()
-                            }
+                        if previousWatermark > 0 {
+                            emitDownsyncWave(
+                                remoteDocs: pulled.documents,
+                                beforeDocIds: docIdsBeforeMerge,
+                                tasksBefore: tasksBeforeMerge,
+                                mayAffectTasks: mayAffectTasks
+                            )
                         }
                     }
                 } else {
@@ -4448,9 +4448,10 @@ public final class WorkspaceStore {
                     if let conflicts = pushed.conflicts, !conflicts.isEmpty {
                         allFastPushBatchesWatermarkSafe = false
                         let predecodedConflicts = await decodeSyncEnvelopesOffMain(for: conflicts)
+                        let docIdsBeforeMerge = Set(documents.map(\.id))
                         let mayAffectTasks = conflicts.contains(where: { isLikelyTaskRemoteDoc($0) })
                         let tasksBefore = mayAffectTasks ? allTasks().map(\.block) : []
-                        _ = mergeRemoteDocuments(conflicts, localDirtyIds: pendingIds.union(dirtyDocumentIds), forceFullPull: false, predecodedEnvelopes: predecodedConflicts)
+                        let mergedConflicts = mergeRemoteDocuments(conflicts, localDirtyIds: pendingIds.union(dirtyDocumentIds), forceFullPull: false, predecodedEnvelopes: predecodedConflicts)
                         for c in conflicts {
                             conflictIds.insert(c.id)
                             dirtyDocumentIds.insert(c.id)
@@ -4458,15 +4459,13 @@ public final class WorkspaceStore {
                         }
                         needsFollowUpSync = true
                         reindexDocumentsIncrementally(changedIds: Set(conflicts.map(\.id)), deletedIds: [])
-                        if mayAffectTasks {
-                            let delta = Self.computeDetailedTaskSyncDelta(before: tasksBefore, after: allTasks().map(\.block))
-                            if !delta.addedOrUpdated.isEmpty || !delta.deleted.isEmpty {
-                                downsyncedTaskIds = delta.addedOrUpdated
-                                downsyncedAddedTaskIds = delta.added
-                                downsyncedStateChangedTaskIds = delta.stateChanged
-                                downsyncedDeletedTaskIds = delta.deleted
-                                downsyncWaveId = UUID()
-                            }
+                        if mergedConflicts {
+                            emitDownsyncWave(
+                                remoteDocs: conflicts,
+                                beforeDocIds: docIdsBeforeMerge,
+                                tasksBefore: tasksBefore,
+                                mayAffectTasks: mayAffectTasks
+                            )
                         }
                         SyncDiagnosticLogger.shared.log("SYNC", "id=\(syncId) OCC_CONFLICT count=\(conflicts.count) -> CRDT merged & queued re-push")
                     }
@@ -4474,6 +4473,7 @@ public final class WorkspaceStore {
                     // Merge any unseen remote updates piggybacked in the 1-RTT fast-push response!
                     if let remoteUpdates = pushed.remoteUpdates, !remoteUpdates.isEmpty {
                         let predecodedUpdates = await decodeSyncEnvelopesOffMain(for: remoteUpdates)
+                        let docIdsBeforeMerge = Set(documents.map(\.id))
                         let mayAffectTasks = remoteUpdates.contains(where: { isLikelyTaskRemoteDoc($0) })
                         let tasksBefore = mayAffectTasks ? allTasks().map(\.block) : []
                         let mergedRemote = mergeRemoteDocuments(remoteUpdates, localDirtyIds: dirtyDocumentIds, forceFullPull: false, predecodedEnvelopes: predecodedUpdates)
@@ -4481,16 +4481,12 @@ public final class WorkspaceStore {
                             let delIds = Set(remoteUpdates.filter { $0.deletedAt != nil }.map(\.id))
                             let updIds = Set(remoteUpdates.map(\.id)).subtracting(delIds)
                             reindexDocumentsIncrementally(changedIds: updIds, deletedIds: delIds)
-                            if mayAffectTasks {
-                                let delta = Self.computeDetailedTaskSyncDelta(before: tasksBefore, after: allTasks().map(\.block))
-                                if !delta.addedOrUpdated.isEmpty || !delta.deleted.isEmpty {
-                                    downsyncedTaskIds = delta.addedOrUpdated
-                                    downsyncedAddedTaskIds = delta.added
-                                    downsyncedStateChangedTaskIds = delta.stateChanged
-                                    downsyncedDeletedTaskIds = delta.deleted
-                                    downsyncWaveId = UUID()
-                                }
-                            }
+                            emitDownsyncWave(
+                                remoteDocs: remoteUpdates,
+                                beforeDocIds: docIdsBeforeMerge,
+                                tasksBefore: tasksBefore,
+                                mayAffectTasks: mayAffectTasks
+                            )
                         }
                     }
 
@@ -4581,6 +4577,42 @@ public final class WorkspaceStore {
                 await self.syncWithBackend(forceFullPull: forceFullPull)
             }
         }
+    }
+
+    private func emitDownsyncWave(
+        remoteDocs: [SyncDocumentDTO],
+        beforeDocIds: Set<String>,
+        tasksBefore: [Block],
+        mayAffectTasks: Bool
+    ) {
+        let touchedIds = Set(remoteDocs.map(\.id))
+        downsyncedDocIds = touchedIds
+        downsyncedAddedDocIds = touchedIds.subtracting(beforeDocIds)
+        downsyncedPinIds = Set(remoteDocs.compactMap { dto in
+            if dto.id.hasPrefix(RoweDocument.pinboardDocumentIdPrefix) || document(for: dto.id)?.isPinboardItem == true {
+                return dto.id
+            }
+            return nil
+        })
+        downsyncedHabitIds = Set(remoteDocs.compactMap { dto in
+            if dto.id.hasPrefix(RoweDocument.habitDocumentIdPrefix) || document(for: dto.id)?.isHabitCard == true {
+                return dto.id
+            }
+            return nil
+        })
+        if mayAffectTasks {
+            let delta = Self.computeDetailedTaskSyncDelta(before: tasksBefore, after: allTasks().map(\.block))
+            downsyncedTaskIds = delta.addedOrUpdated
+            downsyncedAddedTaskIds = delta.added
+            downsyncedStateChangedTaskIds = delta.stateChanged
+            downsyncedDeletedTaskIds = delta.deleted
+        } else {
+            downsyncedTaskIds = []
+            downsyncedAddedTaskIds = []
+            downsyncedStateChangedTaskIds = []
+            downsyncedDeletedTaskIds = []
+        }
+        downsyncWaveId = UUID()
     }
 
     public static func taskSyncFingerprint(for block: Block) -> String {

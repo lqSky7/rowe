@@ -71,9 +71,9 @@ struct CraftWindowShell: View {
                             .id(store.currentDestination)
                             .transition(.opacity)
 
-                        // Calendar-page-only full-rainbow sync wave scoped strictly to the content pane
+                        // Workspace-wide full-rainbow sync wave scoped strictly to the content pane
                         // so the live NSVisualEffectView sidebar never turns gray or loses vibrancy
-                        if store.currentDestination == .calendar && !showOnboarding {
+                        if !showOnboarding {
                             MacDownsyncWaveOverlay(
                                 waveCoordinator: downsyncWaveCoordinator,
                                 flightCoordinator: taskFlightCoordinator
@@ -269,14 +269,18 @@ struct CraftWindowShell: View {
                 showOnboarding = !completed
             }
         }
-        .onChange(of: store.currentDestination) { _, dest in
-            if dest != .calendar {
+        .onChange(of: showOnboarding) { _, onboarding in
+            if onboarding {
+                downsyncWaveCoordinator.reset()
+            }
+        }
+        .onChange(of: store.isSignedIn) { _, signedIn in
+            if !signedIn {
                 downsyncWaveCoordinator.reset()
             }
         }
         .onChange(of: store.manualSyncWaveId) { _, _ in
             guard store.isSignedIn,
-                  store.currentDestination == .calendar,
                   !showOnboarding,
                   !store.settings.reduceAnimations,
                   store.settings.crazySyncAnimation,
@@ -289,14 +293,15 @@ struct CraftWindowShell: View {
             }
         }
         .onChange(of: store.downsyncWaveId) { _, _ in
-            guard store.currentDestination == .calendar,
-                  !showOnboarding,
+            guard !showOnboarding,
                   !store.settings.reduceAnimations,
-                  store.settings.crazySyncAnimation else { return }
+                  store.settings.crazySyncAnimation,
+                  taskFlightCoordinator.activeFlight == nil else { return }
+            let isCalendar = store.currentDestination == .calendar
             downsyncWaveCoordinator.trigger(
-                taskIds: store.downsyncedTaskIds,
-                addedTaskIds: store.downsyncedAddedTaskIds,
-                rowFrames: taskFlightCoordinator.rowFrames,
+                taskIds: isCalendar ? store.downsyncedTaskIds : [],
+                addedTaskIds: isCalendar ? store.downsyncedAddedTaskIds : [],
+                rowFrames: isCalendar ? taskFlightCoordinator.rowFrames : [:],
                 isDarkMode: isDarkAppearance
             )
         }

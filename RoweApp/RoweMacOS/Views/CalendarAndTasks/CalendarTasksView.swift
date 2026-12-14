@@ -6,8 +6,6 @@ struct CalendarTasksView: View {
     @Bindable var store: WorkspaceStore
     var flightCoordinator: MacTaskFlightCoordinator? = nil
     var downsyncWaveCoordinator: MacDownsyncWaveCoordinator? = nil
-    @State private var showTasks = true
-    @State private var showEvents = false
     @State private var showCompleted = false
     @State private var showPreviousDays = false
     @State private var expandedCompletedDays: Set<Date> = []
@@ -99,13 +97,6 @@ struct CalendarTasksView: View {
 
             Spacer()
 
-            HStack(spacing: 6) {
-                filterToggleChip(title: "Tasks", isOn: $showTasks)
-                filterToggleChip(title: "Events", isOn: $showEvents)
-            }
-            .padding(4)
-            .roweGlassCapsule(interactive: true)
-
             GlassCircleButton(systemImage: "magnifyingglass", helpText: "Global Search (⌘K)") {
                 withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
                     store.isQuickOpenPresented = true
@@ -151,27 +142,6 @@ struct CalendarTasksView: View {
         }
     }
 
-    private func filterToggleChip(title: String, isOn: Binding<Bool>) -> some View {
-        Button {
-            HapticsManager.shared.toggle()
-            withAnimation(CraftTheme.microSpring(reduceMotion: reduceMotion)) {
-                isOn.wrappedValue.toggle()
-            }
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: isOn.wrappedValue ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 12))
-                    .foregroundStyle(isOn.wrappedValue ? selectedAccent : .secondary)
-                Text(title)
-                    .font(.system(size: 12.5, weight: isOn.wrappedValue ? .medium : .regular))
-            }
-            .foregroundStyle(isOn.wrappedValue ? .primary : .secondary)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(Capsule().fill(isOn.wrappedValue ? dullAccent.opacity(0.24) : Color.clear))
-        }
-        .buttonStyle(RowePressScaleButtonStyle())
-    }
 
     private func dayCard(for day: Date, tasks: [ResolvedTaskItem]) -> some View {
         let isToday = calendar.isDateInToday(day)
@@ -233,8 +203,7 @@ struct CalendarTasksView: View {
             )
 
             VStack(alignment: .leading, spacing: 10) {
-                if showTasks {
-                    if !pendingHabits.isEmpty {
+                if !pendingHabits.isEmpty {
                         VStack(alignment: .leading, spacing: 8) {
                             ForEach(pendingHabits) { habitDoc in
                                 MacHabitCardView(
@@ -345,8 +314,7 @@ struct CalendarTasksView: View {
                                 }
                             }
                         }
-                        .padding(.top, 4)
-                    }
+                    .padding(.top, 4)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
