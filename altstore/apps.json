@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.74",
+          "buildVersion": "70",
+          "date": "2026-12-14",
+          "localizedDescription": "Release 1.0.74: Fix iOS line overflow & wrapping, add O(visible) macOS lazy page scrolling, and include latest iOS calendar/task updates.",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.74/Rowe-1.0.74.ipa",
+          "size": 11175631,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.71",
           "buildVersion": "67",
           "date": "2026-12-14",
