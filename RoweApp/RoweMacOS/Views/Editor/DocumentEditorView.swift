@@ -146,7 +146,7 @@ struct DocumentEditorView: View {
                                                 }
                                             }
 
-                                            LazyVStack(alignment: .leading, spacing: 1.5) {
+                                            VStack(alignment: .leading, spacing: 1.5) {
                                                 ForEach(segment.blocks) { block in
                                                     BlockRowView(
                                                         store: store,
@@ -228,14 +228,14 @@ struct DocumentEditorView: View {
                                             if !store.selectedBlockIds.isEmpty { store.clearBlockSelection() }
                                         }
                                 )
-                            }
-                            .background(
-                                MacScrollControllerBridge(
-                                    documentId: document.id,
-                                    hasExplicitScrollTarget: scrollTargetBlockId != nil,
-                                    frameStore: frameStore
+                                .background(
+                                    MacScrollControllerBridge(
+                                        documentId: document.id,
+                                        hasExplicitScrollTarget: scrollTargetBlockId != nil,
+                                        frameStore: frameStore
+                                    )
                                 )
-                            )
+                            }
                             .onChange(of: document.id) { oldId, _ in
                                 store.flushPendingTextEdit()
                                 DocumentScrollPositionStore.shared.save(offset: frameStore.currentScrollY, for: oldId, immediate: true)
@@ -937,13 +937,30 @@ struct DocumentEditorView: View {
             Coordinator(frameStore: frameStore)
         }
 
-        func makeNSView(context: Context) -> NSView {
-            let v = NSView(frame: .zero)
+        final class BridgeNSView: NSView {
+            var onWindowAttach: (() -> Void)?
+            override func viewDidMoveToWindow() {
+                super.viewDidMoveToWindow()
+                if window != nil {
+                    onWindowAttach?()
+                }
+            }
+        }
+
+        func makeNSView(context: Context) -> BridgeNSView {
+            let v = BridgeNSView(frame: .zero)
             v.isHidden = true
+            let coord = context.coordinator
+            v.onWindowAttach = { [weak v, weak coord] in
+                guard let v, let coord else { return }
+                coord.attachIfNeeded(to: v, documentId: coord.pendingDocId, hasExplicitScrollTarget: coord.pendingHasExplicitTarget)
+            }
             return v
         }
 
-        func updateNSView(_ nsView: NSView, context: Context) {
+        func updateNSView(_ nsView: BridgeNSView, context: Context) {
+            context.coordinator.pendingDocId = documentId
+            context.coordinator.pendingHasExplicitTarget = hasExplicitScrollTarget
             context.coordinator.attachIfNeeded(to: nsView, documentId: documentId, hasExplicitScrollTarget: hasExplicitScrollTarget)
         }
 
@@ -953,6 +970,8 @@ struct DocumentEditorView: View {
             private weak var scrollView: NSScrollView?
             nonisolated(unsafe) private var boundsObserver: NSObjectProtocol?
             private var lastRestoredDocId: String?
+            var pendingDocId: String = ""
+            var pendingHasExplicitTarget: Bool = false
 
             init(frameStore: BlockFrameStore) {
                 self.frameStore = frameStore
@@ -976,7 +995,7 @@ struct DocumentEditorView: View {
                                 object: sv.contentView,
                                 queue: .main
                             ) { [weak self, weak sv] _ in
-                                Task { @MainActor in
+                                MainActor.assumeIsolated {
                                     guard let self, let sv, !self.frameStore.isRestoringScroll else { return }
                                     let y = max(0, Double(sv.contentView.bounds.origin.y + sv.contentInsets.top))
                                     self.frameStore.currentScrollY = y
@@ -989,11 +1008,12 @@ struct DocumentEditorView: View {
                     }
                 }
 
+                guard let sv = scrollView else { return }
                 guard lastRestoredDocId != documentId else { return }
                 lastRestoredDocId = documentId
                 frameStore.activeDocumentId = documentId
 
-                guard !hasExplicitScrollTarget, let sv = scrollView else {
+                guard !hasExplicitScrollTarget else {
                     frameStore.isRestoringScroll = false
                     return
                 }

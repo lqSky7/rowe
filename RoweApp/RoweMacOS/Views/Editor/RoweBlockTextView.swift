@@ -65,7 +65,7 @@ struct RoweBlockTextView: NSViewRepresentable {
         textView.textContainerInset = NSSize(width: 0, height: 2)
         textView.textContainer?.lineFragmentPadding = 2
         textView.textContainer?.widthTracksTextView = true
-        textView.textContainer?.containerSize = NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude)
+        textView.textContainer?.containerSize = NSSize(width: 300, height: CGFloat.greatestFiniteMagnitude)
         textView.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         textView.setContentHuggingPriority(.required, for: .vertical)
 
@@ -505,6 +505,8 @@ struct RoweBlockTextView: NSViewRepresentable {
         }
 
         func applyCaretRequest(_ req: BlockCaretRequest, to textView: RoweNSTextView) {
+            let enclosingScroll = textView.enclosingScrollView
+            let savedOrigin = enclosingScroll?.contentView.bounds.origin
             textView.window?.makeFirstResponder(textView)
             let len = (textView.string as NSString).length
             if req.selectAll {
@@ -523,6 +525,11 @@ struct RoweBlockTextView: NSViewRepresentable {
                 stickyDesiredX = CGFloat(desiredX)
             } else {
                 textView.setSelectedRange(NSRange(location: len, length: 0))
+            }
+            if let sv = enclosingScroll, let savedOrigin,
+               abs(sv.contentView.bounds.origin.y - savedOrigin.y) > 2 {
+                sv.contentView.scroll(to: savedOrigin)
+                sv.reflectScrolledClipView(sv.contentView)
             }
         }
 
@@ -1534,6 +1541,7 @@ final class RoweStaticTextNSView: NSView {
         if widthChanged {
             cachedHeight = nil
             cachedWidth = -1
+            invalidateIntrinsicContentSize()
             needsDisplay = true
         }
     }

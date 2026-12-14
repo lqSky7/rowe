@@ -694,7 +694,7 @@ struct IOSDocumentEditorView: View {
                                 .padding(.bottom, 6)
                             }
 
-                            LazyVStack(alignment: .leading, spacing: 1) {
+                            VStack(alignment: .leading, spacing: 1) {
                                 ForEach(segment.blocks) { block in
                                     IOSBlockRowView(
                                         store: store,
@@ -807,14 +807,14 @@ struct IOSDocumentEditorView: View {
                 .padding(.horizontal, hasCardSurface ? 12 : 0)
                 .padding(.top, 8)
                 .padding(.bottom, 160)
-            }
-            .background(
-                IOSScrollControllerBridge(
-                    documentId: document.id,
-                    hasExplicitScrollTarget: pendingScrollBlockId != nil,
-                    scrollState: scrollState
+                .background(
+                    IOSScrollControllerBridge(
+                        documentId: document.id,
+                        hasExplicitScrollTarget: pendingScrollBlockId != nil,
+                        scrollState: scrollState
+                    )
                 )
-            )
+            }
             .onChange(of: document.id) { oldId, _ in
                 store.flushPendingTextEdit()
                 focusedBlockId = nil
@@ -852,14 +852,31 @@ struct IOSDocumentEditorView: View {
             Coordinator(scrollState: scrollState)
         }
 
-        func makeUIView(context: Context) -> UIView {
-            let v = UIView(frame: .zero)
+        final class BridgeUIView: UIView {
+            var onWindowAttach: (() -> Void)?
+            override func didMoveToWindow() {
+                super.didMoveToWindow()
+                if window != nil {
+                    onWindowAttach?()
+                }
+            }
+        }
+
+        func makeUIView(context: Context) -> BridgeUIView {
+            let v = BridgeUIView(frame: .zero)
             v.isHidden = true
             v.isUserInteractionEnabled = false
+            let coord = context.coordinator
+            v.onWindowAttach = { [weak v, weak coord] in
+                guard let v, let coord else { return }
+                coord.attachIfNeeded(to: v, documentId: coord.pendingDocId, hasExplicitScrollTarget: coord.pendingHasExplicitTarget)
+            }
             return v
         }
 
-        func updateUIView(_ uiView: UIView, context: Context) {
+        func updateUIView(_ uiView: BridgeUIView, context: Context) {
+            context.coordinator.pendingDocId = documentId
+            context.coordinator.pendingHasExplicitTarget = hasExplicitScrollTarget
             context.coordinator.attachIfNeeded(to: uiView, documentId: documentId, hasExplicitScrollTarget: hasExplicitScrollTarget)
         }
 
@@ -869,6 +886,8 @@ struct IOSDocumentEditorView: View {
             private weak var scrollView: UIScrollView?
             private var offsetObserver: NSKeyValueObservation?
             private var lastRestoredDocId: String?
+            var pendingDocId: String = ""
+            var pendingHasExplicitTarget: Bool = false
 
             init(scrollState: IOSScrollStateBox) {
                 self.scrollState = scrollState
@@ -894,11 +913,12 @@ struct IOSDocumentEditorView: View {
                     }
                 }
 
+                guard let sv = scrollView else { return }
                 guard lastRestoredDocId != documentId else { return }
                 lastRestoredDocId = documentId
                 scrollState.activeDocumentId = documentId
 
-                guard !hasExplicitScrollTarget, let sv = scrollView else {
+                guard !hasExplicitScrollTarget else {
                     scrollState.isRestoringScroll = false
                     return
                 }
@@ -3623,6 +3643,14 @@ private final class RoweIOSStaticTextUIView: UIView {
         return CGSize(width: width, height: h)
     }
 
+    override var intrinsicContentSize: CGSize {
+        let w = bounds.width > 0 ? bounds.width : cachedWidth
+        guard w.isFinite, w > 0 else {
+            return super.intrinsicContentSize
+        }
+        return CGSize(width: UIView.noIntrinsicMetric, height: measuredSize(forWidth: w).height)
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         if bounds.width > 0, cachedWidth > 0, abs(bounds.width - cachedWidth) >= 0.5 {
@@ -4065,6 +4093,14 @@ private final class RoweIOSUITextView: UITextView {
         cachedWidth = safeWidth
         cachedHeight = h
         return CGSize(width: safeWidth, height: h)
+    }
+
+    override var intrinsicContentSize: CGSize {
+        let w = bounds.width > 0 ? bounds.width : cachedWidth
+        guard w.isFinite, w > 0 else {
+            return super.intrinsicContentSize
+        }
+        return CGSize(width: UIView.noIntrinsicMetric, height: measuredSize(forWidth: w).height)
     }
 
     override func layoutSubviews() {

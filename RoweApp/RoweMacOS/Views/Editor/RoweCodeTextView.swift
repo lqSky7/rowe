@@ -33,7 +33,7 @@ struct RoweCodeTextView: NSViewRepresentable {
         tv.textContainerInset = NSSize(width: 2, height: 4)
         tv.textContainer?.lineFragmentPadding = 2
         tv.textContainer?.widthTracksTextView = true
-        tv.textContainer?.containerSize = NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude)
+        tv.textContainer?.containerSize = NSSize(width: 300, height: CGFloat.greatestFiniteMagnitude)
         tv.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         tv.setContentHuggingPriority(.required, for: .vertical)
 
@@ -194,4 +194,7 @@ final class CodeNSTextView: NSTextView {
         super.setFrameSize(newSize)
         if changed { invalidateIntrinsicContentSize() }
     }
+
+    override func scrollRangeToVisible(_ range: NSRange) {}
+    override func scrollToVisible(_ rect: NSRect) -> Bool { false }
 }

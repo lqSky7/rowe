@@ -511,9 +511,9 @@ struct TaskSyncCRDTTests {
             isSyncedWithServer: true
         )
         let snippetWithSecret = tokenConn.clientSetupSnippet(secretToken: "rowe_mcp_ab12_fullsecret")
-        #expect(snippetWithSecret.contains("\"type\": \"http\""))
-        #expect(snippetWithSecret.contains("\"url\": \"https://rowe.example/mcp/c/c-tok\""))
-        #expect(snippetWithSecret.contains("Bearer rowe_mcp_ab12_fullsecret"))
+        #expect(snippetWithSecret.contains("MCP server URL: https://rowe.example/mcp/c/c-tok"))
+        #expect(snippetWithSecret.contains("Client ID: \(tokenConn.oauthClientId)"))
+        #expect(snippetWithSecret.contains("Client secret: rowe_mcp_ab12_fullsecret"))
 
         let apiConn = ConnectionItem(
             id: "c-api",

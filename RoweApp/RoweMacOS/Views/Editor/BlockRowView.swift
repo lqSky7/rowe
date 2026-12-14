@@ -1861,7 +1861,12 @@ private struct RowePassThroughHorizontalScrollContainer<Content: View>: NSViewRe
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: RowePassThroughHorizontalNSScrollView, context: Context) -> CGSize? {
         guard let hosting = nsView.documentView as? NSHostingView<Content> else { return nil }
         let fit = hosting.fittingSize
-        let w = proposal.width ?? fit.width
+        let w: CGFloat
+        if let pw = proposal.width, pw.isFinite, pw > 0 {
+            w = pw
+        } else {
+            w = fit.width
+        }
         return CGSize(width: w, height: fit.height)
     }
 }
@@ -1897,7 +1902,12 @@ private struct RoweStaticTableView: NSViewRepresentable {
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: RowePassThroughHorizontalNSScrollView, context: Context) -> CGSize? {
         guard let docView = nsView.documentView as? RoweStaticTableNSView else { return nil }
-        let w = proposal.width ?? docView.totalSize.width
+        let w: CGFloat
+        if let pw = proposal.width, pw.isFinite, pw > 0 {
+            w = pw
+        } else {
+            w = docView.totalSize.width
+        }
         return CGSize(width: w, height: docView.totalSize.height)
     }
 }
