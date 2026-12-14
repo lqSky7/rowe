@@ -61,7 +61,237 @@ struct IOSHomeView: View {
             : unfiltered
         let carousel = showStarredOnly ? allActive.filter(\.isStarred) : allActive
         let orderedFolders = store.sortedFolders
+        let isCrazyHome = store.settings.crazyAllDocsView
 
+        Group {
+            if isCrazyHome {
+                crazyHomeBody(
+                    docs: carousel,
+                    isSearching: isSearching
+                )
+            } else {
+                classicHomeBody(
+                    unfiltered: unfiltered,
+                    allActive: allActive,
+                    carousel: carousel,
+                    orderedFolders: orderedFolders,
+                    folderDocCounts: folderDocCounts,
+                    trashedCount: trashedCount,
+                    isSearching: isSearching
+                )
+                .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search in \(store.space.name)")
+            }
+        }
+        .iosPullDownToSearch(isPresented: $store.isQuickOpenPresented, reduceMotion: store.settings.reduceAnimations)
+        .navigationTitle(isCrazyHome ? (showStarredOnly ? "Starred" : "") : "Home")
+        .navigationBarTitleDisplayMode(isCrazyHome ? .inline : .large)
+        .toolbar {
+            iosSettingsAvatarToolbarItem(
+                space: store.space,
+                syncPulseId: store.syncPulseId,
+                syncPulseDirection: store.syncPulseDirection,
+                zoomNamespace: zoomNamespace,
+                action: onOpenSettings
+            )
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button("New Document", systemImage: "doc.badge.plus") {
+                        let d = store.createDocument(openImmediately: false)
+                        onOpenDoc(d.id)
+                    }
+                    Button("New Folder…", systemImage: "folder.badge.plus") {
+                        newFolderName = ""
+                        isCreatingFolder = true
+                    }
+                    if isCrazyHome {
+                        Button("Search", systemImage: "magnifyingglass") {
+                            IOSHaptics.shared.tap()
+                            IOSExpandableSearchCoordinator.shared.expand(store: store, reduceMotion: store.settings.reduceAnimations)
+                        }
+                        if allActive.contains(where: \.isStarred) {
+                            Toggle(isOn: $showStarredOnly) {
+                                Label("Starred Only", systemImage: showStarredOnly ? "star.fill" : "star")
+                            }
+                        }
+                        Divider()
+                        if !orderedFolders.isEmpty {
+                            Menu("Folders", systemImage: "folder") {
+                                ForEach(orderedFolders) { folder in
+                                    let count = folderDocCounts[folder.id] ?? 0
+                                    Button("\(folder.name) (\(count))", systemImage: "folder") {
+                                        onOpenAllDocs(folder.id, folder.name, false)
+                                    }
+                                }
+                            }
+                        }
+                        Button("All Docs (\(unfiltered.count))", systemImage: "doc.text.fill") {
+                            onOpenAllDocs(nil, "All Docs", false)
+                        }
+                        Button("Connections (\(store.connections.count))", systemImage: "cloud") {
+                            onOpenConnections()
+                        }
+                        Button("Shared with Me (\(store.sharedDocuments.count))", systemImage: "person.2.wave.2") {
+                            onOpenShared()
+                        }
+                        Button("Recently Deleted (\(trashedCount))", systemImage: "trash") {
+                            onOpenAllDocs(nil, "Recently Deleted", true)
+                        }
+                    }
+                    Divider()
+                    Toggle(isOn: Binding(
+                        get: { store.settings.crazyAllDocsView },
+                        set: { val in
+                            IOSHaptics.shared.toggle()
+                            withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                                store.updateSettings { $0.crazyAllDocsView = val }
+                            }
+                        }
+                    )) {
+                        Label("Crazy Home View", systemImage: "sparkles.rectangle.stack")
+                    }
+                    if store.hasVaultPin && !store.unlockedDocumentIds.isEmpty {
+                        Button("Lock All Open Notes", systemImage: "lock.fill") {
+                            store.relockAllDocuments()
+                        }
+                    }
+                    Divider()
+                    Button(store.isSignedIn ? "Sync Now" : "Sign In to Sync", systemImage: "arrow.triangle.2.circlepath") {
+                        if store.isSignedIn {
+                            store.triggerManualSync()
+                        } else {
+                            store.isLoginSheetPresented = true
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                }
+            }
+        }
+        .onChange(of: allActive.contains(where: \.isStarred)) { _, hasStarred in
+            if !hasStarred && showStarredOnly {
+                showStarredOnly = false
+            }
+        }
+        .alert("New Folder", isPresented: $isCreatingFolder) {
+            TextField("Folder name", text: $newFolderName)
+            Button("Create") {
+                _ = store.createFolder(name: newFolderName)
+                newFolderName = ""
+            }
+            Button("Cancel", role: .cancel) { newFolderName = "" }
+        }
+        .alert("Rename Folder", isPresented: Binding(
+            get: { renamingFolderId != nil },
+            set: { if !$0 { renamingFolderId = nil } }
+        )) {
+            TextField("Folder name", text: $renameFolderDraft)
+            Button("Save") {
+                if let id = renamingFolderId {
+                    store.renameFolder(id: id, name: renameFolderDraft)
+                }
+                renamingFolderId = nil
+            }
+            Button("Cancel", role: .cancel) { renamingFolderId = nil }
+        }
+        .alert("Rename Document", isPresented: Binding(
+            get: { renamingDocId != nil },
+            set: { if !$0 { renamingDocId = nil } }
+        )) {
+            TextField("Document title", text: $renameDocDraft)
+            Button("Save") {
+                if let id = renamingDocId {
+                    store.updateDocumentTitle(docId: id, title: renameDocDraft.trimmingCharacters(in: .whitespacesAndNewlines))
+                }
+                renamingDocId = nil
+            }
+            Button("Cancel", role: .cancel) { renamingDocId = nil }
+        }
+        .confirmationDialog(
+            "Delete folder \"\(folderPendingDelete?.name ?? "")\"? Documents inside will stay in All Docs.",
+            isPresented: Binding(
+                get: { folderPendingDelete != nil },
+                set: { if !$0 { folderPendingDelete = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Delete Folder", role: .destructive) {
+                if let folder = folderPendingDelete {
+                    IOSHaptics.shared.destructive()
+                    store.deleteFolder(id: folder.id)
+                }
+                folderPendingDelete = nil
+            }
+            Button("Cancel", role: .cancel) { folderPendingDelete = nil }
+        }
+    }
+
+    @ViewBuilder
+    private func crazyHomeBody(docs: [RoweDocument], isSearching: Bool) -> some View {
+        if docs.isEmpty {
+            ScrollView {
+                if isSearching {
+                    RoweIsometricEmptyStateView(
+                        kind: .searchEmpty,
+                        title: "No matches found.",
+                        subtitleHeadline: "Try a different keyword.",
+                        message: "Nothing in \(store.space.name) matched \"\(searchText)\".",
+                        actionTitle: "Clear Search",
+                        isPaused: store.settings.reduceAnimations
+                    ) {
+                        searchText = ""
+                    }
+                    .padding(.top, 64)
+                } else if showStarredOnly {
+                    RoweIsometricEmptyStateView(
+                        kind: .documents,
+                        title: "No starred documents",
+                        message: "Star your favorite documents to focus them here.",
+                        actionTitle: "Show All Docs",
+                        isPaused: store.settings.reduceAnimations
+                    ) {
+                        showStarredOnly = false
+                    }
+                    .padding(.top, 64)
+                } else {
+                    RoweIsometricEmptyStateView(
+                        kind: .documents,
+                        title: "No documents yet",
+                        message: "Create your first document to start your spatial stack.",
+                        actionTitle: "New Document",
+                        isPaused: store.settings.reduceAnimations
+                    ) {
+                        let d = store.createDocument(openImmediately: false)
+                        onOpenDoc(d.id)
+                    }
+                    .padding(.top, 64)
+                }
+            }
+        } else {
+            IOSCrazyAllDocsStackView(
+                store: store,
+                docs: docs,
+                isTrashMode: false,
+                isSelecting: false,
+                selectedIds: .constant([]),
+                onOpenDoc: onOpenDoc,
+                onRenameDoc: { doc in
+                    renameDocDraft = doc.title
+                    renamingDocId = doc.id
+                },
+                onRequestPermanentDelete: { _ in }
+            )
+        }
+    }
+
+    private func classicHomeBody(
+        unfiltered: [RoweDocument],
+        allActive: [RoweDocument],
+        carousel: [RoweDocument],
+        orderedFolders: [Folder],
+        folderDocCounts: [String: Int],
+        trashedCount: Int,
+        isSearching: Bool
+    ) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 if !isSearching {
@@ -217,102 +447,6 @@ struct IOSHomeView: View {
             .padding(.bottom, 100)
         }
         .scrollDismissesKeyboard(.interactively)
-        .iosPullDownToSearch(isPresented: $store.isQuickOpenPresented, reduceMotion: store.settings.reduceAnimations)
-        .navigationTitle("Home")
-        .navigationBarTitleDisplayMode(.large)
-        .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search in \(store.space.name)")
-        .toolbar {
-            iosSettingsAvatarToolbarItem(
-                space: store.space,
-                syncPulseId: store.syncPulseId,
-                syncPulseDirection: store.syncPulseDirection,
-                zoomNamespace: zoomNamespace,
-                action: onOpenSettings
-            )
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Button("New Document", systemImage: "doc.badge.plus") {
-                        let d = store.createDocument(openImmediately: false)
-                        onOpenDoc(d.id)
-                    }
-                    Button("New Folder…", systemImage: "folder.badge.plus") {
-                        newFolderName = ""
-                        isCreatingFolder = true
-                    }
-                    if store.hasVaultPin && !store.unlockedDocumentIds.isEmpty {
-                        Button("Lock All Open Notes", systemImage: "lock.fill") {
-                            store.relockAllDocuments()
-                        }
-                    }
-                    Divider()
-                    Button(store.isSignedIn ? "Sync Now" : "Sign In to Sync", systemImage: "arrow.triangle.2.circlepath") {
-                        if store.isSignedIn {
-                            store.triggerManualSync()
-                        } else {
-                            store.isLoginSheetPresented = true
-                        }
-                    }
-                } label: {
-                    Image(systemName: "ellipsis")
-                }
-            }
-        }
-        .onChange(of: allActive.contains(where: \.isStarred)) { _, hasStarred in
-            if !hasStarred && showStarredOnly {
-                showStarredOnly = false
-            }
-        }
-        .alert("New Folder", isPresented: $isCreatingFolder) {
-            TextField("Folder name", text: $newFolderName)
-            Button("Create") {
-                _ = store.createFolder(name: newFolderName)
-                newFolderName = ""
-            }
-            Button("Cancel", role: .cancel) { newFolderName = "" }
-        }
-        .alert("Rename Folder", isPresented: Binding(
-            get: { renamingFolderId != nil },
-            set: { if !$0 { renamingFolderId = nil } }
-        )) {
-            TextField("Folder name", text: $renameFolderDraft)
-            Button("Save") {
-                if let id = renamingFolderId {
-                    store.renameFolder(id: id, name: renameFolderDraft)
-                }
-                renamingFolderId = nil
-            }
-            Button("Cancel", role: .cancel) { renamingFolderId = nil }
-        }
-        .alert("Rename Document", isPresented: Binding(
-            get: { renamingDocId != nil },
-            set: { if !$0 { renamingDocId = nil } }
-        )) {
-            TextField("Document title", text: $renameDocDraft)
-            Button("Save") {
-                if let id = renamingDocId {
-                    store.updateDocumentTitle(docId: id, title: renameDocDraft.trimmingCharacters(in: .whitespacesAndNewlines))
-                }
-                renamingDocId = nil
-            }
-            Button("Cancel", role: .cancel) { renamingDocId = nil }
-        }
-        .confirmationDialog(
-            "Delete folder \"\(folderPendingDelete?.name ?? "")\"? Documents inside will stay in All Docs.",
-            isPresented: Binding(
-                get: { folderPendingDelete != nil },
-                set: { if !$0 { folderPendingDelete = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            Button("Delete Folder", role: .destructive) {
-                if let folder = folderPendingDelete {
-                    IOSHaptics.shared.destructive()
-                    store.deleteFolder(id: folder.id)
-                }
-                folderPendingDelete = nil
-            }
-            Button("Cancel", role: .cancel) { folderPendingDelete = nil }
-        }
     }
 
     private func filterChip(_ title: String, icon: String? = nil, isActive: Bool, action: @escaping () -> Void) -> some View {

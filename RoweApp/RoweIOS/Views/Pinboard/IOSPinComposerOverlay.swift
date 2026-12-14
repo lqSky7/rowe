@@ -39,6 +39,9 @@ final class IOSPinBubbleCoordinator {
     var causticProgress: Double = 0
     var pullDragProgress: Double = 0
     var glyphParallaxOffset: CGSize = .zero
+    @ObservationIgnored var lastPullLocation: CGPoint = .zero
+    @ObservationIgnored var lastPullTranslation: CGSize = .zero
+    @ObservationIgnored var lastLaunchTranslation: CGSize = .zero
 
     /// Near-transparent backdrop frost used whenever the composer is open but the user is NOT typing.
     static let idleBlurFloor: Double = 0.07
@@ -459,6 +462,8 @@ struct IOSPinComposerOverlay: View {
 
     @State private var measuredTextHeight: CGFloat = 44
     @State private var isTextFocused: Bool = false
+    @GestureState private var isPullUpGestureActive: Bool = false
+    @GestureState private var isComposerDragGestureActive: Bool = false
     /// Keyboard request deferred until the SpringBoard flight has visually landed. Bringing the keyboard up
     /// stalls the main thread for a few hundred ms; doing it mid-flight made the ~0.3s spring finish
     /// "inside" the stall so the bubble appeared to snap straight to the typing position.
@@ -480,14 +485,13 @@ struct IOSPinComposerOverlay: View {
                 : coordinator.animatedMetrics
 
             ZStack {
-                if coordinator.isOverlayActive {
-                    // Tap outside scrim (only active when expanded — resting mode never blocks the board)
-                    Color.clear
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            handleBackdropTap(in: geo.size)
-                        }
-                }
+                // Tap outside scrim (always present for stable ZStack identity; only hit-testable once open)
+                Color.clear
+                    .contentShape(Rectangle())
+                    .allowsHitTesting(coordinator.mode != .resting && coordinator.mode != .draggingUp && coordinator.mode != .launching)
+                    .onTapGesture {
+                        handleBackdropTap(in: geo.size)
+                    }
 
                 // Single unified bubble rendered across resting -> draggingUp -> composing -> launching -> resting
                 // so there is ZERO view swap and ZERO blink.
@@ -515,8 +519,63 @@ struct IOSPinComposerOverlay: View {
                     bubbleInteriorContent(bubbleSize: bubbleSize, cornerRadius: radius, screenSize: geo.size)
                 }
                 .opacity(coordinator.overlayOpacity)
+
+                // Stationary corner hitbox outside the Animatable frame so DragGesture(minimumDistance: 0)
+                // never cancels or loses touch when the bubble shrinks/moves or the user slows/stops mid-drag.
+                if coordinator.mode == .resting || coordinator.mode == .draggingUp {
+                    let restR = restingOrbRadius(for: geo.size)
+                    Circle()
+                        .fill(Color.clear)
+                        .frame(width: restR * 2, height: restR * 2)
+                        .contentShape(Circle())
+                        .position(
+                            x: coordinator.restingOrbCenter == .zero ? geo.size.width : coordinator.restingOrbCenter.x,
+                            y: coordinator.restingOrbCenter == .zero ? geo.size.height : coordinator.restingOrbCenter.y
+                        )
+                        .gesture(restingPullUpGesture(screenSize: geo.size))
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("New Pin")
+                        .accessibilityHint("Tap or pull up to add a pin")
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityAction {
+                            guard coordinator.mode == .resting else { return }
+                            openComposerFromRestingTap(screenSize: geo.size)
+                        }
+                }
             }
             .frame(width: geo.size.width, height: geo.size.height)
+            .onChange(of: isPullUpGestureActive) { wasActive, nowActive in
+                guard wasActive && !nowActive else { return }
+                let size = geo.size
+                DispatchQueue.main.async {
+                    if coordinator.mode == .draggingUp {
+                        finalizePullUpGesture(
+                            location: coordinator.lastPullLocation,
+                            translation: coordinator.lastPullTranslation,
+                            velocity: coordinator.smoothedFingerVelocity,
+                            screenSize: size
+                        )
+                    } else if coordinator.mode == .resting && coordinator.isTouchingRestingOrb {
+                        coordinator.isTouchingRestingOrb = false
+                        withAnimation(.easeOut(duration: 0.22)) {
+                            coordinator.causticProgress = 0
+                        }
+                    }
+                }
+            }
+            .onChange(of: isComposerDragGestureActive) { wasActive, nowActive in
+                guard wasActive && !nowActive else { return }
+                let size = geo.size
+                DispatchQueue.main.async {
+                    if coordinator.mode == .draggingToLaunch {
+                        finalizeComposerDrag(
+                            translation: coordinator.lastLaunchTranslation,
+                            velocity: coordinator.smoothedFingerVelocity,
+                            screenSize: size
+                        )
+                    }
+                }
+            }
             .onAppear {
                 let rest = restingMetrics(for: geo.size)
                 coordinator.restingOrbCenter = CGPoint(x: geo.size.width, y: geo.size.height)
@@ -620,16 +679,7 @@ struct IOSPinComposerOverlay: View {
                 reduceMotion: reduceMotion
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .contentShape(Circle())
-            .gesture(restingPullUpGesture(screenSize: screenSize))
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("New Pin")
-            .accessibilityHint("Tap or pull up to add a pin")
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction {
-                guard coordinator.mode == .resting else { return }
-                openComposerFromRestingTap(screenSize: screenSize)
-            }
+            .allowsHitTesting(false)
 
         case .pickingMedia:
             IOSPinMediaCameraBubble(
@@ -1021,9 +1071,14 @@ struct IOSPinComposerOverlay: View {
 
     private func restingPullUpGesture(screenSize: CGSize) -> some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .global)
+            .updating($isPullUpGestureActive) { _, state, _ in
+                state = true
+            }
             .onChanged { value in
                 let cornerCenter = CGPoint(x: screenSize.width, y: screenSize.height)
                 let dist = hypot(value.translation.width, value.translation.height)
+                coordinator.lastPullLocation = value.location
+                coordinator.lastPullTranslation = value.translation
 
                 if coordinator.mode == .resting && dist < 5 {
                     if !coordinator.isTouchingRestingOrb {
@@ -1091,39 +1146,53 @@ struct IOSPinComposerOverlay: View {
                     return
                 }
                 guard coordinator.mode == .draggingUp else { return }
-                coordinator.isTouchingRestingOrb = false
-                let cornerCenter = CGPoint(x: screenSize.width, y: screenSize.height)
                 let smoothed = PinSpringBoardPhysics.smoothVelocity(
                     instantaneous: value.velocity,
                     previous: coordinator.smoothedFingerVelocity
                 )
-                coordinator.smoothedFingerVelocity = .zero
-                let target = composerMetrics(for: screenSize)
-
-                if PinSpringBoardPhysics.shouldCommitOpen(
-                    startY: cornerCenter.y,
-                    currentY: value.location.y,
-                    targetY: target.center.y,
-                    velocityY: smoothed.height
-                ) || value.translation.height < -44 {
-                    let (spring, speedNorm) = PinSpringBoardPhysics.velocityCoupledSpring(
-                        from: coordinator.animatedMetrics.center,
-                        to: target.center,
-                        velocity: smoothed,
-                        reduceMotion: reduceMotion
-                    )
-                    IOSHaptics.shared.playPinComposerPop(speedNorm: speedNorm)
-                    withAnimation(spring) {
-                        coordinator.mode = .composing
-                        coordinator.causticProgress = 0
-                        coordinator.pullDragProgress = 0
-                        coordinator.glyphParallaxOffset = .zero
-                        coordinator.animatedMetrics = target
-                    }
-                } else {
-                    tuckBackToResting(screenSize: screenSize, releaseVelocity: smoothed)
-                }
+                finalizePullUpGesture(
+                    location: value.location,
+                    translation: value.translation,
+                    velocity: smoothed,
+                    screenSize: screenSize
+                )
             }
+    }
+
+    private func finalizePullUpGesture(
+        location: CGPoint,
+        translation: CGSize,
+        velocity: CGSize,
+        screenSize: CGSize
+    ) {
+        coordinator.isTouchingRestingOrb = false
+        coordinator.smoothedFingerVelocity = .zero
+        let cornerCenter = CGPoint(x: screenSize.width, y: screenSize.height)
+        let target = composerMetrics(for: screenSize)
+
+        if PinSpringBoardPhysics.shouldCommitOpen(
+            startY: cornerCenter.y,
+            currentY: location.y,
+            targetY: target.center.y,
+            velocityY: velocity.height
+        ) || translation.height < -44 {
+            let (spring, speedNorm) = PinSpringBoardPhysics.velocityCoupledSpring(
+                from: coordinator.animatedMetrics.center,
+                to: target.center,
+                velocity: velocity,
+                reduceMotion: reduceMotion
+            )
+            IOSHaptics.shared.playPinComposerPop(speedNorm: speedNorm)
+            withAnimation(spring) {
+                coordinator.mode = .composing
+                coordinator.causticProgress = 0
+                coordinator.pullDragProgress = 0
+                coordinator.glyphParallaxOffset = .zero
+                coordinator.animatedMetrics = target
+            }
+        } else {
+            tuckBackToResting(screenSize: screenSize, releaseVelocity: velocity)
+        }
     }
 
     /// Pixel-identical card preview rendered inside the flying frame during `.launching` so handoff has ZERO blink.
@@ -1202,11 +1271,15 @@ struct IOSPinComposerOverlay: View {
 
     private func composerLaunchOrDismissGesture(screenSize: CGSize) -> some Gesture {
         DragGesture(minimumDistance: 10, coordinateSpace: .global)
+            .updating($isComposerDragGestureActive) { _, state, _ in
+                state = true
+            }
             .onChanged { value in
                 guard coordinator.mode == .composing || coordinator.mode == .draggingToLaunch else { return }
                 let dy = value.translation.height
                 let dx = value.translation.width
                 guard abs(dy) > abs(dx) * 0.80 || coordinator.mode == .draggingToLaunch else { return }
+                coordinator.lastLaunchTranslation = value.translation
 
                 if coordinator.mode == .composing {
                     coordinator.cancelSettleBlur()
@@ -1239,29 +1312,41 @@ struct IOSPinComposerOverlay: View {
             }
             .onEnded { value in
                 guard coordinator.mode == .draggingToLaunch else { return }
-                let dy = value.translation.height
                 let smoothed = PinSpringBoardPhysics.smoothVelocity(
                     instantaneous: value.velocity,
                     previous: coordinator.smoothedFingerVelocity
                 )
-                coordinator.smoothedFingerVelocity = .zero
-                coordinator.sloshVelocity = 0
-
-                if PinSpringBoardPhysics.shouldCommitLaunch(translationY: dy, velocityY: smoothed.height) && coordinator.hasReadyContent {
-                    launchPinOntoBoard(fromMetrics: coordinator.animatedMetrics, releaseVelocity: smoothed)
-                } else if dy > 68 || PinSpringBoardPhysics.project(value: dy, velocity: smoothed.height) > 175 {
-                    tuckBackToResting(screenSize: screenSize, releaseVelocity: smoothed)
-                } else {
-                    let target = composerMetrics(for: screenSize)
-                    let calmReturnSpring: Animation = reduceMotion
-                        ? .easeInOut(duration: 0.18)
-                        : .spring(response: 0.44, dampingFraction: 0.84)
-                    withAnimation(calmReturnSpring) {
-                        coordinator.mode = .composing
-                        coordinator.animatedMetrics = target
-                    }
-                }
+                finalizeComposerDrag(
+                    translation: value.translation,
+                    velocity: smoothed,
+                    screenSize: screenSize
+                )
             }
+    }
+
+    private func finalizeComposerDrag(
+        translation: CGSize,
+        velocity: CGSize,
+        screenSize: CGSize
+    ) {
+        let dy = translation.height
+        coordinator.smoothedFingerVelocity = .zero
+        coordinator.sloshVelocity = 0
+
+        if PinSpringBoardPhysics.shouldCommitLaunch(translationY: dy, velocityY: velocity.height) && coordinator.hasReadyContent {
+            launchPinOntoBoard(fromMetrics: coordinator.animatedMetrics, releaseVelocity: velocity)
+        } else if dy > 68 || PinSpringBoardPhysics.project(value: dy, velocity: velocity.height) > 175 {
+            tuckBackToResting(screenSize: screenSize, releaseVelocity: velocity)
+        } else {
+            let target = composerMetrics(for: screenSize)
+            let calmReturnSpring: Animation = reduceMotion
+                ? .easeInOut(duration: 0.18)
+                : .spring(response: 0.44, dampingFraction: 0.84)
+            withAnimation(calmReturnSpring) {
+                coordinator.mode = .composing
+                coordinator.animatedMetrics = target
+            }
+        }
     }
 
     private func handleBackdropTap(in screenSize: CGSize) {

@@ -138,22 +138,21 @@ struct CrazyBubbleOpticalGlyphView: View {
         }
         .frame(width: max(24, bubbleSize.width), height: max(24, bubbleSize.height))
 
-        if activePower > 0.005 || activeDispersion > 0.005 {
-            rawGlyph
-                .compositingGroup()
-                .layerEffect(
-                    ShaderLibrary.crazyBubbleOpticalGlyphLens(
-                        .float2(Float(max(24, bubbleSize.width)), Float(max(24, bubbleSize.height))),
-                        .float(Float(cornerRadius)),
-                        .float(Float(activePower)),
-                        .float(Float(activeDispersion)),
-                        .float(isDark ? 1.0 : 0.0)
-                    ),
-                    maxSampleOffset: CGSize(width: 80, height: 80)
-                )
-        } else {
-            rawGlyph
-        }
+        let lensEnabled = activePower > 0.005 || activeDispersion > 0.005
+
+        rawGlyph
+            .compositingGroup()
+            .layerEffect(
+                ShaderLibrary.crazyBubbleOpticalGlyphLens(
+                    .float2(Float(max(24, bubbleSize.width)), Float(max(24, bubbleSize.height))),
+                    .float(Float(cornerRadius)),
+                    .float(Float(activePower)),
+                    .float(Float(activeDispersion)),
+                    .float(isDark ? 1.0 : 0.0)
+                ),
+                maxSampleOffset: CGSize(width: 80, height: 80),
+                isEnabled: lensEnabled
+            )
     }
 }
 

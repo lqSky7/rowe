@@ -532,7 +532,7 @@ private struct IOSAppearanceSettingsView: View {
                                         .padding(.vertical, 2)
                                         .background(Capsule().fill(Color.primary.opacity(0.08)))
                                 }
-                                Text("Spatial accordion card stack with fanned previews, Dynamic Island split & pinch-to-zoom transitions.")
+                                Text("Transforms the Home tab and All Docs into a spatial accordion card stack with fanned previews, Dynamic Island split & pinch-to-zoom.")
                                     .font(.system(size: 12))
                                     .foregroundStyle(.secondary)
                             }
