@@ -76,41 +76,186 @@ struct DocumentEditorView: View {
                             .padding(.top, 56)
                             .transition(.opacity.combined(with: .scale(scale: 0.97)))
                     } else {
-                        let blocks = visibleBlocks
-                        let listNumbers = computeAllListIndices(in: blocks)
-                        MacVirtualizedDocumentCanvas(
-                            store: store,
-                            document: document,
-                            blocks: blocks,
-                            listNumbers: listNumbers,
-                            maxPageWidth: maxPageWidth,
-                            paperColorScheme: paperColorScheme,
-                            pageBackgroundColor: pageBackgroundColor,
-                            pageTextColor: pageTextColor,
-                            activeBlockId: store.activeBlockId,
-                            selectedBlockIds: store.selectedBlockIds,
-                            targetedCaretRequest: store.caretRequest,
-                            evaluatedTables: store.evaluatedTables,
-                            completedTaskStyle: store.settings.completedTaskStyle,
-                            largeDocumentImages: store.settings.largeDocumentImages,
-                            prefersDarkCheckmark: store.settings.accentColor.prefersDarkForeground(isDark: paperColorScheme == .dark),
-                            reduceMotion: reduceMotion,
-                            scrollTargetBlockId: $scrollTargetBlockId,
-                            onOpenSlashMenu: { blockId, caretWindowRect in
-                                slashTargetBlockId = blockId
-                                slashCaretWindowRect = caretWindowRect
-                                withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
-                                    isSlashMenuOpen = true
+                        ScrollViewReader { proxy in
+                            ScrollView {
+                                let blocks = visibleBlocks
+                                let listNumbers = computeAllListIndices(in: blocks)
+                                let segments = splitIntoPageSegments(blocks)
+                                let hasCardSurface = document.style.backdropKind != .none || document.style.customBackdropBase64 != nil || segments.count > 1
+                                let selectedIds = store.selectedBlockIds
+                                let activeId = store.activeBlockId
+                                let caretReq = store.caretRequest
+                                let taskStyle = store.settings.completedTaskStyle
+                                let largeImages = store.settings.largeDocumentImages
+                                let prefersDarkCheck = store.settings.accentColor.prefersDarkForeground(isDark: paperColorScheme == .dark)
+
+                                VStack(spacing: 20) {
+                                    ForEach(Array(segments.enumerated()), id: \.offset) { segIdx, segment in
+                                        if let breakId = segment.leadingBreakId {
+                                            HStack {
+                                                Spacer()
+                                                Button {
+                                                    HapticsManager.shared.tap()
+                                                    withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
+                                                        store.deleteBlock(in: document.id, blockId: breakId)
+                                                    }
+                                                } label: {
+                                                    HStack(spacing: 4) {
+                                                        Image(systemName: "xmark")
+                                                            .font(.system(size: 9, weight: .bold))
+                                                        Text("Remove Page Break")
+                                                            .font(.system(size: 10.5, weight: .medium))
+                                                    }
+                                                    .foregroundStyle(.secondary)
+                                                    .padding(.horizontal, 10)
+                                                    .padding(.vertical, 3.5)
+                                                }
+                                                .buttonStyle(RowePressScaleButtonStyle())
+                                                .roweGlassCapsule(interactive: true)
+                                                .opacity(0.65)
+                                                Spacer()
+                                            }
+                                            .padding(.vertical, -8)
+                                        }
+
+                                        VStack(alignment: .leading, spacing: 6) {
+                                            if segIdx == 0 {
+                                                TextField(
+                                                    "Page Title",
+                                                    text: Binding(
+                                                        get: { document.title },
+                                                        set: { store.updateDocumentTitle(docId: document.id, title: $0) }
+                                                    ),
+                                                    axis: .vertical
+                                                )
+                                                .textFieldStyle(.plain)
+                                                .focused($isTitleFocused)
+                                                .font(CraftTheme.font(for: .title, family: document.style.fontFamily, isBold: true))
+                                                .foregroundStyle(pageTextColor)
+                                                .padding(.leading, 27)
+                                                .padding(.bottom, 10)
+                                                .onSubmit {
+                                                    if let first = blocks.first {
+                                                        store.enterInlineEditing(blockId: first.id, utf16Offset: 0)
+                                                    }
+                                                }
+                                                .onChange(of: isTitleFocused) { _, focused in
+                                                    if focused && !store.selectedBlockIds.isEmpty {
+                                                        store.clearBlockSelection()
+                                                    }
+                                                }
+                                            }
+
+                                            LazyVStack(alignment: .leading, spacing: 1.5) {
+                                                ForEach(segment.blocks) { block in
+                                                    BlockRowView(
+                                                        store: store,
+                                                        documentId: document.id,
+                                                        documentStyle: document.style,
+                                                        block: block,
+                                                        listNumberIndex: listNumbers[block.id] ?? 1,
+                                                        isBlockSelected: selectedIds.contains(block.id),
+                                                        isBlockSelectionMode: !selectedIds.isEmpty,
+                                                        isActiveBlock: activeId == block.id,
+                                                        targetedCaretRequest: (caretReq?.blockId == block.id) ? caretReq : nil,
+                                                        evaluatedTableCells: block.kind == .table ? store.evaluatedTables[block.id] : nil,
+                                                        completedTaskStyle: taskStyle,
+                                                        largeDocumentImages: largeImages,
+                                                        prefersDarkCheckmark: prefersDarkCheck,
+                                                        reduceMotion: reduceMotion,
+                                                        onOpenSlashMenu: { blockId, caretWindowRect in
+                                                            slashTargetBlockId = blockId
+                                                            slashCaretWindowRect = caretWindowRect
+                                                            withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
+                                                                isSlashMenuOpen = true
+                                                            }
+                                                        }
+                                                    )
+                                                    .equatable()
+                                                    .id(block.id)
+                                                }
+                                            }
+
+                                            if segIdx == segments.count - 1 {
+                                                Color.clear
+                                                    .frame(height: segments.count > 1 ? 80 : 180)
+                                                    .contentShape(Rectangle())
+                                                    .onTapGesture {
+                                                        if !store.selectedBlockIds.isEmpty {
+                                                            store.clearBlockSelection()
+                                                            return
+                                                        }
+                                                        if let last = blocks.last, last.content.isEmpty && last.isEditableTextBlock {
+                                                            store.enterInlineEditing(blockId: last.id, utf16Offset: 0)
+                                                        } else {
+                                                            _ = store.insertBlock(in: document.id, after: blocks.last?.id)
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                        .padding(.horizontal, 44)
+                                        .padding(.vertical, segIdx == 0 ? 36 : 28)
+                                        .frame(maxWidth: maxPageWidth, alignment: .leading)
+                                        .padding(.horizontal, 28)
+                                        .background {
+                                            if hasCardSurface {
+                                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                                    .fill(pageBackgroundColor)
+                                                    .overlay(
+                                                        RowePaperPatternOverlay(pattern: document.style.paperPattern, inkColor: pageTextColor)
+                                                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                                    )
+                                                    .overlay(
+                                                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                                                    )
+                                                    .onTapGesture {
+                                                        if !store.selectedBlockIds.isEmpty { store.clearBlockSelection() }
+                                                    }
+                                            }
+                                        }
+                                        .environment(\.colorScheme, paperColorScheme)
+                                    }
                                 }
+                                .padding(.horizontal, 28)
+                                .padding(.top, 60)
+                                .padding(.bottom, 110)
+                                .frame(maxWidth: .infinity)
+                                .background(
+                                    Color.clear
+                                        .contentShape(Rectangle())
+                                        .onTapGesture {
+                                            if !store.selectedBlockIds.isEmpty { store.clearBlockSelection() }
+                                        }
+                                )
                             }
-                        )
-                        .onDisappear {
-                            store.flushPendingTextEdit()
-                            DocumentScrollPositionStore.shared.save(offset: frameStore.currentScrollY, for: document.id, immediate: true)
-                        }
-                        .onChange(of: store.caretRequest?.id) { _, _ in
-                            if let req = store.caretRequest, req.blockId == nil {
-                                isTitleFocused = true
+                            .background(
+                                MacScrollControllerBridge(
+                                    documentId: document.id,
+                                    hasExplicitScrollTarget: scrollTargetBlockId != nil,
+                                    frameStore: frameStore
+                                )
+                            )
+                            .onChange(of: document.id) { oldId, _ in
+                                store.flushPendingTextEdit()
+                                DocumentScrollPositionStore.shared.save(offset: frameStore.currentScrollY, for: oldId, immediate: true)
+                            }
+                            .onDisappear {
+                                store.flushPendingTextEdit()
+                                DocumentScrollPositionStore.shared.save(offset: frameStore.currentScrollY, for: document.id, immediate: true)
+                            }
+                            .onChange(of: scrollTargetBlockId) { _, target in
+                                guard let target else { return }
+                                withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
+                                    proxy.scrollTo(target, anchor: .center)
+                                }
+                                store.enterInlineEditing(blockId: target, utf16Offset: 0)
+                                scrollTargetBlockId = nil
+                            }
+                            .onChange(of: store.caretRequest?.id) { _, _ in
+                                if let req = store.caretRequest, req.blockId == nil {
+                                    isTitleFocused = true
+                                }
                             }
                         }
                         .transition(.opacity.combined(with: .scale(scale: 0.985)))
@@ -1029,568 +1174,5 @@ struct DocumentEditorView: View {
         .padding(.top, 8)
         .padding(.bottom, 12)
         .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: store.selectedBlockIds.isEmpty)
-    }
-}
-
-/// Native AppKit virtualized document viewport for macOS.
-/// Eliminates SwiftUI `LazyVStack` layout thrash by precomputing O(1)/O(log N) prefix-sum block Y-offsets,
-/// recycling native `NSView` renderers for inactive blocks, and mounting SwiftUI `BlockRowView` only for
-/// interactive/active blocks.
-
-struct MacVirtualizedDocumentCanvas: NSViewRepresentable {
-    let store: WorkspaceStore
-    let document: RoweDocument
-    let blocks: [Block]
-    let listNumbers: [String: Int]
-    let maxPageWidth: CGFloat
-    let paperColorScheme: ColorScheme
-    let pageBackgroundColor: Color
-    let pageTextColor: Color
-    let activeBlockId: String?
-    let selectedBlockIds: Set<String>
-    let targetedCaretRequest: BlockCaretRequest?
-    let evaluatedTables: [String: [[EvaluatedTableCell]]]
-    let completedTaskStyle: CompletedTaskStyle
-    let largeDocumentImages: Bool
-    let prefersDarkCheckmark: Bool
-    let reduceMotion: Bool
-    @Binding var scrollTargetBlockId: String?
-    var onOpenSlashMenu: (_ blockId: String, _ caretWindowRect: CGRect?) -> Void
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(parent: self)
-    }
-
-    func makeNSView(context: Context) -> NSScrollView {
-        let sv = NSScrollView()
-        sv.drawsBackground = false
-        sv.hasVerticalScroller = true
-        sv.hasHorizontalScroller = false
-        sv.autohidesScrollers = true
-        sv.contentView.postsBoundsChangedNotifications = true
-
-        let docView = MacVirtualizedContentView()
-        sv.documentView = docView
-        context.coordinator.attach(scrollView: sv, contentView: docView)
-        context.coordinator.update(parent: self)
-        return sv
-    }
-
-    func updateNSView(_ nsView: NSScrollView, context: Context) {
-        context.coordinator.update(parent: self)
-    }
-
-    @MainActor
-    final class Coordinator: NSObject {
-        var parent: MacVirtualizedDocumentCanvas
-        private weak var scrollView: NSScrollView?
-        private weak var contentView: MacVirtualizedContentView?
-        nonisolated(unsafe) private var boundsObserver: NSObjectProtocol?
-        private var lastRestoredDocId: String = ""
-        private var isRestoringScroll = false
-
-        // Layout model
-        private var yOffsets: [CGFloat] = []
-        private var heights: [CGFloat] = []
-        private var totalHeight: CGFloat = 800
-        private var lastLayoutSignature: Int = 0
-
-        // Active recycled subviews keyed by block.id
-        private var mountedViews: [String: NSView] = [:]
-        private var titleField: NSTextField?
-
-        // Pools for native NSView recycling
-        private var textPool: [RoweStaticTextNSView] = []
-        private var imagePool: [MacNativeImageNSView] = []
-        private var tablePool: [RowePassThroughHorizontalNSScrollView] = []
-        private var codePool: [MacNativeCodeNSView] = []
-        private var linePool: [MacNativeSeparatorNSView] = []
-        private var cardPool: [MacNativeCardNSView] = []
-
-        init(parent: MacVirtualizedDocumentCanvas) {
-            self.parent = parent
-        }
-
-        deinit {
-            if let obs = boundsObserver {
-                NotificationCenter.default.removeObserver(obs)
-            }
-        }
-
-        func attach(scrollView: NSScrollView, contentView: MacVirtualizedContentView) {
-            self.scrollView = scrollView
-            self.contentView = contentView
-            boundsObserver = NotificationCenter.default.addObserver(
-                forName: NSView.boundsDidChangeNotification,
-                object: scrollView.contentView,
-                queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    guard let self else { return }
-                    self.layoutVisibleRows()
-                    if !self.isRestoringScroll, let sv = self.scrollView {
-                        let y = max(0, Double(sv.contentView.bounds.origin.y + sv.contentInsets.top))
-                        DocumentScrollPositionStore.shared.save(offset: y, for: self.parent.document.id)
-                    }
-                }
-            }
-        }
-
-        func update(parent: MacVirtualizedDocumentCanvas) {
-            self.parent = parent
-            guard let sv = scrollView, let cv = contentView else { return }
-
-            let viewportW = max(320, sv.contentView.bounds.width > 0 ? sv.contentView.bounds.width : 1120)
-            let pageW = min(parent.maxPageWidth, viewportW - 56)
-            let textW = max(120, pageW - 88 - 28)
-
-            var hasher = Hasher()
-            hasher.combine(parent.document.id)
-            hasher.combine(parent.blocks.count)
-            hasher.combine(Int(round(viewportW)))
-            hasher.combine(parent.largeDocumentImages)
-            hasher.combine(parent.activeBlockId)
-            hasher.combine(parent.selectedBlockIds.count)
-            hasher.combine(parent.targetedCaretRequest?.id)
-            for b in parent.blocks {
-                hasher.combine(b.id)
-                hasher.combine(b.updatedAt.timeIntervalSince1970)
-                hasher.combine(b.content.count)
-            }
-            let sig = hasher.finalize()
-
-            if sig != lastLayoutSignature {
-                lastLayoutSignature = sig
-                recomputeLayout(viewportW: viewportW, pageW: pageW, textW: textW)
-                cv.frame = NSRect(x: 0, y: 0, width: viewportW, height: totalHeight)
-            }
-
-            if lastRestoredDocId != parent.document.id {
-                lastRestoredDocId = parent.document.id
-                let savedY = DocumentScrollPositionStore.shared.offset(for: parent.document.id)
-                if savedY > 1 {
-                    isRestoringScroll = true
-                    DispatchQueue.main.async { [weak self, weak sv] in
-                        guard let self, let sv else { return }
-                        sv.contentView.scroll(to: NSPoint(x: 0, y: CGFloat(savedY)))
-                        sv.reflectScrolledClipView(sv.contentView)
-                        self.isRestoringScroll = false
-                        self.layoutVisibleRows()
-                    }
-                }
-            }
-
-            if let targetId = parent.scrollTargetBlockId,
-               let idx = parent.blocks.firstIndex(where: { $0.id == targetId }) {
-                let targetY = max(0, yOffsets[idx] - 120)
-                sv.contentView.scroll(to: NSPoint(x: 0, y: targetY))
-                sv.reflectScrolledClipView(sv.contentView)
-                parent.store.enterInlineEditing(blockId: targetId, utf16Offset: 0)
-                DispatchQueue.main.async {
-                    parent.scrollTargetBlockId = nil
-                }
-            }
-
-            layoutVisibleRows()
-        }
-
-        private func recomputeLayout(viewportW: CGFloat, pageW: CGFloat, textW: CGFloat) {
-            let blocks = parent.blocks
-            yOffsets.removeAll(keepingCapacity: true)
-            heights.removeAll(keepingCapacity: true)
-            yOffsets.reserveCapacity(blocks.count)
-            heights.reserveCapacity(blocks.count)
-
-            var y: CGFloat = 110 // top padding + title space
-            for b in blocks {
-                yOffsets.append(y)
-                let h = estimateBlockHeight(b, textW: textW)
-                heights.append(h)
-                y += h + 2
-            }
-            totalHeight = max(800, y + 140)
-        }
-
-        private func estimateBlockHeight(_ block: Block, textW: CGFloat) -> CGFloat {
-            switch block.kind {
-            case .line:
-                return 26
-            case .image:
-                guard let b64 = block.imageBase64, !b64.isEmpty else { return 64 }
-                let maxH: CGFloat = parent.largeDocumentImages ? 820 : 320
-                let maxW: CGFloat = parent.largeDocumentImages ? textW : min(textW, 440)
-                if let sz = RoweImageDimensionProbe.probeBase64(b64) {
-                    let aspect = max(1, sz.width) / max(1, sz.height)
-                    let w = min(maxW, maxH * aspect)
-                    let h = min(maxH, w / max(0.2, aspect))
-                    return ceil(h + 30)
-                }
-                return 230
-            case .table:
-                let rows = block.tableData?.cells.count ?? 3
-                return CGFloat(22 + rows * 30 + 16)
-            case .code:
-                let lines = max(2, block.content.split(separator: "\n", omittingEmptySubsequences: false).count)
-                return CGFloat(lines * 18 + 52)
-            case .audio:
-                return 86
-            case .objectList:
-                let rows = block.collectionData?.rows.count ?? 3
-                return CGFloat(100 + rows * 38)
-            default:
-                let charsPerLine = max(20, Int(textW / 8.2))
-                let lines = max(1, (block.content.count + charsPerLine - 1) / charsPerLine)
-                let lineH: CGFloat = block.textStyle == .title ? 30 : (block.textStyle == .heading ? 24 : 21)
-                var h = CGFloat(lines) * lineH + 6
-                if block.content.contains("$") { h += 52 }
-                return h
-            }
-        }
-
-        private func layoutVisibleRows() {
-            guard let sv = scrollView, let cv = contentView else { return }
-            let visibleRect = sv.contentView.bounds
-            let minY = visibleRect.minY - 160
-            let maxY = visibleRect.maxY + 160
-
-            let viewportW = max(320, visibleRect.width > 0 ? visibleRect.width : 1120)
-            let pageW = min(parent.maxPageWidth, viewportW - 56)
-            let originX = max(16, (viewportW - pageW) * 0.5 + 44)
-            let rowW = max(120, pageW - 88)
-
-            // Binary search for first visible block
-            let count = parent.blocks.count
-            var lo = 0, hi = count
-            while lo < hi {
-                let mid = (lo + hi) / 2
-                if yOffsets[mid] + heights[mid] < minY {
-                    lo = mid + 1
-                } else {
-                    hi = mid
-                }
-            }
-            let firstIdx = max(0, lo)
-            var lastIdx = firstIdx
-            while lastIdx < count && yOffsets[lastIdx] <= maxY {
-                lastIdx += 1
-            }
-
-            // Native NSTextField title at top (zero NSHostingView)
-            if minY < 120 {
-                if titleField == nil {
-                    let tf = NSTextField(string: parent.document.title)
-                    tf.isBordered = false
-                    tf.drawsBackground = false
-                    tf.focusRingType = .none
-                    tf.font = CraftTheme.nsFont(for: .title, family: parent.document.style.fontFamily, isBold: true)
-                    tf.textColor = NSColor(parent.pageTextColor)
-                    cv.addSubview(tf)
-                    titleField = tf
-                }
-                if titleField?.stringValue != parent.document.title && titleField?.currentEditor() == nil {
-                    titleField?.stringValue = parent.document.title
-                }
-                titleField?.frame = NSRect(x: originX + 27, y: 56, width: rowW - 27, height: 42)
-                titleField?.isHidden = false
-            } else {
-                titleField?.isHidden = true
-            }
-
-            var neededIds = Set<String>()
-            for idx in firstIdx..<lastIdx {
-                neededIds.insert(parent.blocks[idx].id)
-            }
-
-            // Recycle offscreen views
-            for (id, view) in mountedViews where !neededIds.contains(id) {
-                view.removeFromSuperview()
-                recycle(view)
-                mountedViews.removeValue(forKey: id)
-            }
-
-            // Mount or update visible views
-            for idx in firstIdx..<lastIdx {
-                let block = parent.blocks[idx]
-                let frame = NSRect(
-                    x: originX + CGFloat(block.indentLevel) * 24,
-                    y: yOffsets[idx],
-                    width: max(80, rowW - CGFloat(block.indentLevel) * 24),
-                    height: heights[idx]
-                )
-                let isInteractive = (parent.activeBlockId == block.id) ||
-                    (parent.targetedCaretRequest?.blockId == block.id)
-
-                if let existing = mountedViews[block.id] {
-                    if isInteractive && !(existing is NSHostingView<AnyView>) {
-                        existing.removeFromSuperview()
-                        recycle(existing)
-                        mountedViews.removeValue(forKey: block.id)
-                    } else {
-                        existing.frame = frame
-                        continue
-                    }
-                }
-
-                let view: NSView
-                if isInteractive {
-                    let row = BlockRowView(
-                        store: parent.store,
-                        documentId: parent.document.id,
-                        documentStyle: parent.document.style,
-                        block: block,
-                        listNumberIndex: parent.listNumbers[block.id] ?? 1,
-                        isBlockSelected: parent.selectedBlockIds.contains(block.id),
-                        isBlockSelectionMode: !parent.selectedBlockIds.isEmpty,
-                        isActiveBlock: parent.activeBlockId == block.id,
-                        targetedCaretRequest: (parent.targetedCaretRequest?.blockId == block.id) ? parent.targetedCaretRequest : nil,
-                        evaluatedTableCells: block.kind == .table ? parent.evaluatedTables[block.id] : nil,
-                        completedTaskStyle: parent.completedTaskStyle,
-                        largeDocumentImages: parent.largeDocumentImages,
-                        prefersDarkCheckmark: parent.prefersDarkCheckmark,
-                        reduceMotion: parent.reduceMotion,
-                        onOpenSlashMenu: parent.onOpenSlashMenu
-                    )
-                    view = NSHostingView(rootView: AnyView(row))
-                } else {
-                    view = makeOrDequeueNativeView(for: block, width: frame.width)
-                }
-                view.frame = frame
-                cv.addSubview(view)
-                mountedViews[block.id] = view
-            }
-        }
-
-        private func recycle(_ view: NSView) {
-            if let tv = view as? RoweStaticTextNSView {
-                textPool.append(tv)
-            } else if let iv = view as? MacNativeImageNSView {
-                imagePool.append(iv)
-            } else if let sv = view as? RowePassThroughHorizontalNSScrollView {
-                tablePool.append(sv)
-            } else if let cv = view as? MacNativeCodeNSView {
-                codePool.append(cv)
-            } else if let lv = view as? MacNativeSeparatorNSView {
-                linePool.append(lv)
-            } else if let cardv = view as? MacNativeCardNSView {
-                cardPool.append(cardv)
-            }
-        }
-
-        private func makeOrDequeueNativeView(for block: Block, width: CGFloat) -> NSView {
-            let inkNS = NSColor(parent.pageTextColor)
-            switch block.kind {
-            case .line:
-                let v = linePool.popLast() ?? MacNativeSeparatorNSView()
-                v.configure(inkColor: inkNS)
-                return v
-            case .image:
-                let v = imagePool.popLast() ?? MacNativeImageNSView()
-                v.configure(block: block, largeImages: parent.largeDocumentImages, inkColor: inkNS)
-                return v
-            case .table:
-                let sv = tablePool.popLast() ?? {
-                    let s = RowePassThroughHorizontalNSScrollView()
-                    s.drawsBackground = false
-                    s.hasHorizontalScroller = true
-                    s.hasVerticalScroller = false
-                    s.autohidesScrollers = true
-                    s.usesPredominantAxisScrolling = true
-                    s.documentView = RoweStaticTableNSView()
-                    return s
-                }()
-                if let td = block.tableData, let tv = sv.documentView as? RoweStaticTableNSView {
-                    let colCount = td.cells.first?.count ?? 1
-                    let colW: CGFloat = colCount <= 2 ? 220 : (colCount == 3 ? 180 : 148)
-                    let widths = Array(repeating: colW, count: colCount)
-                    let docId = parent.document.id
-                    let blockId = block.id
-                    let store = parent.store
-                    tv.onTapCell = { _, _ in
-                        store.activeBlockId = blockId
-                        _ = docId
-                    }
-                    tv.update(table: td, evaluated: parent.evaluatedTables[block.id], colWidths: widths, inkColor: inkNS)
-                }
-                return sv
-            case .code:
-                let v = codePool.popLast() ?? MacNativeCodeNSView()
-                let docId = parent.document.id
-                let blockId = block.id
-                let store = parent.store
-                v.onTap = {
-                    store.activeBlockId = blockId
-                    _ = docId
-                }
-                v.configure(code: block.content, inkColor: inkNS)
-                return v
-            case .objectList, .audio:
-                let v = cardPool.popLast() ?? MacNativeCardNSView()
-                let blockId = block.id
-                let store = parent.store
-                v.onTap = { store.activeBlockId = blockId }
-                let title = block.kind == .audio ? (block.content.isEmpty ? "Voice Note" : block.content) : (block.collectionData?.title ?? "Collection")
-                let subtitle = block.kind == .audio ? "Audio Recording" : "\(block.collectionData?.rows.count ?? 0) items"
-                v.configure(title: title, subtitle: subtitle, inkColor: inkNS)
-                return v
-            default:
-                let v = textPool.popLast() ?? RoweStaticTextNSView()
-                let docId = parent.document.id
-                let blockId = block.id
-                let store = parent.store
-                v.onTapCharacterIndex = { offset in
-                    store.enterInlineEditing(blockId: blockId, utf16Offset: offset)
-                    _ = docId
-                }
-                v.updateContent(
-                    block: block,
-                    fontFamily: block.fontOverride ?? parent.document.style.fontFamily,
-                    textColor: inkNS,
-                    isStruckCompletedTask: block.listStyle == .todo && (block.task?.state ?? .pending) != .pending && parent.completedTaskStyle == .strikethrough
-                )
-                return v
-            }
-        }
-    }
-}
-
-final class MacVirtualizedContentView: NSView {
-    override var isFlipped: Bool { true }
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        layerContentsRedrawPolicy = .onSetNeedsDisplay
-    }
-    required init?(coder: NSCoder) { fatalError() }
-}
-
-private final class MacNativeCardNSView: NSView {
-    private var title: String = ""
-    private var subtitle: String = ""
-    private var inkColor: NSColor = .labelColor
-    var onTap: (() -> Void)?
-    override var isFlipped: Bool { true }
-
-    func configure(title: String, subtitle: String, inkColor: NSColor) {
-        self.title = title
-        self.subtitle = subtitle
-        self.inkColor = inkColor
-        needsDisplay = true
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        NSColor.labelColor.withAlphaComponent(0.04).setFill()
-        NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 2), xRadius: 12, yRadius: 12).fill()
-        let tAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 15, weight: .semibold), .foregroundColor: inkColor]
-        (title as NSString).draw(at: NSPoint(x: 14, y: 12), withAttributes: tAttrs)
-        let sAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: inkColor.withAlphaComponent(0.6)]
-        (subtitle as NSString).draw(at: NSPoint(x: 14, y: 36), withAttributes: sAttrs)
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        onTap?()
-    }
-}
-
-private final class MacNativeSeparatorNSView: NSView {
-    private var inkColor: NSColor = .labelColor
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        layerContentsRedrawPolicy = .onSetNeedsDisplay
-    }
-    required init?(coder: NSCoder) { fatalError() }
-    func configure(inkColor: NSColor) {
-        guard self.inkColor != inkColor else { return }
-        self.inkColor = inkColor
-        needsDisplay = true
-    }
-    override func draw(_ dirtyRect: NSRect) {
-        inkColor.withAlphaComponent(0.24).setFill()
-        NSRect(x: 0, y: bounds.midY - 0.75, width: bounds.width, height: 1.5).fill()
-    }
-}
-
-private final class MacNativeCodeNSView: NSView {
-    private var code: String = ""
-    private var inkColor: NSColor = .labelColor
-    var onTap: (() -> Void)?
-    override var isFlipped: Bool { true }
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        layerContentsRedrawPolicy = .onSetNeedsDisplay
-    }
-    required init?(coder: NSCoder) { fatalError() }
-
-    func configure(code: String, inkColor: NSColor) {
-        guard self.code != code || self.inkColor != inkColor else { return }
-        self.code = code
-        self.inkColor = inkColor
-        needsDisplay = true
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        NSColor.labelColor.withAlphaComponent(0.045).setFill()
-        NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 2), xRadius: 10, yRadius: 10).fill()
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedSystemFont(ofSize: 13, weight: .regular),
-            .foregroundColor: inkColor
-        ]
-        (code as NSString).draw(with: bounds.insetBy(dx: 14, dy: 14), options: [.usesLineFragmentOrigin], attributes: attrs)
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        onTap?()
-    }
-}
-
-private final class MacNativeImageNSView: NSView {
-    private var currentCacheId: String = ""
-    private var decodeTask: Task<Void, Never>?
-    private let imgLayer = CALayer()
-    override var isFlipped: Bool { true }
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        layer?.addSublayer(imgLayer)
-        imgLayer.cornerRadius = 12
-        imgLayer.masksToBounds = true
-        imgLayer.contentsGravity = .resizeAspectFill
-        imgLayer.backgroundColor = NSColor.labelColor.withAlphaComponent(0.06).cgColor
-    }
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func layout() {
-        super.layout()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        imgLayer.frame = NSRect(x: 0, y: 0, width: bounds.width, height: max(1, bounds.height - 24))
-        CATransaction.commit()
-    }
-
-    func configure(block: Block, largeImages: Bool, inkColor: NSColor) {
-        _ = inkColor
-        guard let b64 = block.imageBase64, !b64.isEmpty else {
-            imgLayer.contents = nil
-            currentCacheId = ""
-            return
-        }
-        let maxPixel = largeImages ? 1800 : 960
-        let cid = "mac-doc-img-\(block.id)-\(maxPixel)-\(b64.count)-\(b64.prefix(16))"
-        if cid == currentCacheId && imgLayer.contents != nil { return }
-        currentCacheId = cid
-        if let hit = PinDecodedImageCache.shared.cachedCGImage(id: cid, maxPixel: maxPixel) {
-            imgLayer.contents = hit
-            return
-        }
-        imgLayer.contents = nil
-        decodeTask?.cancel()
-        decodeTask = Task { @MainActor [weak self] in
-            let decoded = await PinDecodedImageCache.shared.decodeIfNeeded(id: cid, base64: b64, maxPixel: maxPixel)
-            guard !Task.isCancelled, let self, self.currentCacheId == cid else { return }
-            self.imgLayer.contents = decoded
-        }
     }
 }
