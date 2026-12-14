@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.69",
+          "buildVersion": "65",
+          "date": "2026-12-14",
+          "localizedDescription": "Remove opaque top and bottom safe-area backgrounds in iOS document editor so content flows edge-to-edge.",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.69/Rowe-1.0.69.ipa",
+          "size": 10968024,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.68",
           "buildVersion": "64",
           "date": "2026-12-14",
