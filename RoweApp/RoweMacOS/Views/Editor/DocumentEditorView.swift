@@ -1105,6 +1105,7 @@ struct MacVirtualizedDocumentCanvas: NSViewRepresentable {
         private var tablePool: [RowePassThroughHorizontalNSScrollView] = []
         private var codePool: [MacNativeCodeNSView] = []
         private var linePool: [MacNativeSeparatorNSView] = []
+        private var cardPool: [MacNativeCardNSView] = []
 
         init(parent: MacVirtualizedDocumentCanvas) {
             self.parent = parent
@@ -1320,10 +1321,7 @@ struct MacVirtualizedDocumentCanvas: NSViewRepresentable {
                     height: heights[idx]
                 )
                 let isInteractive = (parent.activeBlockId == block.id) ||
-                    (parent.targetedCaretRequest?.blockId == block.id) ||
-                    block.kind == .objectList ||
-                    block.kind == .audio ||
-                    (block.kind == .text && block.content.contains("$"))
+                    (parent.targetedCaretRequest?.blockId == block.id)
 
                 if let existing = mountedViews[block.id] {
                     if isInteractive && !(existing is NSHostingView<AnyView>) {
@@ -1376,6 +1374,8 @@ struct MacVirtualizedDocumentCanvas: NSViewRepresentable {
                 codePool.append(cv)
             } else if let lv = view as? MacNativeSeparatorNSView {
                 linePool.append(lv)
+            } else if let cardv = view as? MacNativeCardNSView {
+                cardPool.append(cardv)
             }
         }
 
@@ -1426,6 +1426,15 @@ struct MacVirtualizedDocumentCanvas: NSViewRepresentable {
                 }
                 v.configure(code: block.content, inkColor: inkNS)
                 return v
+            case .objectList, .audio:
+                let v = cardPool.popLast() ?? MacNativeCardNSView()
+                let blockId = block.id
+                let store = parent.store
+                v.onTap = { store.activeBlockId = blockId }
+                let title = block.kind == .audio ? (block.content.isEmpty ? "Voice Note" : block.content) : (block.collectionData?.title ?? "Collection")
+                let subtitle = block.kind == .audio ? "Audio Recording" : "\(block.collectionData?.rows.count ?? 0) items"
+                v.configure(title: title, subtitle: subtitle, inkColor: inkNS)
+                return v
             default:
                 let v = textPool.popLast() ?? RoweStaticTextNSView()
                 let docId = parent.document.id
@@ -1449,6 +1458,40 @@ struct MacVirtualizedDocumentCanvas: NSViewRepresentable {
 
 final class MacVirtualizedContentView: NSView {
     override var isFlipped: Bool { true }
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
+    }
+    required init?(coder: NSCoder) { fatalError() }
+}
+
+private final class MacNativeCardNSView: NSView {
+    private var title: String = ""
+    private var subtitle: String = ""
+    private var inkColor: NSColor = .labelColor
+    var onTap: (() -> Void)?
+    override var isFlipped: Bool { true }
+
+    func configure(title: String, subtitle: String, inkColor: NSColor) {
+        self.title = title
+        self.subtitle = subtitle
+        self.inkColor = inkColor
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.labelColor.withAlphaComponent(0.04).setFill()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 2), xRadius: 12, yRadius: 12).fill()
+        let tAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 15, weight: .semibold), .foregroundColor: inkColor]
+        (title as NSString).draw(at: NSPoint(x: 14, y: 12), withAttributes: tAttrs)
+        let sAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: inkColor.withAlphaComponent(0.6)]
+        (subtitle as NSString).draw(at: NSPoint(x: 14, y: 36), withAttributes: sAttrs)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        onTap?()
+    }
 }
 
 private final class MacNativeSeparatorNSView: NSView {
