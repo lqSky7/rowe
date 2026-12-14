@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.77",
+          "buildVersion": "73",
+          "date": "2026-12-14",
+          "localizedDescription": "Release 1.0.77: Settings, sidebar, and icon pack refinements across iOS and macOS",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.77/Rowe-1.0.77.ipa",
+          "size": 11227530,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.76",
           "buildVersion": "72",
           "date": "2026-12-14",
