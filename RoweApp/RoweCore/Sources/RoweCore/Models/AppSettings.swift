@@ -210,6 +210,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
     public var crazyPinboardComposer: Bool
     public var crazyCalendarTaskComposer: Bool
     public var crazyAllDocsView: Bool
+    public var crazyClassView: Bool
     public var selectedAppIconIndex: Int
     public var allDocsViewStyleRaw: String
     public var allDocsSortOrderRaw: String
@@ -250,6 +251,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
         crazyPinboardComposer: Bool = false,
         crazyCalendarTaskComposer: Bool = false,
         crazyAllDocsView: Bool = false,
+        crazyClassView: Bool = false,
         selectedAppIconIndex: Int = 0,
         allDocsViewStyleRaw: String = "grid",
         allDocsSortOrderRaw: String = "Updated",
@@ -285,6 +287,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
         self.crazyPinboardComposer = crazyPinboardComposer
         self.crazyCalendarTaskComposer = crazyCalendarTaskComposer
         self.crazyAllDocsView = crazyAllDocsView
+        self.crazyClassView = crazyClassView
         self.selectedAppIconIndex = selectedAppIconIndex
         self.allDocsViewStyleRaw = allDocsViewStyleRaw
         self.allDocsSortOrderRaw = allDocsSortOrderRaw
@@ -323,6 +326,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
         crazyPinboardComposer = try c.decodeIfPresent(Bool.self, forKey: .crazyPinboardComposer) ?? false
         crazyCalendarTaskComposer = try c.decodeIfPresent(Bool.self, forKey: .crazyCalendarTaskComposer) ?? false
         crazyAllDocsView = try c.decodeIfPresent(Bool.self, forKey: .crazyAllDocsView) ?? false
+        crazyClassView = try c.decodeIfPresent(Bool.self, forKey: .crazyClassView) ?? false
         selectedAppIconIndex = try c.decodeIfPresent(Int.self, forKey: .selectedAppIconIndex) ?? 0
         allDocsViewStyleRaw = try c.decodeIfPresent(String.self, forKey: .allDocsViewStyleRaw) ?? "grid"
         allDocsSortOrderRaw = try c.decodeIfPresent(String.self, forKey: .allDocsSortOrderRaw) ?? "Updated"

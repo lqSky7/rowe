@@ -1556,6 +1556,21 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
             )
         }
 
+        func tabBarController(
+            _ tabBarController: UITabBarController,
+            animationControllerForTransitionFrom fromVC: UIViewController,
+            to toVC: UIViewController
+        ) -> UIViewControllerAnimatedTransitioning? {
+            guard !parent.store.settings.reduceAnimations,
+                  fromVC !== toVC,
+                  let vcs = tabBarController.viewControllers,
+                  let fromIdx = vcs.firstIndex(of: fromVC),
+                  let toIdx = vcs.firstIndex(of: toVC) else {
+                return nil
+            }
+            return CompactTabSpringTransitionAnimator(direction: toIdx >= fromIdx ? 1 : -1)
+        }
+
         func tabBarController(_ tabBarController: UITabBarController, didSelect viewController: UIViewController) {
             IOSHaptics.shared.toggle()
             IOSKeyboard.dismiss()
@@ -1577,6 +1592,65 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
                 parent.selectedTab = tab
             }
         }
+    }
+}
+
+/// Minimal, critically-damped native UIKit spring cross-fade & micro-lift for iOS tab switches:
+/// Incoming tab blooms subtly upward/inward (`0.982 → 1.0`, `+5pt` lift, `±10pt` directional parallax)
+/// while the outgoing tab softens out cleanly at 120Hz with zero NavigationStack teardown.
+@MainActor
+private final class CompactTabSpringTransitionAnimator: NSObject, UIViewControllerAnimatedTransitioning {
+    let direction: CGFloat
+
+    init(direction: CGFloat) {
+        self.direction = direction
+    }
+
+    func transitionDuration(using transitionContext: UIViewControllerContextTransitioning?) -> TimeInterval {
+        0.26
+    }
+
+    func animateTransition(using transitionContext: UIViewControllerContextTransitioning) {
+        guard let fromVC = transitionContext.viewController(forKey: .from),
+              let toVC = transitionContext.viewController(forKey: .to),
+              let fromView = transitionContext.view(forKey: .from) ?? fromVC.view,
+              let toView = transitionContext.view(forKey: .to) ?? toVC.view else {
+            transitionContext.completeTransition(false)
+            return
+        }
+
+        let container = transitionContext.containerView
+        let finalFrame = transitionContext.finalFrame(for: toVC)
+        toView.frame = finalFrame.isEmpty ? container.bounds : finalFrame
+        toView.alpha = 0
+        toView.transform = CGAffineTransform(translationX: direction * 10, y: 5)
+            .scaledBy(x: 0.982, y: 0.982)
+        container.addSubview(toView)
+
+        let spring = UISpringTimingParameters(
+            dampingRatio: 0.90,
+            initialVelocity: CGVector(dx: 0.22, dy: 0.22)
+        )
+        let animator = UIViewPropertyAnimator(duration: transitionDuration(using: transitionContext), timingParameters: spring)
+        animator.addAnimations {
+            toView.alpha = 1
+            toView.transform = .identity
+            fromView.alpha = 0
+            fromView.transform = CGAffineTransform(translationX: -self.direction * 6, y: -2)
+                .scaledBy(x: 0.992, y: 0.992)
+        }
+        animator.addCompletion { _ in
+            let cancelled = transitionContext.transitionWasCancelled
+            fromView.alpha = 1
+            fromView.transform = .identity
+            toView.alpha = 1
+            toView.transform = .identity
+            if cancelled {
+                toView.removeFromSuperview()
+            }
+            transitionContext.completeTransition(!cancelled)
+        }
+        animator.startAnimation()
     }
 }
 

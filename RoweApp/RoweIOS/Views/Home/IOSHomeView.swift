@@ -2,6 +2,25 @@ import SwiftUI
 import UIKit
 import RoweCore
 
+private enum CrazyHomeZoomLevel: Equatable {
+    case docs
+    case overview
+}
+
+private enum CrazyHomeScope: Equatable {
+    case allDocs
+    case folder(String)
+    case trash
+
+    var sectionId: String {
+        switch self {
+        case .allDocs: return CrazyHomeSectionItem.allDocs.id
+        case .folder(let id): return "section-folder-\(id)"
+        case .trash: return CrazyHomeSectionItem.trash.id
+        }
+    }
+}
+
 struct IOSHomeView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Bindable var store: WorkspaceStore
@@ -22,6 +41,11 @@ struct IOSHomeView: View {
     @State private var renamingDocId: String? = nil
     @State private var renameDocDraft: String = ""
     @State private var dropTargetFolderId: String? = nil
+    @State private var docPendingPermanentDelete: RoweDocument? = nil
+    @State private var crazyZoomLevel: CrazyHomeZoomLevel = .docs
+    @State private var crazyScope: CrazyHomeScope = .allDocs
+    @State private var pinchToOverviewProgress: CGFloat = 0
+    @State private var pinchFromOverviewProgress: CGFloat = 0
 
     private var accentColor: Color {
         Color(hex: store.settings.accentColor.resolvedHex(isDark: colorScheme == .dark))
@@ -29,14 +53,14 @@ struct IOSHomeView: View {
 
     var body: some View {
         let visible = store.visibleDocuments
-        let summary: (unfiltered: [RoweDocument], trashedCount: Int, folderDocCounts: [String: Int]) = {
+        let summary: (unfiltered: [RoweDocument], trashed: [RoweDocument], folderDocCounts: [String: Int]) = {
             var unfiltered: [RoweDocument] = []
-            var trashedCount = 0
+            var trashed: [RoweDocument] = []
             var folderDocCounts: [String: Int] = [:]
             unfiltered.reserveCapacity(visible.count)
             for doc in visible {
                 if doc.isTrashed {
-                    trashedCount += 1
+                    trashed.append(doc)
                 } else if !doc.isClassDocument {
                     unfiltered.append(doc)
                     if let fid = doc.folderId {
@@ -45,10 +69,12 @@ struct IOSHomeView: View {
                 }
             }
             unfiltered.sort { $0.updatedAt > $1.updatedAt }
-            return (unfiltered, trashedCount, folderDocCounts)
+            trashed.sort { $0.updatedAt > $1.updatedAt }
+            return (unfiltered, trashed, folderDocCounts)
         }()
         let unfiltered = summary.unfiltered
-        let trashedCount = summary.trashedCount
+        let trashedDocs = summary.trashed
+        let trashedCount = trashedDocs.count
         let folderDocCounts = summary.folderDocCounts
 
         let trimmedQuery = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -62,11 +88,22 @@ struct IOSHomeView: View {
         let carousel = showStarredOnly ? allActive.filter(\.isStarred) : allActive
         let orderedFolders = store.sortedFolders
         let isCrazyHome = store.settings.crazyAllDocsView
+        let crazyNavTitle: String = {
+            if !isCrazyHome { return "Home" }
+            if crazyZoomLevel == .overview { return "" }
+            switch crazyScope {
+            case .allDocs: return showStarredOnly ? "Starred" : ""
+            case .folder(let fid): return orderedFolders.first(where: { $0.id == fid })?.name ?? "Folder"
+            case .trash: return "Recently Deleted"
+            }
+        }()
 
         Group {
             if isCrazyHome {
                 crazyHomeBody(
-                    docs: carousel,
+                    allDocs: unfiltered,
+                    trashedDocs: trashedDocs,
+                    orderedFolders: orderedFolders,
                     isSearching: isSearching
                 )
             } else {
@@ -83,7 +120,7 @@ struct IOSHomeView: View {
             }
         }
         .iosPullDownToSearch(isPresented: $store.isQuickOpenPresented, reduceMotion: store.settings.reduceAnimations)
-        .navigationTitle(isCrazyHome ? (showStarredOnly ? "Starred" : "") : "Home")
+        .navigationTitle(crazyNavTitle)
         .navigationBarTitleDisplayMode(isCrazyHome ? .inline : .large)
         .toolbar {
             iosSettingsAvatarToolbarItem(
@@ -93,10 +130,29 @@ struct IOSHomeView: View {
                 zoomNamespace: zoomNamespace,
                 action: onOpenSettings
             )
+            if isCrazyHome {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        IOSHaptics.shared.tap()
+                        withAnimation(.spring(response: 0.40, dampingFraction: 0.84)) {
+                            pinchToOverviewProgress = 0
+                            pinchFromOverviewProgress = 0
+                            crazyZoomLevel = (crazyZoomLevel == .docs) ? .overview : .docs
+                        }
+                    } label: {
+                        Image(systemName: crazyZoomLevel == .overview ? "doc.text.fill" : "square.stack.3d.up")
+                    }
+                    .accessibilityLabel(crazyZoomLevel == .overview ? "Show Documents" : "Show Home Sections")
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button("New Document", systemImage: "doc.badge.plus") {
-                        let d = store.createDocument(openImmediately: false)
+                        let folderId: String? = {
+                            if case .folder(let fid) = crazyScope, isCrazyHome { return fid }
+                            return nil
+                        }()
+                        let d = store.createDocument(folderId: folderId, openImmediately: false)
                         onOpenDoc(d.id)
                     }
                     Button("New Folder…", systemImage: "folder.badge.plus") {
@@ -108,33 +164,19 @@ struct IOSHomeView: View {
                             IOSHaptics.shared.tap()
                             IOSExpandableSearchCoordinator.shared.expand(store: store, reduceMotion: store.settings.reduceAnimations)
                         }
-                        if allActive.contains(where: \.isStarred) {
+                        if crazyScope == .allDocs && allActive.contains(where: \.isStarred) {
                             Toggle(isOn: $showStarredOnly) {
                                 Label("Starred Only", systemImage: showStarredOnly ? "star.fill" : "star")
                             }
                         }
                         Divider()
-                        if !orderedFolders.isEmpty {
-                            Menu("Folders", systemImage: "folder") {
-                                ForEach(orderedFolders) { folder in
-                                    let count = folderDocCounts[folder.id] ?? 0
-                                    Button("\(folder.name) (\(count))", systemImage: "folder") {
-                                        onOpenAllDocs(folder.id, folder.name, false)
-                                    }
-                                }
+                        Button(crazyZoomLevel == .overview ? "Back to Documents" : "Home Sections", systemImage: "square.stack.3d.up") {
+                            IOSHaptics.shared.tap()
+                            withAnimation(.spring(response: 0.40, dampingFraction: 0.84)) {
+                                pinchToOverviewProgress = 0
+                                pinchFromOverviewProgress = 0
+                                crazyZoomLevel = (crazyZoomLevel == .docs) ? .overview : .docs
                             }
-                        }
-                        Button("All Docs (\(unfiltered.count))", systemImage: "doc.text.fill") {
-                            onOpenAllDocs(nil, "All Docs", false)
-                        }
-                        Button("Connections (\(store.connections.count))", systemImage: "cloud") {
-                            onOpenConnections()
-                        }
-                        Button("Shared with Me (\(store.sharedDocuments.count))", systemImage: "person.2.wave.2") {
-                            onOpenShared()
-                        }
-                        Button("Recently Deleted (\(trashedCount))", systemImage: "trash") {
-                            onOpenAllDocs(nil, "Recently Deleted", true)
                         }
                     }
                     Divider()
@@ -217,16 +259,111 @@ struct IOSHomeView: View {
             Button("Delete Folder", role: .destructive) {
                 if let folder = folderPendingDelete {
                     IOSHaptics.shared.destructive()
+                    if case .folder(let fid) = crazyScope, fid == folder.id {
+                        crazyScope = .allDocs
+                    }
                     store.deleteFolder(id: folder.id)
                 }
                 folderPendingDelete = nil
             }
             Button("Cancel", role: .cancel) { folderPendingDelete = nil }
         }
+        .confirmationDialog(
+            "Permanently delete \"\(docPendingPermanentDelete?.displayTitle ?? "")\"? This cannot be undone.",
+            isPresented: Binding(
+                get: { docPendingPermanentDelete != nil },
+                set: { if !$0 { docPendingPermanentDelete = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Delete Forever", role: .destructive) {
+                if let doc = docPendingPermanentDelete {
+                    IOSHaptics.shared.destructive()
+                    store.permanentlyDeleteDocument(docId: doc.id)
+                }
+                docPendingPermanentDelete = nil
+            }
+            Button("Cancel", role: .cancel) { docPendingPermanentDelete = nil }
+        }
+    }
+
+    private func scopedCrazyDocs(allDocs: [RoweDocument], trashedDocs: [RoweDocument]) -> [RoweDocument] {
+        switch crazyScope {
+        case .allDocs:
+            return showStarredOnly ? allDocs.filter(\.isStarred) : allDocs
+        case .folder(let folderId):
+            return allDocs.filter { $0.folderId == folderId }
+        case .trash:
+            return trashedDocs
+        }
     }
 
     @ViewBuilder
-    private func crazyHomeBody(docs: [RoweDocument], isSearching: Bool) -> some View {
+    private func crazyHomeBody(
+        allDocs: [RoweDocument],
+        trashedDocs: [RoweDocument],
+        orderedFolders: [Folder],
+        isSearching: Bool
+    ) -> some View {
+        let docs = scopedCrazyDocs(allDocs: allDocs, trashedDocs: trashedDocs)
+        let overviewAmount: CGFloat = (crazyZoomLevel == .overview)
+            ? max(0, 1.0 - pinchFromOverviewProgress)
+            : pinchToOverviewProgress
+
+        ZStack {
+            // Level 0: Home Sections Spatial Accordion Stack (All Docs, each Folder, Connections, Shared, Deleted)
+            if overviewAmount > 0.01 {
+                IOSCrazyHomeSectionsStackView(
+                    store: store,
+                    allDocs: allDocs,
+                    trashedDocs: trashedDocs,
+                    folders: orderedFolders,
+                    initialFocusedSectionId: crazyScope.sectionId,
+                    onPinchOutProgress: { item, progress in
+                        guard item.isInPlaceDocScope else { return }
+                        applyScope(for: item)
+                        pinchFromOverviewProgress = progress
+                    },
+                    onSelectSection: { item in
+                        handleSelectCrazySection(item)
+                    },
+                    onNewDocInFolder: { folder in
+                        let d = store.createDocument(folderId: folder.id, openImmediately: false)
+                        onOpenDoc(d.id)
+                    },
+                    onRenameFolder: { folder in
+                        renameFolderDraft = folder.name
+                        renamingFolderId = folder.id
+                    },
+                    onDeleteFolder: { folder in
+                        folderPendingDelete = folder
+                    }
+                )
+                .scaleEffect(1.0 + (1.0 - overviewAmount) * 0.22)
+                .opacity(Double(min(1.0, overviewAmount * 1.25)))
+                .blur(radius: (1.0 - overviewAmount) * 4.5)
+                .allowsHitTesting(crazyZoomLevel == .overview && pinchFromOverviewProgress < 0.08)
+            }
+
+            // Level 1: Scoped Document Stack (default All Docs, or selected Folder / Recently Deleted)
+            if overviewAmount < 0.99 {
+                crazyDocsLayer(docs: docs, isSearching: isSearching)
+                    .scaleEffect(
+                        x: max(0.76, 1.0 - overviewAmount * 0.18),
+                        y: max(0.70, 1.0 - overviewAmount * 0.26)
+                    )
+                    .opacity(Double(max(0.0, 1.0 - overviewAmount * 1.18)))
+                    .blur(radius: overviewAmount * 4.0)
+                    .allowsHitTesting(crazyZoomLevel == .docs && pinchToOverviewProgress < 0.08)
+            }
+        }
+        .animation(.interactiveSpring(response: 0.24, dampingFraction: 0.86), value: pinchToOverviewProgress)
+        .animation(.interactiveSpring(response: 0.24, dampingFraction: 0.86), value: pinchFromOverviewProgress)
+        .animation(.spring(response: 0.40, dampingFraction: 0.84), value: crazyZoomLevel)
+    }
+
+    @ViewBuilder
+    private func crazyDocsLayer(docs: [RoweDocument], isSearching: Bool) -> some View {
         if docs.isEmpty {
             ScrollView {
                 if isSearching {
@@ -241,7 +378,20 @@ struct IOSHomeView: View {
                         searchText = ""
                     }
                     .padding(.top, 64)
-                } else if showStarredOnly {
+                } else if crazyScope == .trash {
+                    RoweIsometricEmptyStateView(
+                        kind: .trashEmpty,
+                        title: "Trash is empty",
+                        message: "Deleted documents will appear here for 30 days.",
+                        actionTitle: "Home Sections",
+                        isPaused: store.settings.reduceAnimations
+                    ) {
+                        withAnimation(.spring(response: 0.40, dampingFraction: 0.84)) {
+                            crazyZoomLevel = .overview
+                        }
+                    }
+                    .padding(.top, 64)
+                } else if showStarredOnly && crazyScope == .allDocs {
                     RoweIsometricEmptyStateView(
                         kind: .documents,
                         title: "No starred documents",
@@ -253,24 +403,44 @@ struct IOSHomeView: View {
                     }
                     .padding(.top, 64)
                 } else {
+                    let inFolder: String? = {
+                        if case .folder(let fid) = crazyScope { return fid }
+                        return nil
+                    }()
                     RoweIsometricEmptyStateView(
                         kind: .documents,
-                        title: "No documents yet",
-                        message: "Create your first document to start your spatial stack.",
+                        title: inFolder == nil ? "No documents yet" : "Folder is empty",
+                        message: inFolder == nil
+                            ? "Create your first document to start your spatial stack."
+                            : "Create a document in this folder or pinch in to view all sections.",
                         actionTitle: "New Document",
                         isPaused: store.settings.reduceAnimations
                     ) {
-                        let d = store.createDocument(openImmediately: false)
+                        let d = store.createDocument(folderId: inFolder, openImmediately: false)
                         onOpenDoc(d.id)
                     }
                     .padding(.top, 64)
                 }
             }
+            .simultaneousGesture(
+                MagnifyGesture(minimumScaleDelta: 0.02)
+                    .onChanged { value in
+                        guard value.magnification < 0.97 else { return }
+                        pinchToOverviewProgress = min(max((1.0 - value.magnification) / 0.34, 0), 1.0)
+                    }
+                    .onEnded { value in
+                        let commit = value.magnification <= 0.80 || pinchToOverviewProgress >= 0.42
+                        withAnimation(.spring(response: 0.40, dampingFraction: 0.84)) {
+                            pinchToOverviewProgress = 0
+                            if commit { crazyZoomLevel = .overview }
+                        }
+                    }
+            )
         } else {
             IOSCrazyAllDocsStackView(
                 store: store,
                 docs: docs,
-                isTrashMode: false,
+                isTrashMode: crazyScope == .trash,
                 isSelecting: false,
                 selectedIds: .constant([]),
                 onOpenDoc: onOpenDoc,
@@ -278,8 +448,53 @@ struct IOSHomeView: View {
                     renameDocDraft = doc.title
                     renamingDocId = doc.id
                 },
-                onRequestPermanentDelete: { _ in }
+                onRequestPermanentDelete: { doc in
+                    docPendingPermanentDelete = doc
+                },
+                onPinchInProgress: { progress in
+                    pinchToOverviewProgress = progress
+                },
+                onPinchInEnded: { shouldZoomOut in
+                    withAnimation(.spring(response: 0.40, dampingFraction: 0.84)) {
+                        pinchToOverviewProgress = 0
+                        if shouldZoomOut {
+                            crazyZoomLevel = .overview
+                        }
+                    }
+                }
             )
+        }
+    }
+
+    private func applyScope(for item: CrazyHomeSectionItem) {
+        switch item {
+        case .allDocs:
+            crazyScope = .allDocs
+            showStarredOnly = false
+        case .folder(let folder):
+            crazyScope = .folder(folder.id)
+        case .trash:
+            crazyScope = .trash
+        case .connections, .shared:
+            break
+        }
+    }
+
+    private func handleSelectCrazySection(_ item: CrazyHomeSectionItem) {
+        switch item {
+        case .allDocs, .folder, .trash:
+            applyScope(for: item)
+            withAnimation(.spring(response: 0.40, dampingFraction: 0.84)) {
+                pinchFromOverviewProgress = 0
+                pinchToOverviewProgress = 0
+                crazyZoomLevel = .docs
+            }
+        case .connections:
+            pinchFromOverviewProgress = 0
+            onOpenConnections()
+        case .shared:
+            pinchFromOverviewProgress = 0
+            onOpenShared()
         }
     }
 

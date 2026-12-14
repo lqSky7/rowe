@@ -44,7 +44,117 @@ struct IOSClassesView: View {
     var body: some View {
         let classes = filteredClasses
         let isSearching = !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let isCrazyClass = store.settings.crazyClassView
 
+        Group {
+            if isCrazyClass && !classes.isEmpty {
+                IOSCrazyAllDocsStackView(
+                    store: store,
+                    docs: classes,
+                    isTrashMode: false,
+                    isSelecting: false,
+                    selectedIds: .constant([]),
+                    onOpenDoc: { docId in
+                        IOSKeyboard.dismiss()
+                        store.ensureDailyClassPageIfNeeded(docId: docId)
+                        onOpenDoc(docId)
+                    },
+                    onRenameDoc: { doc in
+                        renameDraft = doc.title
+                        renamingDocId = doc.id
+                    },
+                    onRequestPermanentDelete: { _ in },
+                    onCustomizeClass: { doc in
+                        customizingClassDoc = doc
+                    },
+                    onToggleLock: { doc in
+                        store.requestToggleLock(for: doc.id)
+                    }
+                )
+            } else {
+                classicClassesScrollView(classes: classes, isSearching: isSearching)
+                    .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search classes")
+            }
+        }
+        .iosPullDownToSearch(isPresented: $store.isQuickOpenPresented, reduceMotion: store.settings.reduceAnimations)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            iosSettingsAvatarToolbarItem(
+                space: store.space,
+                syncPulseId: store.syncPulseId,
+                syncPulseDirection: store.syncPulseDirection,
+                zoomNamespace: zoomNamespace,
+                action: onOpenSettings
+            )
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Menu {
+                    Picker("Sort Classes", selection: $sortOption) {
+                        ForEach(ClassSortOption.allCases, id: \.self) { option in
+                            Text(option.rawValue).tag(option)
+                        }
+                    }
+                    if isCrazyClass {
+                        Divider()
+                        Button("Search", systemImage: "magnifyingglass") {
+                            IOSHaptics.shared.tap()
+                            IOSExpandableSearchCoordinator.shared.expand(store: store, reduceMotion: store.settings.reduceAnimations)
+                        }
+                    }
+                    Divider()
+                    Toggle(isOn: Binding(
+                        get: { store.settings.crazyClassView },
+                        set: { val in
+                            IOSHaptics.shared.toggle()
+                            withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                                store.updateSettings { $0.crazyClassView = val }
+                            }
+                        }
+                    )) {
+                        Label("Crazy Class View", systemImage: "sparkles.rectangle.stack")
+                    }
+                } label: {
+                    Image(systemName: isCrazyClass ? "ellipsis" : "arrow.up.arrow.down")
+                }
+                Button {
+                    IOSHaptics.shared.tap()
+                    onCreateClass()
+                } label: {
+                    Image(systemName: "plus")
+                }
+            }
+        }
+        .sheet(item: $customizingClassDoc) { doc in
+            RoweClassEditorSheet(
+                existingDoc: doc,
+                onSave: { newTitle, newStyle in
+                    store.updateDocumentTitle(docId: doc.id, title: newTitle)
+                    store.updateClassCardStyle(docId: doc.id) { $0 = newStyle }
+                    customizingClassDoc = nil
+                },
+                onCancel: {
+                    customizingClassDoc = nil
+                }
+            )
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+            .presentationCornerRadius(28)
+        }
+        .alert("Rename Class", isPresented: Binding(
+            get: { renamingDocId != nil },
+            set: { if !$0 { renamingDocId = nil } }
+        )) {
+            TextField("Class name", text: $renameDraft)
+            Button("Save") {
+                if let id = renamingDocId {
+                    store.updateDocumentTitle(docId: id, title: renameDraft.trimmingCharacters(in: .whitespacesAndNewlines))
+                }
+                renamingDocId = nil
+            }
+            Button("Cancel", role: .cancel) { renamingDocId = nil }
+        }
+    }
+
+    private func classicClassesScrollView(classes: [RoweDocument], isSearching: Bool) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 CollapsingHeader(
@@ -129,63 +239,5 @@ struct IOSClassesView: View {
             .padding(.bottom, 120)
         }
         .scrollDismissesKeyboard(.interactively)
-        .iosPullDownToSearch(isPresented: $store.isQuickOpenPresented, reduceMotion: store.settings.reduceAnimations)
-        .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search classes")
-        .toolbar {
-            iosSettingsAvatarToolbarItem(
-                space: store.space,
-                syncPulseId: store.syncPulseId,
-                syncPulseDirection: store.syncPulseDirection,
-                zoomNamespace: zoomNamespace,
-                action: onOpenSettings
-            )
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Menu {
-                    Picker("Sort Classes", selection: $sortOption) {
-                        ForEach(ClassSortOption.allCases, id: \.self) { option in
-                            Text(option.rawValue).tag(option)
-                        }
-                    }
-                } label: {
-                    Image(systemName: "arrow.up.arrow.down")
-                }
-                Button {
-                    IOSHaptics.shared.tap()
-                    onCreateClass()
-                } label: {
-                    Image(systemName: "plus")
-                }
-            }
-        }
-        .sheet(item: $customizingClassDoc) { doc in
-            RoweClassEditorSheet(
-                existingDoc: doc,
-                onSave: { newTitle, newStyle in
-                    store.updateDocumentTitle(docId: doc.id, title: newTitle)
-                    store.updateClassCardStyle(docId: doc.id) { $0 = newStyle }
-                    customizingClassDoc = nil
-                },
-                onCancel: {
-                    customizingClassDoc = nil
-                }
-            )
-            .presentationDetents([.large])
-            .presentationDragIndicator(.visible)
-            .presentationCornerRadius(28)
-        }
-        .alert("Rename Class", isPresented: Binding(
-            get: { renamingDocId != nil },
-            set: { if !$0 { renamingDocId = nil } }
-        )) {
-            TextField("Class name", text: $renameDraft)
-            Button("Save") {
-                if let id = renamingDocId {
-                    store.updateDocumentTitle(docId: id, title: renameDraft.trimmingCharacters(in: .whitespacesAndNewlines))
-                }
-                renamingDocId = nil
-            }
-            Button("Cancel", role: .cancel) { renamingDocId = nil }
-        }
     }
 }

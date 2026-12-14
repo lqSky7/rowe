@@ -537,6 +537,29 @@ private struct IOSAppearanceSettingsView: View {
                                     .foregroundStyle(.secondary)
                             }
                         }
+                        Divider().opacity(0.25)
+                        Toggle(isOn: Binding(
+                            get: { store.settings.crazyClassView },
+                            set: { val in
+                                IOSHaptics.shared.toggle()
+                                store.updateSettings { $0.crazyClassView = val }
+                            }
+                        )) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    Text("Crazy Class View")
+                                    Text("Experimental")
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .foregroundStyle(.secondary)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 2)
+                                        .background(Capsule().fill(Color.primary.opacity(0.08)))
+                                }
+                                Text("Transforms the Classes tab into a spatial accordion card stack with course previews, Dynamic Island split & pinch-to-zoom.")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
                     }
                     .padding(16)
                     .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.primary.opacity(0.07)))

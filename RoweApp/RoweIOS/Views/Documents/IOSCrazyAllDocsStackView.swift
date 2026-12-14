@@ -68,6 +68,10 @@ struct IOSCrazyAllDocsStackView: View {
     var onOpenDoc: (String) -> Void
     var onRenameDoc: (RoweDocument) -> Void
     var onRequestPermanentDelete: (RoweDocument) -> Void
+    var onCustomizeClass: ((RoweDocument) -> Void)? = nil
+    var onToggleLock: ((RoweDocument) -> Void)? = nil
+    var onPinchInProgress: ((CGFloat) -> Void)? = nil
+    var onPinchInEnded: ((Bool) -> Void)? = nil
 
     @State private var focusedDocId: String? = nil
     @State private var pinchingDocId: String? = nil
@@ -75,6 +79,10 @@ struct IOSCrazyAllDocsStackView: View {
     @State private var isLaunchingDocId: String? = nil
     @State private var dynamicIslandSplit: (title: String, progress: CGFloat, tintHex: String)? = nil
     @State private var lastFocusHapticId: String? = nil
+    @State private var isPinchingToOverview: Bool = false
+    @State private var pinchToOverviewLastProgress: CGFloat = 0
+    @State private var didTriggerOverviewHaptic: Bool = false
+    @GestureState private var isOverviewPinchGestureActive: Bool = false
 
     private var isDark: Bool { colorScheme == .dark }
     private var reduceMotion: Bool { store.settings.reduceAnimations }
@@ -147,6 +155,51 @@ struct IOSCrazyAllDocsStackView: View {
                     .padding(.top, max(4, topSafe - 42))
                     .allowsHitTesting(false)
                     .transition(.opacity)
+                }
+            }
+        }
+        .simultaneousGesture(
+            MagnifyGesture(minimumScaleDelta: 0.015)
+                .updating($isOverviewPinchGestureActive) { _, state, _ in
+                    state = true
+                }
+                .onChanged { value in
+                    guard onPinchInProgress != nil, !isSelecting, isLaunchingDocId == nil, pinchingDocId == nil else { return }
+                    let mag = value.magnification
+                    guard mag < 0.97 else {
+                        if isPinchingToOverview {
+                            pinchToOverviewLastProgress = 0
+                            onPinchInProgress?(0)
+                        }
+                        return
+                    }
+                    isPinchingToOverview = true
+                    let p = min(max((1.0 - mag) / 0.34, 0), 1.0)
+                    pinchToOverviewLastProgress = p
+                    onPinchInProgress?(p)
+                    if p >= 0.45 && !didTriggerOverviewHaptic {
+                        didTriggerOverviewHaptic = true
+                        IOSHaptics.shared.snap()
+                    }
+                }
+                .onEnded { value in
+                    guard isPinchingToOverview else { return }
+                    let shouldZoomOut = value.magnification <= 0.80 || pinchToOverviewLastProgress >= 0.42
+                    isPinchingToOverview = false
+                    pinchToOverviewLastProgress = 0
+                    didTriggerOverviewHaptic = false
+                    onPinchInEnded?(shouldZoomOut)
+                }
+        )
+        .onChange(of: isOverviewPinchGestureActive) { wasActive, nowActive in
+            guard wasActive && !nowActive else { return }
+            DispatchQueue.main.async {
+                if isPinchingToOverview {
+                    let shouldZoomOut = pinchToOverviewLastProgress >= 0.42
+                    isPinchingToOverview = false
+                    pinchToOverviewLastProgress = 0
+                    didTriggerOverviewHaptic = false
+                    onPinchInEnded?(shouldZoomOut)
                 }
             }
         }
@@ -320,9 +373,9 @@ struct IOSCrazyAllDocsStackView: View {
         .simultaneousGesture(
             MagnifyGesture(minimumScaleDelta: 0.02)
                 .onChanged { value in
-                    guard !isSelecting, isLaunchingDocId == nil else { return }
+                    guard !isSelecting, isLaunchingDocId == nil, !isPinchingToOverview else { return }
                     let mag = value.magnification
-                    guard mag > 1.01 else { return }
+                    guard mag > 1.02 else { return }
                     if pinchingDocId != doc.id {
                         pinchingDocId = doc.id
                         focusedDocId = doc.id
@@ -357,6 +410,31 @@ struct IOSCrazyAllDocsStackView: View {
                 }
                 Button("Delete Forever", systemImage: "trash", role: .destructive) {
                     onRequestPermanentDelete(doc)
+                }
+            } else if doc.isClassDocument {
+                Button("Open Class", systemImage: "arrow.right.circle") {
+                    onOpenDoc(doc.id)
+                }
+                if let onCustomizeClass {
+                    Button("Customize Card…", systemImage: "paintbrush") {
+                        onCustomizeClass(doc)
+                    }
+                }
+                Button("Rename…", systemImage: "pencil") {
+                    onRenameDoc(doc)
+                }
+                Button(doc.isStarred ? "Unstar" : "Star", systemImage: doc.isStarred ? "star.slash" : "star") {
+                    store.toggleStarDocument(docId: doc.id)
+                }
+                if let onToggleLock {
+                    Button(doc.isLocked ? "Unlock / Re-lock" : "Lock with PIN", systemImage: doc.isLocked ? "lock.open" : "lock") {
+                        onToggleLock(doc)
+                    }
+                }
+                Divider()
+                Button("Move to Trash", systemImage: "trash", role: .destructive) {
+                    IOSHaptics.shared.destructive()
+                    store.moveDocumentToTrash(docId: doc.id)
                 }
             } else {
                 Button("Open", systemImage: "doc.text") {
@@ -584,12 +662,32 @@ private struct CrazyStackCardContent: View {
         }
     }
 
+    private var classCourseCode: String? {
+        guard doc.isClassDocument else { return nil }
+        let code = doc.classCardStyle?.courseCode.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return code.isEmpty ? nil : code
+    }
+
+    private var classSubtitle: String? {
+        guard doc.isClassDocument else { return nil }
+        let sub = doc.classCardStyle?.subtitle.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return sub.isEmpty ? nil : sub
+    }
+
     private var pillLayout: some View {
         HStack(spacing: 8) {
             if doc.isLocked {
                 Image(systemName: "lock.fill")
                     .font(.system(size: 12.5))
                     .foregroundStyle(.secondary)
+            }
+            if let code = classCourseCode {
+                Text(code)
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .foregroundStyle(auraColor)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2.5)
+                    .background(Capsule().fill(auraColor.opacity(isDark ? 0.16 : 0.12)))
             }
             Text(doc.displayTitle)
                 .font(.system(size: 16, weight: .semibold))
@@ -605,14 +703,24 @@ private struct CrazyStackCardContent: View {
     }
 
     private var mediumLayout: some View {
-        VStack(spacing: 10) {
-            Text(doc.displayTitle)
-                .font(.system(size: 17.5, weight: .semibold))
-                .foregroundStyle(isDark ? Color.white.opacity(0.92) : .primary)
-                .multilineTextAlignment(.center)
-                .lineLimit(2)
-                .padding(.horizontal, 24)
-                .padding(.top, 18)
+        VStack(spacing: 8) {
+            VStack(spacing: 4) {
+                if let code = classCourseCode {
+                    Text(code)
+                        .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                        .foregroundStyle(auraColor)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(auraColor.opacity(isDark ? 0.18 : 0.12)))
+                }
+                Text(doc.displayTitle)
+                    .font(.system(size: 17.5, weight: .semibold))
+                    .foregroundStyle(isDark ? Color.white.opacity(0.92) : .primary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 16)
 
             Spacer(minLength: 4)
 
@@ -641,16 +749,31 @@ private struct CrazyStackCardContent: View {
     }
 
     private var heroLayout: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 10) {
             VStack(spacing: 4) {
+                if let code = classCourseCode {
+                    Text(code)
+                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        .foregroundStyle(auraColor)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 2.5)
+                        .background(Capsule().fill(auraColor.opacity(isDark ? 0.20 : 0.13)))
+                }
                 Text(doc.displayTitle)
                     .font(.system(size: 20.5, weight: .bold))
                     .foregroundStyle(isDark ? Color.white : .primary)
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
                     .padding(.horizontal, 26)
+                if let subtitle = classSubtitle {
+                    Text(subtitle)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(isDark ? Color.white.opacity(0.58) : .secondary)
+                        .lineLimit(1)
+                        .padding(.horizontal, 28)
+                }
             }
-            .padding(.top, 20)
+            .padding(.top, 18)
 
             Spacer(minLength: 4)
 
@@ -810,5 +933,824 @@ private struct CrazyStackCardContent: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .background(Capsule().fill(Color.primary.opacity(0.10)))
+    }
+}
+
+// MARK: - Level 0: Crazy Home Sections Spatial Accordion Stack (Pinch-In Overview)
+
+enum CrazyHomeSectionItem: Identifiable, Equatable {
+    case allDocs
+    case folder(Folder)
+    case connections
+    case shared
+    case trash
+
+    var id: String {
+        switch self {
+        case .allDocs: return "section-all-docs"
+        case .folder(let f): return "section-folder-\(f.id)"
+        case .connections: return "section-connections"
+        case .shared: return "section-shared"
+        case .trash: return "section-trash"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .allDocs: return "All Docs"
+        case .folder(let f): return f.name
+        case .connections: return "Connections"
+        case .shared: return "Shared with Me"
+        case .trash: return "Recently Deleted"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .allDocs: return "doc.text.fill"
+        case .folder: return "folder.fill"
+        case .connections: return "cloud.fill"
+        case .shared: return "person.2.wave.2.fill"
+        case .trash: return "trash.fill"
+        }
+    }
+
+    var isInPlaceDocScope: Bool {
+        switch self {
+        case .allDocs, .folder, .trash: return true
+        case .connections, .shared: return false
+        }
+    }
+}
+
+/// Level 0 spatial smoked-glass overview reached by pinching-in on the Crazy Home Doc Stack:
+/// Displays All Docs, each Folder (with fanned previews of its docs), Connections (MCP),
+/// Shared with Me, and Recently Deleted as interactive smoked-glass accordion cards.
+/// Pinching out or tapping any card smoothly zooms right into that scope or destination!
+struct IOSCrazyHomeSectionsStackView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Bindable var store: WorkspaceStore
+    let allDocs: [RoweDocument]
+    let trashedDocs: [RoweDocument]
+    let folders: [Folder]
+    let initialFocusedSectionId: String?
+    var onPinchOutProgress: ((CrazyHomeSectionItem, CGFloat) -> Void)? = nil
+    var onSelectSection: (CrazyHomeSectionItem) -> Void
+    var onNewDocInFolder: (Folder) -> Void
+    var onRenameFolder: (Folder) -> Void
+    var onDeleteFolder: (Folder) -> Void
+
+    @State private var focusedSectionId: String? = nil
+    @State private var pinchingSectionId: String? = nil
+    @State private var pinchProgress: CGFloat = 0
+    @State private var launchingSectionId: String? = nil
+    @State private var dynamicIslandSplit: (title: String, progress: CGFloat, tintHex: String)? = nil
+    @State private var lastFocusHapticId: String? = nil
+    @GestureState private var isPinchGestureActive: Bool = false
+
+    private var isDark: Bool { colorScheme == .dark }
+    private var reduceMotion: Bool { store.settings.reduceAnimations }
+
+    private var resolvedAccent: Color {
+        Color(hex: store.settings.accentColor.resolvedHex(isDark: isDark))
+    }
+
+    private var sections: [CrazyHomeSectionItem] {
+        var list: [CrazyHomeSectionItem] = [.allDocs]
+        for folder in folders {
+            list.append(.folder(folder))
+        }
+        list.append(.connections)
+        list.append(.shared)
+        list.append(.trash)
+        return list
+    }
+
+    private var activeFocalId: String {
+        if let focusedSectionId, sections.contains(where: { $0.id == focusedSectionId }) {
+            return focusedSectionId
+        }
+        if let initialFocusedSectionId, sections.contains(where: { $0.id == initialFocusedSectionId }) {
+            return initialFocusedSectionId
+        }
+        return CrazyHomeSectionItem.allDocs.id
+    }
+
+    private var activeZoomId: String? {
+        launchingSectionId ?? pinchingSectionId
+    }
+
+    private var activeZoomProgress: CGFloat {
+        if launchingSectionId != nil { return 1.0 }
+        return pinchProgress
+    }
+
+    var body: some View {
+        let items = sections
+        GeometryReader { outerGeo in
+            let viewportHeight = max(1, outerGeo.size.height)
+            let topSafe = outerGeo.safeAreaInsets.top
+
+            ZStack(alignment: .top) {
+                overviewBackdrop(items: items)
+
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical, showsIndicators: false) {
+                        LazyVStack(spacing: 6) {
+                            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                                let tier = sectionTier(for: item, at: index, in: items)
+                                let isZoomTarget = activeZoomId == item.id
+                                let zoomDir = relativeZoomDirection(for: item, index: index, in: items)
+
+                                sectionCardRow(
+                                    item: item,
+                                    index: index,
+                                    tier: tier,
+                                    viewportHeight: viewportHeight,
+                                    isZoomTarget: isZoomTarget,
+                                    zoomDirection: zoomDir,
+                                    scrollProxy: proxy
+                                )
+                                .id(item.id)
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.top, 10)
+                        .padding(.bottom, 130)
+                    }
+                    .coordinateSpace(name: "crazySectionsScroll")
+                }
+
+                if let split = dynamicIslandSplit, split.progress > 0.04, activeZoomProgress < 0.25 {
+                    dynamicIslandSplitOverlay(title: split.title, progress: split.progress)
+                        .padding(.top, max(4, topSafe - 42))
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                }
+            }
+        }
+        .onAppear {
+            focusedSectionId = initialFocusedSectionId ?? CrazyHomeSectionItem.allDocs.id
+        }
+        .onChange(of: initialFocusedSectionId) { _, newId in
+            if let newId { focusedSectionId = newId }
+        }
+        .onChange(of: isPinchGestureActive) { wasActive, nowActive in
+            guard wasActive && !nowActive else { return }
+            DispatchQueue.main.async {
+                if let activeId = pinchingSectionId, launchingSectionId == nil {
+                    let shouldOpen = pinchProgress >= 0.42
+                    lastFocusHapticId = nil
+                    if shouldOpen, let item = sections.first(where: { $0.id == activeId }) {
+                        launchSectionWithAccordionZoom(item)
+                    } else {
+                        if let item = sections.first(where: { $0.id == activeId }) {
+                            onPinchOutProgress?(item, 0)
+                        }
+                        withAnimation(.spring(response: 0.36, dampingFraction: 0.82)) {
+                            pinchingSectionId = nil
+                            pinchProgress = 0
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func overviewBackdrop(items: [CrazyHomeSectionItem]) -> some View {
+        let focalItem = items.first(where: { $0.id == activeFocalId }) ?? .allDocs
+        let auraColor = Color(hex: ambientHex(for: focalItem))
+        return ZStack {
+            (isDark ? Color(white: 0.04) : Color(uiColor: .systemGroupedBackground))
+                .ignoresSafeArea()
+
+            RadialGradient(
+                colors: [
+                    auraColor.opacity(isDark ? 0.18 : 0.13),
+                    Color.clear
+                ],
+                center: .center,
+                startRadius: 20,
+                endRadius: 360
+            )
+            .ignoresSafeArea()
+            .animation(.easeInOut(duration: 0.45), value: activeFocalId)
+        }
+    }
+
+    private func sectionTier(for item: CrazyHomeSectionItem, at index: Int, in items: [CrazyHomeSectionItem]) -> CrazyCardTier {
+        if item.id == activeFocalId { return .hero }
+        if let focalIdx = items.firstIndex(where: { $0.id == activeFocalId }) {
+            let dist = abs(index - focalIdx)
+            if dist == 1 { return .medium }
+        }
+        return .pill
+    }
+
+    private func relativeZoomDirection(for item: CrazyHomeSectionItem, index: Int, in items: [CrazyHomeSectionItem]) -> CGFloat {
+        guard let zoomId = activeZoomId,
+              let zoomIdx = items.firstIndex(where: { $0.id == zoomId }) else {
+            return 0
+        }
+        if index < zoomIdx { return -1 }
+        if index > zoomIdx { return 1 }
+        return 0
+    }
+
+    private func baseHeight(for tier: CrazyCardTier) -> CGFloat {
+        switch tier {
+        case .hero: return 226
+        case .medium: return 148
+        case .pill: return 58
+        }
+    }
+
+    private func docsForSection(_ item: CrazyHomeSectionItem) -> [RoweDocument] {
+        switch item {
+        case .allDocs:
+            return allDocs
+        case .folder(let folder):
+            return allDocs.filter { $0.folderId == folder.id }
+        case .trash:
+            return trashedDocs
+        case .connections, .shared:
+            return []
+        }
+    }
+
+    private func countForSection(_ item: CrazyHomeSectionItem) -> Int {
+        switch item {
+        case .allDocs: return allDocs.count
+        case .folder(let folder): return allDocs.filter { $0.folderId == folder.id }.count
+        case .connections: return store.connections.count
+        case .shared: return store.sharedDocuments.count
+        case .trash: return trashedDocs.count
+        }
+    }
+
+    private func ambientHex(for item: CrazyHomeSectionItem) -> String {
+        switch item {
+        case .allDocs:
+            return store.settings.accentColor.resolvedHex(isDark: isDark)
+        case .connections:
+            return "#7C93E6"
+        case .shared:
+            return "#7FBBA8"
+        case .trash:
+            return "#D48A92"
+        case .folder(let folder):
+            let palette = ["#D2B78A", "#D89EB2", "#8FAAC4", "#98B6A5", "#B3A3CF", "#C9A791"]
+            var hash: UInt64 = 14695981039346656037
+            for byte in folder.id.utf8 {
+                hash ^= UInt64(byte)
+                hash = hash &* 1099511628211
+            }
+            return palette[Int(hash % UInt64(palette.count))]
+        }
+    }
+
+    @ViewBuilder
+    private func sectionCardRow(
+        item: CrazyHomeSectionItem,
+        index: Int,
+        tier: CrazyCardTier,
+        viewportHeight: CGFloat,
+        isZoomTarget: Bool,
+        zoomDirection: CGFloat,
+        scrollProxy: ScrollViewProxy
+    ) -> some View {
+        let zoom = activeZoomProgress
+        let isOtherDuringZoom = activeZoomId != nil && !isZoomTarget
+        let targetHeight = baseHeight(for: tier) + (isZoomTarget ? zoom * 165 : 0)
+        let auraHex = ambientHex(for: item)
+        let previewDocs = Array(docsForSection(item).prefix(3))
+        let count = countForSection(item)
+
+        CrazyHomeSectionCardContent(
+            item: item,
+            tier: isZoomTarget && zoom > 0.18 ? .hero : tier,
+            auraHex: auraHex,
+            count: count,
+            previewDocs: previewDocs,
+            connections: store.connections,
+            sharedDocs: store.sharedDocuments,
+            zoomProgress: isZoomTarget ? zoom : 0,
+            isDark: isDark
+        )
+        .frame(maxWidth: .infinity)
+        .frame(height: targetHeight)
+        .clipShape(RoundedRectangle(cornerRadius: tier == .pill && !isZoomTarget ? 26 : 30, style: .continuous))
+        .scaleEffect(
+            x: isOtherDuringZoom ? max(0.76, 1.0 - zoom * 0.22) : (isZoomTarget ? 1.0 + zoom * 0.045 : 1.0),
+            y: isOtherDuringZoom ? max(0.90, 1.0 - zoom * 0.08) : 1.0,
+            anchor: .center
+        )
+        .offset(y: isOtherDuringZoom ? zoomDirection * zoom * 95 : 0)
+        .opacity(isOtherDuringZoom ? max(0.18, 1.0 - zoom * 0.72) : 1.0)
+        .blur(radius: isOtherDuringZoom ? zoom * 2.2 : 0)
+        .zIndex(isZoomTarget ? 100 : Double(50 - min(index, 49)))
+        .visualEffect { content, proxy in
+            let frame = proxy.frame(in: .named("crazySectionsScroll"))
+            let topEdgeRatio = min(max((46 - frame.minY) / 76, 0), 1)
+            let topScaleX = 1.0 - topEdgeRatio * 0.09
+            let topScaleY = 1.0 - topEdgeRatio * 0.14
+            let topOpacity = 1.0 - topEdgeRatio * 0.55
+            let bottomDist = frame.maxY - viewportHeight
+            let bottomRatio = min(max(bottomDist / 160, 0), 1)
+            let bottomScaleX = 1.0 - bottomRatio * 0.04
+            return content
+                .scaleEffect(x: topScaleX * bottomScaleX, y: topScaleY, anchor: .top)
+                .opacity(topOpacity)
+        }
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.frame(in: .named("crazySectionsScroll")).minY
+        } action: { minY in
+            if minY < 14 && minY > -54 {
+                let p = min(max((14 - minY) / 42, 0), 1)
+                dynamicIslandSplit = (item.title, p, auraHex)
+            } else if dynamicIslandSplit?.title == item.title && (minY >= 14 || minY <= -54) {
+                dynamicIslandSplit = nil
+            }
+        }
+        .contentShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
+        .onTapGesture {
+            if tier == .pill {
+                IOSHaptics.shared.tap()
+                withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) {
+                    focusedSectionId = item.id
+                    scrollProxy.scrollTo(item.id, anchor: .center)
+                }
+            } else {
+                launchSectionWithAccordionZoom(item)
+            }
+        }
+        .simultaneousGesture(
+            MagnifyGesture(minimumScaleDelta: 0.02)
+                .updating($isPinchGestureActive) { _, state, _ in
+                    state = true
+                }
+                .onChanged { value in
+                    guard launchingSectionId == nil else { return }
+                    let mag = value.magnification
+                    guard mag > 1.02 else { return }
+                    if pinchingSectionId != item.id {
+                        pinchingSectionId = item.id
+                        focusedSectionId = item.id
+                        IOSHaptics.shared.tap()
+                    }
+                    let progress = min(max((mag - 1.0) / 0.42, 0), 1.0)
+                    pinchProgress = progress
+                    if item.isInPlaceDocScope {
+                        onPinchOutProgress?(item, progress * 0.65)
+                    }
+                    if progress >= 0.58 && lastFocusHapticId != item.id {
+                        lastFocusHapticId = item.id
+                        IOSHaptics.shared.snap()
+                    }
+                }
+                .onEnded { value in
+                    guard pinchingSectionId == item.id else { return }
+                    let shouldOpen = value.magnification >= 1.20 || pinchProgress >= 0.42
+                    lastFocusHapticId = nil
+                    if shouldOpen {
+                        launchSectionWithAccordionZoom(item)
+                    } else {
+                        if item.isInPlaceDocScope {
+                            onPinchOutProgress?(item, 0)
+                        }
+                        withAnimation(.spring(response: 0.36, dampingFraction: 0.82)) {
+                            pinchingSectionId = nil
+                            pinchProgress = 0
+                        }
+                    }
+                }
+        )
+        .contextMenu {
+            if case .folder(let folder) = item {
+                Button("Open Folder", systemImage: "folder") {
+                    launchSectionWithAccordionZoom(item)
+                }
+                Button("New Document Here", systemImage: "doc.badge.plus") {
+                    onNewDocInFolder(folder)
+                }
+                Button("Rename Folder…", systemImage: "pencil") {
+                    onRenameFolder(folder)
+                }
+                Divider()
+                Button("Delete Folder", systemImage: "trash", role: .destructive) {
+                    onDeleteFolder(folder)
+                }
+            }
+        }
+        .animation(.spring(response: 0.40, dampingFraction: 0.84), value: focusedSectionId)
+        .animation(.interactiveSpring(response: 0.24, dampingFraction: 0.86), value: pinchProgress)
+        .animation(.spring(response: 0.32, dampingFraction: 0.84), value: launchingSectionId)
+    }
+
+    private func launchSectionWithAccordionZoom(_ item: CrazyHomeSectionItem) {
+        guard launchingSectionId == nil else { return }
+        IOSHaptics.shared.snap()
+        focusedSectionId = item.id
+        withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
+            launchingSectionId = item.id
+            pinchingSectionId = nil
+            pinchProgress = 1.0
+        }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 165_000_000)
+            onSelectSection(item)
+            try? await Task.sleep(nanoseconds: 220_000_000)
+            launchingSectionId = nil
+            pinchProgress = 0
+        }
+    }
+
+    private func dynamicIslandSplitOverlay(title: String, progress: CGFloat) -> some View {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let mid = max(1, trimmed.count / 2)
+        let leftPart = String(trimmed.prefix(min(mid, 10))) + "…"
+        let rightPart = "…" + String(trimmed.suffix(min(trimmed.count - mid, 9)))
+        return HStack(spacing: 0) {
+            Text(leftPart)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(isDark ? Color.white.opacity(0.62) : Color.primary.opacity(0.62))
+                .lineLimit(1)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 6)
+                .background(
+                    Capsule()
+                        .fill(isDark ? Color(white: 0.14).opacity(0.88) : Color(uiColor: .secondarySystemGroupedBackground).opacity(0.92))
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(isDark ? 0.12 : 0.25), lineWidth: 0.6))
+                )
+                .offset(x: -(1 - progress) * 14)
+
+            Spacer(minLength: 132)
+
+            Text(rightPart)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(isDark ? Color.white.opacity(0.62) : Color.primary.opacity(0.62))
+                .lineLimit(1)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 6)
+                .background(
+                    Capsule()
+                        .fill(isDark ? Color(white: 0.14).opacity(0.88) : Color(uiColor: .secondarySystemGroupedBackground).opacity(0.92))
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(isDark ? 0.12 : 0.25), lineWidth: 0.6))
+                )
+                .offset(x: (1 - progress) * 14)
+        }
+        .padding(.horizontal, 12)
+        .opacity(Double(progress) * 0.92)
+        .scaleEffect(0.92 + progress * 0.08)
+    }
+}
+
+private struct CrazyHomeSectionCardContent: View {
+    let item: CrazyHomeSectionItem
+    let tier: CrazyCardTier
+    let auraHex: String
+    let count: Int
+    let previewDocs: [RoweDocument]
+    let connections: [ConnectionItem]
+    let sharedDocs: [SharedDocumentItem]
+    let zoomProgress: CGFloat
+    let isDark: Bool
+
+    private var auraColor: Color { Color(hex: auraHex) }
+
+    var body: some View {
+        ZStack {
+            cardBackground
+
+            switch tier {
+            case .pill:
+                pillLayout
+            case .medium:
+                mediumLayout
+            case .hero:
+                heroLayout
+            }
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: tier == .pill ? 26 : 30, style: .continuous)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(isDark ? (tier == .hero ? 0.22 : 0.13) : 0.65),
+                            Color.white.opacity(isDark ? 0.04 : 0.18)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.85
+                )
+        )
+    }
+
+    private var cardBackground: some View {
+        ZStack {
+            if isDark {
+                Color(white: tier == .hero ? 0.13 : (tier == .medium ? 0.105 : 0.095))
+            } else {
+                Color(uiColor: .secondarySystemGroupedBackground)
+            }
+
+            if tier != .pill {
+                RadialGradient(
+                    colors: [
+                        auraColor.opacity((tier == .hero ? 0.34 : 0.19) + Double(zoomProgress) * 0.22),
+                        auraColor.opacity(tier == .hero ? 0.10 : 0.03),
+                        Color.clear
+                    ],
+                    center: UnitPoint(x: 0.5, y: 0.36),
+                    startRadius: 12,
+                    endRadius: tier == .hero ? 220 : 150
+                )
+            } else {
+                LinearGradient(
+                    colors: [auraColor.opacity(isDark ? 0.08 : 0.05), Color.clear],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+            }
+        }
+    }
+
+    private var countBadge: some View {
+        Text("\(count)")
+            .font(.system(size: 12, weight: .semibold, design: .rounded))
+            .foregroundStyle(isDark ? Color.white.opacity(0.70) : .secondary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 2.5)
+            .background(Capsule().fill(Color.primary.opacity(isDark ? 0.12 : 0.07)))
+    }
+
+    private var pillLayout: some View {
+        HStack(spacing: 9) {
+            Image(systemName: item.icon)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(auraColor)
+            Text(item.title)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(isDark ? Color.white.opacity(0.86) : .primary)
+                .lineLimit(1)
+            countBadge
+        }
+        .padding(.horizontal, 20)
+    }
+
+    private var mediumLayout: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: item.icon)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(auraColor)
+                Text(item.title)
+                    .font(.system(size: 17.5, weight: .semibold))
+                    .foregroundStyle(isDark ? Color.white.opacity(0.92) : .primary)
+                    .lineLimit(1)
+                countBadge
+            }
+            .padding(.horizontal, 22)
+            .padding(.top, 18)
+
+            Spacer(minLength: 4)
+
+            fannedPreviewCollage(compact: true)
+                .padding(.bottom, -10)
+        }
+    }
+
+    private var heroLayout: some View {
+        VStack(spacing: 12) {
+            VStack(spacing: 5) {
+                HStack(spacing: 8) {
+                    Image(systemName: item.icon)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(auraColor)
+                    Text(item.title)
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(isDark ? Color.white.opacity(0.96) : .primary)
+                        .lineLimit(1)
+                    countBadge
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 20)
+
+            Spacer(minLength: 4)
+
+            fannedPreviewCollage(compact: false)
+                .scaleEffect(1.0 + zoomProgress * 0.18)
+                .padding(.bottom, -8)
+        }
+    }
+
+    @ViewBuilder
+    private func fannedPreviewCollage(compact: Bool) -> some View {
+        switch item {
+        case .allDocs, .folder, .trash:
+            if previewDocs.isEmpty {
+                emptySectionMiniCard(compact: compact)
+            } else {
+                ZStack {
+                    if previewDocs.count >= 2 {
+                        miniDocTile(previewDocs[1], width: compact ? 92 : 108, height: compact ? 80 : 102)
+                            .rotationEffect(.degrees(-8.5 - Double(zoomProgress) * 4))
+                            .offset(x: compact ? -66 : -84, y: 12)
+                            .opacity(0.92)
+                    }
+                    if previewDocs.count >= 3 {
+                        miniDocTile(previewDocs[2], width: compact ? 92 : 108, height: compact ? 80 : 102)
+                            .rotationEffect(.degrees(8.5 + Double(zoomProgress) * 4))
+                            .offset(x: compact ? 66 : 84, y: 14)
+                            .opacity(0.92)
+                    }
+                    miniDocTile(previewDocs[0], width: compact ? 114 : 134, height: compact ? 88 : 114)
+                        .rotationEffect(.degrees(previewDocs.count == 1 ? -1.5 : 1.0))
+                        .offset(y: 4)
+                }
+                .frame(height: compact ? 88 : 126)
+            }
+
+        case .connections:
+            if connections.isEmpty {
+                emptySectionMiniCard(compact: compact)
+            } else {
+                let top = Array(connections.prefix(3))
+                ZStack {
+                    if top.count >= 2 {
+                        miniConnectionTile(top[1], compact: compact)
+                            .rotationEffect(.degrees(-8))
+                            .offset(x: compact ? -66 : -84, y: 12)
+                            .opacity(0.90)
+                    }
+                    if top.count >= 3 {
+                        miniConnectionTile(top[2], compact: compact)
+                            .rotationEffect(.degrees(8))
+                            .offset(x: compact ? 66 : 84, y: 14)
+                            .opacity(0.90)
+                    }
+                    miniConnectionTile(top[0], compact: compact)
+                        .offset(y: 4)
+                }
+                .frame(height: compact ? 88 : 126)
+            }
+
+        case .shared:
+            if sharedDocs.isEmpty {
+                emptySectionMiniCard(compact: compact)
+            } else {
+                let top = Array(sharedDocs.prefix(3))
+                ZStack {
+                    if top.count >= 2 {
+                        miniSharedTile(top[1], compact: compact)
+                            .rotationEffect(.degrees(-8))
+                            .offset(x: compact ? -66 : -84, y: 12)
+                            .opacity(0.90)
+                    }
+                    if top.count >= 3 {
+                        miniSharedTile(top[2], compact: compact)
+                            .rotationEffect(.degrees(8))
+                            .offset(x: compact ? 66 : 84, y: 14)
+                            .opacity(0.90)
+                    }
+                    miniSharedTile(top[0], compact: compact)
+                        .offset(y: 4)
+                }
+                .frame(height: compact ? 88 : 126)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func miniDocTile(_ doc: RoweDocument, width: CGFloat, height: CGFloat) -> some View {
+        let imgBlock = doc.blocks.first { $0.deletedAt == nil && $0.kind == .image && !($0.imageBase64 ?? "").isEmpty }
+        if !doc.isLocked,
+           let blk = imgBlock,
+           let b64 = blk.imageBase64,
+           let uiImg = CrazyStackImageCache.shared.image(for: blk.id, base64: b64) {
+            ZStack(alignment: .bottomLeading) {
+                Image(uiImage: uiImg)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: width, height: height)
+                    .clipped()
+                LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: .center, endPoint: .bottom)
+                Text(doc.displayTitle)
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .padding(8)
+            }
+            .frame(width: width, height: height)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.white.opacity(0.24), lineWidth: 0.7))
+            .shadow(color: .black.opacity(0.28), radius: 12, y: 6)
+        } else {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 4) {
+                    if doc.isLocked {
+                        Image(systemName: "lock.fill")
+                            .font(.system(size: 8.5))
+                            .foregroundStyle(Color(white: 0.45))
+                    }
+                    Text(doc.displayTitle)
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundStyle(Color(white: 0.12))
+                        .lineLimit(2)
+                }
+                if !doc.isLocked && !doc.previewSnippet.isEmpty {
+                    Text(doc.previewSnippet)
+                        .font(.system(size: 8.5))
+                        .foregroundStyle(Color(white: 0.42))
+                        .lineLimit(3)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(10)
+            .frame(width: width, height: height, alignment: .topLeading)
+            .background(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(Color(white: 0.96))
+            )
+            .shadow(color: .black.opacity(0.26), radius: 12, y: 6)
+        }
+    }
+
+    private func miniConnectionTile(_ conn: ConnectionItem, compact: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(conn.isSyncedWithServer ? Color.green : Color.orange)
+                    .frame(width: 7, height: 7)
+                Text("MCP")
+                    .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                    .foregroundStyle(Color(white: 0.44))
+            }
+            Text(conn.name.isEmpty ? "Connection" : conn.name)
+                .font(.system(size: 11.5, weight: .bold))
+                .foregroundStyle(Color(white: 0.12))
+                .lineLimit(2)
+            Spacer(minLength: 0)
+            Image(systemName: "bolt.horizontal.fill")
+                .font(.system(size: 11))
+                .foregroundStyle(auraColor)
+        }
+        .padding(11)
+        .frame(width: compact ? 106 : 126, height: compact ? 84 : 108, alignment: .topLeading)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color(white: 0.96))
+        )
+        .shadow(color: .black.opacity(0.26), radius: 12, y: 6)
+    }
+
+    private func miniSharedTile(_ shared: SharedDocumentItem, compact: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(Color(hex: shared.sharedByColorHex))
+                    .frame(width: 16, height: 16)
+                    .overlay(
+                        Text(shared.sharedByInitial)
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundStyle(.white)
+                    )
+                Text(shared.sharedByName)
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(Color(white: 0.44))
+                    .lineLimit(1)
+            }
+            Text(shared.title)
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(Color(white: 0.12))
+                .lineLimit(2)
+            Spacer(minLength: 0)
+        }
+        .padding(10)
+        .frame(width: compact ? 106 : 126, height: compact ? 84 : 108, alignment: .topLeading)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color(white: 0.96))
+        )
+        .shadow(color: .black.opacity(0.26), radius: 12, y: 6)
+    }
+
+    private func emptySectionMiniCard(compact: Bool) -> some View {
+        VStack(spacing: 6) {
+            Image(systemName: item.icon)
+                .font(.system(size: compact ? 20 : 24, weight: .medium))
+                .foregroundStyle(auraColor)
+            Text(count == 0 ? "Empty" : "\(count) items")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Color(white: 0.42))
+        }
+        .frame(width: compact ? 106 : 128, height: compact ? 80 : 104)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color(white: 0.96))
+        )
+        .shadow(color: .black.opacity(0.24), radius: 12, y: 6)
     }
 }
