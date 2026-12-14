@@ -204,7 +204,17 @@ extension CraftTheme {
         }
     }
 
+    nonisolated(unsafe) private static let nsFontCache: NSCache<NSString, NSFont> = {
+        let c = NSCache<NSString, NSFont>()
+        c.countLimit = 256
+        return c
+    }()
+
     static func nsFont(for style: BlockTextStyle, family: FontFamily, isBold: Bool = false, isItalic: Bool = false, isCode: Bool = false) -> NSFont {
+        let key = "\(style.rawValue)-\(family.rawValue)-\(isBold ? 1 : 0)-\(isItalic ? 1 : 0)-\(isCode ? 1 : 0)" as NSString
+        if let hit = nsFontCache.object(forKey: key) {
+            return hit
+        }
         let size: CGFloat = switch style {
         case .title: titleFontSize
         case .subtitle: subtitleFontSize
@@ -249,11 +259,15 @@ extension CraftTheme {
             }
         }
 
+        let resolved: NSFont
         if isItalic {
             let italicDesc = base.fontDescriptor.withSymbolicTraits(base.fontDescriptor.symbolicTraits.union(.italic))
-            return NSFont(descriptor: italicDesc, size: size) ?? base
+            resolved = NSFont(descriptor: italicDesc, size: size) ?? base
+        } else {
+            resolved = base
         }
-        return base
+        nsFontCache.setObject(resolved, forKey: key)
+        return resolved
     }
 }
 

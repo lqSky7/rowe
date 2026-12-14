@@ -3,10 +3,35 @@ import SwiftUI
 /// Native SwiftUI LaTeX math parser and typesetter (fractions, radicals with overbar,
 /// superscripts/subscripts, large operators, Greek letters, and upright `\text{...}`).
 /// Zero external dependencies — works identically on macOS and iOS.
-public struct RoweMathView: View {
+public struct RoweMathView: View, Equatable {
     public let latex: String
     public let fontSize: CGFloat
     public let inkColor: Color
+
+    nonisolated public static func == (lhs: RoweMathView, rhs: RoweMathView) -> Bool {
+        lhs.latex == rhs.latex && lhs.fontSize == rhs.fontSize && lhs.inkColor == rhs.inkColor
+    }
+
+    private final class ASTBox: NSObject {
+        let node: MathNode
+        init(_ node: MathNode) { self.node = node }
+    }
+
+    nonisolated(unsafe) private static let astCache: NSCache<NSString, ASTBox> = {
+        let c = NSCache<NSString, ASTBox>()
+        c.countLimit = 512
+        return c
+    }()
+
+    private static func cachedAST(for latex: String) -> MathNode {
+        let key = latex as NSString
+        if let hit = astCache.object(forKey: key) {
+            return hit.node
+        }
+        let parsed = LaTeXMathParser(latex).parse()
+        astCache.setObject(ASTBox(parsed), forKey: key)
+        return parsed
+    }
 
     public init(latex: String, fontSize: CGFloat = 15, inkColor: Color = .primary) {
         self.latex = latex
@@ -15,7 +40,7 @@ public struct RoweMathView: View {
     }
 
     public var body: some View {
-        let ast = LaTeXMathParser(latex).parse()
+        let ast = Self.cachedAST(for: latex)
         MathNodeView(node: ast, fontSize: fontSize, inkColor: inkColor)
             .fixedSize(horizontal: true, vertical: true)
     }

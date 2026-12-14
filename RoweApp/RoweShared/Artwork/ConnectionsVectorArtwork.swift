@@ -74,73 +74,82 @@ public struct RowePaperPatternOverlay: View {
         self.opacityBoost = opacityBoost
     }
 
-    public var body: some View {
-        if pattern != .none {
-            Canvas { ctx, size in
-                let step = max(8, spacing)
-                let baseAlpha = min(0.32, 0.11 * opacityBoost)
-                let strokeStyle = StrokeStyle(lineWidth: 0.55)
+    private static let tileCache: NSCache<NSString, CGImage> = {
+        let c = NSCache<NSString, CGImage>()
+        c.countLimit = 64
+        return c
+    }()
 
-                switch pattern {
-                case .none:
-                    break
-                case .dots:
-                    let dotR: CGFloat = max(0.7, min(1.05, step * 0.042))
-                    let dotColor = inkColor.opacity(min(0.40, 0.18 * opacityBoost))
-                    var y = step * 0.6
-                    while y < size.height {
-                        var x = step * 0.6
-                        while x < size.width {
-                            let rect = CGRect(x: x - dotR, y: y - dotR, width: dotR * 2, height: dotR * 2)
-                            ctx.fill(Path(ellipseIn: rect), with: .color(dotColor))
-                            x += step
-                        }
-                        y += step
-                    }
-                case .lines:
-                    var path = Path()
-                    var y = step
-                    while y < size.height {
-                        path.move(to: CGPoint(x: 0, y: y))
-                        path.addLine(to: CGPoint(x: size.width, y: y))
-                        y += step
-                    }
-                    ctx.stroke(path, with: .color(inkColor.opacity(baseAlpha)), style: strokeStyle)
-                case .grid:
-                    var path = Path()
-                    var x = step
-                    while x < size.width {
-                        path.move(to: CGPoint(x: x, y: 0))
-                        path.addLine(to: CGPoint(x: x, y: size.height))
-                        x += step
-                    }
-                    var y = step
-                    while y < size.height {
-                        path.move(to: CGPoint(x: 0, y: y))
-                        path.addLine(to: CGPoint(x: size.width, y: y))
-                        y += step
-                    }
-                    ctx.stroke(path, with: .color(inkColor.opacity(baseAlpha * 0.9)), style: strokeStyle)
-                case .crosshair:
-                    let arm: CGFloat = max(1.6, min(2.6, step * 0.10))
-                    var path = Path()
-                    var y = step * 0.6
-                    while y < size.height {
-                        var x = step * 0.6
-                        while x < size.width {
-                            path.move(to: CGPoint(x: x - arm, y: y))
-                            path.addLine(to: CGPoint(x: x + arm, y: y))
-                            path.move(to: CGPoint(x: x, y: y - arm))
-                            path.addLine(to: CGPoint(x: x, y: y + arm))
-                            x += step
-                        }
-                        y += step
-                    }
-                    ctx.stroke(path, with: .color(inkColor.opacity(baseAlpha * 1.25)), style: StrokeStyle(lineWidth: 0.6, lineCap: .round))
-                }
-            }
-            .allowsHitTesting(false)
+    public var body: some View {
+        if pattern != .none, let tile = Self.cachedTile(pattern: pattern, spacing: spacing, opacityBoost: opacityBoost) {
+            Rectangle()
+                .fill(ImagePaint(image: Image(decorative: tile, scale: 1.0), scale: 1.0))
+                .foregroundStyle(inkColor)
+                .allowsHitTesting(false)
         }
+    }
+
+    private static func cachedTile(pattern: PaperPattern, spacing: CGFloat, opacityBoost: Double) -> CGImage? {
+        let step = max(8, Int(round(spacing)))
+        let key = "\(pattern.rawValue)-\(step)-\(Int(round(opacityBoost * 100)))" as NSString
+        if let hit = tileCache.object(forKey: key) {
+            return hit
+        }
+
+        let size = CGSize(width: step, height: step)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: nil,
+            width: step,
+            height: step,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+
+        let baseAlpha = min(0.32, 0.11 * opacityBoost)
+        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: min(0.40, 0.18 * opacityBoost)))
+        ctx.setStrokeColor(CGColor(red: 1, green: 1, blue: 1, alpha: baseAlpha))
+
+        switch pattern {
+        case .none:
+            break
+        case .dots:
+            let dotR = max(0.7, min(1.05, CGFloat(step) * 0.042))
+            let cx = CGFloat(step) * 0.5
+            let cy = CGFloat(step) * 0.5
+            ctx.fillEllipse(in: CGRect(x: cx - dotR, y: cy - dotR, width: dotR * 2, height: dotR * 2))
+        case .lines:
+            ctx.setLineWidth(0.55)
+            ctx.move(to: CGPoint(x: 0, y: CGFloat(step) - 0.5))
+            ctx.addLine(to: CGPoint(x: size.width, y: CGFloat(step) - 0.5))
+            ctx.strokePath()
+        case .grid:
+            ctx.setStrokeColor(CGColor(red: 1, green: 1, blue: 1, alpha: baseAlpha * 0.9))
+            ctx.setLineWidth(0.55)
+            ctx.move(to: CGPoint(x: CGFloat(step) - 0.5, y: 0))
+            ctx.addLine(to: CGPoint(x: CGFloat(step) - 0.5, y: size.height))
+            ctx.move(to: CGPoint(x: 0, y: CGFloat(step) - 0.5))
+            ctx.addLine(to: CGPoint(x: size.width, y: CGFloat(step) - 0.5))
+            ctx.strokePath()
+        case .crosshair:
+            ctx.setStrokeColor(CGColor(red: 1, green: 1, blue: 1, alpha: baseAlpha * 1.25))
+            ctx.setLineWidth(0.6)
+            ctx.setLineCap(.round)
+            let arm = max(1.6, min(2.6, CGFloat(step) * 0.10))
+            let cx = CGFloat(step) * 0.5
+            let cy = CGFloat(step) * 0.5
+            ctx.move(to: CGPoint(x: cx - arm, y: cy))
+            ctx.addLine(to: CGPoint(x: cx + arm, y: cy))
+            ctx.move(to: CGPoint(x: cx, y: cy - arm))
+            ctx.addLine(to: CGPoint(x: cx, y: cy + arm))
+            ctx.strokePath()
+        }
+
+        guard let img = ctx.makeImage() else { return nil }
+        tileCache.setObject(img, forKey: key)
+        return img
     }
 }
 

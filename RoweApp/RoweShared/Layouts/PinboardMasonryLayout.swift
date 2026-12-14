@@ -110,6 +110,9 @@ public final class PinDecodedImageCache: @unchecked Sendable {
         return c
     }()
 
+    private let inFlightLock = NSLock()
+    private var inFlightTasks: [String: Task<CGImage?, Never>] = [:]
+
     private init() {}
 
     public func cachedCGImage(id: String, maxPixel: Int = 960) -> CGImage? {
@@ -123,22 +126,41 @@ public final class PinDecodedImageCache: @unchecked Sendable {
         cache.setObject(CGImageBox(cgImage), forKey: key, cost: max(1024, cost))
     }
 
+    private func removeInFlight(key: String) {
+        inFlightLock.withLock {
+            _ = inFlightTasks.removeValue(forKey: key)
+        }
+    }
+
     public func decodeIfNeeded(id: String, base64: String, maxPixel: Int = 960) async -> CGImage? {
         if let hit = cachedCGImage(id: id, maxPixel: maxPixel) {
             return hit
         }
-        let decoded: CGImage? = await Task.detached(priority: .userInitiated) {
-            guard let data = Data(base64Encoded: base64) else { return nil }
-            let srcOpts: [CFString: Any] = [kCGImageSourceShouldCache: false]
-            guard let src = CGImageSourceCreateWithData(data as CFData, srcOpts as CFDictionary) else { return nil }
-            let thumbOpts: [CFString: Any] = [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceShouldCacheImmediately: true,
-                kCGImageSourceThumbnailMaxPixelSize: max(128, maxPixel)
-            ]
-            return CGImageSourceCreateThumbnailAtIndex(src, 0, thumbOpts as CFDictionary)
-        }.value
+        let key = "\(id)-\(maxPixel)"
+        let task: Task<CGImage?, Never> = {
+            inFlightLock.lock()
+            defer { inFlightLock.unlock() }
+            if let existing = inFlightTasks[key] {
+                return existing
+            }
+            let created = Task.detached(priority: .userInitiated) {
+                guard let data = Data(base64Encoded: base64) else { return nil as CGImage? }
+                let srcOpts: [CFString: Any] = [kCGImageSourceShouldCache: false]
+                guard let src = CGImageSourceCreateWithData(data as CFData, srcOpts as CFDictionary) else { return nil }
+                let thumbOpts: [CFString: Any] = [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceShouldCacheImmediately: true,
+                    kCGImageSourceThumbnailMaxPixelSize: max(128, maxPixel)
+                ]
+                return CGImageSourceCreateThumbnailAtIndex(src, 0, thumbOpts as CFDictionary)
+            }
+            inFlightTasks[key] = created
+            return created
+        }()
+
+        let decoded = await task.value
+        removeInFlight(key: key)
 
         if let decoded {
             store(decoded, id: id, maxPixel: maxPixel)
