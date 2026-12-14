@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.71",
+          "buildVersion": "67",
+          "date": "2026-12-14",
+          "localizedDescription": "Release 1.0.71: iOS editor fixes, downsync wave polish, and workspace updates.",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.71/Rowe-1.0.71.ipa",
+          "size": 11110428,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.70",
           "buildVersion": "66",
           "date": "2026-12-14",
