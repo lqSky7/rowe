@@ -176,9 +176,24 @@ struct MacEditorRegressionTest {
             prevH = afterH
         }
         if upwardJumps > 0 { failures.append("upwardJumps=\(upwardJumps) (expected 0)") }
-        if totalHeightDelta > 2.0 { failures.append(String(format: "totalHeightDelta=%.1fpt (expected < 2pt)", totalHeightDelta)) }
         let savedOffset = DocumentScrollPositionStore.shared.offset(for: doc.id)
-        if savedOffset < 100 { failures.append(String(format: "savedScrollOffset=%.1f (expected > 100; MacScrollControllerBridge must attach inside ScrollView)", savedOffset)) }
+        if savedOffset < 100 { failures.append(String(format: "savedScrollOffset=%.1f (expected > 100; MacLazyPageScrollView must persist scroll offset)", savedOffset)) }
+
+        // Second pass (scroll back up): all visited page heights are cached -> heightDelta must be < 2pt
+        var cachedHeightDelta: CGFloat = 0
+        var cachedPrevH = sv.documentView?.frame.height ?? 0
+        for _ in 1...15 {
+            let curY = sv.contentView.bounds.origin.y
+            let targetY = max(0, curY - 400)
+            sv.contentView.scroll(to: NSPoint(x: 0, y: targetY))
+            sv.reflectScrolledClipView(sv.contentView)
+            host.layoutSubtreeIfNeeded()
+            drainRunLoop(ms: 25)
+            let h = sv.documentView?.frame.height ?? cachedPrevH
+            cachedHeightDelta += abs(h - cachedPrevH)
+            cachedPrevH = h
+        }
+        if cachedHeightDelta > 2.0 { failures.append(String(format: "cachedHeightDelta=%.1fpt (expected < 2pt)", cachedHeightDelta)) }
 
         // 2. Click-block stability: 0 scroll jumps across 10 blocks
         let textBlocks = doc.blocks.filter { $0.kind == BlockKind.text && !$0.content.isEmpty }

@@ -422,6 +422,7 @@ struct IOSDayCalendarView: View {
         }
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
         .toolbar {
             iosSettingsAvatarToolbarItem(
                 space: store.space,
@@ -487,11 +488,34 @@ struct IOSDayCalendarView: View {
         let currentBucket = eventManager.bucket(for: selectedDate)
         let totalCount = currentBucket.allDay.count + currentBucket.timed.count
 
-        return VStack(spacing: 0) {
-            // Minimal Day Header
+        // 120fps Apple Calendar-style horizontal day paging (lazy: only visible + adjacent day rendered)
+        return ScrollView(.horizontal, showsIndicators: false) {
+            LazyHStack(spacing: 0) {
+                ForEach(-dayPageRadius...dayPageRadius, id: \.self) { offset in
+                    IOSCalendarDayPageView(
+                        dayDate: date(forOffset: offset),
+                        eventManager: eventManager,
+                        hourHeight: hourHeight,
+                        gutterWidth: gutterWidth,
+                        resolvedAccent: resolvedAccent,
+                        onAccentForeground: onAccentForeground,
+                        isDark: isDark,
+                        reduceMotion: store.settings.reduceAnimations,
+                        isQuickOpenPresented: $store.isQuickOpenPresented
+                    )
+                    .containerRelativeFrame(.horizontal)
+                    .id(offset)
+                }
+            }
+            .scrollTargetLayout()
+        }
+        .scrollTargetBehavior(.paging)
+        .scrollPosition(id: $scrolledDayOffset)
+        // Floating Liquid Glass Day Header overlaid above the scrolling timeline
+        .overlay(alignment: .top) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(dayPillTitle)
-                    .font(.system(size: 20, weight: .bold, design: .rounded))
+                    .font(.system(size: 18, weight: .bold, design: .rounded))
                     .foregroundStyle(.primary)
                     .contentTransition(.numericText())
                     .animation(.snappy(duration: 0.22), value: activeDayOffset)
@@ -505,32 +529,10 @@ struct IOSDayCalendarView: View {
                     .animation(.snappy(duration: 0.22), value: totalCount)
             }
             .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .roweIOSGlassCapsule(interactive: false)
+            .padding(.horizontal, 14)
             .padding(.top, 4)
-            .padding(.bottom, 8)
-
-            // 120fps Apple Calendar-style horizontal day paging (lazy: only visible + adjacent day rendered)
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 0) {
-                    ForEach(-dayPageRadius...dayPageRadius, id: \.self) { offset in
-                        IOSCalendarDayPageView(
-                            dayDate: date(forOffset: offset),
-                            eventManager: eventManager,
-                            hourHeight: hourHeight,
-                            gutterWidth: gutterWidth,
-                            resolvedAccent: resolvedAccent,
-                            onAccentForeground: onAccentForeground,
-                            isDark: isDark,
-                            reduceMotion: store.settings.reduceAnimations,
-                            isQuickOpenPresented: $store.isQuickOpenPresented
-                        )
-                        .containerRelativeFrame(.horizontal)
-                        .id(offset)
-                    }
-                }
-                .scrollTargetLayout()
-            }
-            .scrollTargetBehavior(.paging)
-            .scrollPosition(id: $scrolledDayOffset)
         }
         // Portal Lift vertical date wheel docked at right-aligned middle of screen over the calendar
         .overlay(alignment: .trailing) {
@@ -614,22 +616,22 @@ private struct IOSCalendarDayPageView: View {
     private func pageContent(now: Date, allDayEvents: [IOSCalendarEventItem], placed: [PlacedDayEvent]) -> some View {
         let activeEvent = isToday ? placed.first(where: { now >= $0.event.startDate && now < $0.event.endDate })?.event : nil
 
-        return VStack(spacing: 0) {
-            if let activeEvent {
-                nowBanner(for: activeEvent)
-                    .padding(.horizontal, 16)
-                    .padding(.top, 2)
-                    .padding(.bottom, 6)
-            }
+        return ScrollViewReader { proxy in
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(spacing: 0) {
+                    if let activeEvent {
+                        nowBanner(for: activeEvent)
+                            .padding(.horizontal, 16)
+                            .padding(.top, 2)
+                            .padding(.bottom, 6)
+                    }
 
-            if !allDayEvents.isEmpty {
-                allDayStrip(events: allDayEvents)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 8)
-            }
+                    if !allDayEvents.isEmpty {
+                        allDayStrip(events: allDayEvents)
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, 8)
+                    }
 
-            ScrollViewReader { proxy in
-                ScrollView(.vertical, showsIndicators: false) {
                     ZStack(alignment: .topLeading) {
                         // 24-hour Apple Calendar grid
                         VStack(spacing: 0) {
@@ -675,12 +677,13 @@ private struct IOSCalendarDayPageView: View {
                         .frame(height: hourHeight * 24)
                     }
                     .padding(.top, 10)
-                    .padding(.bottom, 120)
                 }
-                .iosPullDownToSearch(isPresented: $isQuickOpenPresented, reduceMotion: reduceMotion)
-                .onAppear {
-                    scrollToRelevantHour(proxy: proxy, placed: placed, now: now)
-                }
+                .padding(.top, 58)
+                .padding(.bottom, 120)
+            }
+            .iosPullDownToSearch(isPresented: $isQuickOpenPresented, reduceMotion: reduceMotion)
+            .onAppear {
+                scrollToRelevantHour(proxy: proxy, placed: placed, now: now)
             }
         }
     }

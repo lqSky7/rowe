@@ -76,21 +76,94 @@ struct DocumentEditorView: View {
                             .padding(.top, 56)
                             .transition(.opacity.combined(with: .scale(scale: 0.97)))
                     } else {
-                        ScrollViewReader { proxy in
-                            ScrollView {
-                                let blocks = visibleBlocks
-                                let listNumbers = computeAllListIndices(in: blocks)
-                                let segments = splitIntoPageSegments(blocks)
-                                let hasCardSurface = document.style.backdropKind != .none || document.style.customBackdropBase64 != nil || segments.count > 1
-                                let selectedIds = store.selectedBlockIds
-                                let activeId = store.activeBlockId
-                                let caretReq = store.caretRequest
-                                let taskStyle = store.settings.completedTaskStyle
-                                let largeImages = store.settings.largeDocumentImages
-                                let prefersDarkCheck = store.settings.accentColor.prefersDarkForeground(isDark: paperColorScheme == .dark)
+                        let blocks = visibleBlocks
+                        let listNumbers = computeAllListIndices(in: blocks)
+                        let segments = splitIntoPageSegments(blocks)
+                        let hasCardSurface = document.style.backdropKind != .none || document.style.customBackdropBase64 != nil || segments.count > 1
+                        let selectedIds = store.selectedBlockIds
+                        let activeId = store.activeBlockId
+                        let caretReq = store.caretRequest
+                        let taskStyle = store.settings.completedTaskStyle
+                        let largeImages = store.settings.largeDocumentImages
+                        let prefersDarkCheck = store.settings.accentColor.prefersDarkForeground(isDark: paperColorScheme == .dark)
 
-                                VStack(spacing: 20) {
-                                    ForEach(Array(segments.enumerated()), id: \.offset) { segIdx, segment in
+                        let segmentEstimatedHeights: [CGFloat] = segments.enumerated().map { segIdx, seg in
+                            var h: CGFloat = (segIdx == 0 ? 72 + 52 : 56) + (segIdx > 0 ? 26 : 0)
+                            let textW = max(180, maxPageWidth - 116)
+                            for b in seg.blocks {
+                                h += Self.estimateSegmentBlockHeight(b, textW: textW, largeImages: largeImages) + 1.5
+                            }
+                            if segIdx == segments.count - 1 {
+                                h += segments.count > 1 ? 80 : 180
+                            }
+                            return max(90, h)
+                        }
+                        let forceMountSegments: Set<Int> = {
+                            var s = Set<Int>()
+                            for (idx, seg) in segments.enumerated() {
+                                if idx == 0 && isTitleFocused { s.insert(idx); continue }
+                                if seg.blocks.contains(where: { blk in
+                                    blk.id == activeId ||
+                                    blk.id == caretReq?.blockId ||
+                                    blk.id == scrollTargetBlockId ||
+                                    selectedIds.contains(blk.id)
+                                }) {
+                                    s.insert(idx)
+                                }
+                            }
+                            return s
+                        }()
+                        let segmentSignatures: [Int] = segments.enumerated().map { segIdx, seg in
+                            var h = Hasher()
+                            h.combine(document.id)
+                            h.combine(segIdx)
+                            h.combine(seg.leadingBreakId)
+                            h.combine(segIdx == 0 ? document.title : "")
+                            h.combine(document.style.isWidePage)
+                            h.combine(document.style.fontFamily)
+                            h.combine(document.style.backdropKind)
+                            h.combine(document.style.documentColorHex)
+                            h.combine(document.style.paperPattern)
+                            h.combine(paperColorScheme == .dark)
+                            h.combine(largeImages)
+                            h.combine(taskStyle)
+                            h.combine(prefersDarkCheck)
+                            h.combine(hasCardSurface)
+                            for b in seg.blocks {
+                                h.combine(b.id)
+                                h.combine(b.updatedAt.timeIntervalSince1970)
+                                h.combine(b.content.count)
+                                h.combine(b.id == activeId)
+                                h.combine(selectedIds.contains(b.id))
+                                h.combine(caretReq?.blockId == b.id ? caretReq?.id : nil)
+                            }
+                            return h.finalize()
+                        }
+                        let styleKey = "\(document.id)-\(document.style.isWidePage ? 1 : 0)-\(largeImages ? 1 : 0)"
+
+                        MacLazyPageScrollView(
+                            documentId: document.id,
+                            styleKey: styleKey,
+                            segmentCount: segments.count,
+                            segmentSignatures: segmentSignatures,
+                            estimatedHeights: segmentEstimatedHeights,
+                            forceMountIndices: forceMountSegments,
+                            hasExplicitScrollTarget: scrollTargetBlockId != nil,
+                            scrollTargetBlockId: $scrollTargetBlockId,
+                            segmentIndexForBlockId: { targetId in
+                                segments.firstIndex(where: { $0.blocks.contains(where: { $0.id == targetId }) })
+                            },
+                            frameStore: frameStore,
+                            onScrollTargetReached: { target in
+                                store.enterInlineEditing(blockId: target, utf16Offset: 0)
+                            },
+                            onBackgroundTap: {
+                                if !store.selectedBlockIds.isEmpty { store.clearBlockSelection() }
+                            },
+                            segmentView: { segIdx in
+                                let segment = segments[segIdx]
+                                return AnyView(
+                                    VStack(spacing: 20) {
                                         if let breakId = segment.leadingBreakId {
                                             HStack {
                                                 Spacer()
@@ -216,46 +289,22 @@ struct DocumentEditorView: View {
                                         }
                                         .environment(\.colorScheme, paperColorScheme)
                                     }
-                                }
-                                .padding(.horizontal, 28)
-                                .padding(.top, 60)
-                                .padding(.bottom, 110)
-                                .frame(maxWidth: .infinity)
-                                .background(
-                                    Color.clear
-                                        .contentShape(Rectangle())
-                                        .onTapGesture {
-                                            if !store.selectedBlockIds.isEmpty { store.clearBlockSelection() }
-                                        }
-                                )
-                                .background(
-                                    MacScrollControllerBridge(
-                                        documentId: document.id,
-                                        hasExplicitScrollTarget: scrollTargetBlockId != nil,
-                                        frameStore: frameStore
-                                    )
+                                    .padding(.horizontal, 28)
+                                    .frame(maxWidth: .infinity)
                                 )
                             }
-                            .onChange(of: document.id) { oldId, _ in
-                                store.flushPendingTextEdit()
-                                DocumentScrollPositionStore.shared.save(offset: frameStore.currentScrollY, for: oldId, immediate: true)
-                            }
-                            .onDisappear {
-                                store.flushPendingTextEdit()
-                                DocumentScrollPositionStore.shared.save(offset: frameStore.currentScrollY, for: document.id, immediate: true)
-                            }
-                            .onChange(of: scrollTargetBlockId) { _, target in
-                                guard let target else { return }
-                                withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
-                                    proxy.scrollTo(target, anchor: .center)
-                                }
-                                store.enterInlineEditing(blockId: target, utf16Offset: 0)
-                                scrollTargetBlockId = nil
-                            }
-                            .onChange(of: store.caretRequest?.id) { _, _ in
-                                if let req = store.caretRequest, req.blockId == nil {
-                                    isTitleFocused = true
-                                }
+                        )
+                        .onChange(of: document.id) { oldId, _ in
+                            store.flushPendingTextEdit()
+                            DocumentScrollPositionStore.shared.save(offset: frameStore.currentScrollY, for: oldId, immediate: true)
+                        }
+                        .onDisappear {
+                            store.flushPendingTextEdit()
+                            DocumentScrollPositionStore.shared.save(offset: frameStore.currentScrollY, for: document.id, immediate: true)
+                        }
+                        .onChange(of: store.caretRequest?.id) { _, _ in
+                            if let req = store.caretRequest, req.blockId == nil {
+                                isTitleFocused = true
                             }
                         }
                         .transition(.opacity.combined(with: .scale(scale: 0.985)))
@@ -928,108 +977,351 @@ struct DocumentEditorView: View {
         _ = store.insertImageBlock(in: document.id, after: targetId, imageBase64: b64)
     }
 
-    private struct MacScrollControllerBridge: NSViewRepresentable {
+    private static func estimateSegmentBlockHeight(_ block: Block, textW: CGFloat, largeImages: Bool) -> CGFloat {
+        switch block.kind {
+        case .line:
+            return 28
+        case .image:
+            guard let b64 = block.imageBase64, !b64.isEmpty else { return 64 }
+            let maxH: CGFloat = largeImages ? 820 : 320
+            let maxW: CGFloat = largeImages ? textW : min(textW, 440)
+            if let sz = RoweImageDimensionProbe.probeBase64(b64) {
+                let aspect = max(1, sz.width) / max(1, sz.height)
+                let w = min(maxW, maxH * aspect)
+                let h = min(maxH, w / max(0.2, aspect))
+                return ceil(h + 36)
+            }
+            return 230
+        case .table:
+            let rows = block.tableData?.cells.count ?? 3
+            return CGFloat(22 + rows * 30 + 20)
+        case .code:
+            let lines = max(2, block.content.split(separator: "\n", omittingEmptySubsequences: false).count)
+            return CGFloat(lines * 18 + 56)
+        case .audio:
+            return 88
+        case .objectList:
+            let rows = block.collectionData?.rows.count ?? 3
+            return CGFloat(104 + rows * 38)
+        default:
+            let charsPerLine = max(24, Int(textW / 7.8))
+            let lines = max(1, (block.content.count + charsPerLine - 1) / charsPerLine)
+            let lineH: CGFloat = block.textStyle == .title ? 34 : (block.textStyle == .heading ? 26 : 22)
+            var h = CGFloat(lines) * lineH + 8
+            if block.content.contains("$") { h += 48 }
+            return h
+        }
+    }
+
+    /// True O(visible) native AppKit lazy page-segment virtualizer.
+    /// Mounts real SwiftUI `NSHostingView`s ONLY for the 2–4 page segments within ±700pt of the viewport,
+    /// caches exact measured heights so offscreen unmount/remount has 0pt height shift, and adjusts scroll
+    /// origin if an above-viewport segment refines its height — giving 120fps scrolling + 0 jumps + exact UI parity.
+    private struct MacLazyPageScrollView: NSViewRepresentable {
         let documentId: String
+        let styleKey: String
+        let segmentCount: Int
+        let segmentSignatures: [Int]
+        let estimatedHeights: [CGFloat]
+        let forceMountIndices: Set<Int>
         let hasExplicitScrollTarget: Bool
+        @Binding var scrollTargetBlockId: String?
+        let segmentIndexForBlockId: (String) -> Int?
         let frameStore: BlockFrameStore
+        let onScrollTargetReached: (String) -> Void
+        let onBackgroundTap: () -> Void
+        let segmentView: (Int) -> AnyView
+
+        final class FlippedDocumentContainerView: NSView {
+            var onTapBackground: (() -> Void)?
+            override var isFlipped: Bool { true }
+            override func mouseDown(with event: NSEvent) {
+                super.mouseDown(with: event)
+                onTapBackground?()
+            }
+        }
 
         func makeCoordinator() -> Coordinator {
             Coordinator(frameStore: frameStore)
         }
 
-        final class BridgeNSView: NSView {
-            var onWindowAttach: (() -> Void)?
-            override func viewDidMoveToWindow() {
-                super.viewDidMoveToWindow()
-                if window != nil {
-                    onWindowAttach?()
-                }
-            }
+        func makeNSView(context: Context) -> NSScrollView {
+            let sv = NSScrollView()
+            sv.drawsBackground = false
+            sv.hasVerticalScroller = true
+            sv.hasHorizontalScroller = false
+            sv.autohidesScrollers = true
+            sv.contentView.postsBoundsChangedNotifications = true
+            sv.contentView.postsFrameChangedNotifications = true
+
+            let container = FlippedDocumentContainerView(frame: .zero)
+            container.onTapBackground = onBackgroundTap
+            sv.documentView = container
+
+            context.coordinator.attach(scrollView: sv, container: container)
+            context.coordinator.update(parent: self)
+            return sv
         }
 
-        func makeNSView(context: Context) -> BridgeNSView {
-            let v = BridgeNSView(frame: .zero)
-            v.isHidden = true
-            let coord = context.coordinator
-            v.onWindowAttach = { [weak v, weak coord] in
-                guard let v, let coord else { return }
-                coord.attachIfNeeded(to: v, documentId: coord.pendingDocId, hasExplicitScrollTarget: coord.pendingHasExplicitTarget)
-            }
-            return v
-        }
-
-        func updateNSView(_ nsView: BridgeNSView, context: Context) {
-            context.coordinator.pendingDocId = documentId
-            context.coordinator.pendingHasExplicitTarget = hasExplicitScrollTarget
-            context.coordinator.attachIfNeeded(to: nsView, documentId: documentId, hasExplicitScrollTarget: hasExplicitScrollTarget)
+        func updateNSView(_ sv: NSScrollView, context: Context) {
+            context.coordinator.update(parent: self)
         }
 
         @MainActor
         final class Coordinator: NSObject {
             let frameStore: BlockFrameStore
             private weak var scrollView: NSScrollView?
+            private weak var container: FlippedDocumentContainerView?
             nonisolated(unsafe) private var boundsObserver: NSObjectProtocol?
+            nonisolated(unsafe) private var frameObserver: NSObjectProtocol?
+
+            private var parent: MacLazyPageScrollView?
             private var lastRestoredDocId: String?
-            var pendingDocId: String = ""
-            var pendingHasExplicitTarget: Bool = false
+            private var lastStyleKey: String = ""
+            private var lastViewportWidth: CGFloat = 0
+
+            private var measuredHeights: [Int: CGFloat] = [:]
+            private var yOffsets: [CGFloat] = []
+            private var totalHeight: CGFloat = 800
+            private var mountedHosts: [Int: NSHostingView<AnyView>] = [:]
+            private var mountedSignatures: [Int: Int] = [:]
+            private var hostPool: [NSHostingView<AnyView>] = []
+
+            private let topPadding: CGFloat = 60
+            private let segmentSpacing: CGFloat = 20
+            private let bottomPadding: CGFloat = 110
+            private let overscan: CGFloat = 700
 
             init(frameStore: BlockFrameStore) {
                 self.frameStore = frameStore
             }
 
             deinit {
-                if let obs = boundsObserver {
-                    NotificationCenter.default.removeObserver(obs)
-                }
+                if let obs = boundsObserver { NotificationCenter.default.removeObserver(obs) }
+                if let obs = frameObserver { NotificationCenter.default.removeObserver(obs) }
             }
 
-            func attachIfNeeded(to view: NSView, documentId: String, hasExplicitScrollTarget: Bool) {
-                if scrollView == nil {
-                    var cur: NSView? = view.superview
-                    while let v = cur {
-                        if let sv = v as? NSScrollView {
-                            scrollView = sv
-                            sv.contentView.postsBoundsChangedNotifications = true
-                            boundsObserver = NotificationCenter.default.addObserver(
-                                forName: NSView.boundsDidChangeNotification,
-                                object: sv.contentView,
-                                queue: .main
-                            ) { [weak self, weak sv] _ in
-                                MainActor.assumeIsolated {
-                                    guard let self, let sv, !self.frameStore.isRestoringScroll else { return }
-                                    let y = max(0, Double(sv.contentView.bounds.origin.y + sv.contentInsets.top))
-                                    self.frameStore.currentScrollY = y
-                                    DocumentScrollPositionStore.shared.save(offset: y, for: self.frameStore.activeDocumentId)
-                                }
-                            }
-                            break
+            func attach(scrollView: NSScrollView, container: FlippedDocumentContainerView) {
+                self.scrollView = scrollView
+                self.container = container
+
+                boundsObserver = NotificationCenter.default.addObserver(
+                    forName: NSView.boundsDidChangeNotification,
+                    object: scrollView.contentView,
+                    queue: .main
+                ) { [weak self, weak scrollView] _ in
+                    MainActor.assumeIsolated {
+                        guard let self, let sv = scrollView else { return }
+                        if !self.frameStore.isRestoringScroll {
+                            let y = max(0, Double(sv.contentView.bounds.origin.y + sv.contentInsets.top))
+                            self.frameStore.currentScrollY = y
+                            DocumentScrollPositionStore.shared.save(offset: y, for: self.frameStore.activeDocumentId)
                         }
-                        cur = v.superview
+                        self.syncVisibleSegments(refreshMountedContent: false)
                     }
                 }
 
-                guard let sv = scrollView else { return }
-                guard lastRestoredDocId != documentId else { return }
-                lastRestoredDocId = documentId
-                frameStore.activeDocumentId = documentId
+                frameObserver = NotificationCenter.default.addObserver(
+                    forName: NSView.frameDidChangeNotification,
+                    object: scrollView.contentView,
+                    queue: .main
+                ) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        self?.handleViewportResizeIfNeeded()
+                    }
+                }
+            }
 
-                guard !hasExplicitScrollTarget else {
-                    frameStore.isRestoringScroll = false
-                    return
+            private func handleViewportResizeIfNeeded() {
+                guard let sv = scrollView else { return }
+                let vw = max(320, sv.contentView.bounds.width)
+                guard abs(vw - lastViewportWidth) > 0.5 else { return }
+                lastViewportWidth = vw
+                measuredHeights.removeAll(keepingCapacity: true)
+                syncVisibleSegments(refreshMountedContent: false, allowScrollCompensation: false)
+            }
+
+            private func recomputeOffsets(viewportW: CGFloat, viewportH: CGFloat) {
+                guard let parent else { return }
+                let count = parent.segmentCount
+                yOffsets.removeAll(keepingCapacity: true)
+                yOffsets.reserveCapacity(count)
+                var y = topPadding
+                for i in 0..<count {
+                    yOffsets.append(y)
+                    let h = measuredHeights[i] ?? (i < parent.estimatedHeights.count ? parent.estimatedHeights[i] : 200)
+                    y += h
+                    if i + 1 < count { y += segmentSpacing }
                 }
-                let savedY = DocumentScrollPositionStore.shared.offset(for: documentId)
-                frameStore.currentScrollY = savedY
-                guard savedY > 1 else {
-                    frameStore.isRestoringScroll = false
-                    return
+                totalHeight = max(viewportH, y + bottomPadding)
+                if let container {
+                    let rect = NSRect(x: 0, y: 0, width: viewportW, height: totalHeight)
+                    if abs(container.frame.width - rect.width) > 0.5 || abs(container.frame.height - rect.height) > 0.5 {
+                        container.frame = rect
+                    }
                 }
-                frameStore.isRestoringScroll = true
-                DispatchQueue.main.async { [weak self, weak sv] in
-                    guard let self, let sv, self.frameStore.activeDocumentId == documentId else { return }
-                    let targetY = CGFloat(savedY) - sv.contentInsets.top
-                    sv.contentView.scroll(to: NSPoint(x: 0, y: max(0, targetY)))
+            }
+
+            func update(parent: MacLazyPageScrollView) {
+                self.parent = parent
+                container?.onTapBackground = parent.onBackgroundTap
+                guard let sv = scrollView else { return }
+
+                let styleChanged = (lastStyleKey != parent.styleKey)
+                if styleChanged {
+                    lastStyleKey = parent.styleKey
+                    measuredHeights.removeAll(keepingCapacity: true)
+                }
+
+                let docChanged = (lastRestoredDocId != parent.documentId)
+                if docChanged {
+                    for (_, host) in mountedHosts {
+                        host.removeFromSuperview()
+                        if hostPool.count < 6 { hostPool.append(host) }
+                    }
+                    mountedHosts.removeAll(keepingCapacity: true)
+                    mountedSignatures.removeAll(keepingCapacity: true)
+                    measuredHeights.removeAll(keepingCapacity: true)
+                    lastRestoredDocId = parent.documentId
+                    frameStore.activeDocumentId = parent.documentId
+                }
+
+                syncVisibleSegments(refreshMountedContent: true, allowScrollCompensation: false)
+
+                if docChanged {
+                    if !parent.hasExplicitScrollTarget {
+                        let savedY = DocumentScrollPositionStore.shared.offset(for: parent.documentId)
+                        frameStore.currentScrollY = savedY
+                        if savedY > 1 {
+                            frameStore.isRestoringScroll = true
+                            DispatchQueue.main.async { [weak self, weak sv] in
+                                guard let self, let sv, self.frameStore.activeDocumentId == parent.documentId else { return }
+                                let targetY = CGFloat(savedY) - sv.contentInsets.top
+                                sv.contentView.scroll(to: NSPoint(x: 0, y: max(0, targetY)))
+                                sv.reflectScrolledClipView(sv.contentView)
+                                self.frameStore.isRestoringScroll = false
+                                self.syncVisibleSegments(refreshMountedContent: false)
+                            }
+                        } else {
+                            frameStore.isRestoringScroll = false
+                        }
+                    } else {
+                        frameStore.isRestoringScroll = false
+                    }
+                }
+
+                if let target = parent.scrollTargetBlockId {
+                    if let segIdx = parent.segmentIndexForBlockId(target), segIdx < yOffsets.count {
+                        let targetY = max(0, min(max(0, totalHeight - sv.contentView.bounds.height), yOffsets[segIdx] - 80))
+                        sv.contentView.scroll(to: NSPoint(x: 0, y: targetY))
+                        sv.reflectScrolledClipView(sv.contentView)
+                        syncVisibleSegments(refreshMountedContent: false)
+                    }
+                    parent.onScrollTargetReached(target)
+                    DispatchQueue.main.async { [weak self] in
+                        self?.parent?.scrollTargetBlockId = nil
+                    }
+                }
+            }
+
+            private func syncVisibleSegments(refreshMountedContent: Bool, allowScrollCompensation: Bool = true) {
+                guard let sv = scrollView, let container, let parent else { return }
+                let viewportW = max(320, sv.contentView.bounds.width > 0 ? sv.contentView.bounds.width : 1120)
+                let viewportH = max(300, sv.contentView.bounds.height > 0 ? sv.contentView.bounds.height : 780)
+                if lastViewportWidth == 0 { lastViewportWidth = viewportW }
+
+                recomputeOffsets(viewportW: viewportW, viewportH: viewportH)
+
+                let visibleRect = sv.contentView.bounds
+                let minY = visibleRect.minY - overscan
+                let maxY = visibleRect.maxY + overscan
+                let count = parent.segmentCount
+
+                var needed = parent.forceMountIndices.filter { $0 >= 0 && $0 < count }
+                for i in 0..<count {
+                    let top = yOffsets[i]
+                    let h = measuredHeights[i] ?? (i < parent.estimatedHeights.count ? parent.estimatedHeights[i] : 200)
+                    if top + h >= minY && top <= maxY {
+                        needed.insert(i)
+                    }
+                }
+
+                // Unmount offscreen segments into pool (their exact height stays locked in measuredHeights!)
+                for (idx, host) in mountedHosts where !needed.contains(idx) {
+                    host.removeFromSuperview()
+                    if hostPool.count < 6 { hostPool.append(host) }
+                    mountedHosts.removeValue(forKey: idx)
+                    mountedSignatures.removeValue(forKey: idx)
+                }
+
+                // Mount or update ONLY changed visible segments
+                var aboveViewportDelta: CGFloat = 0
+                var anyHeightChanged = false
+
+                for idx in needed.sorted() {
+                    let oldH = measuredHeights[idx] ?? (idx < parent.estimatedHeights.count ? parent.estimatedHeights[idx] : 200)
+                    let segSig = idx < parent.segmentSignatures.count ? parent.segmentSignatures[idx] : 0
+                    let host: NSHostingView<AnyView>
+                    var needsMeasure = false
+
+                    if let existing = mountedHosts[idx] {
+                        host = existing
+                        if refreshMountedContent && mountedSignatures[idx] != segSig {
+                            host.rootView = parent.segmentView(idx)
+                            mountedSignatures[idx] = segSig
+                            needsMeasure = true
+                        }
+                    } else {
+                        let recycled = hostPool.popLast()
+                        let created = recycled ?? NSHostingView(rootView: AnyView(EmptyView()))
+                        created.rootView = parent.segmentView(idx)
+                        created.translatesAutoresizingMaskIntoConstraints = true
+                        created.frame = NSRect(x: 0, y: yOffsets[idx], width: viewportW, height: oldH)
+                        container.addSubview(created)
+                        mountedHosts[idx] = created
+                        mountedSignatures[idx] = segSig
+                        host = created
+                        needsMeasure = (measuredHeights[idx] == nil)
+                    }
+
+                    if needsMeasure || abs(host.frame.width - viewportW) > 0.5 {
+                        if abs(host.frame.width - viewportW) > 0.5 {
+                            host.frame = NSRect(x: 0, y: yOffsets[idx], width: viewportW, height: max(40, host.frame.height))
+                        }
+                        let measuredH = max(60, ceil(host.fittingSize.height))
+                        if abs(measuredH - oldH) > 0.5 {
+                            measuredHeights[idx] = measuredH
+                            anyHeightChanged = true
+                            if allowScrollCompensation && yOffsets[idx] < visibleRect.minY {
+                                aboveViewportDelta += (measuredH - oldH)
+                            }
+                        } else if measuredHeights[idx] == nil {
+                            measuredHeights[idx] = measuredH
+                        }
+                    }
+                }
+
+                if anyHeightChanged {
+                    recomputeOffsets(viewportW: viewportW, viewportH: viewportH)
+                }
+
+                for (idx, host) in mountedHosts {
+                    guard idx < yOffsets.count else { continue }
+                    let h = measuredHeights[idx] ?? (idx < parent.estimatedHeights.count ? parent.estimatedHeights[idx] : 200)
+                    let targetFrame = NSRect(x: 0, y: yOffsets[idx], width: viewportW, height: h)
+                    if abs(host.frame.origin.y - targetFrame.origin.y) > 0.5 ||
+                       abs(host.frame.width - targetFrame.width) > 0.5 ||
+                       abs(host.frame.height - targetFrame.height) > 0.5 {
+                        host.frame = targetFrame
+                    }
+                }
+
+                if allowScrollCompensation && abs(aboveViewportDelta) > 0.5 {
+                    let compensatedY = max(0, min(max(0, totalHeight - viewportH), visibleRect.minY + aboveViewportDelta))
+                    frameStore.isRestoringScroll = true
+                    sv.contentView.scroll(to: NSPoint(x: 0, y: compensatedY))
                     sv.reflectScrolledClipView(sv.contentView)
-                    self.frameStore.isRestoringScroll = false
+                    frameStore.isRestoringScroll = false
                 }
             }
         }

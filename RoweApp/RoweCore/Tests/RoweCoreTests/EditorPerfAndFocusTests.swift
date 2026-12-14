@@ -78,10 +78,10 @@ struct EditorPerfAndFocusTests {
         let macCodeViewSrc = try String(contentsOf: roweAppRoot.appendingPathComponent("RoweMacOS/Views/Editor/RoweCodeTextView.swift"), encoding: .utf8)
         let iosEditorSrc = try String(contentsOf: roweAppRoot.appendingPathComponent("RoweIOS/Views/Editor/IOSDocumentEditorView.swift"), encoding: .utf8)
 
-        // 1. macOS: No nested LazyVStack inside page segments (prevents 18,000pt height thrash & 1,100pt upward scroll jumps)
+        // 1. macOS: No nested LazyVStack inside page segments; uses native O(visible) MacLazyPageScrollView
         #expect(!macEditorSrc.contains("LazyVStack("))
         #expect(!macEditorSrc.contains(".scrollPosition("))
-        #expect(macEditorSrc.contains("MacScrollControllerBridge("))
+        #expect(macEditorSrc.contains("MacLazyPageScrollView("))
         // 2. macOS: Page breaks preserve rounded paper cards & Remove Page Break button
         #expect(macEditorSrc.contains("splitIntoPageSegments("))
         #expect(macEditorSrc.contains("Remove Page Break"))
@@ -159,9 +159,12 @@ struct EditorPerfAndFocusTests {
         // 4. Scroll position bridge attaches on didMoveToWindow() inside ScrollView
         #expect(iosEditorSrc.contains("override func didMoveToWindow()"))
         #expect(iosEditorSrc.contains("final class BridgeUIView: UIView"))
-        // 5. Both static and editable iOS text views support multi-line wrapping and rotation/width reflow
+        // 5. Both static and editable iOS text views support multi-line wrapping, immediate wrap-height commit, and horizontal container bounds
         #expect(iosEditorSrc.contains("tc.lineBreakMode = .byWordWrapping"))
         #expect(iosEditorSrc.contains("tc.maximumNumberOfLines = 0"))
+        #expect(iosEditorSrc.contains("tc.widthTracksTextView = false"))
+        #expect(iosEditorSrc.contains("if heightChanged || emptyToggled"))
+        #expect(iosEditorSrc.contains(".containerRelativeFrame(.horizontal)"))
         #expect(iosEditorSrc.contains("width: UIView.noIntrinsicMetric"))
 
         // 6. Behavioral phone-width focus/scroll/caret state machine checks across iPhone SE (375pt), iPhone 16 (393pt), Pro Max (430pt)

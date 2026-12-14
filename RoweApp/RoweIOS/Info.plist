@@ -43,9 +43,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.72</string>
+	<string>1.0.74</string>
 	<key>CFBundleVersion</key>
-	<string>68</string>
+	<string>70</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSAppTransportSecurity</key>
@@ -54,7 +54,7 @@
 		<true/>
 	</dict>
 	<key>NSCameraUsageDescription</key>
-	<string>Rowe uses the camera so you can snap photos directly into your Pinboard.</string>
+	<string>Rowe uses the camera so you can snap photos directly into your documents, tasks, and Pinboard.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>Rowe displays your daily Apple Calendar events in the Calendar tab.</string>
 	<key>NSCalendarsUsageDescription</key>

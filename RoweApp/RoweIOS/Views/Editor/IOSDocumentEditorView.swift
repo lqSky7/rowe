@@ -46,6 +46,7 @@ struct IOSDocumentEditorView: View {
     @State private var showKeyboardPhotoPicker = false
     @State private var keyboardSelectedPhotoItem: PhotosPickerItem? = nil
     @State private var expandKeyboardPhotoPicker = false
+    @State private var showDocInlineCamera = false
     @State private var showVoiceRecorder = false
     @State private var previewImageBase64: String? = nil
     @State private var previewImageBlockId: String? = nil
@@ -241,6 +242,9 @@ struct IOSDocumentEditorView: View {
                 showKeyboardPhotoPicker = false
             }
         }
+        .onChange(of: showKeyboardPhotoPicker) { _, visible in
+            if !visible { showDocInlineCamera = false }
+        }
         .fullScreenCover(isPresented: Binding(get: { previewImageBase64 != nil }, set: { if !$0 { previewImageBase64 = nil; previewImageBlockId = nil } })) {
             if let b64 = previewImageBase64 {
                 IOSDocumentPhotoViewer(
@@ -364,21 +368,6 @@ struct IOSDocumentEditorView: View {
                 }
                 .tint(.primary)
 
-                Button {
-                    IOSHaptics.shared.tap()
-                    IOSKeyboard.dismiss()
-                    withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
-                        store.requestToggleLock(for: document.id)
-                    }
-                } label: {
-                    let isLocked = document.isLocked
-                    let isUnlocked = store.isDocumentUnlocked(document.id)
-                    Image(systemName: isLocked ? (isUnlocked ? "lock.open.fill" : "lock.fill") : "lock.open")
-                        .foregroundStyle(isLocked ? (isUnlocked ? .green : .orange) : .primary)
-                        .contentTransition(.symbolEffect(.replace))
-                }
-                .tint(.primary)
-
                 Menu {
                     Button("Export as PDF", systemImage: "doc.richtext") {
                         exportAndSharePDF()
@@ -399,25 +388,6 @@ struct IOSDocumentEditorView: View {
 
     private var editorMoreMenu: some View {
         Menu {
-            Button("Document Style", systemImage: "paintbrush") {
-                IOSHaptics.shared.tap()
-                IOSKeyboard.dismiss()
-                styleSheetHeight = 436
-                styleSheetDetent = .height(436)
-                showStyleSheet = true
-            }
-            Button("Table of Contents", systemImage: "list.bullet.indent") {
-                IOSHaptics.shared.tap()
-                IOSKeyboard.dismiss()
-                showTOCSheet = true
-            }
-            Button("Find in Document", systemImage: "magnifyingglass") {
-                IOSHaptics.shared.tap()
-                withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
-                    showFindBar = true
-                    isFindFieldFocused = true
-                }
-            }
             Button("Select Blocks", systemImage: "checkmark.circle") {
                 IOSHaptics.shared.tap()
                 IOSKeyboard.dismiss()
@@ -438,9 +408,17 @@ struct IOSDocumentEditorView: View {
                 IOSHaptics.shared.tap()
                 store.toggleStarDocument(docId: document.id)
             }
-            Button("Duplicate Document", systemImage: "plus.square.on.square") {
+            let isLocked = document.isLocked
+            let isUnlocked = store.isDocumentUnlocked(document.id)
+            Button(
+                isLocked ? (isUnlocked ? "Lock Document" : "Unlock Document") : "Lock Document",
+                systemImage: isLocked ? (isUnlocked ? "lock.fill" : "lock.open") : "lock"
+            ) {
                 IOSHaptics.shared.tap()
-                store.duplicateDocument(docId: document.id)
+                IOSKeyboard.dismiss()
+                withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+                    store.requestToggleLock(for: document.id)
+                }
             }
             if document.isLocked && store.isDocumentUnlocked(document.id) {
                 Button("Remove Lock Permanently", systemImage: "lock.slash") {
@@ -807,6 +785,7 @@ struct IOSDocumentEditorView: View {
                 .padding(.horizontal, hasCardSurface ? 12 : 0)
                 .padding(.top, 8)
                 .padding(.bottom, 160)
+                .containerRelativeFrame(.horizontal)
                 .background(
                     IOSScrollControllerBridge(
                         documentId: document.id,
@@ -1308,6 +1287,9 @@ struct IOSDocumentEditorView: View {
                         },
                         onSelection: { item in
                             handlePickedPhotoItem(item)
+                        },
+                        onCaptureImage: { image in
+                            handleCapturedPhotoImage(image)
                         }
                     )
 
@@ -1555,38 +1537,68 @@ struct IOSDocumentEditorView: View {
     }
 
     private var docInlinePhotoPickerCard: some View {
-        PhotosPicker("", selection: $keyboardSelectedPhotoItem, matching: .images, photoLibrary: .shared())
-            .photosPickerStyle(.inline)
-            .photosPickerDisabledCapabilities(.collectionNavigation)
-            .photosPickerAccessoryVisibility(.hidden)
-            .frame(maxWidth: .infinity)
-            .frame(height: 256)
-            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .overlay(alignment: .topLeading) {
-                docPhotoOverlayButton(systemImage: "xmark") {
-                    IOSHaptics.shared.tap()
-                    withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
-                        showKeyboardPhotoPicker = false
+        Group {
+            if showDocInlineCamera {
+                IOSInlineCameraView(
+                    onCapture: { captured in
+                        handleCapturedPhotoImage(captured)
+                        withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+                            showDocInlineCamera = false
+                            showKeyboardPhotoPicker = false
+                        }
+                    },
+                    onBack: {
+                        withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+                            showDocInlineCamera = false
+                        }
                     }
-                }
-                .padding(10)
+                )
+            } else {
+                PhotosPicker("", selection: $keyboardSelectedPhotoItem, matching: .images, photoLibrary: .shared())
+                    .photosPickerStyle(.inline)
+                    .photosPickerDisabledCapabilities(.collectionNavigation)
+                    .photosPickerAccessoryVisibility(.hidden)
+                    .overlay(alignment: .topLeading) {
+                        docPhotoOverlayButton(systemImage: "xmark") {
+                            IOSHaptics.shared.tap()
+                            withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+                                showKeyboardPhotoPicker = false
+                            }
+                        }
+                        .padding(10)
+                    }
+                    .overlay(alignment: .topTrailing) {
+                        HStack(spacing: 8) {
+                            if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                                docPhotoOverlayButton(systemImage: "camera.fill") {
+                                    IOSHaptics.shared.tap()
+                                    withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+                                        showDocInlineCamera = true
+                                    }
+                                }
+                            }
+                            docPhotoOverlayButton(systemImage: "arrow.up.left.and.arrow.down.right") {
+                                IOSHaptics.shared.tap()
+                                expandKeyboardPhotoPicker = true
+                            }
+                        }
+                        .padding(10)
+                    }
             }
-            .overlay(alignment: .topTrailing) {
-                docPhotoOverlayButton(systemImage: "arrow.up.left.and.arrow.down.right") {
-                    IOSHaptics.shared.tap()
-                    expandKeyboardPhotoPicker = true
-                }
-                .padding(10)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 256)
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .roweIOSGlassRoundedRect(radius: 24, interactive: false)
+        .iosDragToDismiss {
+            withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+                showDocInlineCamera = false
+                showKeyboardPhotoPicker = false
             }
-            .roweIOSGlassRoundedRect(radius: 24, interactive: false)
-            .iosDragToDismiss {
-                withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
-                    showKeyboardPhotoPicker = false
-                }
-            }
-            .onAppear {
-                Task { await IOSPhotoLibraryPermission.ensureAuthorized() }
-            }
+        }
+        .onAppear {
+            Task { await IOSPhotoLibraryPermission.ensureAuthorized() }
+        }
     }
 
     @ViewBuilder
@@ -1614,6 +1626,20 @@ struct IOSDocumentEditorView: View {
             if let data = try? await item.loadTransferable(type: Data.self),
                let img = UIImage(data: data),
                let b64 = IOSImageEncoding.compressToBase64(img) {
+                await MainActor.run {
+                    IOSHaptics.shared.tap()
+                    let inserted = store.insertImageBlock(in: docId, after: targetId, imageBase64: b64)
+                    pendingScrollBlockId = inserted.id
+                }
+            }
+        }
+    }
+
+    private func handleCapturedPhotoImage(_ image: UIImage) {
+        let targetId = store.activeBlockId ?? visibleBlocks.last?.id
+        let docId = document.id
+        Task {
+            if let b64 = IOSImageEncoding.compressToBase64(image) {
                 await MainActor.run {
                     IOSHaptics.shared.tap()
                     let inserted = store.insertImageBlock(in: docId, after: targetId, imageBase64: b64)
@@ -3930,15 +3956,15 @@ private struct IOSBlockTextView: UIViewRepresentable {
 
         func textViewDidChange(_ textView: UITextView) {
             guard !isApplyingModelSync else { return }
-            (textView as? RoweIOSUITextView)?.invalidateHeightIfNeeded()
+            let heightChanged = (textView as? RoweIOSUITextView)?.invalidateHeightIfNeeded() ?? false
             let text = textView.text ?? ""
             let nowEmpty = text.isEmpty
             let emptyToggled = (nowEmpty != lastWasEmpty)
             lastWasEmpty = nowEmpty
 
-            // Commit immediately when empty toggles, slash menu could trigger, or LaTeX formula '$' is present;
-            // coalesce continuous plain-text keystrokes so large docs stay butter-smooth without full re-diffs.
-            if emptyToggled || text.contains("/") || text.contains("$") {
+            // Commit immediately when height wraps to a new line, empty toggles, slash menu could trigger, or LaTeX '$' is present;
+            // coalesce same-line plain-text keystrokes so large docs stay butter-smooth without full re-diffs.
+            if heightChanged || emptyToggled || text.contains("/") || text.contains("$") {
                 pendingCommitWork?.cancel()
                 pendingCommitWork = nil
                 pendingEdit = nil
@@ -3986,13 +4012,29 @@ private final class RoweIOSUITextView: UITextView {
         let storage = NSTextStorage()
         let lm = NSLayoutManager()
         let tc = NSTextContainer(size: CGSize(width: 300, height: CGFloat.greatestFiniteMagnitude))
-        tc.widthTracksTextView = true
+        tc.widthTracksTextView = false
         tc.lineBreakMode = .byWordWrapping
         tc.maximumNumberOfLines = 0
         tc.lineFragmentPadding = 0
         lm.addTextContainer(tc)
         storage.addLayoutManager(lm)
         self.init(frame: .zero, textContainer: tc)
+    }
+
+    override var bounds: CGRect {
+        didSet {
+            if bounds.width.isFinite, bounds.width > 0 {
+                let targetWidth = max(20, bounds.width - textContainerInset.left - textContainerInset.right)
+                if !textContainer.size.width.isFinite || abs(textContainer.size.width - targetWidth) > 0.5 {
+                    textContainer.size = CGSize(width: targetWidth, height: CGFloat.greatestFiniteMagnitude)
+                }
+            }
+        }
+    }
+
+    override func sizeThatFits(_ size: CGSize) -> CGSize {
+        let w = (size.width.isFinite && size.width > 0) ? size.width : (bounds.width > 0 ? bounds.width : (cachedWidth > 0 ? cachedWidth : 300))
+        return measuredSize(forWidth: w)
     }
 
     override var intrinsicContentSize: CGSize {
@@ -4064,18 +4106,20 @@ private final class RoweIOSUITextView: UITextView {
         invalidateIntrinsicContentSize()
     }
 
-    func invalidateHeightIfNeeded() {
+    @discardableResult
+    func invalidateHeightIfNeeded() -> Bool {
         let prev = cachedHeight
         let w = bounds.width > 0 ? bounds.width : cachedWidth
         cachedHeight = nil
         if w.isFinite, w > 0 {
             let next = measuredSize(forWidth: w).height
             if let prev, abs(next - prev) < 0.5 {
-                return
+                return false
             }
         }
         invalidateIntrinsicContentSize()
         setNeedsLayout()
+        return true
     }
 
     func measuredSize(forWidth width: CGFloat) -> CGSize {
@@ -4093,14 +4137,6 @@ private final class RoweIOSUITextView: UITextView {
         cachedWidth = safeWidth
         cachedHeight = h
         return CGSize(width: safeWidth, height: h)
-    }
-
-    override var intrinsicContentSize: CGSize {
-        let w = bounds.width > 0 ? bounds.width : cachedWidth
-        guard w.isFinite, w > 0 else {
-            return super.intrinsicContentSize
-        }
-        return CGSize(width: UIView.noIntrinsicMetric, height: measuredSize(forWidth: w).height)
     }
 
     override func layoutSubviews() {

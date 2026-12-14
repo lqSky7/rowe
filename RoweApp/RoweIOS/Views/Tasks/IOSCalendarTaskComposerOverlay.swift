@@ -571,6 +571,7 @@ struct IOSCalendarTaskComposerOverlay: View {
     @State private var promptPlaceholder: String = "What dya wanna do today?"
     @State private var selectedPhotoItem: PhotosPickerItem? = nil
     @State private var expandPhotoPicker: Bool = false
+    @State private var showInlineCamera: Bool = false
     @State private var previewImageIndex: Int? = nil
     @State private var didCopyPreviewImage: Bool = false
     @State private var cardFrame: CGRect = .zero
@@ -1157,34 +1158,61 @@ struct IOSCalendarTaskComposerOverlay: View {
     }
 
     private func inlinePhotoPickerContent(screenSize: CGSize) -> some View {
-        PhotosPicker("", selection: $selectedPhotoItem, matching: .images, photoLibrary: .shared())
-            .photosPickerStyle(.inline)
-            .photosPickerDisabledCapabilities(.collectionNavigation)
-            .photosPickerAccessoryVisibility(.hidden)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .overlay(alignment: .topLeading) {
-                photoOverlayButton(systemImage: "chevron.left") {
-                    IOSHaptics.shared.tap()
-                    switchToCompose(screenSize: screenSize, refocus: true)
-                }
-                .padding(12)
-            }
-            .overlay(alignment: .topTrailing) {
-                HStack(spacing: 8) {
-                    photoOverlayButton(systemImage: "doc.on.clipboard") {
-                        pasteClipboardImage()
-                        if !coordinator.attachedImagesBase64.isEmpty {
-                            switchToCompose(screenSize: screenSize, refocus: true)
+        Group {
+            if showInlineCamera {
+                IOSInlineCameraView(
+                    onCapture: { captured in
+                        if let encoded = Self.encodeCompressedBase64(captured) {
+                            coordinator.attachedImagesBase64.append(encoded)
+                        }
+                        showInlineCamera = false
+                        switchToCompose(screenSize: screenSize, refocus: true)
+                    },
+                    onBack: {
+                        withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
+                            showInlineCamera = false
                         }
                     }
-                    photoOverlayButton(systemImage: "arrow.up.left.and.arrow.down.right") {
-                        IOSHaptics.shared.tap()
-                        expandPhotoPicker = true
+                )
+            } else {
+                PhotosPicker("", selection: $selectedPhotoItem, matching: .images, photoLibrary: .shared())
+                    .photosPickerStyle(.inline)
+                    .photosPickerDisabledCapabilities(.collectionNavigation)
+                    .photosPickerAccessoryVisibility(.hidden)
+                    .overlay(alignment: .topLeading) {
+                        photoOverlayButton(systemImage: "chevron.left") {
+                            IOSHaptics.shared.tap()
+                            switchToCompose(screenSize: screenSize, refocus: true)
+                        }
+                        .padding(12)
                     }
-                    .matchedTransitionSource(id: "crazy-task-photo-expand", in: photoExpandNS)
-                }
-                .padding(12)
+                    .overlay(alignment: .topTrailing) {
+                        HStack(spacing: 8) {
+                            if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                                photoOverlayButton(systemImage: "camera.fill") {
+                                    IOSHaptics.shared.tap()
+                                    withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
+                                        showInlineCamera = true
+                                    }
+                                }
+                            }
+                            photoOverlayButton(systemImage: "doc.on.clipboard") {
+                                pasteClipboardImage()
+                                if !coordinator.attachedImagesBase64.isEmpty {
+                                    switchToCompose(screenSize: screenSize, refocus: true)
+                                }
+                            }
+                            photoOverlayButton(systemImage: "arrow.up.left.and.arrow.down.right") {
+                                IOSHaptics.shared.tap()
+                                expandPhotoPicker = true
+                            }
+                            .matchedTransitionSource(id: "crazy-task-photo-expand", in: photoExpandNS)
+                        }
+                        .padding(12)
+                    }
             }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     @ViewBuilder
@@ -1630,6 +1658,9 @@ struct IOSCalendarTaskComposerOverlay: View {
     }
 
     private func handleModeTransition(from oldMode: IOSCalendarTaskBubbleMode, to newMode: IOSCalendarTaskBubbleMode, screenSize: CGSize) {
+        if newMode != .pickingPhoto {
+            showInlineCamera = false
+        }
         if newMode == .composing {
             let wantsKeyboard = !coordinator.showCalendarPicker
             coordinator.setTypingIntent(wantsKeyboard, reduceMotion: reduceMotion)

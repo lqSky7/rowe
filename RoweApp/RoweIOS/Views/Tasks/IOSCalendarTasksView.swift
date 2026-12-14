@@ -1143,6 +1143,7 @@ struct IOSQuickAddTaskCard: View {
     @State private var composerMode: IOSQuickAddComposerMode = .compose
     @State private var showCalendarPicker: Bool = false
     @State private var expandPhotoPicker: Bool = false
+    @State private var showInlineCamera: Bool = false
     @State private var selectedPhotoItem: PhotosPickerItem? = nil
     @State private var previewImageIndex: Int? = nil
     @State private var didCopyPreviewImage: Bool = false
@@ -1226,6 +1227,7 @@ struct IOSQuickAddTaskCard: View {
         }
         withAnimation(reduceMotion ? .easeInOut(duration: 0.16) : .spring(response: 0.34, dampingFraction: 0.84)) {
             showCalendarPicker = false
+            if target != .photoPicker { showInlineCamera = false }
             composerMode = target
         }
         if target == .photoPicker {
@@ -1469,35 +1471,62 @@ struct IOSQuickAddTaskCard: View {
     // MARK: - Mode 2: Edge-to-Edge Inline Photo Picker (Over Keyboard)
 
     private var inlinePhotoPickerContent: some View {
-        PhotosPicker("", selection: $selectedPhotoItem, matching: .images, photoLibrary: .shared())
-            .photosPickerStyle(.inline)
-            .photosPickerDisabledCapabilities(.collectionNavigation)
-            .photosPickerAccessoryVisibility(.hidden)
-            .frame(maxWidth: .infinity)
-            .frame(height: 256)
-            .overlay(alignment: .topLeading) {
-                taskPhotoOverlayButton(systemImage: "chevron.left") {
-                    IOSHaptics.shared.tap()
-                    switchMode(to: .compose, refocusWhenCompose: true)
-                }
-                .padding(10)
-            }
-            .overlay(alignment: .topTrailing) {
-                HStack(spacing: 8) {
-                    taskPhotoOverlayButton(systemImage: "doc.on.clipboard") {
-                        pasteClipboardImage()
-                        if !attachedImagesBase64.isEmpty {
-                            switchMode(to: .compose, refocusWhenCompose: true)
+        Group {
+            if showInlineCamera {
+                IOSInlineCameraView(
+                    onCapture: { captured in
+                        if let encoded = Self.encodeCompressedBase64(captured) {
+                            attachedImagesBase64.append(encoded)
+                        }
+                        showInlineCamera = false
+                        switchMode(to: .compose, refocusWhenCompose: true)
+                    },
+                    onBack: {
+                        withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+                            showInlineCamera = false
                         }
                     }
-                    taskPhotoOverlayButton(systemImage: "arrow.up.left.and.arrow.down.right") {
-                        IOSHaptics.shared.tap()
-                        expandPhotoPicker = true
+                )
+            } else {
+                PhotosPicker("", selection: $selectedPhotoItem, matching: .images, photoLibrary: .shared())
+                    .photosPickerStyle(.inline)
+                    .photosPickerDisabledCapabilities(.collectionNavigation)
+                    .photosPickerAccessoryVisibility(.hidden)
+                    .overlay(alignment: .topLeading) {
+                        taskPhotoOverlayButton(systemImage: "chevron.left") {
+                            IOSHaptics.shared.tap()
+                            switchMode(to: .compose, refocusWhenCompose: true)
+                        }
+                        .padding(10)
                     }
-                    .matchedTransitionSource(id: "task-photo-expand", in: photoExpandNS)
-                }
-                .padding(10)
+                    .overlay(alignment: .topTrailing) {
+                        HStack(spacing: 8) {
+                            if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                                taskPhotoOverlayButton(systemImage: "camera.fill") {
+                                    IOSHaptics.shared.tap()
+                                    withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+                                        showInlineCamera = true
+                                    }
+                                }
+                            }
+                            taskPhotoOverlayButton(systemImage: "doc.on.clipboard") {
+                                pasteClipboardImage()
+                                if !attachedImagesBase64.isEmpty {
+                                    switchMode(to: .compose, refocusWhenCompose: true)
+                                }
+                            }
+                            taskPhotoOverlayButton(systemImage: "arrow.up.left.and.arrow.down.right") {
+                                IOSHaptics.shared.tap()
+                                expandPhotoPicker = true
+                            }
+                            .matchedTransitionSource(id: "task-photo-expand", in: photoExpandNS)
+                        }
+                        .padding(10)
+                    }
             }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 256)
     }
 
     @ViewBuilder
