@@ -34,6 +34,9 @@ struct RoweIOSApp: App {
                             IOSFocusManager.shared.importSharedDeviceActivityEvents()
                         }
                     case .background, .inactive:
+                        Task { @MainActor in
+                            await store.flushPendingPersistenceNow()
+                        }
                         IOSLiveActivitySyncManager.shared.flushPendingOnBackground(store: store)
                     @unknown default:
                         break

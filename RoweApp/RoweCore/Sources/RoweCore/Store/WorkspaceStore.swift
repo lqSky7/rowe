@@ -225,13 +225,15 @@ public final class WorkspaceStore {
     public var hasLoadedFromDisk: Bool = false
     public var isSyncing: Bool = false
     public var isRealtimeSyncConnected: Bool = false
-    public var hasPendingCloudSync: Bool { !dirtyDocumentIds.isEmpty }
+    public var hasPendingCloudSync: Bool { !dirtyDocumentIds.isEmpty || !pendingRemoteDeleteIds.isEmpty }
     public var onTaskMutatedForLiveSync: ((String) -> Void)?
     private var dirtyDocumentIds: Set<String> = []
     private var dirtyDocumentVersions: [String: UInt64] = [:]
     private var pendingRemoteDeleteIds: Set<String> = []
     private var lastServerUpdatedAtByDoc: [String: Date] = [:]
+    private var lastServerVersionByDoc: [String: Int64] = [:]
     private var lastSyncServerTimeMs: Int64 = 0
+    private var lastPullETag: String? = nil
     private var inFlightRefreshTask: Task<AuthSession, Error>? = nil
     private var syncDebounceTask: Task<Void, Never>?
     private var focusSyncDebounceTask: Task<Void, Never>?
@@ -384,6 +386,7 @@ public final class WorkspaceStore {
             self.authSession = loaded.authSession
             self.lastSyncServerTimeMs = loaded.lastSyncServerTimeMs
             self.lastServerUpdatedAtByDoc = loaded.lastServerUpdatedAtByDoc
+            self.lastServerVersionByDoc = loaded.lastServerVersionByDoc
             self.dirtyDocumentIds = Set(loaded.dirtyDocumentIds)
             self.pendingRemoteDeleteIds = Set(loaded.pendingRemoteDeleteIds)
             self.focusBehavior = loaded.focusBehavior
@@ -3756,6 +3759,8 @@ public final class WorkspaceStore {
         }
         authSession = nil
         lastSyncServerTimeMs = 0
+        lastPullETag = nil
+        lastServerVersionByDoc.removeAll()
         lastSyncStatusMessage = "Signed out"
         lastIssuedConnectionSecrets.removeAll()
         lastConnectionSecretRevision &+= 1
@@ -3772,10 +3777,12 @@ public final class WorkspaceStore {
 
         sseStreamTask = Task { @MainActor [weak self] in
             var retryDelay: Double = 1.0
+            var needsCatchUpPullOnReconnect = false
             while !Task.isCancelled {
                 guard let self, self.isSignedIn else { return }
                 do {
                     let sess = try await self.withAuthorizedSession { $0 }
+                    let shouldCatchUp = needsCatchUpPullOnReconnect
                     try await self.backendClient.streamSyncEvents(
                         serverURL: sess.serverURL,
                         accessToken: sess.accessToken,
@@ -3785,7 +3792,11 @@ public final class WorkspaceStore {
                                 guard let self else { return }
                                 self.isRealtimeSyncConnected = true
                                 self.lastSSEActivityAt = Date()
-                                SyncDiagnosticLogger.shared.log("SSE", "connected dev=\(self.deviceId.prefix(8))")
+                                SyncDiagnosticLogger.shared.log("SSE", "connected dev=\(self.deviceId.prefix(8)) catchUp=\(shouldCatchUp)")
+                                if shouldCatchUp {
+                                    // Immediately reconcile any edits missed while SSE was disconnected.
+                                    Task { await self.syncWithBackend(forceFullPull: false, pullRequested: true) }
+                                }
                             }
                         },
                         onHeartbeat: { [weak self] in
@@ -3815,10 +3826,12 @@ public final class WorkspaceStore {
                         }
                     }
                     self.isRealtimeSyncConnected = false
+                    needsCatchUpPullOnReconnect = true
                     SyncDiagnosticLogger.shared.log("SSE", "stream ended cleanly; reconnecting")
                     retryDelay = 1.0
                 } catch BackendError.unauthorized {
                     self.isRealtimeSyncConnected = false
+                    needsCatchUpPullOnReconnect = true
                     SyncDiagnosticLogger.shared.log("SSE", "unauthorized; refreshing token")
                     // Immediately refresh and reconnect with zero backoff on token expiry.
                     do {
@@ -3835,6 +3848,7 @@ public final class WorkspaceStore {
                     }
                 } catch {
                     self.isRealtimeSyncConnected = false
+                    needsCatchUpPullOnReconnect = true
                     SyncDiagnosticLogger.shared.log("SSE", "error: \(error.localizedDescription) retryIn=\(String(format: "%.1f", retryDelay))s")
                 }
                 try? await Task.sleep(nanoseconds: UInt64(retryDelay * 1_000_000_000))
@@ -3931,9 +3945,10 @@ public final class WorkspaceStore {
     }
 
     private func deleteRemoteDocument(docId: String) async {
+        let deviceId = self.deviceId
         do {
             try await withAuthorizedSession { sess in
-                try await self.backendClient.deleteDocument(serverURL: sess.serverURL, accessToken: sess.accessToken, id: docId)
+                try await self.backendClient.deleteDocument(serverURL: sess.serverURL, accessToken: sess.accessToken, id: docId, deviceId: deviceId)
             }
             if pendingRemoteDeleteIds.remove(docId) != nil {
                 schedulePersistence()
@@ -3948,7 +3963,7 @@ public final class WorkspaceStore {
         await syncWithBackend()
     }
 
-    private static func makeFractionalISO8601Decoder() -> JSONDecoder {
+    private nonisolated static func makeFractionalISO8601Decoder() -> JSONDecoder {
         nonisolated(unsafe) let withFrac = ISO8601DateFormatter()
         withFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         nonisolated(unsafe) let plain = ISO8601DateFormatter()
@@ -3975,7 +3990,7 @@ public final class WorkspaceStore {
         return enc
     }
 
-    internal struct SyncDocumentPayloadEnvelope: Codable {
+    internal struct SyncDocumentPayloadEnvelope: Codable, Sendable {
         let blocks: [Block]
         let style: DocumentStyle?
         let isClassDocument: Bool?
@@ -4027,6 +4042,10 @@ public final class WorkspaceStore {
     }
 
     internal func decodeSyncPayload(from rawJson: String?, decoder: JSONDecoder) -> SyncDocumentPayloadEnvelope? {
+        Self.decodeSyncPayloadStatic(from: rawJson, decoder: decoder)
+    }
+
+    private nonisolated static func decodeSyncPayloadStatic(from rawJson: String?, decoder: JSONDecoder) -> SyncDocumentPayloadEnvelope? {
         guard let raw = rawJson?.data(using: .utf8) else { return nil }
         if let envelope = try? decoder.decode(SyncDocumentPayloadEnvelope.self, from: raw) {
             return envelope
@@ -4037,6 +4056,59 @@ public final class WorkspaceStore {
         return nil
     }
 
+    /// Decodes unlocked remote JSON payloads off @MainActor so large delta/full pulls never stall UI frames.
+    private func decodeSyncEnvelopesOffMain(for remoteDocs: [SyncDocumentDTO]) async -> [String: SyncDocumentPayloadEnvelope] {
+        let payloads: [(String, String)] = remoteDocs.compactMap { dto in
+            guard !dto.isLocked, dto.deletedAt == nil, let raw = dto.payloadJson, !raw.isEmpty else { return nil }
+            return (dto.id, raw)
+        }
+        guard !payloads.isEmpty else { return [:] }
+        return await Task.detached(priority: .userInitiated) {
+            let decoder = Self.makeFractionalISO8601Decoder()
+            var decoded: [String: SyncDocumentPayloadEnvelope] = [:]
+            decoded.reserveCapacity(payloads.count)
+            for (id, raw) in payloads {
+                if let env = Self.decodeSyncPayloadStatic(from: raw, decoder: decoder) {
+                    decoded[id] = env
+                }
+            }
+            return decoded
+        }.value
+    }
+
+    private func isLikelyTaskRemoteDoc(_ r: SyncDocumentDTO) -> Bool {
+        if r.id.hasPrefix(RoweDocument.taskDayDocumentIdPrefix) || r.title == "Tasks Inbox" {
+            return true
+        }
+        if let existing = document(for: r.id), existing.isHiddenTaskDocument || existing.blocks.contains(where: \.isTaskOrTombstone) {
+            return true
+        }
+        if let json = r.payloadJson, json.contains("\"task\"") || json.contains("\"todo\"") {
+            return true
+        }
+        return false
+    }
+
+    private func reindexDocumentsIncrementally(changedIds: Set<String>, deletedIds: Set<String>) {
+        let totalTouched = changedIds.count + deletedIds.count
+        guard totalTouched > 0 else { return }
+        if totalTouched > 12 {
+            rebuildSearchIndex()
+            return
+        }
+        let docsToIndex = documents.filter { changedIds.contains($0.id) }
+        let removedIds = Array(deletedIds)
+        Task {
+            for id in removedIds {
+                await searchIndex.removeDocument(id: id)
+            }
+            for doc in docsToIndex {
+                await searchIndex.indexDocument(doc)
+            }
+            self.searchIndexStats = await searchIndex.currentStats()
+        }
+    }
+
     /// Seals and JSON-encodes ONLY the dirty documents off the main thread so upsync never stalls UI or encrypts clean docs.
     private func buildSyncDTOsOffMain(for ids: Set<String>) async -> [SyncDocumentDTO] {
         guard !ids.isEmpty else { return [] }
@@ -4044,15 +4116,18 @@ public final class WorkspaceStore {
         guard !targetDocs.isEmpty else { return [] }
         let unlockedIds = unlockedDocumentIds
         let vaultKey = unlockedVaultKey
+        let knownVersions = lastServerVersionByDoc
         return await Task.detached(priority: .userInitiated) {
             let encoder = Self.makeFractionalISO8601Encoder()
             let sealedDocs = Self.sealDocumentsForPersistenceOffMain(targetDocs, unlockedIds: unlockedIds, vaultKey: vaultKey)
             return sealedDocs.map { doc in
+                let baseVer = knownVersions[doc.id]
                 if doc.isLocked {
                     return SyncDocumentDTO(
                         id: doc.id, spaceId: doc.spaceId, folderId: doc.folderId, title: doc.title,
                         isLocked: true, payloadJson: "", encryptedPayload: doc.encryptedPayload,
-                        isStarred: doc.isStarred, isTrashed: doc.isTrashed, updatedAt: doc.updatedAt
+                        isStarred: doc.isStarred, isTrashed: doc.isTrashed,
+                        version: max(1, baseVer ?? 1), baseVersion: baseVer, updatedAt: doc.updatedAt
                     )
                 } else {
                     let payload: String
@@ -4075,14 +4150,16 @@ public final class WorkspaceStore {
                     return SyncDocumentDTO(
                         id: doc.id, spaceId: doc.spaceId, folderId: doc.folderId, title: doc.title,
                         isLocked: false, payloadJson: payload, encryptedPayload: nil,
-                        isStarred: doc.isStarred, isTrashed: doc.isTrashed, updatedAt: doc.updatedAt
+                        isStarred: doc.isStarred, isTrashed: doc.isTrashed,
+                        version: max(1, baseVer ?? 1), baseVersion: baseVer, updatedAt: doc.updatedAt
                     )
                 }
             }
         }.value
     }
 
-    /// O(1) fast downsync for single-document SSE `doc.updated` notifications — fetches only the changed document.
+    /// O(1) fast downsync for single-document SSE `doc.updated` notifications — fetches only the changed document,
+    /// verifies server watermark safety so no sibling edits are ever skipped, decodes off-main, and indexes incrementally.
     private func fetchAndMergeSingleDocument(docId: String, serverTimeMs: Int64) async {
         guard authSession != nil, !isSyncing else {
             needsFollowUpSync = true
@@ -4104,25 +4181,58 @@ public final class WorkspaceStore {
             }
         }
         do {
-            let remoteDoc = try await withAuthorizedSession { sess in
-                try await self.backendClient.getDocument(serverURL: sess.serverURL, accessToken: sess.accessToken, id: docId)
+            let currentWatermark = lastSyncServerTimeMs
+            let resp = try await withAuthorizedSession { sess in
+                try await self.backendClient.getDocument(
+                    serverURL: sess.serverURL,
+                    accessToken: sess.accessToken,
+                    id: docId,
+                    sinceMs: currentWatermark > 0 ? currentWatermark : nil
+                )
             }
-            let tasksBeforeMerge = allTasks().map(\.block)
-            let mergedAny = mergeRemoteDocuments([remoteDoc], localDirtyIds: dirtyDocumentIds, forceFullPull: false)
-            if serverTimeMs > lastSyncServerTimeMs {
-                lastSyncServerTimeMs = serverTimeMs
+            let remoteDoc = resp.document
+            let predecoded = await decodeSyncEnvelopesOffMain(for: [remoteDoc])
+            let mayAffectTasks = isLikelyTaskRemoteDoc(remoteDoc)
+            let tasksBeforeMerge = mayAffectTasks ? allTasks().map(\.block) : []
+            let mergedAny = mergeRemoteDocuments(
+                [remoteDoc],
+                localDirtyIds: dirtyDocumentIds,
+                forceFullPull: false,
+                predecodedEnvelopes: predecoded
+            )
+            // Only advance the global watermark when the server proves zero other documents changed since currentWatermark.
+            if resp.watermarkSafe == true {
+                let targetMs = max(serverTimeMs, resp.serverTime ?? 0)
+                if targetMs > lastSyncServerTimeMs {
+                    lastSyncServerTimeMs = targetMs
+                    lastPullETag = nil
+                }
+            } else if resp.watermarkSafe == false {
+                // Another sibling document changed since our last watermark; immediately catch it up.
+                needsFollowUpSync = true
+                needsFollowUpPull = true
+            }
+            // If CRDT merge re-dirtied the local doc (or user edited while fetch was in flight), push the union back.
+            if !dirtyDocumentIds.isEmpty {
+                needsFollowUpSync = true
             }
             if mergedAny {
                 syncPulseDirection = .received
                 syncPulseId = UUID()
-                rebuildSearchIndex()
-                let delta = Self.computeDetailedTaskSyncDelta(before: tasksBeforeMerge, after: allTasks().map(\.block))
-                if !delta.addedOrUpdated.isEmpty || !delta.deleted.isEmpty {
-                    downsyncedTaskIds = delta.addedOrUpdated
-                    downsyncedAddedTaskIds = delta.added
-                    downsyncedStateChangedTaskIds = delta.stateChanged
-                    downsyncedDeletedTaskIds = delta.deleted
-                    downsyncWaveId = UUID()
+                if remoteDoc.deletedAt != nil {
+                    reindexDocumentsIncrementally(changedIds: [], deletedIds: [remoteDoc.id])
+                } else {
+                    reindexDocumentsIncrementally(changedIds: [remoteDoc.id], deletedIds: [])
+                }
+                if mayAffectTasks {
+                    let delta = Self.computeDetailedTaskSyncDelta(before: tasksBeforeMerge, after: allTasks().map(\.block))
+                    if !delta.addedOrUpdated.isEmpty || !delta.deleted.isEmpty {
+                        downsyncedTaskIds = delta.addedOrUpdated
+                        downsyncedAddedTaskIds = delta.added
+                        downsyncedStateChangedTaskIds = delta.stateChanged
+                        downsyncedDeletedTaskIds = delta.deleted
+                        downsyncWaveId = UUID()
+                    }
                 }
             }
             let now = Date()
@@ -4135,8 +4245,8 @@ public final class WorkspaceStore {
         }
     }
 
-    /// Coalesced delta sync: uses 1-RTT push-only fast path for local edits when SSE is live,
-    /// O(1) single-doc pull on SSE updates, and full CRDT reconciliation on ⌘R / reconnect.
+    /// Coalesced delta sync: uses 1-RTT OCC-protected push-only fast path with server watermark proof when SSE is live,
+    /// conditional ETag/304 delta pulls, off-main JSON encoding/decoding, O(1) single-doc SSE downsync, and full CRDT reconciliation on ⌘R.
     public func syncWithBackend(forceFullPull: Bool = false, pullRequested: Bool = true) async {
         flushPendingTextEdit()
         guard authSession != nil else { return }
@@ -4173,11 +4283,13 @@ public final class WorkspaceStore {
         do {
             // Flush any queued permanent deletes before pulling so deleted docs never resurrect.
             if !pendingRemoteDeleteIds.isEmpty {
+                let deviceId = self.deviceId
                 for delId in Array(pendingRemoteDeleteIds) {
                     try await withAuthorizedSession { sess in
-                        try await self.backendClient.deleteDocument(serverURL: sess.serverURL, accessToken: sess.accessToken, id: delId)
+                        try await self.backendClient.deleteDocument(serverURL: sess.serverURL, accessToken: sess.accessToken, id: delId, deviceId: deviceId)
                     }
                     pendingRemoteDeleteIds.remove(delId)
+                    lastPullETag = nil
                 }
             }
             let isFirstFullSync = (lastSyncServerTimeMs == 0)
@@ -4188,47 +4300,70 @@ public final class WorkspaceStore {
             var pulledServerTime: Int64 = lastSyncServerTimeMs
 
             if !usePushOnlyFastPath {
-                // 1.5s overlap window eliminates boundary skips without re-pulling recently pushed large docs.
-                let sinceWatermark: Int64 = forceFullPull ? 0 : max(0, lastSyncServerTimeMs - 1500)
+                // On enterprise servers emitting ETag (strictly monotonic snapshots), pull from exact watermark with 0ms overlap + If-None-Match 304.
+                // On legacy servers without ETag, retain a 1.5s safety overlap window.
+                let useExactWatermark = !forceFullPull && lastSyncServerTimeMs > 0 && lastPullETag != nil
+                let sinceWatermark: Int64 = forceFullPull ? 0 : (useExactWatermark ? lastSyncServerTimeMs : max(0, lastSyncServerTimeMs - 1500))
+                let ifNoneMatchHeader: String? = useExactWatermark ? lastPullETag : nil
                 SyncDiagnosticLogger.shared.log(
                     "SYNC",
-                    "START id=\(syncId) dev=\(deviceId.prefix(8)) forceFull=\(forceFullPull) watermarkMs=\(lastSyncServerTimeMs) sinceMs=\(sinceWatermark) pendingDirty=\(localDirtyBeforePull.count)"
+                    "START id=\(syncId) dev=\(deviceId.prefix(8)) forceFull=\(forceFullPull) watermarkMs=\(lastSyncServerTimeMs) sinceMs=\(sinceWatermark) etag=\(ifNoneMatchHeader != nil) pendingDirty=\(localDirtyBeforePull.count)"
                 )
 
                 // Step 1: Pull delta first so tombstones and concurrent edits on another device are applied safely
                 let previousWatermark = lastSyncServerTimeMs
                 let pulled = try await withAuthorizedSession { sess in
-                    try await self.backendClient.syncPull(serverURL: sess.serverURL, accessToken: sess.accessToken, sinceMs: sinceWatermark)
+                    try await self.backendClient.syncPull(
+                        serverURL: sess.serverURL,
+                        accessToken: sess.accessToken,
+                        sinceMs: sinceWatermark,
+                        ifNoneMatch: ifNoneMatchHeader
+                    )
                 }
-                pulledServerTime = pulled.serverTime
-                let localNowAfterPullMs = Int64(Date().timeIntervalSince1970 * 1000)
-                deletedRemoteIds = Set(pulled.documents.filter { $0.deletedAt != nil }.map(\.id))
-                let pulledRemoteIds = Set(pulled.documents.map(\.id))
-                let tasksBeforeMerge = allTasks().map(\.block)
-                let mergedAnyRemoteChange = mergeRemoteDocuments(pulled.documents, localDirtyIds: localDirtyBeforePull, forceFullPull: forceFullPull)
-                if isFirstFullSync {
-                    let localOnlyIds = Set(documents.map(\.id)).subtracting(pulledRemoteIds)
-                    pendingIds.formUnion(localOnlyIds)
+                if let etag = pulled.etag, !etag.isEmpty {
+                    lastPullETag = etag
                 }
-                pendingIds.subtract(deletedRemoteIds)
-                SyncDiagnosticLogger.shared.log(
-                    "PULL",
-                    "id=\(syncId) pulled=\(pulled.documents.count) deleted=\(deletedRemoteIds.count) mergedAny=\(mergedAnyRemoteChange) srvTimeMs=\(pulled.serverTime) clockSkewMs=\(localNowAfterPullMs - pulled.serverTime)"
-                )
-                if mergedAnyRemoteChange {
-                    syncPulseDirection = .received
-                    syncPulseId = UUID()
-                    rebuildSearchIndex()
-                    if previousWatermark > 0 {
-                        let delta = Self.computeDetailedTaskSyncDelta(before: tasksBeforeMerge, after: allTasks().map(\.block))
-                        if !delta.addedOrUpdated.isEmpty || !delta.deleted.isEmpty {
-                            downsyncedTaskIds = delta.addedOrUpdated
-                            downsyncedAddedTaskIds = delta.added
-                            downsyncedStateChangedTaskIds = delta.stateChanged
-                            downsyncedDeletedTaskIds = delta.deleted
-                            downsyncWaveId = UUID()
+                pulledServerTime = max(pulledServerTime, pulled.serverTime)
+                if pulled.notModified != true {
+                    let localNowAfterPullMs = Int64(Date().timeIntervalSince1970 * 1000)
+                    deletedRemoteIds = Set(pulled.documents.filter { $0.deletedAt != nil }.map(\.id))
+                    let pulledRemoteIds = Set(pulled.documents.map(\.id))
+                    let predecoded = await decodeSyncEnvelopesOffMain(for: pulled.documents)
+                    let mayAffectTasks = previousWatermark > 0 && pulled.documents.contains(where: { isLikelyTaskRemoteDoc($0) })
+                    let tasksBeforeMerge = mayAffectTasks ? allTasks().map(\.block) : []
+                    let mergedAnyRemoteChange = mergeRemoteDocuments(
+                        pulled.documents,
+                        localDirtyIds: localDirtyBeforePull,
+                        forceFullPull: forceFullPull,
+                        predecodedEnvelopes: predecoded
+                    )
+                    if isFirstFullSync {
+                        let localOnlyIds = Set(documents.map(\.id)).subtracting(pulledRemoteIds)
+                        pendingIds.formUnion(localOnlyIds)
+                    }
+                    pendingIds.subtract(deletedRemoteIds)
+                    SyncDiagnosticLogger.shared.log(
+                        "PULL",
+                        "id=\(syncId) pulled=\(pulled.documents.count) deleted=\(deletedRemoteIds.count) mergedAny=\(mergedAnyRemoteChange) srvTimeMs=\(pulled.serverTime) clockSkewMs=\(localNowAfterPullMs - pulled.serverTime)"
+                    )
+                    if mergedAnyRemoteChange {
+                        syncPulseDirection = .received
+                        syncPulseId = UUID()
+                        let changedIds = pulledRemoteIds.subtracting(deletedRemoteIds)
+                        reindexDocumentsIncrementally(changedIds: changedIds, deletedIds: deletedRemoteIds)
+                        if mayAffectTasks {
+                            let delta = Self.computeDetailedTaskSyncDelta(before: tasksBeforeMerge, after: allTasks().map(\.block))
+                            if !delta.addedOrUpdated.isEmpty || !delta.deleted.isEmpty {
+                                downsyncedTaskIds = delta.addedOrUpdated
+                                downsyncedAddedTaskIds = delta.added
+                                downsyncedStateChangedTaskIds = delta.stateChanged
+                                downsyncedDeletedTaskIds = delta.deleted
+                                downsyncWaveId = UUID()
+                            }
                         }
                     }
+                } else {
+                    SyncDiagnosticLogger.shared.log("PULL", "id=\(syncId) 304 Not Modified")
                 }
             } else {
                 SyncDiagnosticLogger.shared.log(
@@ -4242,6 +4377,7 @@ public final class WorkspaceStore {
             pendingIds.subtract(deletedRemoteIds)
             let pushedVersions = Dictionary(uniqueKeysWithValues: pendingIds.map { ($0, dirtyDocumentVersions[$0] ?? 0) })
             let dtos = await buildSyncDTOsOffMain(for: pendingIds)
+            var conflictIds: Set<String> = []
             if !dtos.isEmpty {
                 let deviceId = self.deviceId
                 // Chunk syncPush batches to <= 5.5 MiB so offline multi-photo Pinboard batches never exceed RoweServer's 10 MiB limit.
@@ -4263,33 +4399,120 @@ public final class WorkspaceStore {
                 if !currentBatch.isEmpty { batches.append(currentBatch) }
 
                 var latestServerTime = pulledServerTime
+                var allFastPushBatchesWatermarkSafe = usePushOnlyFastPath
+                var fastPushSinceMs: Int64? = usePushOnlyFastPath ? lastSyncServerTimeMs : nil
                 for (batchIdx, batch) in batches.enumerated() {
                     if SyncDiagnosticLogger.shared.isEnabled {
                         let idsList = batch.prefix(8).map { String($0.id.prefix(8)) }.joined(separator: ",")
-                        SyncDiagnosticLogger.shared.log("PUSH", "id=\(syncId) batch=\(batchIdx + 1)/\(batches.count) count=\(batch.count) docs=[\(idsList)]")
+                        SyncDiagnosticLogger.shared.log("PUSH", "id=\(syncId) batch=\(batchIdx + 1)/\(batches.count) count=\(batch.count) fast=\(usePushOnlyFastPath) docs=[\(idsList)]")
                     }
+                    let batchSinceMs = fastPushSinceMs
                     let pushed = try await withAuthorizedSession { sess in
-                        try await self.backendClient.syncPush(serverURL: sess.serverURL, accessToken: sess.accessToken, documents: batch, deviceId: deviceId)
+                        try await self.backendClient.syncPush(
+                            serverURL: sess.serverURL,
+                            accessToken: sess.accessToken,
+                            documents: batch,
+                            deviceId: deviceId,
+                            sinceMs: batchSinceMs,
+                            fastPush: usePushOnlyFastPath,
+                            compactAck: true
+                        )
                     }
+                    // Update local version & server updatedAt only if the user hasn't edited this doc while push was in flight.
                     for serverDoc in pushed.documents {
+                        if serverDoc.version > 0 {
+                            lastServerVersionByDoc[serverDoc.id] = serverDoc.version
+                        }
                         if let serverUpdated = serverDoc.updatedAt {
                             lastServerUpdatedAtByDoc[serverDoc.id] = serverUpdated
                             if let idx = documentIndex(for: serverDoc.id) {
                                 let prevLocalUpd = documents[idx].updatedAt
-                                documents[idx].updatedAt = serverUpdated
+                                let editedInFlight = (dirtyDocumentVersions[serverDoc.id] ?? 0) != pushedVersions[serverDoc.id]
+                                if editedInFlight {
+                                    documents[idx].updatedAt = max(prevLocalUpd, serverUpdated)
+                                } else {
+                                    documents[idx].updatedAt = serverUpdated
+                                }
                                 if SyncDiagnosticLogger.shared.isEnabled {
                                     let skewMs = Int((serverUpdated.timeIntervalSince(prevLocalUpd) * 1000).rounded())
                                     SyncDiagnosticLogger.shared.log(
                                         "PUSH_ACK",
-                                        "id=\(syncId) doc=\(serverDoc.id.prefix(8)) srvUpd=\(SyncDiagnosticLogger.isoMs(serverUpdated)) prevLocalUpd=\(SyncDiagnosticLogger.isoMs(prevLocalUpd)) deltaMs=\(skewMs)"
+                                        "id=\(syncId) doc=\(serverDoc.id.prefix(8)) ver=\(serverDoc.version) inFlight=\(editedInFlight) srvUpd=\(SyncDiagnosticLogger.isoMs(serverUpdated)) deltaMs=\(skewMs)"
                                     )
                                 }
                             }
                         }
                     }
+
+                    // Handle OCC conflicts without clobbering remote edits: CRDT-merge server version locally and queue follow-up push!
+                    if let conflicts = pushed.conflicts, !conflicts.isEmpty {
+                        allFastPushBatchesWatermarkSafe = false
+                        let predecodedConflicts = await decodeSyncEnvelopesOffMain(for: conflicts)
+                        let mayAffectTasks = conflicts.contains(where: { isLikelyTaskRemoteDoc($0) })
+                        let tasksBefore = mayAffectTasks ? allTasks().map(\.block) : []
+                        _ = mergeRemoteDocuments(conflicts, localDirtyIds: pendingIds.union(dirtyDocumentIds), forceFullPull: false, predecodedEnvelopes: predecodedConflicts)
+                        for c in conflicts {
+                            conflictIds.insert(c.id)
+                            dirtyDocumentIds.insert(c.id)
+                            dirtyDocumentVersions[c.id, default: 0] &+= 1
+                        }
+                        needsFollowUpSync = true
+                        reindexDocumentsIncrementally(changedIds: Set(conflicts.map(\.id)), deletedIds: [])
+                        if mayAffectTasks {
+                            let delta = Self.computeDetailedTaskSyncDelta(before: tasksBefore, after: allTasks().map(\.block))
+                            if !delta.addedOrUpdated.isEmpty || !delta.deleted.isEmpty {
+                                downsyncedTaskIds = delta.addedOrUpdated
+                                downsyncedAddedTaskIds = delta.added
+                                downsyncedStateChangedTaskIds = delta.stateChanged
+                                downsyncedDeletedTaskIds = delta.deleted
+                                downsyncWaveId = UUID()
+                            }
+                        }
+                        SyncDiagnosticLogger.shared.log("SYNC", "id=\(syncId) OCC_CONFLICT count=\(conflicts.count) -> CRDT merged & queued re-push")
+                    }
+
+                    // Merge any unseen remote updates piggybacked in the 1-RTT fast-push response!
+                    if let remoteUpdates = pushed.remoteUpdates, !remoteUpdates.isEmpty {
+                        let predecodedUpdates = await decodeSyncEnvelopesOffMain(for: remoteUpdates)
+                        let mayAffectTasks = remoteUpdates.contains(where: { isLikelyTaskRemoteDoc($0) })
+                        let tasksBefore = mayAffectTasks ? allTasks().map(\.block) : []
+                        let mergedRemote = mergeRemoteDocuments(remoteUpdates, localDirtyIds: dirtyDocumentIds, forceFullPull: false, predecodedEnvelopes: predecodedUpdates)
+                        if mergedRemote {
+                            let delIds = Set(remoteUpdates.filter { $0.deletedAt != nil }.map(\.id))
+                            let updIds = Set(remoteUpdates.map(\.id)).subtracting(delIds)
+                            reindexDocumentsIncrementally(changedIds: updIds, deletedIds: delIds)
+                            if mayAffectTasks {
+                                let delta = Self.computeDetailedTaskSyncDelta(before: tasksBefore, after: allTasks().map(\.block))
+                                if !delta.addedOrUpdated.isEmpty || !delta.deleted.isEmpty {
+                                    downsyncedTaskIds = delta.addedOrUpdated
+                                    downsyncedAddedTaskIds = delta.added
+                                    downsyncedStateChangedTaskIds = delta.stateChanged
+                                    downsyncedDeletedTaskIds = delta.deleted
+                                    downsyncWaveId = UUID()
+                                }
+                            }
+                        }
+                    }
+
+                    if usePushOnlyFastPath {
+                        if pushed.watermarkSafe == true {
+                            fastPushSinceMs = pushed.serverTime
+                        } else {
+                            allFastPushBatchesWatermarkSafe = false
+                            fastPushSinceMs = nil
+                            if pushed.hasMoreRemoteChanges == true {
+                                needsFollowUpSync = true
+                                needsFollowUpPull = true
+                            }
+                        }
+                    }
                     latestServerTime = max(latestServerTime, pushed.serverTime)
                 }
-                lastSyncServerTimeMs = max(lastSyncServerTimeMs, latestServerTime)
+
+                lastPullETag = nil
+                if !usePushOnlyFastPath || allFastPushBatchesWatermarkSafe {
+                    lastSyncServerTimeMs = max(lastSyncServerTimeMs, latestServerTime)
+                }
                 syncPulseDirection = .sent
                 syncPulseId = UUID()
             } else {
@@ -4316,8 +4539,8 @@ public final class WorkspaceStore {
                 }
             }
 
-            // Only clear dirty flags for docs whose version did not advance while push was in flight
-            for id in pendingIds {
+            // Only clear dirty flags for docs that were NOT OCC-conflicted and whose version did not advance while push was in flight
+            for id in pendingIds where !conflictIds.contains(id) {
                 if (dirtyDocumentVersions[id] ?? 0) == pushedVersions[id] {
                     dirtyDocumentIds.remove(id)
                 } else {
@@ -4401,10 +4624,18 @@ public final class WorkspaceStore {
     }
 
     @discardableResult
-    internal func mergeRemoteDocuments(_ remoteDocs: [SyncDocumentDTO], localDirtyIds: Set<String>, forceFullPull: Bool = false) -> Bool {
-        let decoder = Self.makeFractionalISO8601Decoder()
+    internal func mergeRemoteDocuments(
+        _ remoteDocs: [SyncDocumentDTO],
+        localDirtyIds: Set<String>,
+        forceFullPull: Bool = false,
+        predecodedEnvelopes: [String: SyncDocumentPayloadEnvelope]? = nil
+    ) -> Bool {
+        let decoder: JSONDecoder? = predecodedEnvelopes == nil ? Self.makeFractionalISO8601Decoder() : nil
         var mergedAny = false
         for r in remoteDocs {
+            if r.version > 0 {
+                lastServerVersionByDoc[r.id] = r.version
+            }
             // Respect server tombstones and queued local permanent deletes so deleted docs never resurrect.
             if r.deletedAt != nil || pendingRemoteDeleteIds.contains(r.id) {
                 let existed = documents.contains(where: { $0.id == r.id })
@@ -4421,7 +4652,7 @@ public final class WorkspaceStore {
                 let localDoc = documents[idx]
                 let isLocalDirty = localDirtyIds.contains(r.id)
 
-                // Skip exact echoes of our own recent pushes returned by the 5s overlap pull window,
+                // Skip exact echoes of our own recent pushes returned by the overlap pull window,
                 // EXCEPT on an explicit full pull (⌘R / Sync Now) which must always reconcile CRDT state.
                 if !forceFullPull,
                    let knownServerTs = lastServerUpdatedAtByDoc[r.id],
@@ -4436,7 +4667,11 @@ public final class WorkspaceStore {
 
                 var decodedEnv: SyncDocumentPayloadEnvelope? = nil
                 if !r.isLocked {
-                    decodedEnv = decodeSyncPayload(from: r.payloadJson, decoder: decoder)
+                    if let pre = predecodedEnvelopes?[r.id] {
+                        decodedEnv = pre
+                    } else if let dec = decoder ?? Optional(Self.makeFractionalISO8601Decoder()) {
+                        decodedEnv = decodeSyncPayload(from: r.payloadJson, decoder: dec)
+                    }
                 }
                 let decodedRemoteBlocks = decodedEnv?.blocks
                 let decodedRemoteStyle = decodedEnv?.style
@@ -4493,36 +4728,53 @@ public final class WorkspaceStore {
                 if isPinContainer && !r.isLocked {
                     // Never fork Pinboard items into (Sync Conflict) documents — merge metadata cleanly by LWW + tag union.
                     documents[idx].isPinboardItem = true
-                    documents[idx].isTrashed = r.isTrashed
-                    documents[idx].isStarred = r.isStarred || localDoc.isStarred
-                    if var remotePin = decodedEnv?.pinMetadata {
+                    let newTrashed = remoteUpdated >= localDoc.updatedAt ? r.isTrashed : localDoc.isTrashed
+                    let newStarred = r.isStarred || localDoc.isStarred
+                    var pinChanged = (newTrashed != localDoc.isTrashed) || (newStarred != localDoc.isStarred)
+                    documents[idx].isTrashed = newTrashed
+                    documents[idx].isStarred = newStarred
+                    if let remotePin = decodedEnv?.pinMetadata {
+                        let mergedPin: PinMetadata
                         if let localPin = localDoc.pinMetadata {
                             let mergedManual = PinMetadata.normalizeTagList(remotePin.manualTags + localPin.manualTags)
                             let mergedDismissed = PinMetadata.normalizeTagList(remotePin.dismissedAutoTags + localPin.dismissedAutoTags)
                             let mergedAuto = PinMetadata.normalizeTagList(remotePin.autoTags + localPin.autoTags).filter { !mergedDismissed.contains($0) }
                             if remoteUpdated > localDoc.updatedAt {
-                                remotePin.manualTags = mergedManual
-                                remotePin.dismissedAutoTags = mergedDismissed
-                                remotePin.autoTags = mergedAuto
-                                if remotePin.extractedOCRText == nil { remotePin.extractedOCRText = localPin.extractedOCRText }
-                                if remotePin.link == nil { remotePin.link = localPin.link }
-                                documents[idx].pinMetadata = remotePin
+                                var next = remotePin
+                                next.manualTags = mergedManual
+                                next.dismissedAutoTags = mergedDismissed
+                                next.autoTags = mergedAuto
+                                if next.extractedOCRText == nil { next.extractedOCRText = localPin.extractedOCRText }
+                                if next.link == nil { next.link = localPin.link }
+                                mergedPin = next
                             } else {
-                                var mergedLocal = localPin
-                                mergedLocal.manualTags = mergedManual
-                                mergedLocal.dismissedAutoTags = mergedDismissed
-                                mergedLocal.autoTags = mergedAuto
-                                if mergedLocal.extractedOCRText == nil { mergedLocal.extractedOCRText = remotePin.extractedOCRText }
-                                if mergedLocal.link == nil { mergedLocal.link = remotePin.link }
-                                documents[idx].pinMetadata = mergedLocal
+                                var next = localPin
+                                next.manualTags = mergedManual
+                                next.dismissedAutoTags = mergedDismissed
+                                next.autoTags = mergedAuto
+                                if next.extractedOCRText == nil { next.extractedOCRText = remotePin.extractedOCRText }
+                                if next.link == nil { next.link = remotePin.link }
+                                mergedPin = next
                             }
                         } else {
-                            documents[idx].pinMetadata = remotePin
+                            mergedPin = remotePin
                         }
-                        documents[idx].title = documents[idx].pinMetadata?.displayTitle ?? (r.title.isEmpty ? localDoc.title : r.title)
+                        if mergedPin != localDoc.pinMetadata {
+                            pinChanged = true
+                        }
+                        documents[idx].pinMetadata = mergedPin
+                        let newTitle = mergedPin.displayTitle
+                        if newTitle != localDoc.title {
+                            documents[idx].title = newTitle
+                            pinChanged = true
+                        }
+                        if mergedPin != remotePin || newTrashed != r.isTrashed || newStarred != r.isStarred {
+                            dirtyDocumentIds.insert(localDoc.id)
+                            dirtyDocumentVersions[localDoc.id, default: 0] &+= 1
+                        }
                     }
                     documents[idx].updatedAt = max(localDoc.updatedAt, remoteUpdated)
-                    mergedAny = true
+                    if pinChanged { mergedAny = true }
                     continue
                 }
 
@@ -4533,24 +4785,37 @@ public final class WorkspaceStore {
                 if isHabitContainer && !r.isLocked {
                     // Merge Habit Cards conflict-free: definition LWW + per-date log CRDT merge.
                     documents[idx].isHabitCard = true
-                    if remoteUpdated >= localDoc.updatedAt {
-                        documents[idx].isTrashed = r.isTrashed
-                    }
+                    let newTrashed = remoteUpdated >= localDoc.updatedAt ? r.isTrashed : localDoc.isTrashed
+                    var habitChanged = (newTrashed != localDoc.isTrashed)
+                    documents[idx].isTrashed = newTrashed
                     if let remoteHabit = decodedEnv?.habitMetadata {
+                        let mergedHabit: HabitMetadata
                         if let localHabit = localDoc.habitMetadata {
-                            documents[idx].habitMetadata = HabitMetadata.merge(
+                            mergedHabit = HabitMetadata.merge(
                                 local: localHabit,
                                 remote: remoteHabit,
                                 localDocUpdatedAt: localDoc.updatedAt,
                                 remoteDocUpdatedAt: remoteUpdated
                             )
                         } else {
-                            documents[idx].habitMetadata = remoteHabit
+                            mergedHabit = remoteHabit
                         }
-                        documents[idx].title = documents[idx].habitMetadata?.displayTitle ?? (r.title.isEmpty ? localDoc.title : r.title)
+                        if mergedHabit != localDoc.habitMetadata {
+                            habitChanged = true
+                        }
+                        documents[idx].habitMetadata = mergedHabit
+                        let newTitle = mergedHabit.displayTitle
+                        if newTitle != localDoc.title {
+                            documents[idx].title = newTitle
+                            habitChanged = true
+                        }
+                        if mergedHabit != remoteHabit || newTrashed != r.isTrashed {
+                            dirtyDocumentIds.insert(localDoc.id)
+                            dirtyDocumentVersions[localDoc.id, default: 0] &+= 1
+                        }
                     }
                     documents[idx].updatedAt = max(localDoc.updatedAt, remoteUpdated)
-                    mergedAny = true
+                    if habitChanged { mergedAny = true }
                     continue
                 }
 
@@ -4743,7 +5008,11 @@ public final class WorkspaceStore {
             } else {
                 var decodedEnv: SyncDocumentPayloadEnvelope? = nil
                 if !r.isLocked {
-                    decodedEnv = decodeSyncPayload(from: r.payloadJson, decoder: decoder)
+                    if let pre = predecodedEnvelopes?[r.id] {
+                        decodedEnv = pre
+                    } else if let dec = decoder ?? Optional(Self.makeFractionalISO8601Decoder()) {
+                        decodedEnv = decodeSyncPayload(from: r.payloadJson, decoder: dec)
+                    }
                 }
                 let newDoc = RoweDocument(
                     id: r.id,
@@ -5538,6 +5807,7 @@ public final class WorkspaceStore {
             serverURL: serverURL,
             lastSyncServerTimeMs: lastSyncServerTimeMs,
             lastServerUpdatedAtByDoc: lastServerUpdatedAtByDoc,
+            lastServerVersionByDoc: lastServerVersionByDoc,
             dirtyDocumentIds: Array(dirtyDocumentIds),
             pendingRemoteDeleteIds: Array(pendingRemoteDeleteIds),
             focusBehavior: focusBehavior,

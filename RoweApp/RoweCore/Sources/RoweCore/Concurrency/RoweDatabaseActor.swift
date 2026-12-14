@@ -15,6 +15,7 @@ public struct WorkspaceSnapshot: Codable, Sendable {
     public var serverURL: String?
     public var lastSyncServerTimeMs: Int64
     public var lastServerUpdatedAtByDoc: [String: Date]
+    public var lastServerVersionByDoc: [String: Int64]
     public var dirtyDocumentIds: [String]
     public var pendingRemoteDeleteIds: [String]
     public var focusBehavior: FocusBehaviorState
@@ -37,6 +38,7 @@ public struct WorkspaceSnapshot: Codable, Sendable {
         serverURL: String? = nil,
         lastSyncServerTimeMs: Int64 = 0,
         lastServerUpdatedAtByDoc: [String: Date] = [:],
+        lastServerVersionByDoc: [String: Int64] = [:],
         dirtyDocumentIds: [String] = [],
         pendingRemoteDeleteIds: [String] = [],
         focusBehavior: FocusBehaviorState = FocusBehaviorState(),
@@ -58,6 +60,7 @@ public struct WorkspaceSnapshot: Codable, Sendable {
         self.serverURL = serverURL
         self.lastSyncServerTimeMs = lastSyncServerTimeMs
         self.lastServerUpdatedAtByDoc = lastServerUpdatedAtByDoc
+        self.lastServerVersionByDoc = lastServerVersionByDoc
         self.dirtyDocumentIds = dirtyDocumentIds
         self.pendingRemoteDeleteIds = pendingRemoteDeleteIds
         self.focusBehavior = focusBehavior
@@ -68,7 +71,7 @@ public struct WorkspaceSnapshot: Codable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, space, folders, tags, sidebarSections, documents, sharedDocuments, connections, settings
-        case vaultEnvelope, authSession, serverURL, lastSyncServerTimeMs, lastServerUpdatedAtByDoc, dirtyDocumentIds, pendingRemoteDeleteIds, focusBehavior
+        case vaultEnvelope, authSession, serverURL, lastSyncServerTimeMs, lastServerUpdatedAtByDoc, lastServerVersionByDoc, dirtyDocumentIds, pendingRemoteDeleteIds, focusBehavior
         case savedTabs, savedActiveTabId, savedLeftSidebarVisible
     }
 
@@ -88,6 +91,7 @@ public struct WorkspaceSnapshot: Codable, Sendable {
         serverURL = try c.decodeIfPresent(String.self, forKey: .serverURL)
         lastSyncServerTimeMs = try c.decodeIfPresent(Int64.self, forKey: .lastSyncServerTimeMs) ?? 0
         lastServerUpdatedAtByDoc = try c.decodeIfPresent([String: Date].self, forKey: .lastServerUpdatedAtByDoc) ?? [:]
+        lastServerVersionByDoc = try c.decodeIfPresent([String: Int64].self, forKey: .lastServerVersionByDoc) ?? [:]
         dirtyDocumentIds = try c.decodeIfPresent([String].self, forKey: .dirtyDocumentIds) ?? []
         pendingRemoteDeleteIds = try c.decodeIfPresent([String].self, forKey: .pendingRemoteDeleteIds) ?? []
         focusBehavior = try c.decodeIfPresent(FocusBehaviorState.self, forKey: .focusBehavior) ?? FocusBehaviorState()

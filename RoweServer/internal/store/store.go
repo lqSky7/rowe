@@ -14,6 +14,24 @@ var (
 	ErrConflict      = errors.New("version conflict")
 )
 
+// PushBatchOptions configures enterprise OCC and single-RTT watermark safety on batch pushes.
+type PushBatchOptions struct {
+	SinceMs  int64 // Client's last known server watermark (0 if omitted / legacy client)
+	FastPush bool  // True when client skipped syncPull before pushing (strict OCC enabled)
+}
+
+// PushBatchResult returns atomically saved documents, OCC conflicts (without clobbering server rows),
+// unseen remote updates since SinceMs, and whether advancing the client's watermark to ServerTime is lossless.
+type PushBatchResult struct {
+	Saved                []model.SyncDocument
+	Conflicts            []model.SyncDocument
+	RemoteUpdates        []model.SyncDocument
+	HasMoreRemoteChanges bool
+	WatermarkSafe        bool
+	ChangedIDs           []string
+	ServerTimeMs         int64
+}
+
 // Store defines the persistence contract for RoweServer.
 // Implementing this interface allows swapping SQLite for PostgreSQL cleanly.
 type Store interface {
@@ -40,7 +58,11 @@ type Store interface {
 	// Documents & Delta Sync
 	UpsertDocument(ctx context.Context, doc *model.SyncDocument) (*model.SyncDocument, error)
 	UpsertDocumentsBatch(ctx context.Context, docs []model.SyncDocument) ([]model.SyncDocument, error)
+	UpsertDocumentsBatchWithOptions(ctx context.Context, userID string, docs []model.SyncDocument, opts PushBatchOptions) (*PushBatchResult, error)
 	ListDocumentsSince(ctx context.Context, userID string, since time.Time) ([]model.SyncDocument, error)
+	ListDocumentsSinceSnapshot(ctx context.Context, userID string, sinceMs int64) ([]model.SyncDocument, int64, uint64, error)
+	GetUserWatermark(ctx context.Context, userID string) (int64, uint64, error)
+	HasOtherDocumentsSince(ctx context.Context, userID, excludeDocID string, sinceMs int64) (bool, error)
 	GetDocument(ctx context.Context, userID, docID string) (*model.SyncDocument, error)
 	DeleteDocument(ctx context.Context, userID, docID string) error
 

@@ -275,5 +275,113 @@ func TestSQLiteUpsertDocumentsBatchAtomicAndExpiredRefreshCleanup(t *testing.T) 
 	}
 }
 
+func TestEnterpriseOCCWatermarkETagCompactAckAndGzipSafety(t *testing.T) {
+	handler, cleanup := newTestServer(t)
+	defer cleanup()
+
+	token := registerAndGetToken(t, handler, "enterprise@rowe.app")
+
+	// 1. Seed initial doc and verify compactAck omits payloadJson while returning version & updatedAt
+	bigPayload := `{"blocks":[{"id":"b1","content":"` + strings.Repeat("RoweEnterprise ", 100) + `"}]}`
+	p1 := doJSON(t, handler, http.MethodPost, "/api/v1/sync/push", token, map[string]any{
+		"compactAck": true,
+		"documents": []map[string]any{{
+			"id": "occ-doc", "spaceId": "s1", "title": "V1", "payloadJson": bigPayload,
+		}},
+	})
+	if p1.Code != http.StatusOK {
+		t.Fatalf("seed push failed: %d %s", p1.Code, p1.Body.String())
+	}
+	var ack1 struct {
+		ServerTime int64 `json:"serverTime"`
+		Documents  []struct {
+			ID          string `json:"id"`
+			Version     int64  `json:"version"`
+			PayloadJSON string `json:"payloadJson"`
+		} `json:"documents"`
+	}
+	if err := json.Unmarshal(p1.Body.Bytes(), &ack1); err != nil {
+		t.Fatalf("decode ack1: %v", err)
+	}
+	if len(ack1.Documents) != 1 || ack1.Documents[0].Version != 1 || ack1.Documents[0].PayloadJSON != "" {
+		t.Fatalf("compactAck invariant failed: %+v", ack1.Documents)
+	}
+
+	// 2. Metadata-only update preserves payload in document_payloads
+	p2 := doJSON(t, handler, http.MethodPost, "/api/v1/sync/push", token, map[string]any{
+		"compactAck": true,
+		"documents": []map[string]any{{
+			"id": "occ-doc", "spaceId": "s1", "title": "V2-From-B", "payloadJson": bigPayload, "baseVersion": 1,
+		}},
+	})
+	if p2.Code != http.StatusOK {
+		t.Fatalf("v2 push failed: %d", p2.Code)
+	}
+
+	// 3. Stale fastPush (baseVersion=1) MUST NOT clobber V2-From-B and must return conflict
+	pStale := doJSON(t, handler, http.MethodPost, "/api/v1/sync/push", token, map[string]any{
+		"fastPush":   true,
+		"compactAck": true,
+		"sinceMs":    ack1.ServerTime,
+		"documents": []map[string]any{{
+			"id": "occ-doc", "spaceId": "s1", "title": "Stale-A", "payloadJson": `{"blocks":[]}`, "baseVersion": 1,
+		}},
+	})
+	var staleResp struct {
+		Conflicts     []model.SyncDocument `json:"conflicts"`
+		WatermarkSafe *bool                `json:"watermarkSafe"`
+	}
+	if err := json.Unmarshal(pStale.Body.Bytes(), &staleResp); err != nil {
+		t.Fatalf("decode staleResp: %v", err)
+	}
+	if len(staleResp.Conflicts) != 1 || staleResp.Conflicts[0].Title != "V2-From-B" || staleResp.Conflicts[0].PayloadJSON != bigPayload {
+		t.Fatalf("expected OCC conflict preserving V2-From-B and payload, got %+v", staleResp.Conflicts)
+	}
+	if staleResp.WatermarkSafe == nil || *staleResp.WatermarkSafe {
+		t.Fatalf("expected watermarkSafe=false when conflicts exist")
+	}
+
+	// 4. Conditional ETag / 304 Not Modified on unchanged pull
+	pull1 := doJSON(t, handler, http.MethodGet, "/api/v1/sync/pull?since=0", token, nil)
+	var pr1 struct {
+		ServerTime int64 `json:"serverTime"`
+	}
+	_ = json.Unmarshal(pull1.Body.Bytes(), &pr1)
+
+	req3 := httptest.NewRequest(http.MethodGet, "/api/v1/sync/pull?since="+formatInt64(pr1.ServerTime), nil)
+	req3.Header.Set("Authorization", "Bearer "+token)
+	req3.Header.Set("Accept-Encoding", "gzip")
+	rec3 := httptest.NewRecorder()
+	handler.ServeHTTP(rec3, req3)
+	etag := rec3.Header().Get("ETag")
+	if etag == "" {
+		t.Fatalf("expected ETag header on sync pull")
+	}
+
+	req304 := httptest.NewRequest(http.MethodGet, "/api/v1/sync/pull?since="+formatInt64(pr1.ServerTime), nil)
+	req304.Header.Set("Authorization", "Bearer "+token)
+	req304.Header.Set("If-None-Match", etag)
+	req304.Header.Set("Accept-Encoding", "gzip")
+	rec304 := httptest.NewRecorder()
+	handler.ServeHTTP(rec304, req304)
+	if rec304.Code != http.StatusNotModified || rec304.Body.Len() != 0 || rec304.Header().Get("Content-Encoding") != "" {
+		t.Fatalf("expected clean 304 without body/gzip, got status=%d len=%d ce=%q", rec304.Code, rec304.Body.Len(), rec304.Header().Get("Content-Encoding"))
+	}
+
+	// 5. HEAD request must never emit gzip header or body
+	reqHead := httptest.NewRequest(http.MethodHead, "/healthz", nil)
+	reqHead.Header.Set("Accept-Encoding", "gzip")
+	recHead := httptest.NewRecorder()
+	handler.ServeHTTP(recHead, reqHead)
+	if recHead.Header().Get("Content-Encoding") != "" {
+		t.Fatalf("HEAD request must not set Content-Encoding: gzip, got %q", recHead.Header().Get("Content-Encoding"))
+	}
+}
+
+func formatInt64(v int64) string {
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
 // Keep unused import check clean
 var _ = config.Config{}

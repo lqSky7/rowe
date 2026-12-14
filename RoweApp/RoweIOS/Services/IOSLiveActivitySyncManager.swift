@@ -48,7 +48,7 @@ final class IOSLiveActivitySyncManager {
         }
 
         Task { @MainActor in
-            await store.syncWithBackend()
+            await store.syncWithBackend(forceFullPull: false, pullRequested: false)
             let succeeded = !store.hasPendingCloudSync
             self.finishActivity(
                 phase: succeeded ? .synced : .offline,

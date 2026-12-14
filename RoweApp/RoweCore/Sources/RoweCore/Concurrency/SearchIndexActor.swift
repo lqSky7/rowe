@@ -192,6 +192,17 @@ public actor SearchIndexActor {
         clearCache()
     }
 
+    /// Incrementally removes all search records belonging to a permanently deleted document.
+    public func removeDocument(id docId: String) {
+        let toRemove = records.values.filter { $0.ownerDocumentId == docId }.map(\.id)
+        for id in toRemove {
+            removeRecord(id: id)
+        }
+        if !toRemove.isEmpty {
+            clearCache()
+        }
+    }
+
     /// Executes contextual tiered search:
     /// 1) Current View scope first.
     /// 2) If empty (and `autoDeepen` + `maxDepth` allow), widens to Related metadata scope.

@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import zlib
 @testable import RoweCore
 
 @Suite("Conflict-Free Document Merge & Tombstone Compaction")
@@ -206,5 +207,95 @@ struct SyncConflictAndCompactionTests {
         #expect(survivingToday.isEmpty)
         #expect(survivingYesterday.count == 1)
         #expect(survivingYesterday.first?.task?.state == .completed)
+    }
+
+    @Test("RoweBackendClient.gzipCompress produces complete RFC-1952 streams for small and 256KB+ payloads")
+    func gzipCompressProducesValidCompleteStreams() throws {
+        func gunzip(_ data: Data) -> Data? {
+            var stream = z_stream()
+            guard inflateInit2_(&stream, MAX_WBITS + 16, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK else {
+                return nil
+            }
+            defer { inflateEnd(&stream) }
+            var out = Data()
+            var buf = [UInt8](repeating: 0, count: 32_768)
+            let ok = data.withUnsafeBytes { rawPtr -> Bool in
+                guard let base = rawPtr.bindMemory(to: Bytef.self).baseAddress else { return false }
+                stream.next_in = UnsafeMutablePointer<Bytef>(mutating: base)
+                stream.avail_in = uInt(data.count)
+                while true {
+                    let rc = buf.withUnsafeMutableBufferPointer { outPtr -> Int32 in
+                        stream.next_out = outPtr.baseAddress
+                        stream.avail_out = uInt(outPtr.count)
+                        return inflate(&stream, Z_NO_FLUSH)
+                    }
+                    let produced = buf.count - Int(stream.avail_out)
+                    if produced > 0 { out.append(buf, count: produced) }
+                    if rc == Z_STREAM_END { return true }
+                    if rc != Z_OK { return false }
+                }
+            }
+            return ok ? out : nil
+        }
+
+        let small = Data("{\"hello\":\"rowe\"}".utf8)
+        let smallGz = try #require(RoweBackendClient.gzipCompress(small))
+        #expect(gunzip(smallGz) == small)
+
+        // Large 300KB mixed JSON payload (spans multiple 32KB deflate chunks)
+        let largeStr = "{\"documents\":[\"" + String(repeating: "RoweEnterpriseSyncPayload-0123456789-", count: 8_500) + "\"]}"
+        let large = Data(largeStr.utf8)
+        let largeGz = try #require(RoweBackendClient.gzipCompress(large))
+        #expect(largeGz.count < large.count / 5)
+        #expect(gunzip(largeGz) == large)
+    }
+
+    @Test("Habit Card and Pinboard CRDT merges re-dirty local doc when local contributes to the union")
+    @MainActor
+    func habitAndPinboardCRDTMergeReDirtiesUnion() throws {
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("rowe-test-\(UUID().uuidString)")
+        let store = WorkspaceStore(directoryURL: tmpDir)
+        let now = Date()
+        let enc = JSONEncoder()
+        enc.dateEncodingStrategy = .iso8601
+
+        // Habit Card: local checked off 2026-12-12, remote checked off 2026-12-13
+        let habitDoc = store.createHabit(title: "Hydrate", rotationMode: .daily, dailyContent: "3L water")
+        let d1 = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 12))!
+        store.setHabitLog(id: habitDoc.id, on: d1, isCompleted: true)
+        var remoteMeta = try #require(store.habitDocument(for: habitDoc.id)?.habitMetadata)
+        remoteMeta.logs = ["2026-12-13": HabitDayLog(isCompleted: true, completedAt: now, note: "", updatedAt: now)]
+        let habitEnv = WorkspaceStore.SyncDocumentPayloadEnvelope(
+            blocks: [], style: nil, isClassDocument: nil, lastClassPageDateKey: nil, classCardStyle: nil,
+            isPinboardItem: nil, pinMetadata: nil, isHabitCard: true, habitMetadata: remoteMeta
+        )
+        let habitDTO = SyncDocumentDTO(
+            id: habitDoc.id, spaceId: habitDoc.spaceId, title: "Hydrate", isLocked: false,
+            payloadJson: String(data: try enc.encode(habitEnv), encoding: .utf8),
+            version: 4, updatedAt: now.addingTimeInterval(10)
+        )
+        let habitMerged = store.mergeRemoteDocuments([habitDTO], localDirtyIds: [])
+        #expect(habitMerged == true)
+        #expect(store.hasPendingCloudSync == true)
+        let finalLogs = store.habitDocument(for: habitDoc.id)?.habitMetadata?.logs ?? [:]
+        #expect(finalLogs["2026-12-12"]?.isCompleted == true)
+        #expect(finalLogs["2026-12-13"]?.isCompleted == true)
+    }
+
+    @Test("RoweDatabaseActor persists lastServerVersionByDoc for OCC version tracking across restarts")
+    func databasePersistsLastServerVersionByDoc() async throws {
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("rowe-db-\(UUID().uuidString)")
+        let db = RoweDatabaseActor(directoryURL: tmpDir)
+        let snap = WorkspaceSnapshot(
+            space: Space(name: "Test"),
+            folders: [], tags: [], sidebarSections: [], documents: [],
+            sharedDocuments: [], connections: [], settings: AppSettings(),
+            lastSyncServerTimeMs: 123456,
+            lastServerVersionByDoc: ["doc-a": 7, "doc-b": 42]
+        )
+        await db.flushNow(snap)
+        let loaded = try #require(await db.load())
+        #expect(loaded.lastServerVersionByDoc["doc-a"] == 7)
+        #expect(loaded.lastServerVersionByDoc["doc-b"] == 42)
     }
 }

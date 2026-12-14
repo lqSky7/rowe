@@ -50,9 +50,10 @@ type SyncDocument struct {
 	IsLocked         bool      `json:"isLocked"`
 	PayloadJSON      string    `json:"payloadJson,omitempty"`
 	EncryptedPayload string    `json:"encryptedPayload,omitempty"`
-	IsStarred        bool      `json:"isStarred"`
-	IsTrashed        bool      `json:"isTrashed"`
+	IsStarred        bool       `json:"isStarred"`
+	IsTrashed        bool       `json:"isTrashed"`
 	Version          int64      `json:"version"`
+	BaseVersion      int64      `json:"baseVersion,omitempty"`
 	UpdatedAt        time.Time  `json:"updatedAt"`
 	DeletedAt        *time.Time `json:"deletedAt,omitempty"`
 }
