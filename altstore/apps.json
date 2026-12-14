@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.68",
+          "buildVersion": "64",
+          "date": "2026-12-14",
+          "localizedDescription": "Release 1.0.68: Enterprise sync engine (OCC, ETag/304, WAL read pool + payload split, fixed gzip) + high-speed macOS/iOS docs editor (virtualized canvas, 0pt image height jump, wheel passthrough, iOS first-tap fix).",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.68/Rowe-1.0.68.ipa",
+          "size": 10961931,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.67",
           "buildVersion": "63",
           "date": "2026-12-14",
