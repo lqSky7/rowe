@@ -345,13 +345,62 @@ public struct RoweIcon: View {
     public var body: some View {
         if let styleKey = activePack.runeStyleKey,
            let glyph = RoweRuneIconCatalog.glyph(forSystemName: systemName, styleKey: styleKey) {
+            #if os(macOS)
+            let effectiveSize = activePack.isColored ? size * 1.42 : size * 1.26
+            if let nsImg = RoweIconRenderer.nsImage(
+                systemName: systemName,
+                styleKey: styleKey,
+                glyph: glyph,
+                size: effectiveSize,
+                weight: weight
+            ) {
+                Image(nsImage: nsImg)
+                    .renderingMode(glyph.isMulticolor ? .original : .template)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: effectiveSize, height: effectiveSize)
+                    .accessibilityHidden(true)
+            } else {
+                RuneGlyphCanvas(glyph: glyph, size: effectiveSize, weight: weight)
+                    .frame(width: effectiveSize, height: effectiveSize)
+                    .accessibilityHidden(true)
+            }
+            #elseif canImport(UIKit)
+            let effectiveSize = activePack.isColored ? size * 1.28 : size * 1.12
+            if let uiImg = RoweIconRenderer.cachedUIImage(
+                systemName: systemName,
+                styleKey: styleKey,
+                glyph: glyph,
+                size: effectiveSize,
+                weight: weight
+            ) {
+                Image(uiImage: uiImg)
+                    .renderingMode(glyph.isMulticolor ? .original : .template)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: effectiveSize, height: effectiveSize)
+                    .accessibilityHidden(true)
+            } else {
+                RuneGlyphCanvas(glyph: glyph, size: effectiveSize, weight: weight)
+                    .frame(width: effectiveSize, height: effectiveSize)
+                    .accessibilityHidden(true)
+            }
+            #else
             let effectiveSize = activePack.isColored ? size * 1.28 : size * 1.12
             RuneGlyphCanvas(glyph: glyph, size: effectiveSize, weight: weight)
                 .frame(width: effectiveSize, height: effectiveSize)
                 .accessibilityHidden(true)
+            #endif
         } else {
+            #if os(macOS)
+            let sfSize = size * 1.16
+            #else
+            let sfSize = size
+            #endif
             Image(systemName: systemName)
-                .font(.system(size: size, weight: weight))
+                .font(.system(size: sfSize, weight: weight))
         }
     }
 }
@@ -362,14 +411,7 @@ private struct RuneGlyphCanvas: View {
     let weight: Font.Weight
 
     private var strokeMultiplier: CGFloat {
-        switch weight {
-        case .ultraLight, .thin, .light: return 0.86
-        case .regular: return 0.94
-        case .medium: return 1.0
-        case .semibold: return 1.08
-        case .bold, .heavy, .black: return 1.16
-        default: return 1.0
-        }
+        RoweIconRenderer.strokeMultiplier(for: weight)
     }
 
     private static func swiftUIColor(hex24: UInt32) -> Color {
@@ -418,10 +460,182 @@ private struct RuneGlyphCanvas: View {
     }
 }
 
-// MARK: - Platform Image Renderer (for UITabBarItem / AppKit menus)
+// MARK: - Platform Image Renderer (High-DPI Template / Original Images for macOS & iOS)
 
 public enum RoweIconRenderer {
+    static func strokeMultiplier(for weight: Font.Weight) -> CGFloat {
+        switch weight {
+        case .ultraLight, .thin, .light: return 0.86
+        case .regular: return 0.94
+        case .medium: return 1.0
+        case .semibold: return 1.08
+        case .bold, .heavy, .black: return 1.16
+        default: return 1.0
+        }
+    }
+
+    private static func weightBucket(for weight: Font.Weight) -> Int {
+        switch weight {
+        case .ultraLight, .thin, .light: return 0
+        case .regular: return 1
+        case .medium: return 2
+        case .semibold: return 3
+        case .bold, .heavy, .black: return 4
+        default: return 2
+        }
+    }
+
+    private static func srgbCGColor(hex24: UInt32, alpha: CGFloat = 1.0) -> CGColor {
+        let r = CGFloat((hex24 >> 16) & 0xFF) / 255.0
+        let g = CGFloat((hex24 >> 8) & 0xFF) / 255.0
+        let b = CGFloat(hex24 & 0xFF) / 255.0
+        return CGColor(srgbRed: r, green: g, blue: b, alpha: alpha)
+    }
+
+    private static func renderCGImage(
+        glyph: RuneSVGGlyph,
+        size: CGFloat,
+        scaleFactor: CGFloat,
+        strokeMultiplier: CGFloat
+    ) -> CGImage? {
+        let safeSize = max(1.0, size)
+        let px = max(1, Int(ceil(safeSize * scaleFactor)))
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let cg = CGContext(
+            data: nil,
+            width: px,
+            height: px,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return nil
+        }
+
+        cg.setAllowsAntialiasing(true)
+        cg.setShouldAntialias(true)
+        cg.interpolationQuality = .high
+
+        let sx = CGFloat(px) / safeSize
+        cg.translateBy(x: 0, y: CGFloat(px))
+        cg.scaleBy(x: sx, y: -sx)
+
+        let vw = max(1.0, CGFloat(glyph.width))
+        let vh = max(1.0, CGFloat(glyph.height))
+        let scale = min(safeSize / vw, safeSize / vh)
+        let dx = (safeSize - vw * scale) * 0.5
+        let dy = (safeSize - vh * scale) * 0.5
+        let transform = CGAffineTransform(translationX: dx, y: dy).scaledBy(x: scale, y: scale)
+
+        cg.setLineCap(.round)
+        cg.setLineJoin(.round)
+
+        let primaryInk = CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1.0)
+        let softInk = CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.24)
+        let secondaryInk = CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.42)
+
+        for spec in glyph.paths {
+            let rawCG = RuneSVGPathParser.cgPath(from: spec.d)
+            guard let transformed = rawCG.copy(using: [transform]) else { continue }
+            cg.saveGState()
+            cg.addPath(transformed)
+            if let hex = spec.fillHex {
+                cg.setFillColor(srgbCGColor(hex24: hex))
+                cg.fillPath(using: spec.eoFill ? .evenOdd : .winding)
+                cg.restoreGState()
+                continue
+            }
+            switch spec.role {
+            case 2: // primaryFill
+                cg.setFillColor(primaryInk)
+                cg.fillPath(using: spec.eoFill ? .evenOdd : .winding)
+            case 3: // softFill (duotone body)
+                cg.setFillColor(softInk)
+                cg.fillPath(using: spec.eoFill ? .evenOdd : .winding)
+            case 1: // secondaryStroke
+                cg.setStrokeColor(secondaryInk)
+                cg.setLineWidth(max(1.0, CGFloat(spec.strokeWidth) * scale * strokeMultiplier))
+                cg.strokePath()
+            default: // 0: primaryStroke
+                cg.setStrokeColor(primaryInk)
+                cg.setLineWidth(max(1.0, CGFloat(spec.strokeWidth) * scale * strokeMultiplier))
+                cg.strokePath()
+            }
+            cg.restoreGState()
+        }
+
+        return cg.makeImage()
+    }
+
+    #if canImport(AppKit)
+    nonisolated(unsafe) private static let nsImageCache: NSCache<NSString, NSImage> = {
+        let c = NSCache<NSString, NSImage>()
+        c.countLimit = 2048
+        return c
+    }()
+
+    public static func nsImage(
+        systemName: String,
+        styleKey: String,
+        glyph: RuneSVGGlyph,
+        size: CGFloat,
+        weight: Font.Weight = .medium
+    ) -> NSImage? {
+        let quantized = Int((max(1.0, size) * 4.0).rounded())
+        let key = "\(systemName)|\(styleKey)|\(quantized)|\(weightBucket(for: weight))" as NSString
+        if let cached = nsImageCache.object(forKey: key) {
+            return cached
+        }
+        guard let cgImg = renderCGImage(
+            glyph: glyph,
+            size: size,
+            scaleFactor: 4.0,
+            strokeMultiplier: strokeMultiplier(for: weight)
+        ) else {
+            return nil
+        }
+        let img = NSImage(cgImage: cgImg, size: NSSize(width: size, height: size))
+        img.isTemplate = !glyph.isMulticolor
+        nsImageCache.setObject(img, forKey: key)
+        return img
+    }
+    #endif
+
     #if canImport(UIKit)
+    nonisolated(unsafe) private static let uiImageCache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.countLimit = 2048
+        return c
+    }()
+
+    public static func cachedUIImage(
+        systemName: String,
+        styleKey: String,
+        glyph: RuneSVGGlyph,
+        size: CGFloat,
+        weight: Font.Weight = .medium
+    ) -> UIImage? {
+        let quantized = Int((max(1.0, size) * 3.0).rounded())
+        let key = "\(systemName)|\(styleKey)|\(quantized)|\(weightBucket(for: weight))" as NSString
+        if let cached = uiImageCache.object(forKey: key) {
+            return cached
+        }
+        let scaleFactor: CGFloat = 3.0
+        guard let cgImg = renderCGImage(
+            glyph: glyph,
+            size: size,
+            scaleFactor: scaleFactor,
+            strokeMultiplier: strokeMultiplier(for: weight)
+        ) else {
+            return nil
+        }
+        let img = UIImage(cgImage: cgImg, scale: scaleFactor, orientation: .up)
+            .withRenderingMode(glyph.isMulticolor ? .alwaysOriginal : .alwaysTemplate)
+        uiImageCache.setObject(img, forKey: key)
+        return img
+    }
+
     private static func uiColor(hex24: UInt32) -> UIColor {
         let r = CGFloat((hex24 >> 16) & 0xFF) / 255.0
         let g = CGFloat((hex24 >> 8) & 0xFF) / 255.0
@@ -533,7 +747,7 @@ public struct RoweIconPackPickerView: View {
     }
 
     public var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 146), spacing: 10)], spacing: 10) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 12)], spacing: 12) {
             ForEach(IconPackChoice.allCases) { pack in
                 let isSelected = selection == pack
                 Button {
@@ -541,33 +755,36 @@ public struct RoweIconPackPickerView: View {
                     onSelect?(pack)
                 } label: {
                     VStack(alignment: .leading, spacing: 10) {
-                        HStack(spacing: 10) {
+                        HStack(spacing: 12) {
                             ForEach(previewSymbols, id: \.self) { sym in
-                                RoweIcon(sym, size: 19, weight: .semibold, pack: pack)
+                                RoweIcon(sym, size: 16, weight: .semibold, pack: pack)
                                     .foregroundStyle(isSelected ? accentColor : .primary)
                             }
                             Spacer(minLength: 0)
                         }
+                        .frame(height: 26)
 
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            VStack(alignment: .leading, spacing: 1.5) {
+                        HStack(alignment: .center, spacing: 8) {
+                            VStack(alignment: .leading, spacing: 2) {
                                 Text(pack.label)
                                     .font(.system(size: 13.5, weight: .semibold))
                                     .foregroundStyle(.primary)
+                                    .lineLimit(1)
                                 Text(pack.subtitle)
-                                    .font(.system(size: 11))
+                                    .font(.system(size: 11.5))
                                     .foregroundStyle(.secondary)
+                                    .lineLimit(1)
                             }
                             Spacer(minLength: 4)
                             if isSelected {
                                 Image(systemName: "checkmark.circle.fill")
-                                    .font(.system(size: 15, weight: .semibold))
+                                    .font(.system(size: 16, weight: .semibold))
                                     .foregroundStyle(accentColor)
                             }
                         }
                     }
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(14)
+                    .frame(maxWidth: .infinity, minHeight: 86, alignment: .leading)
                     .background(
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
                             .fill(isSelected ? accentColor.opacity(0.11) : Color.primary.opacity(0.05))
@@ -579,6 +796,7 @@ public struct RoweIconPackPickerView: View {
                                     )
                             )
                     )
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
                 .buttonStyle(.plain)

@@ -369,7 +369,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Icon Pack")
                 .font(.system(size: 13, weight: .semibold))
-            Text("Choose between SF Symbols and Rune Icons (Outline, Duotone, Fill, Pixelated). Syncs across Mac & iOS.")
+            Text("Choose between SF Symbols, MingCute (Line, Duotone, Fill), and flat Pastel icons. Syncs across Mac & iOS.")
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
             RoweIconPackPickerView(
@@ -383,6 +383,70 @@ struct SettingsView: View {
                 accentColor: Color(hex: store.settings.accentColor.resolvedHex(isDark: colorScheme == .dark))
             )
             .padding(12)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.05)))
+        }
+
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Interface Scale")
+                    .font(.system(size: 13, weight: .semibold))
+                Spacer()
+                let pct = Int(round(store.settings.macOSUIScale * 100))
+                Text("\(pct)%")
+                    .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(Color(hex: store.settings.accentColor.resolvedHex(isDark: colorScheme == .dark)))
+                if abs(store.settings.macOSUIScale - 1.0) > 0.005 {
+                    Button("Reset") {
+                        HapticsManager.shared.tap()
+                        store.updateSettings { $0.macOSUIScale = 1.0 }
+                    }
+                    .font(.system(size: 11.5, weight: .medium))
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                }
+            }
+            Text("Scale the entire macOS app interface, sidebar, and typography.")
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+            VStack(spacing: 12) {
+                Slider(
+                    value: Binding(
+                        get: { store.settings.macOSUIScale },
+                        set: { val in
+                            let snapped = (val * 20).rounded() / 20
+                            store.updateSettings { $0.macOSUIScale = min(max(snapped, 0.85), 1.35) }
+                        }
+                    ),
+                    in: 0.85...1.35,
+                    step: 0.05
+                )
+                HStack(spacing: 8) {
+                    ForEach([0.90, 1.00, 1.10, 1.20, 1.30], id: \.self) { preset in
+                        let isSelected = abs(store.settings.macOSUIScale - preset) < 0.01
+                        let accent = Color(hex: store.settings.accentColor.resolvedHex(isDark: colorScheme == .dark))
+                        Button {
+                            HapticsManager.shared.tap()
+                            store.updateSettings { $0.macOSUIScale = preset }
+                        } label: {
+                            Text("\(Int(round(preset * 100)))%")
+                                .font(.system(size: 12, weight: isSelected ? .semibold : .medium).monospacedDigit())
+                                .foregroundStyle(isSelected ? accent : .primary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 6)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(isSelected ? accent.opacity(0.14) : Color.primary.opacity(0.06))
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .strokeBorder(isSelected ? accent.opacity(0.55) : Color.clear, lineWidth: 1)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .padding(14)
             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.05)))
         }
 

@@ -363,7 +363,7 @@ private struct IOSAppearanceSettingsView: View {
 
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Icon Pack").font(.system(size: 16, weight: .bold))
-                    Text("Switch between Apple SF Symbols and Rune Icons across iOS & macOS.")
+                    Text("Choose between SF Symbols, MingCute (Line, Duotone, Fill), and flat Pastel icons across iOS & macOS.")
                         .font(.system(size: 13)).foregroundStyle(.secondary)
 
                     RoweIconPackPickerView(

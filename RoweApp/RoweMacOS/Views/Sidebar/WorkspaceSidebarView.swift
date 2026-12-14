@@ -400,30 +400,30 @@ struct WorkspaceSidebarView: View {
             HapticsManager.shared.tap()
             action()
         } label: {
-            HStack(spacing: 9) {
-                RoweIcon(icon, size: 13.5, weight: .regular)
+            HStack(spacing: 11) {
+                RoweIcon(icon, size: 16.5, weight: .medium)
                     .foregroundStyle(isSelected ? Color.primary : iconColor)
-                    .frame(width: 18)
+                    .frame(width: 24, height: 24)
                 Text(title)
-                    .font(.system(size: 13, weight: isSelected ? .medium : .regular))
+                    .font(.system(size: 14.5, weight: isSelected ? .semibold : .medium))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                 Spacer()
                 if let badgeCount, badgeCount > 0 {
                     Text("\(badgeCount)")
-                        .font(.system(size: 11, weight: .regular))
+                        .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8.5)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(isDropTarget ? Color.accentColor.opacity(0.18) : (isSelected ? Color.primary.opacity(0.08) : Color.clear))
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(isDropTarget ? Color.accentColor.opacity(0.18) : (isSelected ? Color.primary.opacity(0.11) : Color.clear))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(isDropTarget ? Color.accentColor : Color.clear, lineWidth: 1.2)
             )
             .contentShape(Rectangle())
@@ -438,33 +438,33 @@ struct WorkspaceSidebarView: View {
             HapticsManager.shared.tap()
             store.navigate(to: .folder(folder.id))
         } label: {
-            HStack(spacing: 6) {
-                RoweIcon("chevron.right", size: 9, weight: .semibold)
+            HStack(spacing: 8) {
+                RoweIcon("chevron.right", size: 10.5, weight: .semibold)
                     .foregroundStyle(.tertiary)
-                    .frame(width: 10)
-                RoweIcon(folder.iconName, size: 13.5, weight: .regular)
+                    .frame(width: 12)
+                RoweIcon(folder.iconName, size: 15.5, weight: .medium)
                     .foregroundStyle(.secondary)
-                    .frame(width: 18)
+                    .frame(width: 22, height: 22)
                 Text(folder.name)
-                    .font(.system(size: 13, weight: isSelected ? .medium : .regular))
+                    .font(.system(size: 14, weight: isSelected ? .semibold : .medium))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                 Spacer()
                 if count > 0 {
                     Text("\(count)")
-                        .font(.system(size: 11))
+                        .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
                 }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5.5)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7.5)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(isDropTarget ? Color.accentColor.opacity(0.18) : (isSelected ? Color.primary.opacity(0.08) : Color.clear))
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(isDropTarget ? Color.accentColor.opacity(0.18) : (isSelected ? Color.primary.opacity(0.11) : Color.clear))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
                     .strokeBorder(isDropTarget ? Color.accentColor : Color.clear, lineWidth: 1.2)
             )
             .contentShape(Rectangle())
@@ -474,14 +474,14 @@ struct WorkspaceSidebarView: View {
 
     private var bottomUtilityBar: some View {
         let isTrashDrop = dropHighlightTarget == "trash"
-        return HStack(spacing: 14) {
+        return HStack(spacing: 16) {
             Button {
                 HapticsManager.shared.tap()
                 store.navigate(to: .trash)
             } label: {
-                RoweIcon(isTrashDrop ? "trash.fill" : "trash", size: 13.5, weight: .regular)
+                RoweIcon(isTrashDrop ? "trash.fill" : "trash", size: 15.5, weight: .medium)
                     .foregroundStyle(isTrashDrop ? .red : (store.currentDestination == .trash ? .primary : .secondary))
-                    .padding(4)
+                    .padding(6)
                     .background(Circle().fill(isTrashDrop ? Color.red.opacity(0.15) : Color.clear))
             }
             .buttonStyle(.plain)

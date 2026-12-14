@@ -45,7 +45,10 @@ struct CraftWindowShell: View {
 
     var body: some View {
         GeometryReader { geo in
-            let containerWidth = geo.size.width
+            let uiScale = CGFloat(min(max(store.settings.macOSUIScale, 0.85), 1.35))
+            let scaledWidth = geo.size.width / uiScale
+            let scaledHeight = geo.size.height / uiScale
+            let containerWidth = scaledWidth
             let appliedSidebarWidth = computeAppliedSidebarWidth(containerWidth: containerWidth)
             let sidebarShown = store.isLeftSidebarVisible && !store.isFocusMode && appliedSidebarWidth > 0
 
@@ -239,6 +242,8 @@ struct CraftWindowShell: View {
                 }
             }
             .coordinateSpace(name: "macWindowSpace")
+            .frame(width: scaledWidth, height: scaledHeight)
+            .scaleEffect(uiScale, anchor: .topLeading)
         }
         .tint(resolvedAccentColor)
         .environment(\.roweAccentColor, resolvedAccentColor)

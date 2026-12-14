@@ -217,6 +217,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
     public var appearanceMode: AppearanceMode
     public var accentColor: AccentColorChoice
     public var iconPack: IconPackChoice
+    public var macOSUIScale: Double
     public var enableSound: Bool
     public var enableHaptics: Bool
     public var applyDocumentStyleToApp: Bool
@@ -258,6 +259,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
         appearanceMode: AppearanceMode = .system,
         accentColor: AccentColorChoice = .graphite,
         iconPack: IconPackChoice = .sfSymbols,
+        macOSUIScale: Double = 1.0,
         enableSound: Bool = false,
         enableHaptics: Bool = true,
         applyDocumentStyleToApp: Bool = true,
@@ -294,6 +296,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
         self.appearanceMode = appearanceMode
         self.accentColor = accentColor
         self.iconPack = iconPack
+        self.macOSUIScale = macOSUIScale
         self.enableSound = enableSound
         self.enableHaptics = enableHaptics
         self.applyDocumentStyleToApp = applyDocumentStyleToApp
@@ -333,6 +336,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
         appearanceMode = try c.decodeIfPresent(AppearanceMode.self, forKey: .appearanceMode) ?? .system
         accentColor = try c.decodeIfPresent(AccentColorChoice.self, forKey: .accentColor) ?? .graphite
         iconPack = try c.decodeIfPresent(IconPackChoice.self, forKey: .iconPack) ?? .sfSymbols
+        macOSUIScale = try c.decodeIfPresent(Double.self, forKey: .macOSUIScale) ?? 1.0
         enableSound = try c.decodeIfPresent(Bool.self, forKey: .enableSound) ?? false
         enableHaptics = try c.decodeIfPresent(Bool.self, forKey: .enableHaptics) ?? true
         applyDocumentStyleToApp = try c.decodeIfPresent(Bool.self, forKey: .applyDocumentStyleToApp) ?? true
