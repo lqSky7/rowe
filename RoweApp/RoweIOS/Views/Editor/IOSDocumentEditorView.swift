@@ -24,7 +24,6 @@ struct IOSDocumentEditorView: View {
 
     @Namespace private var editorSheetNS
     @State private var scrollState = IOSScrollStateBox()
-    @State private var scrollPosition = ScrollPosition()
     @State private var isBlockSelectionMode = false
     @State private var showStyleSheet = false
     @State private var styleSheetHeight: CGFloat = 436
@@ -810,23 +809,18 @@ struct IOSDocumentEditorView: View {
                 .padding(.top, 8)
                 .padding(.bottom, 160)
             }
-            .scrollPosition($scrollPosition)
-            .onScrollGeometryChange(for: Double.self) { geo in
-                max(0, Double(geo.contentOffset.y + geo.contentInsets.top))
-            } action: { _, newY in
-                guard !scrollState.isRestoringScroll else { return }
-                scrollState.currentScrollY = newY
-                DocumentScrollPositionStore.shared.save(offset: newY, for: document.id)
-            }
-            .onAppear {
-                restoreIOSScrollPosition(for: document.id)
-            }
-            .onChange(of: document.id) { oldId, newId in
+            .background(
+                IOSScrollControllerBridge(
+                    documentId: document.id,
+                    hasExplicitScrollTarget: pendingScrollBlockId != nil,
+                    scrollState: scrollState
+                )
+            )
+            .onChange(of: document.id) { oldId, _ in
                 store.flushPendingTextEdit()
                 focusedBlockId = nil
                 retiringFocusedBlockId = nil
                 DocumentScrollPositionStore.shared.save(offset: scrollState.currentScrollY, for: oldId, immediate: true)
-                restoreIOSScrollPosition(for: newId)
             }
             .onDisappear {
                 store.flushPendingTextEdit()
@@ -849,31 +843,79 @@ struct IOSDocumentEditorView: View {
         }
     }
 
-    private func restoreIOSScrollPosition(for docId: String) {
-        scrollState.activeDocumentId = docId
-        guard pendingScrollBlockId == nil else {
-            scrollState.isRestoringScroll = false
-            return
+    private struct IOSScrollControllerBridge: UIViewRepresentable {
+        let documentId: String
+        let hasExplicitScrollTarget: Bool
+        let scrollState: IOSScrollStateBox
+
+        func makeCoordinator() -> Coordinator {
+            Coordinator(scrollState: scrollState)
         }
-        let savedY = DocumentScrollPositionStore.shared.offset(for: docId)
-        scrollState.currentScrollY = savedY
-        scrollState.isRestoringScroll = true
-        if savedY > 1 {
-            DispatchQueue.main.async {
-                guard scrollState.activeDocumentId == docId else { return }
-                scrollPosition.scrollTo(y: CGFloat(savedY))
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
-                    guard scrollState.activeDocumentId == docId else { return }
-                    scrollPosition.scrollTo(y: CGFloat(savedY))
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                        if scrollState.activeDocumentId == docId {
-                            scrollState.isRestoringScroll = false
+
+        func makeUIView(context: Context) -> UIView {
+            let v = UIView(frame: .zero)
+            v.isHidden = true
+            v.isUserInteractionEnabled = false
+            return v
+        }
+
+        func updateUIView(_ uiView: UIView, context: Context) {
+            context.coordinator.attachIfNeeded(to: uiView, documentId: documentId, hasExplicitScrollTarget: hasExplicitScrollTarget)
+        }
+
+        @MainActor
+        final class Coordinator: NSObject {
+            let scrollState: IOSScrollStateBox
+            private weak var scrollView: UIScrollView?
+            private var offsetObserver: NSKeyValueObservation?
+            private var lastRestoredDocId: String?
+
+            init(scrollState: IOSScrollStateBox) {
+                self.scrollState = scrollState
+            }
+
+            func attachIfNeeded(to view: UIView, documentId: String, hasExplicitScrollTarget: Bool) {
+                if scrollView == nil {
+                    var cur: UIView? = view.superview
+                    while let v = cur {
+                        if let sv = v as? UIScrollView {
+                            scrollView = sv
+                            offsetObserver = sv.observe(\.contentOffset, options: [.new]) { [weak self, weak sv] _, _ in
+                                Task { @MainActor in
+                                    guard let self, let sv, !self.scrollState.isRestoringScroll else { return }
+                                    let y = max(0, Double(sv.contentOffset.y + sv.adjustedContentInset.top))
+                                    self.scrollState.currentScrollY = y
+                                    DocumentScrollPositionStore.shared.save(offset: y, for: self.scrollState.activeDocumentId)
+                                }
+                            }
+                            break
                         }
+                        cur = v.superview
                     }
                 }
+
+                guard lastRestoredDocId != documentId else { return }
+                lastRestoredDocId = documentId
+                scrollState.activeDocumentId = documentId
+
+                guard !hasExplicitScrollTarget, let sv = scrollView else {
+                    scrollState.isRestoringScroll = false
+                    return
+                }
+                let savedY = DocumentScrollPositionStore.shared.offset(for: documentId)
+                scrollState.currentScrollY = savedY
+                guard savedY > 1 else {
+                    scrollState.isRestoringScroll = false
+                    return
+                }
+                scrollState.isRestoringScroll = true
+                DispatchQueue.main.async { [weak self, weak sv] in
+                    guard let self, let sv, self.scrollState.activeDocumentId == documentId else { return }
+                    let targetY = max(0, CGFloat(savedY) - sv.adjustedContentInset.top)
+                    sv.setContentOffset(CGPoint(x: sv.contentOffset.x, y: targetY), animated: false)
+                    self.scrollState.isRestoringScroll = false
+                }
             }
-        } else {
-            scrollState.isRestoringScroll = false
         }
     }
 
@@ -2720,8 +2762,28 @@ private struct IOSBlockRowView: View, Equatable {
         }
     }
 
+    private static let iosTableWidthCache: NSCache<NSString, NSArray> = {
+        let c = NSCache<NSString, NSArray>()
+        c.countLimit = 256
+        return c
+    }()
+
     private func computedIOSTableColumnWidths(table: TableData, evaluated: [[EvaluatedTableCell]]?) -> [CGFloat] {
         let colCount = table.cells.first?.count ?? 1
+        var hasher = Hasher()
+        hasher.combine(table.hasHeaderRow)
+        hasher.combine(table.hasHeaderColumn)
+        hasher.combine(table.cells.count)
+        hasher.combine(colCount)
+        for r in 0..<table.cells.count {
+            for c in 0..<min(colCount, table.cells[r].count) {
+                hasher.combine(table.cells[r][c].rawContent)
+            }
+        }
+        let key = "\(block.id)-\(hasher.finalize())" as NSString
+        if let cached = Self.iosTableWidthCache.object(forKey: key) as? [CGFloat], cached.count == colCount {
+            return cached
+        }
         let baseMin: CGFloat = colCount <= 2 ? 156 : 124
         let maxColWidth: CGFloat = 320
         let regularFont = UIFont.systemFont(ofSize: 13.5, weight: .regular)
@@ -2743,6 +2805,7 @@ private struct IOSBlockRowView: View, Equatable {
                 widths[colIdx] = min(maxColWidth, max(widths[colIdx], needed))
             }
         }
+        Self.iosTableWidthCache.setObject(widths as NSArray, forKey: key)
         return widths
     }
 
@@ -3660,10 +3723,10 @@ private struct IOSBlockTextView: UIViewRepresentable {
         if let req = caretRequest, req.blockId == block.id, context.coordinator.lastHandledRequestId != req.id {
             context.coordinator.lastHandledRequestId = req.id
             if !isDisabled {
-                uiView.focusPreservingScroll(caretOffset: req.utf16Offset)
+                uiView.requestDeferredFocus(caretOffset: req.utf16Offset)
             }
         } else if isFocused && !uiView.isFirstResponder && !isDisabled {
-            uiView.focusPreservingScroll(caretOffset: uiView.pendingCaretOffset)
+            uiView.requestDeferredFocus(caretOffset: uiView.focusCoordinator.pendingCaretOffset)
         } else if isDisabled && uiView.isFirstResponder {
             uiView.resignFirstResponder()
         }
@@ -3848,8 +3911,23 @@ private final class RoweIOSUITextView: UITextView {
     weak var coordinator: IOSBlockTextView.Coordinator?
     var currentFont: UIFont = UIFont.systemFont(ofSize: 15.5)
     var currentTextStyle: BlockTextStyle = .body
-    var pendingFocusOnAttach: Bool = false
-    var pendingCaretOffset: Int? = nil
+    var focusCoordinator = IOSEditorFocusScrollCoordinator()
+    var pendingFocusOnAttach: Bool {
+        get { focusCoordinator.pendingFocusOnAttach }
+        set { if newValue { focusCoordinator.requestFocus(caretOffset: focusCoordinator.pendingCaretOffset) } }
+    }
+    var pendingCaretOffset: Int? {
+        get { focusCoordinator.pendingCaretOffset }
+        set { if focusCoordinator.pendingFocusOnAttach { focusCoordinator.requestFocus(caretOffset: newValue) } }
+    }
+
+    func requestDeferredFocus(caretOffset: Int?) {
+        focusCoordinator.requestFocus(caretOffset: caretOffset)
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.focusCoordinator.pendingFocusOnAttach else { return }
+            self.focusPreservingScroll(caretOffset: self.focusCoordinator.pendingCaretOffset)
+        }
+    }
     private var cachedWidth: CGFloat = -1
     private var cachedHeight: CGFloat?
 
@@ -4215,9 +4293,14 @@ private struct IOSCachedDocumentImageView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(pageInkColor.opacity(0.05)))
             } else {
+                let probedSize = RoweImageDimensionProbe.probeBase64(base64)
+                let maxH: CGFloat = largeDocumentImages ? 680 : 300
+                let aspect = probedSize.map { max(1, $0.width) / max(1, $0.height) } ?? 1.6
+                let placeholderW = maxH * aspect
+                let placeholderH = probedSize != nil ? min(maxH, placeholderW / max(0.2, aspect)) : 200
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .fill(pageInkColor.opacity(0.06))
-                    .frame(height: 180)
+                    .frame(maxWidth: placeholderW, minHeight: placeholderH, maxHeight: placeholderH)
                     .overlay(ProgressView())
             }
         }

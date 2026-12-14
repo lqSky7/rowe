@@ -62,7 +62,17 @@ enum IOSTheme {
         }
     }
 
+    private static let uiFontCache: NSCache<NSString, UIFont> = {
+        let c = NSCache<NSString, UIFont>()
+        c.countLimit = 256
+        return c
+    }()
+
     static func uiFont(for style: BlockTextStyle, family: FontFamily, isBold: Bool = false, isItalic: Bool = false, isCode: Bool = false) -> UIFont {
+        let key = "\(style.rawValue)-\(family.rawValue)-\(isBold ? 1 : 0)-\(isItalic ? 1 : 0)-\(isCode ? 1 : 0)" as NSString
+        if let hit = uiFontCache.object(forKey: key) {
+            return hit
+        }
         let size: CGFloat = {
             switch style {
             case .title: 27
@@ -113,6 +123,7 @@ enum IOSTheme {
         if isItalic, let italicDesc = font.fontDescriptor.withSymbolicTraits([font.fontDescriptor.symbolicTraits, .traitItalic]) {
             font = UIFont(descriptor: italicDesc, size: font.pointSize)
         }
+        uiFontCache.setObject(font, forKey: key)
         return font
     }
 }

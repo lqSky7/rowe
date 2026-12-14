@@ -1380,6 +1380,18 @@ struct RoweStaticBlockTextView: NSViewRepresentable {
 }
 
 final class RoweStaticTextNSView: NSView {
+    nonisolated(unsafe) private static let sharedAttributedCache: NSCache<NSNumber, NSAttributedString> = {
+        let c = NSCache<NSNumber, NSAttributedString>()
+        c.countLimit = 1024
+        return c
+    }()
+
+    nonisolated(unsafe) private static let sharedHeightCache: NSCache<NSString, NSNumber> = {
+        let c = NSCache<NSString, NSNumber>()
+        c.countLimit = 2048
+        return c
+    }()
+
     private let textStorage = NSTextStorage()
     private let layoutManager = NSLayoutManager()
     private let textContainer = NSTextContainer(size: NSSize(width: 400, height: CGFloat.greatestFiniteMagnitude))
@@ -1397,6 +1409,8 @@ final class RoweStaticTextNSView: NSView {
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
         textContainer.lineFragmentPadding = 2
         layoutManager.addTextContainer(textContainer)
         textStorage.addLayoutManager(layoutManager)
@@ -1444,15 +1458,22 @@ final class RoweStaticTextNSView: NSView {
             isCode: block.isInlineCode
         )
 
-        let attributed = RoweBlockTextView.buildSharedAttributedString(
-            for: block,
-            fontFamily: fontFamily,
-            textColor: textColor,
-            isStruckCompletedTask: isStruckCompletedTask,
-            strikeFraction: isStruckCompletedTask ? 1.0 : 0.0,
-            omitParagraphStyle: false,
-            useSwiftUILineSpacing: false
-        )
+        let sigKey = NSNumber(value: sig)
+        let attributed: NSAttributedString
+        if let hit = Self.sharedAttributedCache.object(forKey: sigKey) {
+            attributed = hit
+        } else {
+            attributed = RoweBlockTextView.buildSharedAttributedString(
+                for: block,
+                fontFamily: fontFamily,
+                textColor: textColor,
+                isStruckCompletedTask: isStruckCompletedTask,
+                strikeFraction: isStruckCompletedTask ? 1.0 : 0.0,
+                omitParagraphStyle: false,
+                useSwiftUILineSpacing: false
+            )
+            Self.sharedAttributedCache.setObject(attributed, forKey: sigKey)
+        }
         let prevHeight = cachedHeight
         textStorage.setAttributedString(attributed)
         cachedHeight = nil
@@ -1471,6 +1492,14 @@ final class RoweStaticTextNSView: NSView {
         if let h = cachedHeight, width > 0, abs(width - cachedWidth) < 0.5 {
             return h
         }
+        let roundedW = Int(round(width))
+        let hKey = "\(lastSignature)-\(roundedW)" as NSString
+        if width > 0, let hit = Self.sharedHeightCache.object(forKey: hKey) {
+            let h = CGFloat(hit.doubleValue)
+            cachedWidth = width
+            cachedHeight = h
+            return h
+        }
         let targetWidth = max(20, width)
         if abs(textContainer.containerSize.width - targetWidth) > 0.5 {
             textContainer.containerSize = NSSize(width: targetWidth, height: CGFloat.greatestFiniteMagnitude)
@@ -1485,6 +1514,9 @@ final class RoweStaticTextNSView: NSView {
         )
         cachedWidth = width
         cachedHeight = h
+        if width > 0 {
+            Self.sharedHeightCache.setObject(NSNumber(value: Double(h)), forKey: hKey)
+        }
         return h
     }
 

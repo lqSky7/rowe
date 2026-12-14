@@ -448,7 +448,7 @@ struct BlockRowView: View, Equatable {
                                 Image(systemName: "function")
                                     .font(.system(size: 11, weight: .medium))
                                     .foregroundStyle(pageInkColor.opacity(0.45))
-                                ScrollView(.horizontal, showsIndicators: false) {
+                                RowePassThroughHorizontalScrollContainer(showsIndicators: false) {
                                     RoweMathView(latex: latex, fontSize: 15.5, inkColor: pageInkColor)
                                         .padding(.vertical, 2)
                                 }
@@ -896,7 +896,7 @@ struct BlockRowView: View, Equatable {
             let colWidths = computedTableColumnWidths(table: table, evaluated: evaluated)
             let totalGridWidth = colWidths.reduce(0, +) + 28
             let activeCoord = editingCellCoord
-            let showControls = activeCoord != nil || isHovered || isActiveBlock
+            let showControls = activeCoord != nil
 
             VStack(alignment: .leading, spacing: 6) {
                 if showControls {
@@ -904,7 +904,19 @@ struct BlockRowView: View, Equatable {
                         .transition(.opacity)
                 }
 
-                ScrollView(.horizontal, showsIndicators: true) {
+                if activeCoord == nil {
+                    RoweStaticTableView(
+                        table: table,
+                        evaluated: evaluated,
+                        colWidths: colWidths,
+                        inkColor: resolvedNSColor,
+                        onTapCell: { row, col in
+                            HapticsManager.shared.tap()
+                            focusTableCell(TableCellCoord(row: row, col: col), in: table)
+                        }
+                    )
+                } else {
+                RowePassThroughHorizontalScrollContainer(showsIndicators: true) {
                     VStack(alignment: .leading, spacing: 0) {
                         HStack(alignment: .top, spacing: 4) {
                             VStack(spacing: 0) {
@@ -1149,6 +1161,7 @@ struct BlockRowView: View, Equatable {
                         .opacity(showControls ? 1.0 : 0.35)
                         .help("Add Row")
                     }
+                }
                 }
             }
             .padding(.vertical, 6)
@@ -1410,7 +1423,7 @@ struct BlockRowView: View, Equatable {
 
                 switch collection.viewMode {
                 case .table:
-                    ScrollView(.horizontal, showsIndicators: true) {
+                    RowePassThroughHorizontalScrollContainer(showsIndicators: true) {
                         VStack(alignment: .leading, spacing: 0) {
                             HStack(spacing: 0) {
                                 Text("#")
@@ -1606,7 +1619,7 @@ struct BlockRowView: View, Equatable {
                 case .kanban:
                     let groupCol = collection.columns.first(where: { $0.type == .singleSelect }) ?? collection.columns.first
                     let groups = Array(Set(visibleRows.compactMap { row in groupCol.flatMap { row.values[$0.id] } })).sorted()
-                    ScrollView(.horizontal, showsIndicators: false) {
+                    RowePassThroughHorizontalScrollContainer(showsIndicators: false) {
                         HStack(alignment: .top, spacing: 12) {
                             ForEach(groups, id: \.self) { group in
                                 VStack(alignment: .leading, spacing: 8) {
@@ -1769,11 +1782,14 @@ private struct MacCachedDocumentImageView: View {
                 .frame(maxWidth: 360, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(pageInkColor.opacity(0.05)))
             } else {
+                let probedSize = RoweImageDimensionProbe.probeBase64(base64)
                 let knownAspect = MacDocumentImageAspectCache.shared.aspect(for: cacheId)
+                    ?? probedSize.map { max(1, $0.width) / max(1, $0.height) }
                 let maxH: CGFloat = largeDocumentImages ? 820 : 320
-                let maxW: CGFloat = largeDocumentImages ? 680 : 440
-                let placeholderW = knownAspect.map { min(maxW, maxH * $0) } ?? (largeDocumentImages ? 520 : 320)
-                let placeholderH = knownAspect.map { min(maxH, placeholderW / max(0.2, $0)) } ?? 200
+                let maxW: CGFloat = largeDocumentImages ? .infinity : 440
+                let aspect = knownAspect ?? 1.6
+                let placeholderW = min(maxW, maxH * aspect)
+                let placeholderH = knownAspect != nil ? min(maxH, placeholderW / max(0.2, aspect)) : 200
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(pageInkColor.opacity(0.06))
                     .frame(maxWidth: placeholderW, minHeight: placeholderH, maxHeight: placeholderH)
@@ -1796,6 +1812,249 @@ private struct MacCachedDocumentImageView: View {
             }
             cgImage = decoded
             failedToDecode = (decoded == nil)
+        }
+    }
+}
+
+/// Horizontal-only `NSScrollView` wrapper that forwards all vertical `scrollWheel` events directly
+/// to the outer document `NSScrollView`, eliminating trackpad scroll resistance over tables & collections.
+final class RowePassThroughHorizontalNSScrollView: NSScrollView {
+    override func scrollWheel(with event: NSEvent) {
+        let canScrollH = (documentView?.frame.width ?? 0) > contentView.bounds.width + 1
+        if !canScrollH || abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX) {
+            nextResponder?.scrollWheel(with: event)
+            return
+        }
+        super.scrollWheel(with: event)
+    }
+}
+
+private struct RowePassThroughHorizontalScrollContainer<Content: View>: NSViewRepresentable {
+    let showsIndicators: Bool
+    @ViewBuilder let content: () -> Content
+
+    func makeNSView(context: Context) -> RowePassThroughHorizontalNSScrollView {
+        let sv = RowePassThroughHorizontalNSScrollView()
+        sv.drawsBackground = false
+        sv.hasHorizontalScroller = showsIndicators
+        sv.hasVerticalScroller = false
+        sv.autohidesScrollers = true
+        sv.usesPredominantAxisScrolling = true
+        let hosting = NSHostingView(rootView: content())
+        let fit = hosting.fittingSize
+        hosting.frame = NSRect(origin: .zero, size: fit)
+        sv.documentView = hosting
+        return sv
+    }
+
+    func updateNSView(_ sv: RowePassThroughHorizontalNSScrollView, context: Context) {
+        if let hosting = sv.documentView as? NSHostingView<Content> {
+            hosting.rootView = content()
+            let fit = hosting.fittingSize
+            if abs(hosting.frame.size.width - fit.width) > 0.5 || abs(hosting.frame.size.height - fit.height) > 0.5 {
+                hosting.frame = NSRect(origin: .zero, size: fit)
+                sv.invalidateIntrinsicContentSize()
+            }
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: RowePassThroughHorizontalNSScrollView, context: Context) -> CGSize? {
+        guard let hosting = nsView.documentView as? NSHostingView<Content> else { return nil }
+        let fit = hosting.fittingSize
+        let w = proposal.width ?? fit.width
+        return CGSize(width: w, height: fit.height)
+    }
+}
+
+/// Pure CoreGraphics static table renderer for inactive macOS tables (zero SwiftUI cell subviews).
+private struct RoweStaticTableView: NSViewRepresentable {
+    let table: TableData
+    let evaluated: [[EvaluatedTableCell]]?
+    let colWidths: [CGFloat]
+    let inkColor: NSColor
+    let onTapCell: (Int, Int) -> Void
+
+    func makeNSView(context: Context) -> RowePassThroughHorizontalNSScrollView {
+        let sv = RowePassThroughHorizontalNSScrollView()
+        sv.drawsBackground = false
+        sv.hasHorizontalScroller = true
+        sv.hasVerticalScroller = false
+        sv.autohidesScrollers = true
+        sv.usesPredominantAxisScrolling = true
+        let docView = RoweStaticTableNSView()
+        docView.onTapCell = onTapCell
+        docView.update(table: table, evaluated: evaluated, colWidths: colWidths, inkColor: inkColor)
+        sv.documentView = docView
+        return sv
+    }
+
+    func updateNSView(_ sv: RowePassThroughHorizontalNSScrollView, context: Context) {
+        if let docView = sv.documentView as? RoweStaticTableNSView {
+            docView.onTapCell = onTapCell
+            docView.update(table: table, evaluated: evaluated, colWidths: colWidths, inkColor: inkColor)
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: RowePassThroughHorizontalNSScrollView, context: Context) -> CGSize? {
+        guard let docView = nsView.documentView as? RoweStaticTableNSView else { return nil }
+        let w = proposal.width ?? docView.totalSize.width
+        return CGSize(width: w, height: docView.totalSize.height)
+    }
+}
+
+final class RoweStaticTableNSView: NSView {
+    private var table: TableData = TableData()
+    private var evaluated: [[EvaluatedTableCell]]?
+    private var colWidths: [CGFloat] = []
+    private var rowHeights: [CGFloat] = []
+    private var inkColor: NSColor = .labelColor
+    private(set) var totalSize: CGSize = .zero
+    var onTapCell: ((Int, Int) -> Void)?
+
+    private let gutterW: CGFloat = 28
+    private let headerH: CGFloat = 22
+    private let minRowH: CGFloat = 30
+
+    private var lastTableSig: Int = 0
+
+    override var isFlipped: Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func update(table: TableData, evaluated: [[EvaluatedTableCell]]?, colWidths: [CGFloat], inkColor: NSColor) {
+        var hasher = Hasher()
+        hasher.combine(table.cells.count)
+        hasher.combine(colWidths.count)
+        hasher.combine(table.hasHeaderRow)
+        hasher.combine(table.hasHeaderColumn)
+        hasher.combine(evaluated?.count ?? 0)
+        for r in 0..<table.cells.count {
+            for c in 0..<table.cells[r].count {
+                hasher.combine(table.cells[r][c].rawContent)
+            }
+        }
+        let sig = hasher.finalize()
+        if sig == lastTableSig && !rowHeights.isEmpty {
+            return
+        }
+        lastTableSig = sig
+        self.table = table
+        self.evaluated = evaluated
+        self.colWidths = colWidths
+        self.inkColor = inkColor
+
+        let rowCount = table.cells.count
+        var heights: [CGFloat] = []
+        heights.reserveCapacity(rowCount)
+        var totalH = headerH
+        for _ in 0..<rowCount {
+            heights.append(minRowH)
+            totalH += minRowH
+        }
+        self.rowHeights = heights
+        let totalW = gutterW + colWidths.reduce(0, +)
+        self.totalSize = CGSize(width: totalW, height: totalH)
+        if frame.size != totalSize {
+            frame = NSRect(origin: .zero, size: totalSize)
+        }
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard !rowHeights.isEmpty, !colWidths.isEmpty else { return }
+        let borderColor = NSColor.labelColor.withAlphaComponent(0.12)
+        let headerBg = NSColor.labelColor.withAlphaComponent(0.055)
+        let gutterBg = NSColor.labelColor.withAlphaComponent(0.025)
+        let regFont = NSFont.systemFont(ofSize: 13, weight: .regular)
+        let hdrFont = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        let gutterFont = NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .medium)
+        let colHdrFont = NSFont.systemFont(ofSize: 10, weight: .medium)
+
+        // Column header strip
+        gutterBg.setFill()
+        NSRect(x: 0, y: 0, width: totalSize.width, height: headerH).fill()
+
+        var x: CGFloat = gutterW
+        let letters = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+        for (cIdx, cw) in colWidths.enumerated() {
+            let label = cIdx < letters.count ? String(letters[cIdx]) : "C\(cIdx + 1)"
+            let attr: [NSAttributedString.Key: Any] = [.font: colHdrFont, .foregroundColor: inkColor.withAlphaComponent(0.45)]
+            let sz = (label as NSString).size(withAttributes: attr)
+            (label as NSString).draw(at: NSPoint(x: x + (cw - sz.width) * 0.5, y: (headerH - sz.height) * 0.5), withAttributes: attr)
+            x += cw
+        }
+
+        var y: CGFloat = headerH
+        for rIdx in 0..<table.cells.count {
+            let rh = rowHeights[rIdx]
+            if y + rh < dirtyRect.minY || y > dirtyRect.maxY {
+                y += rh
+                continue
+            }
+            gutterBg.setFill()
+            NSRect(x: 0, y: y, width: gutterW, height: rh).fill()
+            let rLabel = "\(rIdx + 1)" as NSString
+            let rAttr: [NSAttributedString.Key: Any] = [.font: gutterFont, .foregroundColor: inkColor.withAlphaComponent(0.42)]
+            let rSz = rLabel.size(withAttributes: rAttr)
+            rLabel.draw(at: NSPoint(x: (gutterW - rSz.width) * 0.5, y: y + (rh - rSz.height) * 0.5), withAttributes: rAttr)
+
+            var cx = gutterW
+            let row = table.cells[rIdx]
+            for cIdx in 0..<min(colWidths.count, row.count) {
+                let cw = colWidths[cIdx]
+                let cellRect = NSRect(x: cx, y: y, width: cw, height: rh)
+                let isHeader = (rIdx == 0 && table.hasHeaderRow) || (cIdx == 0 && table.hasHeaderColumn)
+                if isHeader {
+                    headerBg.setFill()
+                    cellRect.fill()
+                }
+                borderColor.setStroke()
+                NSBezierPath.stroke(cellRect)
+
+                let text = (evaluated != nil && rIdx < evaluated!.count && cIdx < evaluated![rIdx].count)
+                    ? evaluated![rIdx][cIdx].displayText
+                    : row[cIdx].rawContent
+                if !text.isEmpty {
+                    let fg = text.hasPrefix("#") ? NSColor.systemRed : inkColor
+                    let attrs: [NSAttributedString.Key: Any] = [
+                        .font: isHeader ? hdrFont : regFont,
+                        .foregroundColor: fg
+                    ]
+                    let textRect = NSRect(x: cx + 10, y: y + 7, width: max(1, cw - 20), height: max(1, rh - 14))
+                    (text as NSString).draw(with: textRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attrs)
+                }
+                cx += cw
+            }
+            y += rh
+        }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        let pt = convert(event.locationInWindow, from: nil)
+        guard pt.y >= headerH, pt.x >= gutterW else { return }
+        var y = headerH
+        var hitRow = -1
+        for (rIdx, rh) in rowHeights.enumerated() {
+            if pt.y >= y && pt.y < y + rh {
+                hitRow = rIdx
+                break
+            }
+            y += rh
+        }
+        guard hitRow >= 0 else { return }
+        var x = gutterW
+        for (cIdx, cw) in colWidths.enumerated() {
+            if pt.x >= x && pt.x < x + cw {
+                onTapCell?(hitRow, cIdx)
+                return
+            }
+            x += cw
         }
     }
 }
