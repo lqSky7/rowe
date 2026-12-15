@@ -135,13 +135,23 @@
   }
 
   function looksLikePointsLine(line) {
-    return /^(\d+(?:\.\d+)?\s*(?:points?|pts?)|no points)$/i.test((line || "").trim());
+    return /^(\d+(?:\.\d+)?(?:\s*\/\s*\d+(?:\.\d+)?)?\s*(?:points?|pts?)|no points)$/i.test((line || "").trim());
+  }
+
+  function looksLikeCompletedLine(line) {
+    const s = (line || "").trim();
+    if (!s) return false;
+    // Graded score e.g. "10/10 points", "8 / 10", or explicit turned-in/returned markers
+    if (/^\d+(?:\.\d+)?\s*\/\s*\d+(?:\.\d+)?(?:\s*(?:points?|pts?))?$/i.test(s)) return true;
+    if (/^(turned in|handed in|submitted|returned|graded|completed)\b/i.test(s)) return true;
+    if (/\b(turned in|handed in|returned)\b/i.test(s)) return true;
+    return false;
   }
 
   function looksLikeDueLine(line) {
     const s = (line || "").trim();
     if (!s || s.length > 100) return false;
-    return /^due\b/i.test(s) || /\bdue\s+at\s+\d/i.test(s) || /^turned in\b/i.test(s) || /^submitted\b/i.test(s);
+    return /^due\b/i.test(s) || /\bdue\s+at\s+\d/i.test(s) || /^turned in\b/i.test(s) || /^handed in\b/i.test(s) || /^submitted\b/i.test(s);
   }
 
   function looksLikeAvatarInitials(line) {
@@ -238,30 +248,94 @@
     return lines;
   }
 
+  function tabStatusFromText(raw) {
+    const txt = (raw || "").trim().toLowerCase();
+    if (!txt || txt.length > 36) return "";
+    if (txt === "completed" || txt.startsWith("completed ") || txt.includes("turned in") || txt.includes("handed in")) {
+      return "completed";
+    }
+    if (txt === "past due" || txt.startsWith("past due ") || txt === "overdue" || txt === "missing") {
+      return "past_due";
+    }
+    if (txt === "forthcoming" || txt.startsWith("forthcoming ") || txt === "upcoming" || txt.startsWith("upcoming ") || txt === "assigned") {
+      return "forthcoming";
+    }
+    return "";
+  }
+
   function detectActiveTabStatus() {
-    const tabEls = queryAllDeep(
-      document.body,
-      (el) =>
-        el.getAttribute("role") === "tab" ||
-        el.hasAttribute("aria-selected") ||
-        el.hasAttribute("aria-pressed")
-    );
-    for (const el of tabEls) {
-      const selected =
+    // 1. Check URL / hash hints first if explicit
+    const hrefLower = (window.location.href || "").toLowerCase();
+    if (hrefLower.includes("tab=completed") || hrefLower.includes("/completed")) return "completed";
+    if (hrefLower.includes("tab=pastdue") || hrefLower.includes("past_due") || hrefLower.includes("/pastdue")) return "past_due";
+
+    // 2. Find all candidate tab elements (Forthcoming / Past due / Completed) across DOM & Shadow DOM
+    const candidates = queryAllDeep(document.body, (el) => {
+      const role = el.getAttribute("role");
+      const tag = el.tagName;
+      if (role === "tab" || tag === "BUTTON" || tag === "A" || el.hasAttribute("aria-selected") || el.hasAttribute("aria-pressed")) {
+        return tabStatusFromText(el.textContent) !== "";
+      }
+      return false;
+    });
+
+    // 2a. Explicit ARIA / data selection attributes
+    for (const el of candidates) {
+      const status = tabStatusFromText(el.textContent);
+      if (!status) continue;
+      if (
         el.getAttribute("aria-selected") === "true" ||
-        el.getAttribute("aria-pressed") === "true";
-      if (!selected) continue;
-      const txt = (el.textContent || "").trim().toLowerCase();
-      if (txt.includes("completed") || txt.includes("turned in") || txt.includes("graded")) {
-        return "completed";
-      }
-      if (txt.includes("past due") || txt.includes("overdue") || txt.includes("missing")) {
-        return "past_due";
-      }
-      if (txt.includes("forthcoming") || txt.includes("upcoming") || txt.includes("assigned")) {
-        return "forthcoming";
+        el.getAttribute("aria-pressed") === "true" ||
+        el.getAttribute("aria-current") === "page" ||
+        el.getAttribute("aria-current") === "true" ||
+        el.getAttribute("data-selected") === "true" ||
+        el.getAttribute("data-active") === "true"
+      ) {
+        return status;
       }
     }
+
+    // 2b. Fluent UI roving tabindex (only active tab has tabindex="0" while sibling tabs have tabindex="-1")
+    const hasNegativeSibling = candidates.some((el) => el.getAttribute("tabindex") === "-1");
+    if (hasNegativeSibling) {
+      for (const el of candidates) {
+        if (el.getAttribute("tabindex") === "0") {
+          const status = tabStatusFromText(el.textContent);
+          if (status) return status;
+        }
+      }
+    }
+
+    // 2c. Class name or visual active underline / fontWeight comparison among the 3 tabs
+    let bestStatus = "";
+    let bestScore = 0;
+    for (const el of candidates) {
+      const status = tabStatusFromText(el.textContent);
+      if (!status) continue;
+      let score = 0;
+      const cls = String(el.className || "").toLowerCase();
+      if (cls.includes("selected") || cls.includes("active") || cls.includes("current")) score += 5;
+      try {
+        const st = window.getComputedStyle(el);
+        const bw = parseFloat(st.borderBottomWidth || "0");
+        if (bw >= 1.5 && st.borderBottomStyle !== "none") score += 4;
+        const fw = parseInt(st.fontWeight || "400", 10);
+        if (fw >= 600) score += 2;
+      } catch {}
+      if (score > bestScore) {
+        bestScore = score;
+        bestStatus = status;
+      }
+    }
+    if (bestStatus) return bestStatus;
+
+    // 2d. Page-level checkmark / completed indicators when we couldn't identify tab buttons
+    const completedCheckmarks = queryAllDeep(document.body, (el) => {
+      const label = (el.getAttribute("aria-label") || el.getAttribute("title") || "").toLowerCase();
+      return label.includes("turned in") || label.includes("handed in") || label.includes("completed assignment");
+    });
+    if (completedCheckmarks.length > 0) return "completed";
+
     return "forthcoming";
   }
 
@@ -300,13 +374,19 @@
       }
       if (!title || title.length < 2 || title.length > 260) continue;
 
-      // Look forward up to 3 lines for course name and points
+      // Look forward up to 3 lines for course name, points, and completed/graded markers
       let courseName = "";
       let points = "";
+      let cardLooksCompleted = looksLikeCompletedLine(line);
       for (let fwd = 1; fwd <= 3 && i + fwd < lines.length; fwd++) {
         const cand = lines[i + fwd];
         if (looksLikeDueLine(cand) || parseDateHeaderText(cand) !== null) break;
         if (looksLikeAvatarInitials(cand)) break; // Start of next card
+        if (looksLikeCompletedLine(cand)) {
+          cardLooksCompleted = true;
+          if (looksLikePointsLine(cand)) points = cand;
+          continue;
+        }
         if (looksLikePointsLine(cand)) {
           points = cand;
           continue;
@@ -345,7 +425,7 @@
       }
 
       let status = activeStatus;
-      if (/^turned in\b|^submitted\b/i.test(line)) {
+      if (cardLooksCompleted) {
         status = "completed";
       }
 
@@ -376,24 +456,51 @@
 
     const merged = new Map();
     const apiByTitleCourse = new Map();
+    const apiByTitleOnly = new Map();
 
+    // Index API-captured items; only proactively include API items that are
+    // explicitly completed OR explicitly confirmedActive (never unverified mixed-list items!)
     for (const [k, item] of apiCapturedByKey.entries()) {
-      merged.set(k, item);
       const tc = `${(item.courseName || "").trim().toLowerCase()}|${(item.title || "").trim().toLowerCase()}`;
+      const tOnly = (item.title || "").trim().toLowerCase();
       apiByTitleCourse.set(tc, item);
+      if (tOnly && !apiByTitleOnly.has(tOnly)) apiByTitleOnly.set(tOnly, item);
+      if (item.status === "completed" || item.confirmedActive === true) {
+        merged.set(k, { ...item });
+      }
     }
 
+    // Merge DOM-visible assignments (authoritative for whichever tab the user is viewing!)
     for (const domItem of domItems) {
       const tc = `${(domItem.courseName || "").trim().toLowerCase()}|${(domItem.title || "").trim().toLowerCase()}`;
-      if (apiByTitleCourse.has(tc)) {
-        const existing = apiByTitleCourse.get(tc);
+      const tOnly = (domItem.title || "").trim().toLowerCase();
+      const apiMatch = apiByTitleCourse.get(tc) || apiByTitleOnly.get(tOnly);
+
+      if (apiMatch) {
+        const key = assignmentKey(apiMatch);
+        const existing = merged.get(key) || { ...apiMatch };
         if (!existing.courseName && domItem.courseName) existing.courseName = domItem.courseName;
         if (!existing.points && domItem.points) existing.points = domItem.points;
-        continue;
-      }
-      const key = assignmentKey(domItem);
-      if (!merged.has(key)) {
-        merged.set(key, domItem);
+        if (!existing.dueAt && domItem.dueAt) {
+          existing.dueAt = domItem.dueAt;
+          existing.dueDate = domItem.dueDate;
+          existing.dueTime = domItem.dueTime;
+        }
+        // Completed ALWAYS wins over forthcoming/past_due
+        if (domItem.status === "completed" || existing.status === "completed") {
+          existing.status = "completed";
+        } else {
+          existing.status = domItem.status;
+        }
+        merged.set(key, existing);
+      } else {
+        const key = assignmentKey(domItem);
+        const prev = merged.get(key);
+        if (prev && (prev.status === "completed" || domItem.status === "completed")) {
+          merged.set(key, { ...prev, ...domItem, status: "completed" });
+        } else {
+          merged.set(key, domItem);
+        }
       }
     }
 

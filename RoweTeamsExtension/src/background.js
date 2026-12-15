@@ -237,18 +237,51 @@ function assignmentCacheKey(a) {
   return `tc:${(a.courseName || "").trim().toLowerCase()}|${(a.title || "").trim().toLowerCase()}`;
 }
 
+function assignmentTitleKey(a) {
+  return (a.title || "").trim().toLowerCase();
+}
+
+function assignmentTitleCourseKey(a) {
+  return `${(a.courseName || "").trim().toLowerCase()}|${assignmentTitleKey(a)}`;
+}
+
 async function handleCapturedAssignments(incoming, todayDate, force = false) {
   const state = await loadState();
   const cache = { ...state.cachedAssignments };
   const nowIso = new Date().toISOString();
 
+  // Build reverse lookup so an incoming item with/without externalId updates any existing entry cleanly
+  const findExistingCacheKey = (item) => {
+    const primary = assignmentCacheKey(item);
+    if (cache[primary]) return primary;
+    const tc = assignmentTitleCourseKey(item);
+    const tOnly = assignmentTitleKey(item);
+    for (const [k, existing] of Object.entries(cache)) {
+      if (assignmentTitleCourseKey(existing) === tc) return k;
+      if (tOnly && assignmentTitleKey(existing) === tOnly && (!item.courseName || !existing.courseName)) {
+        return k;
+      }
+    }
+    return primary;
+  };
+
   for (const item of incoming || []) {
     if (!item || !item.title || !item.title.trim()) continue;
-    const key = assignmentCacheKey(item);
-    const prev = cache[key] || {};
-    cache[key] = {
+    const existingKey = findExistingCacheKey(item);
+    const prev = cache[existingKey] || {};
+    const targetKey = item.externalId ? assignmentCacheKey(item) : existingKey;
+    if (targetKey !== existingKey) {
+      delete cache[existingKey];
+    }
+    // Completed ALWAYS wins so a turned-in assignment never reverts to forthcoming
+    const mergedStatus =
+      item.status === "completed" || prev.status === "completed"
+        ? "completed"
+        : item.status || prev.status || "forthcoming";
+    cache[targetKey] = {
       ...prev,
       ...item,
+      status: mergedStatus,
       courseName: item.courseName || prev.courseName || "",
       points: item.points || prev.points || "",
       dueAt: item.dueAt || prev.dueAt || "",
@@ -358,9 +391,10 @@ async function scrapeAllOpenTeamsTabs() {
   return { captured, scannedTabs, scannedFrames };
 }
 
-// Install/startup: register periodic alarm & immediately scan any already-open Teams tabs
+// Install/startup: register periodic alarm, drop stale cache from pre-1.0.2, & scan open Teams tabs
 chrome.runtime.onInstalled.addListener(async () => {
   chrome.alarms.create(ALARM_NAME, { periodInMinutes: 15 });
+  await chrome.storage.local.set({ cachedAssignments: {}, lastSyncedFingerprint: "" });
   const { captured } = await scrapeAllOpenTeamsTabs();
   if (captured.length > 0) {
     await handleCapturedAssignments(captured, getLocalTodayKey(), false);

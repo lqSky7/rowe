@@ -221,6 +221,20 @@ func (h *TeamsIntegrationHandler) syncAssignments(ctx context.Context, userID st
 		Items:    make([]teamsSyncTaskSummary, 0, len(req.Assignments)),
 	}
 
+	// Deduplicate incoming assignments by title+course so completed ALWAYS overrides forthcoming
+	completedIncomingByTC := make(map[string]bool)
+	completedIncomingByTitle := make(map[string]bool)
+	for _, raw := range req.Assignments {
+		if normalizeTeamsStatus(raw.Status) == "completed" {
+			t := strings.ToLower(strings.TrimSpace(raw.Title))
+			c := strings.ToLower(strings.TrimSpace(raw.CourseName))
+			if t != "" {
+				completedIncomingByTC[c+"|"+t] = true
+				completedIncomingByTitle[t] = true
+			}
+		}
+	}
+
 	seenIncoming := make(map[string]bool)
 
 	for _, raw := range req.Assignments {
@@ -236,6 +250,10 @@ func (h *TeamsIntegrationHandler) syncAssignments(ctx context.Context, userID st
 		seenIncoming[extID] = true
 
 		status := normalizeTeamsStatus(raw.Status)
+		tcNorm := strings.ToLower(course) + "|" + strings.ToLower(title)
+		if status != "completed" && (completedIncomingByTC[tcNorm] || (course == "" && completedIncomingByTitle[strings.ToLower(title)])) {
+			status = "completed"
+		}
 		deadlinePtr, deadlineDayPtr := parseTeamsDue(raw.DueAt, raw.DueDate, raw.DueTime)
 		notes := buildTeamsAssignmentNotes(course, raw.DueTime, raw.Points)
 		extURL := strings.TrimSpace(raw.URL)
@@ -250,6 +268,11 @@ func (h *TeamsIntegrationHandler) syncAssignments(ctx context.Context, userID st
 				isCanceled = true
 			}
 			for _, ref := range pendingByKey[k] {
+				// Guard title-only fallback so two different courses with the same assignment title never collide
+				if strings.HasPrefix(k, "t:") && course != "" && ref.block.Task != nil && strings.TrimSpace(ref.block.Task.CourseName) != "" &&
+					!strings.EqualFold(strings.TrimSpace(ref.block.Task.CourseName), course) {
+					continue
+				}
 				refKey := ref.docID + "|" + ref.block.ID
 				if !seenRef[refKey] {
 					seenRef[refKey] = true
@@ -567,6 +590,7 @@ func teamsMatchKeys(externalID, title, course, source string) []string {
 	if normTitle != "" && (normalizeTaskSource(source) == "teams" || strings.HasPrefix(strings.ToLower(strings.TrimSpace(externalID)), "teams:")) {
 		normCourse := strings.ToLower(strings.TrimSpace(course))
 		keys = append(keys, "tc:"+normCourse+"|"+normTitle)
+		keys = append(keys, "t:"+normTitle)
 	}
 	return keys
 }

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Rowe — Teams Deadlines",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Silently scrapes Microsoft Teams assignment deadlines and syncs them into Rowe as persistent daily repeating tasks that auto-pin under 3 days.",
   "icons": {
     "16": "icons/icon16.png",
