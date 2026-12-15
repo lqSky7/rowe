@@ -184,6 +184,9 @@ struct IOSCalendarTasksView: View {
             return isToday
         }
         let pendingTasks = livePendingTasks + dayExitingDeleted
+        let pinnedPendingTasks = pendingTasks.filter { $0.block.task?.isEffectivelyPinned(on: day) == true }
+        let pinnedPendingIds = Set(pinnedPendingTasks.map(\.block.id))
+        let regularPendingTasks = pendingTasks.filter { !pinnedPendingIds.contains($0.block.id) }
         let finishedTasks = dayTasks.filter {
             ($0.block.task?.state ?? .pending) != .pending && !lingeringTaskIds.contains($0.block.id)
         }
@@ -299,9 +302,73 @@ struct IOSCalendarTasksView: View {
                 .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: pendingHabits.map { "\($0.id)|\($0.updatedAt.timeIntervalSince1970)" })
             }
 
-            if !pendingTasks.isEmpty {
+            if !pinnedPendingTasks.isEmpty {
+                VStack(spacing: 6) {
+                    ForEach(pinnedPendingTasks) { item in
+                        let isHiddenForReveal = downsyncWaveCoordinator?.shouldHidePendingReveal(item.block.id) == true
+                        let isHidden = (flightCoordinator?.shouldHideRow(item.block.id) == true) || isHiddenForReveal
+                        let isDropTarget = dropTargetedTaskId == item.block.id
+
+                        VStack(spacing: 0) {
+                            if isDropTarget {
+                                Capsule()
+                                    .fill(selectedAccent)
+                                    .frame(height: 2.5)
+                                    .padding(.horizontal, 18)
+                                    .padding(.bottom, 4)
+                                    .transition(.opacity)
+                            }
+
+                            IOSTaskRow(
+                                store: store,
+                                item: item,
+                                referenceDay: day,
+                                hideCheckboxForFlight: flightCoordinator?.shouldHideCheckbox(item.block.id) == true,
+                                holdContentForUnfurl: flightCoordinator?.shouldHoldRowForUnfurl(item.block.id) == true,
+                                onSelectTask: {
+                                    IOSHaptics.shared.tap()
+                                    onEditTask(item)
+                                }
+                            ) { newState in
+                                handleTaskStateChange(item: item, newState: newState)
+                            }
+                            .equatable()
+                        }
+                        .dropDestination(for: String.self) { items, _ in
+                            guard let raw = items.first, raw.hasPrefix("task:") else { return false }
+                            let sourceId = String(raw.dropFirst("task:".count))
+                            IOSHaptics.shared.snap()
+                            withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+                                store.reorderOrRescheduleTask(sourceBlockId: sourceId, targetBlockId: item.block.id, targetDay: day)
+                            }
+                            dropTargetedTaskId = nil
+                            return true
+                        } isTargeted: { targeted in
+                            if targeted && dropTargetedTaskId != item.block.id {
+                                IOSHaptics.shared.tap()
+                            }
+                            withAnimation(.easeInOut(duration: 0.14)) {
+                                dropTargetedTaskId = targeted ? item.block.id : (dropTargetedTaskId == item.block.id ? nil : dropTargetedTaskId)
+                            }
+                        }
+                        .opacity(isHidden ? 0 : 1)
+                        .scaleEffect(isHiddenForReveal ? 0.90 : 1.0)
+                        .blur(radius: isHiddenForReveal ? 6 : 0)
+                        .offset(y: isHiddenForReveal ? -6 : 0)
+                        .onGeometryChange(for: CGRect.self) { proxy in
+                            proxy.frame(in: .global)
+                        } action: { frame in
+                            flightCoordinator?.reportRowFrame(frame, for: item.block.id)
+                        }
+                        .transition(.roweUnblur)
+                    }
+                }
+                .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: pinnedPendingTasks.map(taskVisualSignature))
+            }
+
+            if !regularPendingTasks.isEmpty {
                 VStack(spacing: 2) {
-                    ForEach(pendingTasks) { item in
+                    ForEach(regularPendingTasks) { item in
                         let isDownsynced = downsyncWaveCoordinator?.highlightedTaskIds.contains(item.block.id) == true
                         let isHiddenForReveal = downsyncWaveCoordinator?.shouldHidePendingReveal(item.block.id) == true
                         let isHidden = (flightCoordinator?.shouldHideRow(item.block.id) == true) || isHiddenForReveal
@@ -320,6 +387,7 @@ struct IOSCalendarTasksView: View {
                             IOSTaskRow(
                                 store: store,
                                 item: item,
+                                referenceDay: day,
                                 hideCheckboxForFlight: flightCoordinator?.shouldHideCheckbox(item.block.id) == true,
                                 holdContentForUnfurl: flightCoordinator?.shouldHoldRowForUnfurl(item.block.id) == true,
                                 onSelectTask: {
@@ -338,8 +406,12 @@ struct IOSCalendarTasksView: View {
                             .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: flightCoordinator?.isEditingRow(item.block.id) == true)
                             .draggable("task:\(item.block.id)") {
                                 HStack(spacing: 8) {
-                                    RoweIcon("checkmark.square", size: 13, weight: .semibold)
-                                        .foregroundStyle(selectedAccent)
+                                    if item.block.task?.isTeamsTask == true {
+                                        RoweTeamsIcon(size: 14)
+                                    } else {
+                                        RoweIcon("checkmark.square", size: 13, weight: .semibold)
+                                            .foregroundStyle(selectedAccent)
+                                    }
                                     Text(item.block.content.isEmpty ? "Task" : String(item.block.content.prefix(40)))
                                         .font(.system(size: 14, weight: .medium))
                                         .lineLimit(1)
@@ -378,7 +450,7 @@ struct IOSCalendarTasksView: View {
                         .transition(.roweUnblur)
                     }
                 }
-                .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: pendingTasks.map(taskVisualSignature))
+                .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: regularPendingTasks.map(taskVisualSignature))
             }
 
             if showCompleted && totalFinishedCount > 0 {
@@ -531,7 +603,11 @@ struct IOSCalendarTasksView: View {
             ($0.block.task?.state ?? .pending) == .pending || lingeringTaskIds.contains($0.block.id)
         }
         let livePendingIds = Set(livePending.map(\.block.id))
-        let pending = livePending + exitingDeletedTasks.filter { !livePendingIds.contains($0.block.id) }
+        let todayStart = Calendar.current.startOfDay(for: Date())
+        let combinedPending = livePending + exitingDeletedTasks.filter { !livePendingIds.contains($0.block.id) }
+        let pinnedAllPending = combinedPending.filter { $0.block.task?.isEffectivelyPinned(on: todayStart) == true }
+        let pinnedAllIds = Set(pinnedAllPending.map(\.block.id))
+        let pending = pinnedAllPending + combinedPending.filter { !pinnedAllIds.contains($0.block.id) }
         let completed = allTasks.filter {
             ($0.block.task?.state ?? .pending) != .pending && !lingeringTaskIds.contains($0.block.id)
         }
@@ -621,7 +697,11 @@ struct IOSCalendarTasksView: View {
         let rep = item.block.task?.repeatRule?.frequency.rawValue ?? ""
         let notes = item.block.task?.notes.isEmpty == false ? "1" : "0"
         let rem = item.block.task?.reminderDate != nil ? "1" : "0"
-        return "\(item.id)|\(item.block.content)|\(state)|\(imgs)|\(rep)|\(notes)|\(rem)"
+        let pin = (item.block.task?.isPinned ?? false) ? "1" : "0"
+        let autoPin = item.block.task?.autoPinWithinDays.map(String.init) ?? ""
+        let dl = item.block.task?.deadlineDate.map { String(Int($0.timeIntervalSince1970)) } ?? ""
+        let src = item.block.task?.source?.rawValue ?? ""
+        return "\(item.id)|\(item.block.content)|\(state)|\(imgs)|\(rep)|\(notes)|\(rem)|\(pin)|\(autoPin)|\(dl)|\(src)"
     }
 
     private func handleTaskStateChange(item: ResolvedTaskItem, newState: TaskCompletionState) {
@@ -708,6 +788,7 @@ struct IOSTaskRow: View, Equatable {
             && lhs.item.documentId == rhs.item.documentId
             && lhs.item.isInbox == rhs.item.isInbox
             && lhs.item.block == rhs.item.block
+            && Calendar.current.isDate(lhs.referenceDay, inSameDayAs: rhs.referenceDay)
             && lhs.hideCheckboxForFlight == rhs.hideCheckboxForFlight
             && lhs.holdContentForUnfurl == rhs.holdContentForUnfurl
     }
@@ -715,6 +796,7 @@ struct IOSTaskRow: View, Equatable {
     @Environment(\.colorScheme) private var colorScheme
     @Bindable var store: WorkspaceStore
     let item: ResolvedTaskItem
+    var referenceDay: Date = Calendar.current.startOfDay(for: Date())
     var hideCheckboxForFlight: Bool = false
     var holdContentForUnfurl: Bool = false
     var onSelectTask: (() -> Void)? = nil
@@ -734,16 +816,35 @@ struct IOSTaskRow: View, Equatable {
         Color(hex: store.settings.accentColor.resolvedHex(isDark: colorScheme == .dark))
     }
 
+    private var isTeamsTask: Bool {
+        item.block.task?.isTeamsTask ?? false
+    }
+
+    private var isEffectivelyPinned: Bool {
+        item.block.task?.isEffectivelyPinned(on: referenceDay) ?? false
+    }
+
+    private var showPinnedHighlight: Bool {
+        isEffectivelyPinned && state == .pending
+    }
+
+    private var rowAccent: Color {
+        if isTeamsTask && showPinnedHighlight {
+            return RoweTeamsBrand.accentColor(isDark: colorScheme == .dark)
+        }
+        return selectedAccent
+    }
+
     private var checkboxGlowColor: Color {
         if redFlash { return Color.red.opacity(0.50) }
-        if accentFlash { return selectedAccent.opacity(0.50) }
+        if accentFlash { return rowAccent.opacity(0.50) }
         if state == .canceled { return Color.red.opacity(0.24) }
-        if state == .completed { return selectedAccent.opacity(0.24) }
+        if state == .completed { return rowAccent.opacity(0.24) }
         return .clear
     }
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             ZStack {
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(checkboxGlowColor)
@@ -755,20 +856,20 @@ struct IOSTaskRow: View, Equatable {
                     .fill(
                         redFlash || state == .canceled
                             ? Color.red
-                            : (state == .completed ? selectedAccent : Color.clear)
+                            : (state == .completed ? rowAccent : Color.clear)
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 5.5, style: .continuous)
                             .strokeBorder(
                                 redFlash || state == .canceled
                                     ? Color.red
-                                    : (state == .completed ? Color.clear : Color.primary.opacity(0.35)),
+                                    : (state == .completed ? Color.clear : (showPinnedHighlight ? rowAccent.opacity(0.65) : Color.primary.opacity(0.35))),
                                 lineWidth: 1.4
                             )
                     )
                 if state == .completed && !redFlash {
                     RoweIcon("checkmark", size: 10.5, weight: .bold)
-                        .foregroundStyle(store.settings.accentColor.prefersDarkForeground(isDark: colorScheme == .dark) ? Color.black.opacity(0.88) : Color.white)
+                        .foregroundStyle((isTeamsTask ? false : store.settings.accentColor.prefersDarkForeground(isDark: colorScheme == .dark)) ? Color.black.opacity(0.88) : Color.white)
                         .transition(.scale(scale: 0.4).combined(with: .opacity))
                 } else if state == .canceled || redFlash {
                     RoweIcon("xmark", size: 10, weight: .bold)
@@ -803,16 +904,40 @@ struct IOSTaskRow: View, Equatable {
             }
 
             HStack(spacing: 8) {
+                if isTeamsTask {
+                    RoweTeamsIcon(size: 17)
+                }
+
                 AnimatedStrikethroughText(
                     item.block.content.isEmpty ? "Untitled Task" : item.block.content,
                     isStruck: state != .pending,
                     strikeColor: state == .canceled ? Color.red.opacity(0.85) : .secondary,
-                    font: .system(size: 16, weight: .medium),
+                    font: .system(size: 16, weight: showPinnedHighlight ? .semibold : .medium),
                     lineLimit: 2,
                     reduceMotion: store.settings.reduceAnimations
                 )
 
                 Spacer(minLength: 6)
+
+                if let deadlineLabel = item.block.task?.deadlineCountdownLabel(from: referenceDay) {
+                    Text(deadlineLabel)
+                        .font(.system(size: 11, weight: showPinnedHighlight ? .semibold : .medium))
+                        .foregroundStyle(showPinnedHighlight ? rowAccent : Color.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(
+                            Capsule()
+                                .fill(showPinnedHighlight ? rowAccent.opacity(colorScheme == .dark ? 0.22 : 0.15) : Color.primary.opacity(0.08))
+                        )
+                        .lineLimit(1)
+                        .transition(.scale(scale: 0.82).combined(with: .opacity))
+                }
+
+                if showPinnedHighlight {
+                    RoweIcon("pin.fill", size: 11.5)
+                        .foregroundStyle(rowAccent)
+                        .transition(.scale(scale: 0.78).combined(with: .opacity))
+                }
 
                 if let imgs = item.block.task?.attachedImagesBase64, !imgs.isEmpty {
                     HStack(spacing: 3) {
@@ -830,9 +955,9 @@ struct IOSTaskRow: View, Equatable {
 
                 if item.block.task?.repeatRule != nil {
                     RoweIcon("repeat", size: 11.5)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(showPinnedHighlight ? rowAccent.opacity(0.88) : Color.secondary)
                         .padding(5)
-                        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.08)))
+                        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(showPinnedHighlight ? rowAccent.opacity(0.14) : Color.primary.opacity(0.08)))
                         .transition(.scale(scale: 0.78).combined(with: .opacity))
                 }
 
@@ -845,20 +970,43 @@ struct IOSTaskRow: View, Equatable {
             .offset(x: holdContentForUnfurl ? -10 : 0)
             .animation(
                 IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations),
-                value: "\(item.block.content)|\(item.block.task?.attachedImagesBase64.count ?? 0)|\(item.block.task?.repeatRule?.frequency.rawValue ?? "")|\(item.block.task?.notes.isEmpty ?? true)"
+                value: "\(item.block.content)|\(item.block.task?.attachedImagesBase64.count ?? 0)|\(item.block.task?.repeatRule?.frequency.rawValue ?? "")|\(item.block.task?.notes.isEmpty ?? true)|\(showPinnedHighlight)"
             )
             .contentShape(Rectangle())
             .onTapGesture {
                 onSelectTask?()
             }
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 9)
+        .padding(.horizontal, showPinnedHighlight ? 14 : 18)
+        .padding(.vertical, showPinnedHighlight ? 11 : 9)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(showPinnedHighlight ? rowAccent.opacity(colorScheme == .dark ? 0.18 : 0.12) : Color.clear)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(
+                            showPinnedHighlight ? rowAccent.opacity(colorScheme == .dark ? 0.38 : 0.28) : Color.clear,
+                            lineWidth: showPinnedHighlight ? 0.9 : 0
+                        )
+                )
+        )
+        .padding(.horizontal, showPinnedHighlight ? 10 : 0)
         .onChange(of: state) { _, newState in
             animateRemoteStateTransition(to: newState)
         }
         .contextMenu {
             Section {
+                Button(isEffectivelyPinned ? "Unpin Task" : "Pin Task", systemImage: isEffectivelyPinned ? "pin.slash" : "pin") {
+                    IOSHaptics.shared.tap()
+                    withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                        store.setTaskPinned(docId: item.documentId, blockId: item.block.id, isPinned: !isEffectivelyPinned)
+                    }
+                }
+                if let urlStr = item.block.task?.externalURL, let url = URL(string: urlStr) {
+                    Button("Open in Teams", systemImage: "arrow.up.right.square") {
+                        UIApplication.shared.open(url)
+                    }
+                }
                 Menu("Schedule Task", systemImage: "calendar") {
                     Button("Today", systemImage: "sun.max") {
                         updateTaskMeta { $0.scheduleDate = Calendar.current.startOfDay(for: Date()) }

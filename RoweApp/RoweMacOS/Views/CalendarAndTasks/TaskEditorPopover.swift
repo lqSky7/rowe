@@ -197,6 +197,8 @@ struct TaskEditorPopover: View {
     @State private var reminderDate: Date?
     @State private var repeatRule: RepeatRule?
     @State private var attachedImages: [String]
+    @State private var isPinned: Bool
+    @State private var didManuallyTogglePin: Bool = false
     @State private var showSchedulePicker = false
     @State private var showDeadlinePicker = false
     @State private var popoverFrame: CGRect = .zero
@@ -226,6 +228,7 @@ struct TaskEditorPopover: View {
             _reminderDate = State(initialValue: nil)
             _repeatRule = State(initialValue: nil)
             _attachedImages = State(initialValue: [])
+            _isPinned = State(initialValue: false)
         case .edit(let item):
             _text = State(initialValue: item.block.content)
             _taskState = State(initialValue: item.block.task?.state ?? .pending)
@@ -234,20 +237,57 @@ struct TaskEditorPopover: View {
             _reminderDate = State(initialValue: item.block.task?.reminderDate)
             _repeatRule = State(initialValue: item.block.task?.repeatRule)
             _attachedImages = State(initialValue: item.block.task?.attachedImagesBase64 ?? [])
+            _isPinned = State(initialValue: item.block.task?.isEffectivelyPinned() ?? false)
         }
+    }
+
+    private var isTeamsTask: Bool {
+        existingItem?.block.task?.isTeamsTask ?? false
+    }
+
+    private var pinAccentColor: Color {
+        if isTeamsTask {
+            return RoweTeamsBrand.accentColor(isDark: colorScheme == .dark)
+        }
+        return Color(hex: store.settings.accentColor.resolvedHex(isDark: colorScheme == .dark))
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 HStack(spacing: 6) {
-                    RoweIcon("doc.text", size: 12.5)
-                        .foregroundStyle(.secondary)
-                    Text(existingItem.map { $0.isInbox ? "Inbox" : $0.documentTitle } ?? "Inbox")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(.secondary)
+                    if isTeamsTask {
+                        RoweTeamsIcon(size: 14)
+                        Text(existingItem?.block.task?.courseName?.isEmpty == false ? existingItem!.block.task!.courseName! : "Microsoft Teams")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(RoweTeamsBrand.accentColor(isDark: colorScheme == .dark))
+                            .lineLimit(1)
+                    } else {
+                        RoweIcon("doc.text", size: 12.5)
+                            .foregroundStyle(.secondary)
+                        Text(existingItem.map { $0.isInbox ? "Inbox" : $0.documentTitle } ?? "Inbox")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 Spacer()
+                if let urlStr = existingItem?.block.task?.externalURL, let url = URL(string: urlStr) {
+                    Button {
+                        NSWorkspace.shared.open(url)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text("Open in Teams")
+                                .font(.system(size: 11.5, weight: .medium))
+                            RoweIcon("arrow.up.right", size: 9.5, weight: .semibold)
+                        }
+                        .foregroundStyle(RoweTeamsBrand.accentColor(isDark: colorScheme == .dark))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(RoweTeamsBrand.accentColor(isDark: colorScheme == .dark).opacity(0.14)))
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
                 Button {
                     HapticsManager.shared.tap()
                     commitAndClose()
@@ -401,6 +441,31 @@ struct TaskEditorPopover: View {
                 .buttonStyle(.plain)
                 .help("Attach Image (or paste ⌘V)")
 
+                Button {
+                    HapticsManager.shared.tap()
+                    didManuallyTogglePin = true
+                    withAnimation(CraftTheme.microSpring(reduceMotion: store.settings.reduceAnimations)) {
+                        isPinned.toggle()
+                    }
+                    if existingItem != nil { persistExistingChanges() }
+                } label: {
+                    HStack(spacing: 5) {
+                        RoweIcon(isPinned ? "pin.fill" : "pin", size: 12)
+                        Text(isPinned ? "Pinned" : "Pin")
+                            .font(.system(size: 13, weight: isPinned ? .semibold : .regular))
+                    }
+                    .foregroundStyle(isPinned ? pinAccentColor : Color.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(
+                        Capsule()
+                            .fill(isPinned ? pinAccentColor.opacity(colorScheme == .dark ? 0.20 : 0.14) : Color.clear)
+                    )
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help(isPinned ? "Unpin task from top of list" : "Pin task to top of list (below Habits)")
+
                 Spacer()
 
                 let isDark = colorScheme == .dark
@@ -503,6 +568,12 @@ struct TaskEditorPopover: View {
             meta.reminderDate = reminderDate
             meta.repeatRule = repeatRule
             meta.attachedImagesBase64 = attachedImages
+            if didManuallyTogglePin {
+                meta.isPinned = isPinned
+                if !isPinned {
+                    meta.autoPinWithinDays = nil
+                }
+            }
             meta.applyStateTransition(to: taskState)
             block.task = meta
         }
@@ -539,7 +610,8 @@ struct TaskEditorPopover: View {
                     scheduleDate: scheduleDate,
                     deadlineDate: deadlineDate,
                     repeatRule: repeatRule,
-                    attachedImagesBase64: attachedImages
+                    attachedImagesBase64: attachedImages,
+                    isPinned: isPinned
                 )
                 if reminderDate != nil || taskState != .pending {
                     store.updateBlock(in: created.documentId, blockId: created.block.id) { blk in

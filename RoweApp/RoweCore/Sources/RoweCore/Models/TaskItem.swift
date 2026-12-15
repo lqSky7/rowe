@@ -9,28 +9,82 @@ public enum RepeatFrequency: String, Codable, CaseIterable, Sendable {
     case yearly = "Yearly"
 }
 
+public enum TaskSource: String, Codable, CaseIterable, Hashable, Sendable {
+    case teams = "teams"
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = (try? container.decode(String.self))?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        switch raw {
+        case "teams", "microsoft_teams", "ms_teams":
+            self = .teams
+        default:
+            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unknown TaskSource: \(raw)")
+        }
+    }
+}
+
 public struct RepeatRule: Codable, Hashable, Sendable {
     public var frequency: RepeatFrequency
     public var weekdayIndex: Int?
     public var startDate: Date?
+    /// Optional inclusive end date (calendar day). When set, daily/recurring tasks stop spawning
+    /// after this calendar day and preserve any fixed `deadlineDate` verbatim instead of shifting it.
+    public var endDate: Date?
 
-    public init(frequency: RepeatFrequency, weekdayIndex: Int? = nil, startDate: Date? = nil) {
+    public init(
+        frequency: RepeatFrequency,
+        weekdayIndex: Int? = nil,
+        startDate: Date? = nil,
+        endDate: Date? = nil
+    ) {
         self.frequency = frequency
         self.weekdayIndex = weekdayIndex
         self.startDate = startDate
+        self.endDate = endDate
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case frequency, weekdayIndex, startDate, endDate
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        frequency = try c.decode(RepeatFrequency.self, forKey: .frequency)
+        weekdayIndex = try c.decodeIfPresent(Int.self, forKey: .weekdayIndex)
+        startDate = try c.decodeIfPresent(Date.self, forKey: .startDate)
+        endDate = try c.decodeIfPresent(Date.self, forKey: .endDate)
+    }
+
+    private static let untilDateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "d MMM"
+        return f
+    }()
+
     public var displayLabel: String {
-        switch frequency {
-        case .weekly:
-            if let weekday = weekdayIndex, (1...7).contains(weekday) {
-                let symbols = Calendar.current.weekdaySymbols
-                return "Weekly on \(symbols[weekday - 1])"
+        let base: String = {
+            switch frequency {
+            case .weekly:
+                if let weekday = weekdayIndex, (1...7).contains(weekday) {
+                    let symbols = Calendar.current.weekdaySymbols
+                    return "Weekly on \(symbols[weekday - 1])"
+                }
+                return "Weekly"
+            default:
+                return frequency.rawValue
             }
-            return "Weekly"
-        default:
-            return frequency.rawValue
+        }()
+        if let endDate {
+            return "\(base) until \(Self.untilDateFormatter.string(from: endDate))"
         }
+        return base
+    }
+
+    /// Returns true if `candidateDay` is strictly after the inclusive `endDate` calendar day.
+    public func isPastEndDate(_ candidateDay: Date, calendar: Calendar = .current) -> Bool {
+        guard let endDate else { return false }
+        return calendar.startOfDay(for: candidateDay) > calendar.startOfDay(for: endDate)
     }
 
     /// Computes the next calendar day strictly after `referenceDate` according to this repeat rule.
@@ -75,6 +129,19 @@ public struct TaskMetadata: Codable, Hashable, Sendable {
     public var notes: String
     public var isInbox: Bool
     public var attachedImagesBase64: [String]
+    /// Explicitly pinned to the top of the task list (directly below Habits).
+    public var isPinned: Bool
+    /// Automatically pins the task when fewer than `autoPinWithinDays` calendar days remain before `deadlineDate`
+    /// (e.g. `3` pins the task at 2 days left, 1 day left, due today, and overdue).
+    public var autoPinWithinDays: Int?
+    /// Optional external origin (e.g. `.teams` for Microsoft Teams Assignments).
+    public var source: TaskSource?
+    /// Stable external deduplication identifier (e.g. `teams:<assignment-id>`).
+    public var externalId: String?
+    /// Optional deep link back to the external assignment/item.
+    public var externalURL: String?
+    /// Optional course/class label for external assignments.
+    public var courseName: String?
 
     public init(
         state: TaskCompletionState = .pending,
@@ -85,7 +152,13 @@ public struct TaskMetadata: Codable, Hashable, Sendable {
         checkedDate: Date? = nil,
         notes: String = "",
         isInbox: Bool = false,
-        attachedImagesBase64: [String] = []
+        attachedImagesBase64: [String] = [],
+        isPinned: Bool = false,
+        autoPinWithinDays: Int? = nil,
+        source: TaskSource? = nil,
+        externalId: String? = nil,
+        externalURL: String? = nil,
+        courseName: String? = nil
     ) {
         self.state = state
         self.scheduleDate = scheduleDate
@@ -96,10 +169,17 @@ public struct TaskMetadata: Codable, Hashable, Sendable {
         self.notes = notes
         self.isInbox = isInbox
         self.attachedImagesBase64 = attachedImagesBase64
+        self.isPinned = isPinned
+        self.autoPinWithinDays = autoPinWithinDays
+        self.source = source
+        self.externalId = externalId
+        self.externalURL = externalURL
+        self.courseName = courseName
     }
 
     private enum CodingKeys: String, CodingKey {
         case state, scheduleDate, deadlineDate, reminderDate, repeatRule, checkedDate, notes, isInbox, attachedImagesBase64
+        case isPinned, autoPinWithinDays, source, externalId, externalURL, courseName
     }
 
     public init(from decoder: Decoder) throws {
@@ -113,6 +193,71 @@ public struct TaskMetadata: Codable, Hashable, Sendable {
         notes = try c.decodeIfPresent(String.self, forKey: .notes) ?? ""
         isInbox = try c.decodeIfPresent(Bool.self, forKey: .isInbox) ?? false
         attachedImagesBase64 = try c.decodeIfPresent([String].self, forKey: .attachedImagesBase64) ?? []
+        isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
+        autoPinWithinDays = try c.decodeIfPresent(Int.self, forKey: .autoPinWithinDays)
+        source = try? c.decodeIfPresent(TaskSource.self, forKey: .source)
+        externalId = try c.decodeIfPresent(String.self, forKey: .externalId)
+        externalURL = try c.decodeIfPresent(String.self, forKey: .externalURL)
+        courseName = try c.decodeIfPresent(String.self, forKey: .courseName)
+    }
+
+    public var isTeamsTask: Bool {
+        source == .teams
+    }
+
+    /// Calendar days from `referenceDate`'s start-of-day to `deadlineDate`'s start-of-day.
+    /// Returns `0` when due today, `1` when due tomorrow, negative when overdue.
+    public func daysUntilDeadline(from referenceDate: Date = Date(), calendar: Calendar = .current) -> Int? {
+        guard let deadlineDate else { return nil }
+        let refStart = calendar.startOfDay(for: referenceDate)
+        let dueStart = calendar.startOfDay(for: deadlineDate)
+        return calendar.dateComponents([.day], from: refStart, to: dueStart).day
+    }
+
+    /// True when the task is explicitly pinned OR within its `autoPinWithinDays` window before `deadlineDate`
+    /// (e.g., `autoPinWithinDays == 3` auto-pins when under 3 days remain: 2d, 1d, today, or overdue).
+    public func isEffectivelyPinned(on referenceDate: Date = Date(), calendar: Calendar = .current) -> Bool {
+        if isPinned { return true }
+        if let threshold = autoPinWithinDays, threshold > 0,
+           let days = daysUntilDeadline(from: referenceDate, calendar: calendar) {
+            return days < threshold
+        }
+        return false
+    }
+
+    private static let deadlineShortFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "d MMM"
+        return f
+    }()
+
+    private static let deadlineTimeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        return f
+    }()
+
+    /// Compact human-readable deadline badge label (e.g. "Due today 23:59", "Due tomorrow", "2d left", "Due 5 Jan", "Overdue").
+    public func deadlineCountdownLabel(from referenceDate: Date = Date(), calendar: Calendar = .current) -> String? {
+        guard let deadlineDate, let days = daysUntilDeadline(from: referenceDate, calendar: calendar) else {
+            return nil
+        }
+        let comps = calendar.dateComponents([.hour, .minute], from: deadlineDate)
+        let hasExplicitTime = (comps.hour ?? 0) != 0 || (comps.minute ?? 0) != 0
+        let timeSuffix = hasExplicitTime ? " \(Self.deadlineTimeFormatter.string(from: deadlineDate))" : ""
+        if days < 0 {
+            return days == -1 ? "Overdue 1d" : "Overdue \(-days)d"
+        }
+        switch days {
+        case 0:
+            return "Due today\(timeSuffix)"
+        case 1:
+            return "Due tomorrow\(timeSuffix)"
+        case 2...6:
+            return "\(days)d left"
+        default:
+            return "Due \(Self.deadlineShortFormatter.string(from: deadlineDate))"
+        }
     }
 
     /// Mirrors Craft's `realmSetTaskProperties`: fills `repeatRule.startDate` from `scheduleDate`

@@ -11,29 +11,37 @@ struct AllTasksView: View {
     @State private var lingeringTaskIds: Set<String> = []
     @State private var lingerTimers: [String: Task<Void, Never>] = [:]
 
+    private var selectedAccent: Color {
+        Color(hex: store.settings.accentColor.resolvedHex(isDark: colorScheme == .dark))
+    }
+
     private var filteredTasks: [ResolvedTaskItem] {
         let all = store.allTasks()
         let cal = Calendar.current
         let today = cal.startOfDay(for: Date())
+        let base: [ResolvedTaskItem]
         switch scope {
         case .inbox:
-            return all.filter {
+            base = all.filter {
                 $0.isInbox && (($0.block.task?.state ?? .pending) == .pending || lingeringTaskIds.contains($0.block.id))
             }
         case .active:
-            return all.filter {
+            base = all.filter {
                 ($0.block.task?.state ?? .pending) == .pending || lingeringTaskIds.contains($0.block.id)
             }
         case .upcoming:
-            return all.filter {
+            base = all.filter {
                 (($0.block.task?.state ?? .pending) == .pending || lingeringTaskIds.contains($0.block.id)) &&
                 ($0.block.task?.scheduleDate.map { $0 >= today } ?? false)
             }
         case .logbook:
             return all.filter { ($0.block.task?.state ?? .pending) != .pending && !lingeringTaskIds.contains($0.block.id) }
         case .all:
-            return all
+            base = all
         }
+        let pinned = base.filter { ($0.block.task?.state ?? .pending) == .pending && ($0.block.task?.isEffectivelyPinned(on: today) ?? false) }
+        let pinnedIds = Set(pinned.map(\.block.id))
+        return pinned + base.filter { !pinnedIds.contains($0.block.id) }
     }
 
     var body: some View {
@@ -161,13 +169,19 @@ struct AllTasksView: View {
 
                         ForEach(filteredTasks) { item in
                             let state = item.block.task?.state ?? .pending
+                            let isTeams = item.block.task?.isTeamsTask ?? false
+                            let isEffectivelyPinned = item.block.task?.isEffectivelyPinned(on: todayDate) ?? false
+                            let showPinnedHighlight = isEffectivelyPinned && state == .pending
+                            let pinAccent: Color = isTeams ? RoweTeamsBrand.accentColor(isDark: colorScheme == .dark) : selectedAccent
+                            let deadlineLabel = item.block.task?.deadlineCountdownLabel(from: todayDate)
                             let hideCheckboxForFlight = flightCoordinator?.shouldHideCheckbox(item.block.id) == true
                             let holdContentForUnfurl = flightCoordinator?.shouldHoldRowForUnfurl(item.block.id) == true
 
                             HStack(spacing: 10) {
                                 TaskCheckboxControl(
                                     state: state,
-                                    prefersDarkCheckmark: store.settings.accentColor.prefersDarkForeground(isDark: colorScheme == .dark)
+                                    prefersDarkCheckmark: isTeams ? false : store.settings.accentColor.prefersDarkForeground(isDark: colorScheme == .dark),
+                                    accentOverride: showPinnedHighlight ? pinAccent : nil
                                 ) { newState in
                                     handleTaskStateChange(item: item, newState: newState)
                                 }
@@ -178,23 +192,50 @@ struct AllTasksView: View {
                                     flightCoordinator?.reportCheckboxFrame(frame, for: item.block.id)
                                 }
 
+                                if isTeams {
+                                    RoweTeamsIcon(size: 15)
+                                }
+
                                 VStack(alignment: .leading, spacing: 2) {
                                     HStack(spacing: 6) {
                                         AnimatedStrikethroughText(
                                             item.block.content,
                                             isStruck: state != .pending && store.settings.completedTaskStyle == .strikethrough,
-                                            font: .system(size: 14),
+                                            font: .system(size: 14, weight: showPinnedHighlight ? .semibold : .regular),
                                             lineLimit: 1,
                                             reduceMotion: store.settings.reduceAnimations
                                         )
                                         ForEach(Array((item.block.task?.attachedImagesBase64 ?? []).enumerated()), id: \.offset) { idx, b64 in
                                             TaskImageChip(index: idx + 1, base64: b64)
                                         }
+                                        Spacer(minLength: 4)
+                                        if let deadlineLabel {
+                                            Text(deadlineLabel)
+                                                .font(.system(size: 11, weight: showPinnedHighlight ? .semibold : .medium))
+                                                .foregroundStyle(showPinnedHighlight ? pinAccent : Color.secondary)
+                                                .padding(.horizontal, 6.5)
+                                                .padding(.vertical, 2)
+                                                .background(
+                                                    Capsule()
+                                                        .fill(showPinnedHighlight ? pinAccent.opacity(colorScheme == .dark ? 0.22 : 0.14) : Color.primary.opacity(0.06))
+                                                )
+                                        }
+                                        if showPinnedHighlight {
+                                            RoweIcon("pin.fill", size: 10.5)
+                                                .foregroundStyle(pinAccent)
+                                        }
                                     }
                                     HStack(spacing: 8) {
-                                        Text(item.isInbox ? "Inbox" : item.documentTitle)
-                                            .font(.system(size: 11.5))
-                                            .foregroundStyle(.secondary)
+                                        if isTeams, let course = item.block.task?.courseName, !course.isEmpty {
+                                            Text(course)
+                                                .font(.system(size: 11.5))
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                        } else {
+                                            Text(item.isInbox ? "Inbox" : item.documentTitle)
+                                                .font(.system(size: 11.5))
+                                                .foregroundStyle(.secondary)
+                                        }
                                         if let sched = item.block.task?.scheduleDate {
                                             Text(sched.formatted(date: .abbreviated, time: .omitted))
                                                 .font(.system(size: 11.5))
@@ -212,15 +253,60 @@ struct AllTasksView: View {
                                     store.activeTaskEditor = .edit(item)
                                 }
                             }
-                            .padding(.horizontal, 24)
-                            .padding(.vertical, 8)
+                            .padding(.horizontal, showPinnedHighlight ? 14 : 24)
+                            .padding(.vertical, showPinnedHighlight ? 9 : 8)
+                            .background(
+                                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                    .fill(showPinnedHighlight ? pinAccent.opacity(colorScheme == .dark ? 0.17 : 0.12) : Color.clear)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                            .strokeBorder(
+                                                showPinnedHighlight ? pinAccent.opacity(colorScheme == .dark ? 0.36 : 0.26) : Color.clear,
+                                                lineWidth: showPinnedHighlight ? 0.9 : 0
+                                            )
+                                    )
+                            )
+                            .padding(.horizontal, showPinnedHighlight ? 14 : 0)
+                            .padding(.vertical, showPinnedHighlight ? 2.5 : 0)
                             .onGeometryChange(for: CGRect.self) { proxy in
                                 proxy.frame(in: .named("macWindowSpace"))
                             } action: { frame in
                                 flightCoordinator?.reportRowFrame(frame, for: item.block.id)
                             }
                             .overlay(alignment: .bottom) {
-                                Divider().opacity(0.25).padding(.horizontal, 24)
+                                if !showPinnedHighlight {
+                                    Divider().opacity(0.25).padding(.horizontal, 24)
+                                }
+                            }
+                            .contextMenu {
+                                Button {
+                                    HapticsManager.shared.tap()
+                                    withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                                        store.setTaskPinned(docId: item.documentId, blockId: item.block.id, isPinned: !isEffectivelyPinned)
+                                    }
+                                } label: {
+                                    Label(isEffectivelyPinned ? "Unpin Task" : "Pin Task", systemImage: isEffectivelyPinned ? "pin.slash" : "pin")
+                                }
+                                Button {
+                                    HapticsManager.shared.tap()
+                                    store.activeTaskEditor = .edit(item)
+                                } label: {
+                                    Label("Edit Task…", systemImage: "pencil")
+                                }
+                                if let urlStr = item.block.task?.externalURL, let url = URL(string: urlStr) {
+                                    Button {
+                                        NSWorkspace.shared.open(url)
+                                    } label: {
+                                        Label("Open in Teams", systemImage: "arrow.up.right.square")
+                                    }
+                                }
+                                Divider()
+                                Button(role: .destructive) {
+                                    HapticsManager.shared.taskCrossOutBuzz()
+                                    store.deleteBlock(in: item.documentId, blockId: item.block.id)
+                                } label: {
+                                    Label("Delete Task", systemImage: "trash")
+                                }
                             }
                         }
                     }

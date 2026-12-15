@@ -57,18 +57,25 @@ type roweRepeatRule struct {
 	Frequency    string     `json:"frequency"`
 	WeekdayIndex *int       `json:"weekdayIndex,omitempty"`
 	StartDate    *time.Time `json:"startDate,omitempty"`
+	EndDate      *time.Time `json:"endDate,omitempty"`
 }
 
 // Rowe block JSON schema matching RoweCore/Models/Block.swift
 type roweTaskMeta struct {
-	State        int             `json:"state"`
-	ScheduleDate *time.Time      `json:"scheduleDate,omitempty"`
-	CheckedDate  *time.Time      `json:"checkedDate,omitempty"`
-	DeadlineDate *time.Time      `json:"deadlineDate,omitempty"`
-	ReminderDate *time.Time      `json:"reminderDate,omitempty"`
-	RepeatRule   *roweRepeatRule `json:"repeatRule,omitempty"`
-	Notes        string          `json:"notes,omitempty"`
-	IsInbox      bool            `json:"isInbox"`
+	State             int             `json:"state"`
+	ScheduleDate      *time.Time      `json:"scheduleDate,omitempty"`
+	CheckedDate       *time.Time      `json:"checkedDate,omitempty"`
+	DeadlineDate      *time.Time      `json:"deadlineDate,omitempty"`
+	ReminderDate      *time.Time      `json:"reminderDate,omitempty"`
+	RepeatRule        *roweRepeatRule `json:"repeatRule,omitempty"`
+	Notes             string          `json:"notes,omitempty"`
+	IsInbox           bool            `json:"isInbox"`
+	IsPinned          bool            `json:"isPinned,omitempty"`
+	AutoPinWithinDays *int            `json:"autoPinWithinDays,omitempty"`
+	Source            string          `json:"source,omitempty"`
+	ExternalID        string          `json:"externalId,omitempty"`
+	ExternalURL       string          `json:"externalURL,omitempty"`
+	CourseName        string          `json:"courseName,omitempty"`
 }
 
 type roweClassCardStyle struct {
@@ -718,6 +725,15 @@ func (h *MCPHandler) toolSearchDocumentsPolicy(ctx context.Context, p accessPoli
 				continue
 			}
 			searchable := blk.Content
+			if blk.Task != nil {
+				searchable += " " + blk.Task.Notes + " " + blk.Task.CourseName
+				if isTaskEffectivelyPinned(blk.Task, time.Now().UTC()) {
+					searchable += " pinned"
+				}
+				if normalizeTaskSource(blk.Task.Source) == "teams" {
+					searchable += " teams microsoft assignment"
+				}
+			}
 			if blk.Kind == "image" {
 				searchable += " photo image"
 			} else if blk.Kind == "audio" {
@@ -2405,10 +2421,106 @@ func nextRepeatOccurrenceUTC(rule *roweRepeatRule, scheduleDate *time.Time, now 
 	return next.Format("2006-01-02"), next
 }
 
+func normalizeTaskSource(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "teams", "microsoft_teams", "ms_teams":
+		return "teams"
+	default:
+		return ""
+	}
+}
+
+func parseFlexibleTimestamp(raw string) (*time.Time, bool) {
+	clean := strings.TrimSpace(raw)
+	if clean == "" {
+		return nil, false
+	}
+	if strings.EqualFold(clean, "none") || strings.EqualFold(clean, "clear") {
+		return nil, true
+	}
+	if t, err := time.Parse(time.RFC3339Nano, clean); err == nil {
+		u := t.UTC()
+		return &u, true
+	}
+	if t, err := time.Parse(time.RFC3339, clean); err == nil {
+		u := t.UTC()
+		return &u, true
+	}
+	if strings.EqualFold(clean, "today") || strings.EqualFold(clean, "tomorrow") || strings.EqualFold(clean, "yesterday") {
+		_, d := resolveDateKey(clean)
+		return &d, true
+	}
+	if d, err := time.Parse("2006-01-02", clean); err == nil {
+		u := time.Date(d.Year(), d.Month(), d.Day(), 23, 59, 0, 0, time.UTC)
+		return &u, true
+	}
+	return nil, false
+}
+
+func parseFlexibleDayStart(raw string) (*time.Time, bool) {
+	clean := strings.TrimSpace(raw)
+	if clean == "" {
+		return nil, false
+	}
+	if strings.EqualFold(clean, "none") || strings.EqualFold(clean, "clear") {
+		return nil, true
+	}
+	if t, err := time.Parse(time.RFC3339Nano, clean); err == nil {
+		u := t.UTC()
+		d := time.Date(u.Year(), u.Month(), u.Day(), 0, 0, 0, 0, time.UTC)
+		return &d, true
+	}
+	if t, err := time.Parse(time.RFC3339, clean); err == nil {
+		u := t.UTC()
+		d := time.Date(u.Year(), u.Month(), u.Day(), 0, 0, 0, 0, time.UTC)
+		return &d, true
+	}
+	if strings.EqualFold(clean, "today") || strings.EqualFold(clean, "tomorrow") || strings.EqualFold(clean, "yesterday") {
+		_, d := resolveDateKey(clean)
+		return &d, true
+	}
+	if d, err := time.Parse("2006-01-02", clean); err == nil {
+		u := time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, time.UTC)
+		return &u, true
+	}
+	return nil, false
+}
+
+func isTaskEffectivelyPinned(meta *roweTaskMeta, ref time.Time) bool {
+	if meta == nil {
+		return false
+	}
+	if meta.IsPinned {
+		return true
+	}
+	if meta.AutoPinWithinDays != nil && *meta.AutoPinWithinDays > 0 && meta.DeadlineDate != nil {
+		refUTC := ref.UTC()
+		refStart := time.Date(refUTC.Year(), refUTC.Month(), refUTC.Day(), 0, 0, 0, 0, time.UTC)
+		dueUTC := meta.DeadlineDate.UTC()
+		dueStart := time.Date(dueUTC.Year(), dueUTC.Month(), dueUTC.Day(), 0, 0, 0, 0, time.UTC)
+		days := int(dueStart.Sub(refStart).Hours() / 24)
+		return days < *meta.AutoPinWithinDays
+	}
+	return false
+}
+
+func isDatePastRuleEnd(candidate time.Time, rule *roweRepeatRule) bool {
+	if rule == nil || rule.EndDate == nil {
+		return false
+	}
+	c := candidate.UTC()
+	e := rule.EndDate.UTC()
+	cDay := time.Date(c.Year(), c.Month(), c.Day(), 0, 0, 0, 0, time.UTC)
+	eDay := time.Date(e.Year(), e.Month(), e.Day(), 0, 0, 0, 0, time.UTC)
+	return cDay.After(eDay)
+}
+
 func (h *MCPHandler) toolListTasksPolicy(ctx context.Context, p accessPolicy, rawArgs json.RawMessage) (string, bool) {
 	var args struct {
 		Date             string `json:"date"`
 		IncludeCompleted *bool  `json:"include_completed"`
+		PinnedOnly       bool   `json:"pinned_only"`
+		Source           string `json:"source"`
 	}
 	_ = json.Unmarshal(rawArgs, &args)
 	includeDone := true
@@ -2419,6 +2531,7 @@ func (h *MCPHandler) toolListTasksPolicy(ctx context.Context, p accessPolicy, ra
 	if strings.TrimSpace(args.Date) != "" {
 		filterDate, _ = resolveDateKey(args.Date)
 	}
+	filterSource := normalizeTaskSource(args.Source)
 
 	docs, err := h.store.ListDocumentsSince(ctx, p.UserID, time.Time{})
 	if err != nil {
@@ -2426,14 +2539,24 @@ func (h *MCPHandler) toolListTasksPolicy(ctx context.Context, p accessPolicy, ra
 	}
 
 	type taskOut struct {
-		ID              string `json:"id"`
-		DocumentID      string `json:"documentId"`
-		Title           string `json:"title"`
-		State           string `json:"state"`
-		ScheduleDate    string `json:"scheduleDate,omitempty"`
-		RepeatFrequency string `json:"repeatFrequency,omitempty"`
-		Notes           string `json:"notes,omitempty"`
+		ID                  string `json:"id"`
+		DocumentID          string `json:"documentId"`
+		Title               string `json:"title"`
+		State               string `json:"state"`
+		ScheduleDate        string `json:"scheduleDate,omitempty"`
+		DeadlineDate        string `json:"deadlineDate,omitempty"`
+		RepeatFrequency     string `json:"repeatFrequency,omitempty"`
+		RepeatEndDate       string `json:"repeatEndDate,omitempty"`
+		IsPinned            bool   `json:"isPinned"`
+		IsEffectivelyPinned bool   `json:"isEffectivelyPinned"`
+		AutoPinWithinDays   *int   `json:"autoPinWithinDays,omitempty"`
+		Source              string `json:"source,omitempty"`
+		ExternalID          string `json:"externalId,omitempty"`
+		ExternalURL         string `json:"externalUrl,omitempty"`
+		CourseName          string `json:"courseName,omitempty"`
+		Notes               string `json:"notes,omitempty"`
 	}
+	now := time.Now().UTC()
 	var tasks []taskOut
 	for i := range docs {
 		d := &docs[i]
@@ -2450,16 +2573,38 @@ func (h *MCPHandler) toolListTasksPolicy(ctx context.Context, p accessPolicy, ra
 			}
 			st := 0
 			schedStr := ""
+			deadlineStr := ""
 			notes := ""
 			repeatFreq := ""
+			repeatEndStr := ""
+			isPinned := false
+			effPinned := false
+			var autoPin *int
+			src := ""
+			extID := ""
+			extURL := ""
+			course := ""
 			if blk.Task != nil {
 				st = blk.Task.State
 				notes = blk.Task.Notes
+				isPinned = blk.Task.IsPinned
+				effPinned = isTaskEffectivelyPinned(blk.Task, now)
+				autoPin = blk.Task.AutoPinWithinDays
+				src = normalizeTaskSource(blk.Task.Source)
+				extID = blk.Task.ExternalID
+				extURL = blk.Task.ExternalURL
+				course = blk.Task.CourseName
 				if blk.Task.RepeatRule != nil {
 					repeatFreq = blk.Task.RepeatRule.Frequency
+					if blk.Task.RepeatRule.EndDate != nil {
+						repeatEndStr = blk.Task.RepeatRule.EndDate.UTC().Format("2006-01-02")
+					}
 				}
 				if blk.Task.ScheduleDate != nil {
 					schedStr = blk.Task.ScheduleDate.UTC().Format("2006-01-02")
+				}
+				if blk.Task.DeadlineDate != nil {
+					deadlineStr = blk.Task.DeadlineDate.UTC().Format(time.RFC3339)
 				}
 			}
 			if schedStr == "" && strings.HasPrefix(d.ID, taskDayDocPrefix) {
@@ -2471,14 +2616,29 @@ func (h *MCPHandler) toolListTasksPolicy(ctx context.Context, p accessPolicy, ra
 			if filterDate != "" && schedStr != filterDate {
 				continue
 			}
+			if args.PinnedOnly && !effPinned {
+				continue
+			}
+			if filterSource != "" && src != filterSource {
+				continue
+			}
 			tasks = append(tasks, taskOut{
-				ID:              blk.ID,
-				DocumentID:      d.ID,
-				Title:           blk.Content,
-				State:           taskStateName(st),
-				ScheduleDate:    schedStr,
-				RepeatFrequency: repeatFreq,
-				Notes:           notes,
+				ID:                  blk.ID,
+				DocumentID:          d.ID,
+				Title:               blk.Content,
+				State:               taskStateName(st),
+				ScheduleDate:        schedStr,
+				DeadlineDate:        deadlineStr,
+				RepeatFrequency:     repeatFreq,
+				RepeatEndDate:       repeatEndStr,
+				IsPinned:            isPinned,
+				IsEffectivelyPinned: effPinned,
+				AutoPinWithinDays:   autoPin,
+				Source:              src,
+				ExternalID:          extID,
+				ExternalURL:         extURL,
+				CourseName:          course,
+				Notes:               notes,
 			})
 		}
 	}
@@ -2494,10 +2654,18 @@ func (h *MCPHandler) toolCreateTaskPolicy(ctx context.Context, p accessPolicy, r
 		return "Selected Folders connections cannot write to global calendar inbox tasks; update a task inside an allowed folder document instead", true
 	}
 	var args struct {
-		Title           string `json:"title"`
-		Date            string `json:"date"`
-		Notes           string `json:"notes"`
-		RepeatFrequency string `json:"repeat_frequency"`
+		Title             string `json:"title"`
+		Date              string `json:"date"`
+		DeadlineDate      string `json:"deadline_date"`
+		Notes             string `json:"notes"`
+		RepeatFrequency   string `json:"repeat_frequency"`
+		RepeatEndDate     string `json:"repeat_end_date"`
+		IsPinned          bool   `json:"is_pinned"`
+		AutoPinWithinDays *int   `json:"auto_pin_within_days"`
+		Source            string `json:"source"`
+		ExternalID        string `json:"external_id"`
+		ExternalURL       string `json:"external_url"`
+		CourseName        string `json:"course_name"`
 	}
 	if err := json.Unmarshal(rawArgs, &args); err != nil || strings.TrimSpace(args.Title) == "" {
 		return "title is required", true
@@ -2519,9 +2687,24 @@ func (h *MCPHandler) toolCreateTaskPolicy(ctx context.Context, p accessPolicy, r
 		}
 	}
 
+	var deadlinePtr *time.Time
+	if parsed, ok := parseFlexibleTimestamp(args.DeadlineDate); ok {
+		deadlinePtr = parsed
+	}
+
 	var rule *roweRepeatRule
 	if freq := normalizeRepeatFrequency(args.RepeatFrequency); freq != "" {
-		rule = &roweRepeatRule{Frequency: freq, StartDate: &dayStart}
+		var endPtr *time.Time
+		if parsed, ok := parseFlexibleDayStart(args.RepeatEndDate); ok {
+			endPtr = parsed
+		}
+		rule = &roweRepeatRule{Frequency: freq, StartDate: &dayStart, EndDate: endPtr}
+	}
+
+	var autoPin *int
+	if args.AutoPinWithinDays != nil && *args.AutoPinWithinDays > 0 {
+		v := *args.AutoPinWithinDays
+		autoPin = &v
 	}
 
 	maxOrder := float64(now.UnixNano()) / 1e9
@@ -2529,6 +2712,20 @@ func (h *MCPHandler) toolCreateTaskPolicy(ctx context.Context, p accessPolicy, r
 		if b.SortOrder != nil && *b.SortOrder >= maxOrder {
 			maxOrder = *b.SortOrder + 1.0
 		}
+	}
+	taskMeta := &roweTaskMeta{
+		State:             0,
+		ScheduleDate:      &dayStart,
+		DeadlineDate:      deadlinePtr,
+		RepeatRule:        rule,
+		Notes:             args.Notes,
+		IsInbox:           true,
+		IsPinned:          args.IsPinned,
+		AutoPinWithinDays: autoPin,
+		Source:            normalizeTaskSource(args.Source),
+		ExternalID:        strings.TrimSpace(args.ExternalID),
+		ExternalURL:       strings.TrimSpace(args.ExternalURL),
+		CourseName:        strings.TrimSpace(args.CourseName),
 	}
 	newBlock := roweBlock{
 		ID:         crypto.NewID(),
@@ -2540,15 +2737,9 @@ func (h *MCPHandler) toolCreateTaskPolicy(ctx context.Context, p accessPolicy, r
 		Alignment:  "leading",
 		Decoration: "none",
 		Color:      "Default",
-		Task: &roweTaskMeta{
-			State:        0,
-			ScheduleDate: &dayStart,
-			RepeatRule:   rule,
-			Notes:        args.Notes,
-			IsInbox:      true,
-		},
-		UpdatedAt: now,
-		SortOrder: &maxOrder,
+		Task:       taskMeta,
+		UpdatedAt:  now,
+		SortOrder:  &maxOrder,
 	}
 	blocks = append(blocks, newBlock)
 	payloadBytes, _ := json.Marshal(blocks)
@@ -2561,15 +2752,29 @@ func (h *MCPHandler) toolCreateTaskPolicy(ctx context.Context, p accessPolicy, r
 	}
 	h.publishDocEvent(p.UserID, docID)
 	resp := map[string]any{
-		"ok":           true,
-		"taskId":       newBlock.ID,
-		"documentId":   docID,
-		"title":        newBlock.Content,
-		"scheduleDate": dateKey,
-		"state":        "pending",
+		"ok":                  true,
+		"taskId":              newBlock.ID,
+		"documentId":          docID,
+		"title":               newBlock.Content,
+		"scheduleDate":        dateKey,
+		"state":               "pending",
+		"isPinned":            taskMeta.IsPinned,
+		"isEffectivelyPinned": isTaskEffectivelyPinned(taskMeta, now),
+	}
+	if deadlinePtr != nil {
+		resp["deadlineDate"] = deadlinePtr.UTC().Format(time.RFC3339)
 	}
 	if rule != nil {
 		resp["repeatFrequency"] = rule.Frequency
+		if rule.EndDate != nil {
+			resp["repeatEndDate"] = rule.EndDate.UTC().Format("2006-01-02")
+		}
+	}
+	if taskMeta.Source != "" {
+		resp["source"] = taskMeta.Source
+	}
+	if taskMeta.CourseName != "" {
+		resp["courseName"] = taskMeta.CourseName
 	}
 	b, _ := json.MarshalIndent(resp, "", "  ")
 	return string(b), false
@@ -2580,12 +2785,20 @@ func (h *MCPHandler) toolUpdateTaskPolicy(ctx context.Context, p accessPolicy, r
 		return "this connection is Read Only and cannot update tasks", true
 	}
 	var args struct {
-		TaskID          string  `json:"task_id"`
-		Title           string  `json:"title"`
-		Notes           *string `json:"notes"`
-		State           string  `json:"state"`
-		ScheduleDate    string  `json:"schedule_date"`
-		RepeatFrequency string  `json:"repeat_frequency"`
+		TaskID            string  `json:"task_id"`
+		Title             string  `json:"title"`
+		Notes             *string `json:"notes"`
+		State             string  `json:"state"`
+		ScheduleDate      string  `json:"schedule_date"`
+		DeadlineDate      *string `json:"deadline_date"`
+		RepeatFrequency   string  `json:"repeat_frequency"`
+		RepeatEndDate     *string `json:"repeat_end_date"`
+		IsPinned          *bool   `json:"is_pinned"`
+		AutoPinWithinDays *int    `json:"auto_pin_within_days"`
+		Source            *string `json:"source"`
+		ExternalID        *string `json:"external_id"`
+		ExternalURL       *string `json:"external_url"`
+		CourseName        *string `json:"course_name"`
 	}
 	if err := json.Unmarshal(rawArgs, &args); err != nil || args.TaskID == "" {
 		return "task_id is required", true
@@ -2618,6 +2831,11 @@ func (h *MCPHandler) toolUpdateTaskPolicy(ctx context.Context, p accessPolicy, r
 			if args.Notes != nil {
 				blocks[bi].Task.Notes = *args.Notes
 			}
+			if args.DeadlineDate != nil {
+				if parsed, ok := parseFlexibleTimestamp(*args.DeadlineDate); ok {
+					blocks[bi].Task.DeadlineDate = parsed
+				}
+			}
 			if strings.TrimSpace(args.RepeatFrequency) != "" {
 				if strings.EqualFold(strings.TrimSpace(args.RepeatFrequency), "none") {
 					blocks[bi].Task.RepeatRule = nil
@@ -2627,8 +2845,43 @@ func (h *MCPHandler) toolUpdateTaskPolicy(ctx context.Context, p accessPolicy, r
 						_, today := resolveDateKey("today")
 						sched = &today
 					}
-					blocks[bi].Task.RepeatRule = &roweRepeatRule{Frequency: freq, StartDate: sched}
+					var prevEnd *time.Time
+					if blocks[bi].Task.RepeatRule != nil {
+						prevEnd = blocks[bi].Task.RepeatRule.EndDate
+					}
+					blocks[bi].Task.RepeatRule = &roweRepeatRule{Frequency: freq, StartDate: sched, EndDate: prevEnd}
 				}
+			}
+			if args.RepeatEndDate != nil && blocks[bi].Task.RepeatRule != nil {
+				if parsed, ok := parseFlexibleDayStart(*args.RepeatEndDate); ok {
+					blocks[bi].Task.RepeatRule.EndDate = parsed
+				}
+			}
+			if args.IsPinned != nil {
+				blocks[bi].Task.IsPinned = *args.IsPinned
+				if !*args.IsPinned && args.AutoPinWithinDays == nil {
+					blocks[bi].Task.AutoPinWithinDays = nil
+				}
+			}
+			if args.AutoPinWithinDays != nil {
+				if *args.AutoPinWithinDays <= 0 {
+					blocks[bi].Task.AutoPinWithinDays = nil
+				} else {
+					v := *args.AutoPinWithinDays
+					blocks[bi].Task.AutoPinWithinDays = &v
+				}
+			}
+			if args.Source != nil {
+				blocks[bi].Task.Source = normalizeTaskSource(*args.Source)
+			}
+			if args.ExternalID != nil {
+				blocks[bi].Task.ExternalID = strings.TrimSpace(*args.ExternalID)
+			}
+			if args.ExternalURL != nil {
+				blocks[bi].Task.ExternalURL = strings.TrimSpace(*args.ExternalURL)
+			}
+			if args.CourseName != nil {
+				blocks[bi].Task.CourseName = strings.TrimSpace(*args.CourseName)
 			}
 			switch strings.ToLower(strings.TrimSpace(args.State)) {
 			case "pending":
@@ -2681,7 +2934,7 @@ func (h *MCPHandler) toolUpdateTaskPolicy(ctx context.Context, p accessPolicy, r
 					targetDoc.UpdatedAt = now
 					_, _ = h.store.UpsertDocument(ctx, targetDoc)
 					h.publishDocEvent(p.UserID, targetDocID)
-					return fmt.Sprintf(`{"ok":true,"taskId":"%s","movedTo":"%s","state":"%s"}`, moved.ID, newKey, taskStateName(moved.Task.State)), false
+					return fmt.Sprintf(`{"ok":true,"taskId":"%s","movedTo":"%s","state":"%s","isPinned":%t}`, moved.ID, newKey, taskStateName(moved.Task.State), moved.Task.IsPinned), false
 				}
 			}
 
@@ -2705,10 +2958,12 @@ func (h *MCPHandler) toolUpdateTaskPolicy(ctx context.Context, p accessPolicy, r
 			}
 
 			resp := map[string]any{
-				"ok":     true,
-				"taskId": blocks[bi].ID,
-				"title":  blocks[bi].Content,
-				"state":  taskStateName(blocks[bi].Task.State),
+				"ok":                  true,
+				"taskId":              blocks[bi].ID,
+				"title":               blocks[bi].Content,
+				"state":               taskStateName(blocks[bi].Task.State),
+				"isPinned":            blocks[bi].Task.IsPinned,
+				"isEffectivelyPinned": isTaskEffectivelyPinned(blocks[bi].Task, now),
 			}
 			if nextTaskID != "" {
 				resp["nextOccurrenceTaskId"] = nextTaskID
@@ -2732,6 +2987,9 @@ func (h *MCPHandler) spawnNextRecurringTask(
 		return "", ""
 	}
 	nextKey, nextDay := nextRepeatOccurrenceUTC(sourceBlock.Task.RepeatRule, sourceBlock.Task.ScheduleDate, now)
+	if isDatePastRuleEnd(nextDay, sourceBlock.Task.RepeatRule) {
+		return "", ""
+	}
 
 	isHiddenSource := strings.HasPrefix(sourceDoc.ID, taskDayDocPrefix) || sourceBlock.Task.IsInbox
 	targetDocID := sourceDoc.ID
@@ -2757,10 +3015,14 @@ func (h *MCPHandler) spawnNextRecurringTask(
 
 	// Deduplicate pending occurrence
 	for _, b := range targetBlocks {
-		if b.DeletedAt != nil || b.Task == nil || b.Task.State != 0 || b.Task.RepeatRule == nil {
+		if b.DeletedAt != nil || b.Task == nil || b.Task.State != 0 {
 			continue
 		}
-		if strings.TrimSpace(b.Content) == strings.TrimSpace(sourceBlock.Content) &&
+		if sourceBlock.Task.ExternalID != "" && b.Task.ExternalID == sourceBlock.Task.ExternalID {
+			return "", ""
+		}
+		if b.Task.RepeatRule != nil &&
+			strings.TrimSpace(b.Content) == strings.TrimSpace(sourceBlock.Content) &&
 			b.Task.RepeatRule.Frequency == sourceBlock.Task.RepeatRule.Frequency {
 			return "", ""
 		}
@@ -2776,6 +3038,32 @@ func (h *MCPHandler) spawnNextRecurringTask(
 	if ruleCopy.StartDate == nil {
 		ruleCopy.StartDate = &nextDay
 	}
+
+	var nextDeadline *time.Time
+	if sourceBlock.Task.DeadlineDate != nil {
+		if ruleCopy.EndDate != nil {
+			d := *sourceBlock.Task.DeadlineDate
+			nextDeadline = &d
+		} else if sourceBlock.Task.ScheduleDate != nil {
+			schedUTC := sourceBlock.Task.ScheduleDate.UTC()
+			schedDay := time.Date(schedUTC.Year(), schedUTC.Month(), schedUTC.Day(), 0, 0, 0, 0, time.UTC)
+			dueUTC := sourceBlock.Task.DeadlineDate.UTC()
+			dueDay := time.Date(dueUTC.Year(), dueUTC.Month(), dueUTC.Day(), 0, 0, 0, 0, time.UTC)
+			offset := int(dueDay.Sub(schedDay).Hours() / 24)
+			if offset < 0 {
+				offset = 0
+			}
+			shifted := nextDay.AddDate(0, 0, offset)
+			nextDeadline = &shifted
+		}
+	}
+
+	var autoPinCopy *int
+	if sourceBlock.Task.AutoPinWithinDays != nil {
+		v := *sourceBlock.Task.AutoPinWithinDays
+		autoPinCopy = &v
+	}
+
 	nextBlk := roweBlock{
 		ID:          crypto.NewID(),
 		DocumentID:  targetDocID,
@@ -2788,11 +3076,18 @@ func (h *MCPHandler) spawnNextRecurringTask(
 		Decoration:  "none",
 		Color:       "Default",
 		Task: &roweTaskMeta{
-			State:        0,
-			ScheduleDate: &nextDay,
-			RepeatRule:   &ruleCopy,
-			Notes:        sourceBlock.Task.Notes,
-			IsInbox:      isHiddenSource,
+			State:             0,
+			ScheduleDate:      &nextDay,
+			DeadlineDate:      nextDeadline,
+			RepeatRule:        &ruleCopy,
+			Notes:             sourceBlock.Task.Notes,
+			IsInbox:           isHiddenSource,
+			IsPinned:          sourceBlock.Task.IsPinned,
+			AutoPinWithinDays: autoPinCopy,
+			Source:            sourceBlock.Task.Source,
+			ExternalID:        sourceBlock.Task.ExternalID,
+			ExternalURL:       sourceBlock.Task.ExternalURL,
+			CourseName:        sourceBlock.Task.CourseName,
 		},
 		UpdatedAt: now,
 		SortOrder: &maxOrder,
@@ -3072,6 +3367,21 @@ func renderBlocksToMarkdown(title string, blocks []roweBlock) string {
 			}
 			b.WriteString(prefix)
 			b.WriteString(blk.Content)
+			if blk.ListStyle == "todo" && blk.Task != nil {
+				var tags []string
+				if isTaskEffectivelyPinned(blk.Task, time.Now().UTC()) {
+					tags = append(tags, "Pinned")
+				}
+				if normalizeTaskSource(blk.Task.Source) == "teams" {
+					tags = append(tags, "Teams")
+				}
+				if blk.Task.DeadlineDate != nil {
+					tags = append(tags, "Due "+blk.Task.DeadlineDate.UTC().Format("2006-01-02"))
+				}
+				if len(tags) > 0 {
+					b.WriteString(" _(" + strings.Join(tags, " · ") + ")_")
+				}
+			}
 			b.WriteString("\n")
 		}
 	}

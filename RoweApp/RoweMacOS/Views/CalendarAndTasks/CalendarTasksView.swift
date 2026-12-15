@@ -150,6 +150,11 @@ struct CalendarTasksView: View {
         let pendingTasks = uniqueTasks.filter {
             ($0.block.task?.state ?? .pending) == .pending || (!showDayCompleted && lingeringTaskIds.contains($0.block.id))
         }
+        let pinnedPendingTasks = pendingTasks.filter {
+            ($0.block.task?.isEffectivelyPinned(on: day) ?? false) && (($0.block.task?.state ?? .pending) == .pending || lingeringTaskIds.contains($0.block.id))
+        }
+        let pinnedIdSet = Set(pinnedPendingTasks.map(\.block.id))
+        let regularPendingTasks = pendingTasks.filter { !pinnedIdSet.contains($0.block.id) }
         let pendingIdSet = Set(pendingTasks.map(\.block.id))
         let finishedTasks = uniqueTasks.filter {
             ($0.block.task?.state ?? .pending) != .pending && !pendingIdSet.contains($0.block.id)
@@ -233,10 +238,22 @@ struct CalendarTasksView: View {
                         }
                     }
 
-                    ForEach(pendingTasks) { item in
+                    if !pinnedPendingTasks.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(pinnedPendingTasks) { item in
+                                let isDownsynced = downsyncWaveCoordinator?.highlightedTaskIds.contains(item.block.id) == true
+                                let isHiddenForReveal = downsyncWaveCoordinator?.shouldHidePendingReveal(item.block.id) == true
+                                calendarTaskRow(item, day: day, isPinnedRow: true, isDownsynced: isDownsynced, isHiddenForReveal: isHiddenForReveal)
+                                    .id("pinned-\(item.block.id)")
+                                    .transition((isDownsynced || isHiddenForReveal) ? .opacity : .roweUnblur)
+                            }
+                        }
+                    }
+
+                    ForEach(regularPendingTasks) { item in
                         let isDownsynced = downsyncWaveCoordinator?.highlightedTaskIds.contains(item.block.id) == true
                         let isHiddenForReveal = downsyncWaveCoordinator?.shouldHidePendingReveal(item.block.id) == true
-                        calendarTaskRow(item, day: day, isDownsynced: isDownsynced, isHiddenForReveal: isHiddenForReveal)
+                        calendarTaskRow(item, day: day, isPinnedRow: false, isDownsynced: isDownsynced, isHiddenForReveal: isHiddenForReveal)
                             .id("pending-\(item.block.id)")
                             .transition((isDownsynced || isHiddenForReveal) ? .opacity : .roweUnblur)
                     }
@@ -432,14 +449,24 @@ struct CalendarTasksView: View {
         let rep = item.block.task?.repeatRule?.frequency.rawValue ?? ""
         let notes = item.block.task?.notes.isEmpty == false ? "1" : "0"
         let rem = item.block.task?.reminderDate != nil ? "1" : "0"
-        return "\(item.id)|\(item.block.content)|\(state)|\(imgs)|\(rep)|\(notes)|\(rem)"
+        let pin = (item.block.task?.isPinned ?? false) ? "1" : "0"
+        let autoPin = item.block.task?.autoPinWithinDays.map(String.init) ?? ""
+        let dl = item.block.task?.deadlineDate.map { String(Int($0.timeIntervalSince1970)) } ?? ""
+        let src = item.block.task?.source?.rawValue ?? ""
+        return "\(item.id)|\(item.block.content)|\(state)|\(imgs)|\(rep)|\(notes)|\(rem)|\(pin)|\(autoPin)|\(dl)|\(src)"
     }
 
-    private func calendarTaskRow(_ item: ResolvedTaskItem, day: Date, isDownsynced: Bool = false, isHiddenForReveal: Bool = false) -> some View {
+    private func calendarTaskRow(_ item: ResolvedTaskItem, day: Date, isPinnedRow: Bool = false, isDownsynced: Bool = false, isHiddenForReveal: Bool = false) -> some View {
         let state = item.block.task?.state ?? .pending
         let isDone = state != .pending
         let images = item.block.task?.attachedImagesBase64 ?? []
         let isDropTarget = dropTargetedTaskId == item.block.id
+        let isTeams = item.block.task?.isTeamsTask ?? false
+        let isEffectivelyPinned = item.block.task?.isEffectivelyPinned(on: day) ?? false
+        let showPinnedHighlight = isPinnedRow || (isEffectivelyPinned && !isDone)
+        let pinAccent: Color = isTeams ? RoweTeamsBrand.accentColor(isDark: colorScheme == .dark) : selectedAccent
+        let deadlineLabel = item.block.task?.deadlineCountdownLabel(from: day)
+        let isEditingThisRow = flightCoordinator?.isEditingRow(item.block.id) == true
 
         return VStack(alignment: .leading, spacing: 0) {
             if isDropTarget {
@@ -456,7 +483,8 @@ struct CalendarTasksView: View {
 
                 TaskCheckboxControl(
                     state: state,
-                    prefersDarkCheckmark: store.settings.accentColor.prefersDarkForeground(isDark: colorScheme == .dark)
+                    prefersDarkCheckmark: isTeams ? false : store.settings.accentColor.prefersDarkForeground(isDark: colorScheme == .dark),
+                    accentOverride: showPinnedHighlight ? pinAccent : nil
                 ) { newState in
                     handleTaskStateChange(item: item, newState: newState, day: day)
                 }
@@ -469,11 +497,16 @@ struct CalendarTasksView: View {
 
                 // Keep .draggable strictly on the title/badges area so micro-movements while clicking
                 // TaskCheckboxControl never get swallowed as cancelled drags.
-                HStack(spacing: 8) {
+                HStack(spacing: 7) {
+                    if isTeams {
+                        RoweTeamsIcon(size: 15)
+                            .help(item.block.task?.courseName?.isEmpty == false ? "Microsoft Teams · \(item.block.task!.courseName!)" : "Microsoft Teams Assignment")
+                    }
+
                     AnimatedStrikethroughText(
                         item.block.content,
                         isStruck: isDone && store.settings.completedTaskStyle == .strikethrough,
-                        font: .system(size: 13.5, weight: .medium),
+                        font: .system(size: 13.5, weight: showPinnedHighlight ? .semibold : .medium),
                         lineLimit: 2,
                         reduceMotion: reduceMotion
                     )
@@ -513,11 +546,31 @@ struct CalendarTasksView: View {
 
                     if item.block.task?.repeatRule != nil {
                         RoweIcon("repeat", size: 11)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(showPinnedHighlight ? pinAccent.opacity(0.85) : Color.secondary)
                             .transition(.scale(scale: 0.78).combined(with: .opacity))
                     }
 
-                    Spacer(minLength: 0)
+                    Spacer(minLength: 4)
+
+                    if let deadlineLabel {
+                        Text(deadlineLabel)
+                            .font(.system(size: 11, weight: showPinnedHighlight ? .semibold : .medium))
+                            .foregroundStyle(showPinnedHighlight ? pinAccent : Color.secondary)
+                            .padding(.horizontal, 6.5)
+                            .padding(.vertical, 2)
+                            .background(
+                                Capsule()
+                                    .fill(showPinnedHighlight ? pinAccent.opacity(colorScheme == .dark ? 0.22 : 0.14) : Color.primary.opacity(0.06))
+                            )
+                            .lineLimit(1)
+                            .transition(.scale(scale: 0.85).combined(with: .opacity))
+                    }
+
+                    if showPinnedHighlight {
+                        RoweIcon("pin.fill", size: 10.5)
+                            .foregroundStyle(pinAccent)
+                            .transition(.scale(scale: 0.78).combined(with: .opacity))
+                    }
                 }
                 .opacity(holdContentForUnfurl ? 0 : 1)
                 .blur(radius: holdContentForUnfurl ? 6 : 0)
@@ -526,8 +579,12 @@ struct CalendarTasksView: View {
                 .contentShape(Rectangle())
                 .draggable("task:\(item.block.id)") {
                     HStack(spacing: 6) {
-                        RoweIcon("checkmark.square", size: 11)
-                            .foregroundStyle(.secondary)
+                        if isTeams {
+                            RoweTeamsIcon(size: 12)
+                        } else {
+                            RoweIcon("checkmark.square", size: 11)
+                                .foregroundStyle(.secondary)
+                        }
                         Text(item.block.content.isEmpty ? "Task" : String(item.block.content.prefix(36)))
                             .font(.system(size: 12, weight: .medium))
                             .lineLimit(1)
@@ -538,13 +595,25 @@ struct CalendarTasksView: View {
                 }
             }
         }
-        .padding(.vertical, 3)
-        .padding(.horizontal, 6)
+        .padding(.vertical, showPinnedHighlight ? 6.5 : 3)
+        .padding(.horizontal, showPinnedHighlight ? 9 : 6)
         .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(flightCoordinator?.isEditingRow(item.block.id) == true ? selectedAccent.opacity(0.10) : Color.clear)
+            RoundedRectangle(cornerRadius: showPinnedHighlight ? 10 : 8, style: .continuous)
+                .fill(
+                    isEditingThisRow
+                        ? pinAccent.opacity(0.16)
+                        : (showPinnedHighlight ? pinAccent.opacity(colorScheme == .dark ? 0.17 : 0.12) : Color.clear)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: showPinnedHighlight ? 10 : 8, style: .continuous)
+                        .strokeBorder(
+                            showPinnedHighlight ? pinAccent.opacity(colorScheme == .dark ? 0.36 : 0.26) : Color.clear,
+                            lineWidth: showPinnedHighlight ? 0.9 : 0
+                        )
+                )
         )
-        .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: flightCoordinator?.isEditingRow(item.block.id) == true)
+        .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: isEditingThisRow)
+        .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: showPinnedHighlight)
         .opacity(((flightCoordinator?.shouldHideRow(item.block.id) == true) || isHiddenForReveal) ? 0 : 1)
         .onGeometryChange(for: CGRect.self) { proxy in
             proxy.frame(in: .named("macWindowSpace"))
@@ -552,6 +621,44 @@ struct CalendarTasksView: View {
             flightCoordinator?.reportRowFrame(frame, for: item.block.id)
         }
         .contentShape(Rectangle())
+        .contextMenu {
+            Button {
+                HapticsManager.shared.tap()
+                withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
+                    store.setTaskPinned(docId: item.documentId, blockId: item.block.id, isPinned: !isEffectivelyPinned)
+                }
+            } label: {
+                Label(isEffectivelyPinned ? "Unpin Task" : "Pin Task", systemImage: isEffectivelyPinned ? "pin.slash" : "pin")
+            }
+
+            Button {
+                HapticsManager.shared.tap()
+                withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
+                    store.activeTaskEditor = .edit(item)
+                }
+            } label: {
+                Label("Edit Task…", systemImage: "pencil")
+            }
+
+            if let urlStr = item.block.task?.externalURL, let url = URL(string: urlStr) {
+                Button {
+                    NSWorkspace.shared.open(url)
+                } label: {
+                    Label("Open in Teams", systemImage: "arrow.up.right.square")
+                }
+            }
+
+            Divider()
+
+            Button(role: .destructive) {
+                HapticsManager.shared.taskCrossOutBuzz()
+                withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
+                    store.deleteBlock(in: item.documentId, blockId: item.block.id)
+                }
+            } label: {
+                Label("Delete Task", systemImage: "trash")
+            }
+        }
         .dropDestination(for: String.self) { items, _ in
             guard let raw = items.first, raw.hasPrefix("task:") else { return false }
             let sourceId = String(raw.dropFirst("task:".count))

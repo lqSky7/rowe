@@ -23,6 +23,7 @@ func NewRouter(st store.Store, cfg config.Config) http.Handler {
 	mcpOAuthH := NewMCPOAuthHandler(st, cfg)
 	mcpH := NewMCPHandler(st, hub, cfg)
 	connH := NewConnectionsHandler(st, hub, cfg)
+	teamsH := NewTeamsIntegrationHandler(st, hub, cfg)
 
 	baseAuth := middleware.RequireAuth(cfg.JWTSecret)
 	var allowedUserCache sync.Map // userID -> bool (avoids reading 200KB+ avatar_base64 from SQLite on every request)
@@ -107,6 +108,10 @@ func NewRouter(st store.Store, cfg config.Config) http.Handler {
 	mux.Handle("PUT /api/v1/connections/{id}", requireAuth(http.HandlerFunc(connH.UpdateConnection)))
 	mux.Handle("DELETE /api/v1/connections/{id}", requireAuth(http.HandlerFunc(connH.DeleteConnection)))
 
+	// Teams Assignments Extension Sync routes
+	mux.Handle("POST /api/v1/integrations/teams/sync", requireAuth(http.HandlerFunc(teamsH.Sync)))
+	mux.Handle("GET /api/v1/integrations/teams/status", requireAuth(http.HandlerFunc(teamsH.Status)))
+
 	// Scoped External REST API endpoints for API Connections (/api/v1/ext/c/{connKey}/...)
 	mux.HandleFunc("GET /api/v1/ext/c/{connKey}", connH.ExtManifest)
 	mux.HandleFunc("GET /api/v1/ext/c/{connKey}/folders", connH.ExtListFolders)
@@ -119,6 +124,7 @@ func NewRouter(st store.Store, cfg config.Config) http.Handler {
 	mux.HandleFunc("POST /api/v1/ext/c/{connKey}/tasks", connH.ExtCreateTask)
 	mux.HandleFunc("PATCH /api/v1/ext/c/{connKey}/tasks/{taskId}", connH.ExtUpdateTask)
 	mux.HandleFunc("DELETE /api/v1/ext/c/{connKey}/tasks/{taskId}", connH.ExtDeleteTask)
+	mux.HandleFunc("POST /api/v1/ext/c/{connKey}/integrations/teams/sync", teamsH.ExtSync)
 	mux.HandleFunc("GET /api/v1/ext/c/{connKey}/pins", connH.ExtListPins)
 	mux.HandleFunc("POST /api/v1/ext/c/{connKey}/pins", connH.ExtCreatePin)
 	mux.HandleFunc("DELETE /api/v1/ext/c/{connKey}/pins/{pinId}", connH.ExtDeletePin)

@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Rowe — Teams Deadlines</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="shell">
+    <header class="header">
+      <div class="brand">
+        <div class="teams-badge" aria-hidden="true">
+          <span class="teams-t">T</span>
+        </div>
+        <div>
+          <h1>Rowe · Teams</h1>
+          <p class="subtitle">Silent assignment sync</p>
+        </div>
+      </div>
+      <button id="signOutBtn" class="ghost-btn hidden" title="Sign Out">Sign out</button>
+    </header>
+
+    <!-- Auth Panel -->
+    <section id="authSection" class="card hidden">
+      <div class="segmented" role="tablist">
+        <button id="tabAccount" class="seg-btn active" type="button">Rowe Account</button>
+        <button id="tabConnection" class="seg-btn" type="button">API Connection</button>
+      </div>
+
+      <form id="accountForm" class="form">
+        <label>
+          <span>Rowe Server</span>
+          <input id="serverUrlInput" type="url" placeholder="https://rowe.traverses.dpdns.org" required />
+        </label>
+        <label>
+          <span>Email</span>
+          <input id="emailInput" type="email" placeholder="you@example.com" required autocomplete="email" />
+        </label>
+        <label>
+          <span>Password</span>
+          <input id="passwordInput" type="password" placeholder="••••••••" required autocomplete="current-password" />
+        </label>
+        <button type="submit" class="primary-btn" id="accountSubmitBtn">Sign In to Rowe</button>
+      </form>
+
+      <form id="connectionForm" class="form hidden">
+        <label>
+          <span>API Connection URL</span>
+          <input id="connUrlInput" type="url" placeholder="https://rowe.traverses.dpdns.org/api/v1/ext/c/..." required />
+        </label>
+        <label>
+          <span>Bearer Token <small>(optional for Public slug)</small></span>
+          <input id="connTokenInput" type="password" placeholder="rowe_api_..." />
+        </label>
+        <button type="submit" class="primary-btn" id="connSubmitBtn">Connect to Rowe</button>
+      </form>
+
+      <div id="authError" class="error-banner hidden"></div>
+    </section>
+
+    <!-- Connected Dashboard -->
+    <section id="dashboardSection" class="hidden">
+      <div class="card status-card">
+        <div class="status-top">
+          <div>
+            <div class="account-pill" id="accountLabel">Signed in</div>
+            <div class="sync-meta" id="syncMeta">Waiting for Teams tab…</div>
+          </div>
+          <div class="status-actions">
+            <button id="syncNowBtn" class="primary-btn compact">Sync Now</button>
+          </div>
+        </div>
+        <div id="syncError" class="error-banner hidden"></div>
+      </div>
+
+      <div class="section-head">
+        <span>Captured Deadlines</span>
+        <button id="openTeamsBtn" class="link-btn">Open Teams ↗</button>
+      </div>
+
+      <div id="assignmentsList" class="assignments-list"></div>
+
+      <div class="card settings-card">
+        <label class="toggle-row">
+          <span>Silent background auto-sync</span>
+          <input id="autoSyncToggle" type="checkbox" checked />
+        </label>
+        <label class="number-row">
+          <span>Auto-pin under (days)</span>
+          <input id="autoPinInput" type="number" min="1" max="14" value="3" />
+        </label>
+      </div>
+    </section>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

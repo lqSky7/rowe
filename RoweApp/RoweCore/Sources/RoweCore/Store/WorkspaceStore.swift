@@ -2605,15 +2605,19 @@ public final class WorkspaceStore {
             }
         }
 
-        // Pass 2: Duplicate pending repeating occurrences in the SAME hidden day document
+        // Pass 2: Duplicate pending repeating or externalId occurrences in the SAME hidden day document
         for docIdx in documents.indices where !documents[docIdx].isTrashed && documents[docIdx].isHiddenTaskDocument {
             var groups: [String: [Int]] = [:]
             for bIdx in documents[docIdx].blocks.indices {
                 let blk = documents[docIdx].blocks[bIdx]
                 guard blk.isTask,
                       let task = blk.task,
-                      task.state == .pending,
-                      let freq = task.repeatRule?.frequency else { continue }
+                      task.state == .pending else { continue }
+                if let extId = task.externalId?.trimmingCharacters(in: .whitespacesAndNewlines), !extId.isEmpty {
+                    groups["ext|\(extId)", default: []].append(bIdx)
+                    continue
+                }
+                guard let freq = task.repeatRule?.frequency else { continue }
                 let norm = blk.content.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
                 guard !norm.isEmpty else { continue }
                 let key = "\(norm)|\(freq.rawValue)"
@@ -2707,6 +2711,21 @@ public final class WorkspaceStore {
         scheduleDebouncedCloudSync(delayOverride: 0.05)
     }
 
+    public func setTaskPinned(docId: String, blockId: String, isPinned: Bool) {
+        updateBlock(in: docId, blockId: blockId) { block in
+            if block.task == nil {
+                block.task = TaskMetadata(state: .pending)
+            }
+            block.listStyle = .todo
+            block.task?.isPinned = isPinned
+            if !isPinned {
+                // Respect explicit unpin on tasks that were auto-pinned by approaching deadline.
+                block.task?.autoPinWithinDays = nil
+            }
+        }
+        scheduleDebouncedCloudSync(delayOverride: 0.05)
+    }
+
     /// Spawns the next pending occurrence for a completed recurring task onto the target day document
     /// (for Inbox/Calendar tasks) or inside the same document (for document-embedded tasks), deduplicating
     /// so unchecking & rechecking the same task never creates duplicates.
@@ -2728,6 +2747,11 @@ public final class WorkspaceStore {
         let anchorDay = max(todayStart, schedStart)
         let nextDay = rule.nextOccurrenceDate(after: anchorDay, calendar: cal)
 
+        // Persistent/deadline-bound repeating tasks stop spawning once past their inclusive endDate.
+        guard !rule.isPastEndDate(nextDay, calendar: cal) else {
+            return
+        }
+
         let shiftTimeDelta: (Date?) -> Date? = { original in
             guard let original else { return nil }
             let comps = cal.dateComponents([.hour, .minute, .second], from: original)
@@ -2735,6 +2759,10 @@ public final class WorkspaceStore {
         }
         let nextDeadline: Date? = {
             guard let deadline = task.deadlineDate else { return nil }
+            // When repeating toward a fixed endDate (e.g. Teams assignment due date), preserve the exact deadline.
+            if rule.endDate != nil {
+                return deadline
+            }
             let dayOffset = cal.dateComponents([.day], from: schedStart, to: cal.startOfDay(for: deadline)).day ?? 0
             return cal.date(byAdding: .day, value: max(0, dayOffset), to: nextDay) ?? nextDay
         }()
@@ -2752,8 +2780,13 @@ public final class WorkspaceStore {
             guard candidate.deletedAt == nil,
                   candidate.id != sourceBlock.id,
                   let cTask = candidate.task,
-                  cTask.state == .pending,
-                  cTask.repeatRule?.frequency == rule.frequency,
+                  cTask.state == .pending else {
+                return false
+            }
+            if let srcExt = task.externalId, !srcExt.isEmpty, cTask.externalId == srcExt {
+                return true
+            }
+            guard cTask.repeatRule?.frequency == rule.frequency,
                   candidate.content.trimmingCharacters(in: .whitespacesAndNewlines) == sourceBlock.content.trimmingCharacters(in: .whitespacesAndNewlines) else {
                 return false
             }
@@ -2773,7 +2806,13 @@ public final class WorkspaceStore {
             checkedDate: nil,
             notes: task.notes,
             isInbox: task.isInbox || sourceDoc.isHiddenTaskDocument,
-            attachedImagesBase64: task.attachedImagesBase64
+            attachedImagesBase64: task.attachedImagesBase64,
+            isPinned: task.isPinned,
+            autoPinWithinDays: task.autoPinWithinDays,
+            source: task.source,
+            externalId: task.externalId,
+            externalURL: task.externalURL,
+            courseName: task.courseName
         )
 
         let maxExistingOrder = documents[targetIdx].blocks
@@ -2820,7 +2859,14 @@ public final class WorkspaceStore {
         scheduleDate: Date? = nil,
         deadlineDate: Date? = nil,
         repeatRule: RepeatRule? = nil,
-        attachedImagesBase64: [String] = []
+        notes: String = "",
+        attachedImagesBase64: [String] = [],
+        isPinned: Bool = false,
+        autoPinWithinDays: Int? = nil,
+        source: TaskSource? = nil,
+        externalId: String? = nil,
+        externalURL: String? = nil,
+        courseName: String? = nil
     ) -> ResolvedTaskItem {
         let targetDay = Calendar.current.startOfDay(for: scheduleDate ?? Date())
         let dayDoc = ensureTaskDayDocument(for: targetDay)
@@ -2836,8 +2882,15 @@ public final class WorkspaceStore {
                 scheduleDate: targetDay,
                 deadlineDate: deadlineDate,
                 repeatRule: repeatRule,
+                notes: notes,
                 isInbox: true,
-                attachedImagesBase64: attachedImagesBase64
+                attachedImagesBase64: attachedImagesBase64,
+                isPinned: isPinned,
+                autoPinWithinDays: autoPinWithinDays,
+                source: source,
+                externalId: externalId,
+                externalURL: externalURL,
+                courseName: courseName
             ),
             updatedAt: now,
             sortOrder: nextSortOrder
@@ -4618,11 +4671,17 @@ public final class WorkspaceStore {
     public static func taskSyncFingerprint(for block: Block) -> String {
         let state = block.task?.state.rawValue ?? 0
         let sched = block.task?.scheduleDate.map { String(Int($0.timeIntervalSince1970.rounded())) } ?? "none"
+        let deadline = block.task?.deadlineDate.map { String(Int($0.timeIntervalSince1970.rounded())) } ?? "none"
         let repeatFreq = block.task?.repeatRule?.frequency.rawValue ?? "none"
+        let repeatEnd = block.task?.repeatRule?.endDate.map { String(Int($0.timeIntervalSince1970.rounded())) } ?? "none"
+        let pinned = (block.task?.isPinned ?? false) ? "1" : "0"
+        let autoPin = block.task?.autoPinWithinDays.map(String.init) ?? "none"
+        let source = block.task?.source?.rawValue ?? "manual"
+        let course = block.task?.courseName ?? ""
         let imgCount = block.task?.attachedImagesBase64.count ?? 0
         let notes = block.task?.notes ?? ""
         let order = block.sortOrder.map { String(format: "%.6f", $0) } ?? "nil"
-        return "\(block.content)|\(state)|\(sched)|\(repeatFreq)|\(imgCount)|\(notes)|\(order)"
+        return "\(block.content)|\(state)|\(sched)|\(deadline)|\(repeatFreq)|\(repeatEnd)|\(pinned)|\(autoPin)|\(source)|\(course)|\(imgCount)|\(notes)|\(order)"
     }
 
     public static func computeTaskSyncDelta(before: [Block], after: [Block]) -> (addedOrUpdated: Set<String>, deleted: Set<String>) {

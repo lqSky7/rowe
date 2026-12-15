@@ -370,7 +370,7 @@ func allMCPToolSpecs() []mcpToolSpec {
 		{
 			Name:        "list_tasks",
 			Title:       "List Tasks",
-			Description: "List tasks in Rowe. Filter by date (YYYY-MM-DD, 'today', 'tomorrow') or list all accessible tasks with repeat rules.",
+			Description: "List tasks in Rowe. Filter by date (YYYY-MM-DD, 'today', 'tomorrow'), pinned status, or source (e.g. 'teams'), including deadlines, repeat rules, and pin state.",
 			Category:    "tasks",
 			ReadOnly:    true,
 			Idempotent:  true,
@@ -379,30 +379,40 @@ func allMCPToolSpecs() []mcpToolSpec {
 				"properties": map[string]any{
 					"date":              map[string]any{"type": "string", "description": "Optional date filter: YYYY-MM-DD, 'today', 'tomorrow', or 'yesterday'."},
 					"include_completed": map[string]any{"type": "boolean", "description": "Include completed/canceled tasks (default true)."},
+					"pinned_only":       map[string]any{"type": "boolean", "description": "Return only effectively pinned tasks (manually pinned or within auto-pin deadline window)."},
+					"source":            map[string]any{"type": "string", "enum": []string{"teams"}, "description": "Optional external task source filter (e.g. 'teams')."},
 				},
 			},
 		},
 		{
 			Name:          "create_task",
 			Title:         "Create Task",
-			Description:   "Create a new task on a given day (defaults to today) with optional notes and repeat frequency, syncing live to macOS and iOS.",
+			Description:   "Create a new task on a given day (defaults to today) with optional notes, deadline, repeat frequency/end date, pin state, auto-pin deadline window, and source metadata (e.g. Microsoft Teams), syncing live to macOS and iOS.",
 			Category:      "tasks",
 			RequiresWrite: true,
 			InputSchema: map[string]any{
 				"type":     "object",
 				"required": []string{"title"},
 				"properties": map[string]any{
-					"title":            map[string]any{"type": "string", "description": "Task title."},
-					"date":             map[string]any{"type": "string", "description": "Schedule date YYYY-MM-DD, 'today', or 'tomorrow' (default today)."},
-					"notes":            map[string]any{"type": "string", "description": "Optional task notes."},
-					"repeat_frequency": map[string]any{"type": "string", "enum": supportedRepeatFrequencies, "description": "Optional repeat schedule (e.g. 'Daily', 'Weekdays', 'Weekly', 'Every 2 Weeks', 'Monthly', 'Yearly')."},
+					"title":                map[string]any{"type": "string", "description": "Task title."},
+					"date":                 map[string]any{"type": "string", "description": "Schedule date YYYY-MM-DD, 'today', or 'tomorrow' (default today)."},
+					"deadline_date":        map[string]any{"type": "string", "description": "Optional deadline date/time (RFC3339 or YYYY-MM-DD)."},
+					"notes":                map[string]any{"type": "string", "description": "Optional task notes."},
+					"repeat_frequency":     map[string]any{"type": "string", "enum": supportedRepeatFrequencies, "description": "Optional repeat schedule (e.g. 'Daily', 'Weekdays', 'Weekly', 'Every 2 Weeks', 'Monthly', 'Yearly')."},
+					"repeat_end_date":      map[string]any{"type": "string", "description": "Optional inclusive final date YYYY-MM-DD for persistent repeating tasks (stops repeating after this date and keeps deadline fixed)."},
+					"is_pinned":            map[string]any{"type": "boolean", "description": "Pin this task to the top of the task list (below habits)."},
+					"auto_pin_within_days": map[string]any{"type": "integer", "description": "Automatically pin when fewer than N days remain before deadline_date (e.g. 3)."},
+					"source":               map[string]any{"type": "string", "enum": []string{"teams"}, "description": "Optional external origin (e.g. 'teams')."},
+					"external_id":          map[string]any{"type": "string", "description": "Optional external deduplication ID."},
+					"external_url":         map[string]any{"type": "string", "description": "Optional deep link URL to external item."},
+					"course_name":          map[string]any{"type": "string", "description": "Optional course or class label."},
 				},
 			},
 		},
 		{
 			Name:          "update_task",
 			Title:         "Update Task",
-			Description:   "Update a task's completion state (pending/completed/canceled), title, notes, schedule date, or repeat frequency. Completing a repeating task automatically spawns its next pending occurrence.",
+			Description:   "Update a task's completion state (pending/completed/canceled), title, notes, schedule date, deadline, repeat schedule/end date, pin state, or source metadata. Completing a repeating task automatically spawns its next pending occurrence (until repeat_end_date if set).",
 			Category:      "tasks",
 			Idempotent:    true,
 			RequiresWrite: true,
@@ -410,12 +420,20 @@ func allMCPToolSpecs() []mcpToolSpec {
 				"type":     "object",
 				"required": []string{"task_id"},
 				"properties": map[string]any{
-					"task_id":          map[string]any{"type": "string", "description": "Task block ID."},
-					"title":            map[string]any{"type": "string", "description": "Optional new title."},
-					"notes":            map[string]any{"type": "string", "description": "Optional updated notes."},
-					"state":            map[string]any{"type": "string", "enum": []string{"pending", "completed", "canceled"}, "description": "New completion state."},
-					"schedule_date":    map[string]any{"type": "string", "description": "Optional new schedule date YYYY-MM-DD, 'today', or 'tomorrow'."},
-					"repeat_frequency": map[string]any{"type": "string", "enum": append([]string{"None"}, supportedRepeatFrequencies...), "description": "Optional repeat frequency ('None' clears repeat)."},
+					"task_id":              map[string]any{"type": "string", "description": "Task block ID."},
+					"title":                map[string]any{"type": "string", "description": "Optional new title."},
+					"notes":                map[string]any{"type": "string", "description": "Optional updated notes."},
+					"state":                map[string]any{"type": "string", "enum": []string{"pending", "completed", "canceled"}, "description": "New completion state."},
+					"schedule_date":        map[string]any{"type": "string", "description": "Optional new schedule date YYYY-MM-DD, 'today', or 'tomorrow'."},
+					"deadline_date":        map[string]any{"type": "string", "description": "Optional deadline date/time (RFC3339, YYYY-MM-DD, or 'none' to clear)."},
+					"repeat_frequency":     map[string]any{"type": "string", "enum": append([]string{"None"}, supportedRepeatFrequencies...), "description": "Optional repeat frequency ('None' clears repeat)."},
+					"repeat_end_date":      map[string]any{"type": "string", "description": "Optional inclusive repeat end date YYYY-MM-DD ('none' clears end date)."},
+					"is_pinned":            map[string]any{"type": "boolean", "description": "Pin or unpin this task."},
+					"auto_pin_within_days": map[string]any{"type": "integer", "description": "Auto-pin threshold in days before deadline (0 clears)."},
+					"source":               map[string]any{"type": "string", "description": "Optional source ('teams' or empty to clear)."},
+					"external_id":          map[string]any{"type": "string", "description": "Optional external deduplication ID."},
+					"external_url":         map[string]any{"type": "string", "description": "Optional deep link URL."},
+					"course_name":          map[string]any{"type": "string", "description": "Optional course/class label."},
 				},
 			},
 		},
@@ -650,7 +668,8 @@ func (h *MCPHandler) buildDynamicAgentGuide(ctx context.Context, p accessPolicy)
 	b.WriteString("- **Markdown & Media Blocks**: `# Title`, `## Subtitle`, `### Heading`, `- [ ] Pending Task`, `- [x] Done Task`, `- Bullet`, `> Focus Callout`, `---` Divider, fenced ```` ```lang ```` code blocks, Photos (`![caption](rowe://image/<id>)`), and Voice Notes (`[Voice Note: title (MM:SS)](rowe://audio/<id>)`).\n")
 	b.WriteString("- **Classes**: Use `list_classes`, `create_class`, `update_class`, `append_class_notes`, and `delete_class` to create and manage Class notebooks (including `course_code`, `subtitle`, and card styling). Daily page breaks are only inserted when the previous page already has content — never empty breaks.\n")
 	b.WriteString("- **Style/Theme Preservation**: `update_document` updates blocks while keeping the document's existing theme, paper color, font family, and backdrop intact.\n")
-	b.WriteString("- **Repeating Tasks**: Supported `repeat_frequency` values are `" + strings.Join(supportedRepeatFrequencies, "`, `") + "`. Setting `state: \"completed\"` keeps the completed row on its day and automatically creates the next pending occurrence.\n")
+	b.WriteString("- **Repeating & Persistent Tasks**: Supported `repeat_frequency` values are `" + strings.Join(supportedRepeatFrequencies, "`, `") + "`. Setting `state: \"completed\"` keeps the completed row on its day and automatically creates the next pending occurrence (stopping after `repeat_end_date` if set, while keeping `deadline_date` fixed).\n")
+	b.WriteString("- **Pinned & Teams Tasks**: Tasks with `is_pinned: true` (or within `auto_pin_within_days` of `deadline_date`, e.g. 3 days) appear at the top of the task list directly below Habits with a translucent accent highlight (Teams purple when `source: \"teams\"`, app accent for user-pinned tasks).\n")
 	b.WriteString("- **Habit Cards**: Use `list_habits`, `create_habit`, `update_habit`, `log_habit`, and `delete_habit` for daily repeating routines with rotating daily data (`Daily`, `Weekdays`, or calendar-anchored `Cycle`). Skipped habits never carry over to the next day; each day stores its own completion flag and optional quick note.\n")
 	b.WriteString("- **Workflow**: Prefer `search_documents` or `list_documents` / `list_tasks(date: \"today\")` first rather than modifying docs blindly.\n")
 	return b.String()

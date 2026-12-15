@@ -20,6 +20,8 @@ struct IOSTaskEditorSheet: View {
     @State private var reminderDate: Date?
     @State private var repeatRule: RepeatRule?
     @State private var attachedImages: [String]
+    @State private var isPinned: Bool
+    @State private var didManuallyTogglePin: Bool = false
     @State private var expandedPicker: ActivePicker? = nil
     @State private var photoPickerItems: [PhotosPickerItem] = []
     @State private var previewImageBase64: String? = nil
@@ -31,6 +33,14 @@ struct IOSTaskEditorSheet: View {
 
     private var selectedAccent: Color {
         Color(hex: store.settings.accentColor.resolvedHex(isDark: colorScheme == .dark))
+    }
+
+    private var isTeamsTask: Bool {
+        item.block.task?.isTeamsTask ?? false
+    }
+
+    private var pinAccent: Color {
+        isTeamsTask ? RoweTeamsBrand.accentColor(isDark: colorScheme == .dark) : selectedAccent
     }
 
     init(store: WorkspaceStore, item: ResolvedTaskItem, onClose: @escaping () -> Void) {
@@ -45,6 +55,7 @@ struct IOSTaskEditorSheet: View {
         _reminderDate = State(initialValue: item.block.task?.reminderDate)
         _repeatRule = State(initialValue: item.block.task?.repeatRule)
         _attachedImages = State(initialValue: item.block.task?.attachedImagesBase64 ?? [])
+        _isPinned = State(initialValue: item.block.task?.isEffectivelyPinned() ?? false)
     }
 
     var body: some View {
@@ -53,13 +64,38 @@ struct IOSTaskEditorSheet: View {
                 // Header
                 HStack {
                     HStack(spacing: 6) {
-                        RoweIcon("doc.text", size: 13)
-                            .foregroundStyle(.secondary)
-                        Text(item.isInbox ? "Inbox" : item.documentTitle)
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundStyle(.secondary)
+                        if isTeamsTask {
+                            RoweTeamsIcon(size: 16)
+                            Text(item.block.task?.courseName?.isEmpty == false ? item.block.task!.courseName! : "Microsoft Teams")
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundStyle(RoweTeamsBrand.accentColor(isDark: colorScheme == .dark))
+                                .lineLimit(1)
+                        } else {
+                            RoweIcon("doc.text", size: 13)
+                                .foregroundStyle(.secondary)
+                            Text(item.isInbox ? "Inbox" : item.documentTitle)
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundStyle(.secondary)
+                        }
                     }
                     Spacer()
+                    if let urlStr = item.block.task?.externalURL, let url = URL(string: urlStr) {
+                        Button {
+                            IOSHaptics.shared.tap()
+                            UIApplication.shared.open(url)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text("Teams")
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                RoweIcon("arrow.up.right", size: 10, weight: .semibold)
+                            }
+                            .foregroundStyle(RoweTeamsBrand.accentColor(isDark: colorScheme == .dark))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Capsule().fill(RoweTeamsBrand.accentColor(isDark: colorScheme == .dark).opacity(0.15)))
+                        }
+                        .buttonStyle(RowePressScaleStyle())
+                    }
                     Button {
                         IOSHaptics.shared.tap()
                         persistAndClose()
@@ -208,6 +244,22 @@ struct IOSTaskEditorSheet: View {
                                 .frame(width: 36, height: 36)
                         }
                         .roweIOSGlass(in: Circle(), interactive: false)
+
+                        Button {
+                            IOSHaptics.shared.tap()
+                            didManuallyTogglePin = true
+                            withAnimation(IOSTheme.microSpring(reduceMotion: store.settings.reduceAnimations)) {
+                                isPinned.toggle()
+                            }
+                            persistChanges()
+                        } label: {
+                            RoweIcon(isPinned ? "pin.fill" : "pin", size: 14, weight: .semibold)
+                                .foregroundStyle(isPinned ? pinAccent : .secondary)
+                                .frame(width: 36, height: 36)
+                                .background(Circle().fill(isPinned ? pinAccent.opacity(colorScheme == .dark ? 0.22 : 0.14) : Color.clear))
+                        }
+                        .roweIOSGlass(in: Circle(), interactive: false)
+                        .buttonStyle(RowePressScaleStyle())
 
                         Spacer()
                     }
@@ -490,6 +542,12 @@ struct IOSTaskEditorSheet: View {
             meta.reminderDate = reminderDate
             meta.repeatRule = repeatRule
             meta.attachedImagesBase64 = attachedImages
+            if didManuallyTogglePin {
+                meta.isPinned = isPinned
+                if !isPinned {
+                    meta.autoPinWithinDays = nil
+                }
+            }
             meta.applyStateTransition(to: taskState)
             block.task = meta
         }

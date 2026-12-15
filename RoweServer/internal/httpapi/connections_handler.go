@@ -550,9 +550,10 @@ func (h *ConnectionsHandler) ExtManifest(w http.ResponseWriter, r *http.Request)
 	if policy.canWrite() {
 		if policy.canReadTasks() {
 			routes = append(routes,
-				map[string]string{"method": "POST", "path": base + "/tasks", "description": "Create task {title, date?, notes?, repeatFrequency?}"},
-				map[string]string{"method": "PATCH", "path": base + "/tasks/{taskId}", "description": "Update task {title?, state?, scheduleDate?, notes?, repeatFrequency?}"},
+				map[string]string{"method": "POST", "path": base + "/tasks", "description": "Create task {title, date?, deadlineDate?, notes?, repeatFrequency?, repeatEndDate?, isPinned?, autoPinWithinDays?, source?, externalId?, externalUrl?, courseName?}"},
+				map[string]string{"method": "PATCH", "path": base + "/tasks/{taskId}", "description": "Update task {title?, state?, scheduleDate?, deadlineDate?, notes?, repeatFrequency?, repeatEndDate?, isPinned?, autoPinWithinDays?, source?, externalId?, externalUrl?, courseName?}"},
 				map[string]string{"method": "DELETE", "path": base + "/tasks/{taskId}", "description": "Delete task"},
+				map[string]string{"method": "POST", "path": base + "/integrations/teams/sync", "description": "Idempotently sync Microsoft Teams assignments into persistent daily repeating tasks"},
 			)
 		}
 		if policy.canReadDocuments() {
@@ -742,6 +743,8 @@ func (h *ConnectionsHandler) ExtListTasks(w http.ResponseWriter, r *http.Request
 	args, _ := json.Marshal(map[string]any{
 		"date":              r.URL.Query().Get("date"),
 		"include_completed": includeDone,
+		"pinned_only":       r.URL.Query().Get("pinned_only") == "true" || r.URL.Query().Get("pinnedOnly") == "true",
+		"source":            r.URL.Query().Get("source"),
 	})
 	mcpH := &MCPHandler{store: h.store, hub: h.hub, cfg: h.cfg}
 	res, isErr := mcpH.toolListTasksPolicy(r.Context(), policy, args)
@@ -752,6 +755,31 @@ func (h *ConnectionsHandler) ExtListTasks(w http.ResponseWriter, r *http.Request
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(res))
+}
+
+func normalizeExtTaskFields(raw map[string]any) {
+	if raw == nil {
+		return
+	}
+	aliases := [][2]string{
+		{"scheduleDate", "schedule_date"},
+		{"deadlineDate", "deadline_date"},
+		{"repeatFrequency", "repeat_frequency"},
+		{"repeatEndDate", "repeat_end_date"},
+		{"isPinned", "is_pinned"},
+		{"autoPinWithinDays", "auto_pin_within_days"},
+		{"externalId", "external_id"},
+		{"externalUrl", "external_url"},
+		{"externalURL", "external_url"},
+		{"courseName", "course_name"},
+	}
+	for _, pair := range aliases {
+		if v, ok := raw[pair[0]]; ok {
+			if _, exists := raw[pair[1]]; !exists {
+				raw[pair[1]] = v
+			}
+		}
+	}
 }
 
 func (h *ConnectionsHandler) ExtCreateTask(w http.ResponseWriter, r *http.Request) {
@@ -767,9 +795,7 @@ func (h *ConnectionsHandler) ExtCreateTask(w http.ResponseWriter, r *http.Reques
 	if !decodeJSON(w, r, &raw) {
 		return
 	}
-	if v, ok := raw["repeatFrequency"]; ok {
-		raw["repeat_frequency"] = v
-	}
+	normalizeExtTaskFields(raw)
 	args, _ := json.Marshal(raw)
 	mcpH := &MCPHandler{store: h.store, hub: h.hub, cfg: h.cfg}
 	res, isErr := mcpH.toolCreateTaskPolicy(r.Context(), policy, args)
@@ -796,12 +822,7 @@ func (h *ConnectionsHandler) ExtUpdateTask(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	raw["task_id"] = r.PathValue("taskId")
-	if v, ok := raw["scheduleDate"]; ok {
-		raw["schedule_date"] = v
-	}
-	if v, ok := raw["repeatFrequency"]; ok {
-		raw["repeat_frequency"] = v
-	}
+	normalizeExtTaskFields(raw)
 	args, _ := json.Marshal(raw)
 	mcpH := &MCPHandler{store: h.store, hub: h.hub, cfg: h.cfg}
 	res, isErr := mcpH.toolUpdateTaskPolicy(r.Context(), policy, args)

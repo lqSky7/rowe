@@ -544,15 +544,32 @@ public actor SearchIndexActor {
             for b in blocks {
                 if b.deletedAt != nil { continue }
                 if b.isTask {
-                    let notes = b.task?.notes ?? ""
-                    let dateStr = b.task?.scheduleDate.map { $0.formatted(date: .abbreviated, time: .omitted) } ?? "Unscheduled"
-                    let raw = "\(b.content) \(notes) \(docTitle) \(dateStr)"
+                    let taskMeta = b.task
+                    let notes = taskMeta?.notes ?? ""
+                    let course = taskMeta?.courseName ?? ""
+                    let isPinned = taskMeta?.isEffectivelyPinned() ?? false
+                    let isTeams = taskMeta?.isTeamsTask ?? false
+                    let dateStr = taskMeta?.scheduleDate.map { $0.formatted(date: .abbreviated, time: .omitted) } ?? "Unscheduled"
+                    let deadlineStr = taskMeta?.deadlineCountdownLabel() ?? ""
+                    let keywords = [
+                        isPinned ? "pinned" : "",
+                        isTeams ? "teams microsoft assignment" : "",
+                        course,
+                        deadlineStr
+                    ].filter { !$0.isEmpty }.joined(separator: " ")
+                    let raw = "\(b.content) \(notes) \(docTitle) \(dateStr) \(keywords)"
                     let folded = fold(raw)
+                    var subParts: [String] = []
+                    if isPinned { subParts.append("Pinned") }
+                    if isTeams { subParts.append(course.isEmpty ? "Teams" : "Teams · \(course)") }
+                    else { subParts.append(taskMeta?.isInbox == true ? "Inbox" : docTitle) }
+                    if !deadlineStr.isEmpty { subParts.append(deadlineStr) }
+                    else { subParts.append(dateStr) }
                     result.append(IndexedRecord(
                         id: "task:\(b.id)",
                         kind: .task(documentId: doc.id, blockId: b.id),
                         title: b.content.isEmpty ? "Untitled Task" : b.content,
-                        subtitle: "\(b.task?.isInbox == true ? "Inbox" : docTitle) · \(dateStr)",
+                        subtitle: subParts.joined(separator: " · "),
                         foldedSearchText: folded,
                         tokens: Set(tokenize(folded)),
                         ownerDocumentId: doc.id,

@@ -46,7 +46,16 @@ public actor ExportServiceActor {
                         }
                     }
                 default:
-                    lines.append(indent + b.content)
+                    if b.listStyle == .todo, let task = b.task {
+                        var tags: [String] = []
+                        if task.isEffectivelyPinned() { tags.append("Pinned") }
+                        if task.isTeamsTask { tags.append("Teams") }
+                        if let due = task.deadlineCountdownLabel() { tags.append(due) }
+                        let suffix = tags.isEmpty ? "" : " [\(tags.joined(separator: " · "))]"
+                        lines.append(indent + b.content + suffix)
+                    } else {
+                        lines.append(indent + b.content)
+                    }
                 }
                 walk(b.subblocks)
             }
@@ -461,7 +470,18 @@ public actor ExportServiceActor {
                     prefix += "- [\(mark)] "
                 case .none: break
                 }
-                lines.append(indent + prefix + block.content)
+                var suffix = ""
+                if block.listStyle == .todo, let task = block.task {
+                    var tags: [String] = []
+                    if task.isEffectivelyPinned() { tags.append("Pinned") }
+                    if task.isTeamsTask { tags.append("Teams") }
+                    if let course = task.courseName, !course.isEmpty { tags.append(course) }
+                    if let due = task.deadlineCountdownLabel() { tags.append(due) }
+                    if !tags.isEmpty {
+                        suffix = " _(\(tags.joined(separator: " · ")))_"
+                    }
+                }
+                lines.append(indent + prefix + block.content + suffix)
             }
 
             if !block.subblocks.isEmpty {
@@ -548,7 +568,17 @@ public actor ExportServiceActor {
                     let state = block.task?.state ?? .pending
                     let box = state == .completed ? "&#9745;" : (state == .canceled ? "&#9746;" : "&#9744;")
                     let cls = state != .pending ? "list-row todo-done" : "list-row"
-                    return "<p class=\"\(cls)\"\(indentStyle)><span class=\"list-marker\">\(box)</span>\(inner)</p>"
+                    var metaHTML = ""
+                    if let task = block.task {
+                        var badges: [String] = []
+                        if task.isEffectivelyPinned() { badges.append("Pinned") }
+                        if task.isTeamsTask { badges.append("Teams") }
+                        if let due = task.deadlineCountdownLabel() { badges.append(escapeHTML(due)) }
+                        if !badges.isEmpty {
+                            metaHTML = " <span style=\"font-size:9pt;color:#6264A7;\">(\(badges.joined(separator: " &middot; ")))</span>"
+                        }
+                    }
+                    return "<p class=\"\(cls)\"\(indentStyle)><span class=\"list-marker\">\(box)</span>\(inner)\(metaHTML)</p>"
                 case .none:
                     switch block.textStyle {
                     case .title: return "<h1\(indentStyle)>\(inner)</h1>"

@@ -1,0 +1,75 @@
+{
+  "manifest_version": 3,
+  "name": "Rowe — Teams Deadlines",
+  "version": "1.0.0",
+  "description": "Silently scrapes Microsoft Teams assignment deadlines and syncs them into Rowe as persistent daily repeating tasks that auto-pin under 3 days.",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "Rowe — Teams Deadlines",
+    "default_popup": "popup/popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png"
+    }
+  },
+  "permissions": [
+    "storage",
+    "alarms",
+    "tabs"
+  ],
+  "host_permissions": [
+    "https://teams.cloud.microsoft/*",
+    "https://teams.microsoft.com/*",
+    "https://assignments.onenote.com/*",
+    "https://*.assignments.onenote.com/*",
+    "https://*.edu.microsoft.com/*",
+    "https://rowe.traverses.dpdns.org/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*"
+  ],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://*/*"
+  ],
+  "background": {
+    "service_worker": "src/background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://teams.cloud.microsoft/*",
+        "https://teams.microsoft.com/*",
+        "https://assignments.onenote.com/*",
+        "https://*.assignments.onenote.com/*",
+        "https://*.edu.microsoft.com/*"
+      ],
+      "js": [
+        "src/interceptor.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": true,
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://teams.cloud.microsoft/*",
+        "https://teams.microsoft.com/*",
+        "https://assignments.onenote.com/*",
+        "https://*.assignments.onenote.com/*",
+        "https://*.edu.microsoft.com/*"
+      ],
+      "js": [
+        "src/scraper.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": true
+    }
+  ]
+}

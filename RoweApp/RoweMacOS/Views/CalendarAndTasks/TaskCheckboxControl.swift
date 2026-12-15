@@ -6,6 +6,7 @@ import RoweCore
 struct TaskCheckboxControl: View {
     let state: TaskCompletionState
     var prefersDarkCheckmark: Bool = false
+    var accentOverride: Color? = nil
     let onChange: (TaskCompletionState) -> Void
 
     @State private var lastClickTimestamp: TimeInterval = 0
@@ -76,11 +77,15 @@ struct TaskCheckboxControl: View {
         .help("Click to complete · Double-click to cross out")
     }
 
+    private var resolvedAccent: Color {
+        accentOverride ?? Color.accentColor
+    }
+
     private var glowColor: Color {
         if isFlashingRed { return Color.red.opacity(0.45) }
-        if isFlashingAccent { return Color.accentColor.opacity(0.45) }
+        if isFlashingAccent { return resolvedAccent.opacity(0.45) }
         if state == .canceled { return Color.red.opacity(0.22) }
-        if state == .completed { return Color.accentColor.opacity(0.22) }
+        if state == .completed { return resolvedAccent.opacity(0.22) }
         return .clear
     }
 
@@ -123,12 +128,15 @@ struct TaskCheckboxControl: View {
     private var fillColor: Color {
         switch state {
         case .pending: .clear
-        case .completed: Color.accentColor
+        case .completed: resolvedAccent
         case .canceled: Color.red.opacity(0.76)
         }
     }
 
     private var borderColor: Color {
-        Color.primary.opacity(0.32)
+        if let accentOverride, state == .pending {
+            return accentOverride.opacity(0.65)
+        }
+        return Color.primary.opacity(0.32)
     }
 }
