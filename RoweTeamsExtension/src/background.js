@@ -6,9 +6,10 @@ const DEFAULT_SERVER_URL = "https://rowe.traverses.dpdns.org";
 const ALARM_NAME = "rowe-teams-periodic-scan";
 
 const TEAMS_URL_PATTERNS = [
-  "https://teams.cloud.microsoft/*",
-  "https://teams.microsoft.com/*",
-  "https://assignments.onenote.com/*",
+  "https://*.cloud.microsoft/*",
+  "https://*.teams.microsoft.com/*",
+  "https://*.onenote.com/*",
+  "https://*.office.com/*",
 ];
 
 function normalizeBaseUrl(raw) {
@@ -305,28 +306,65 @@ async function handleCapturedAssignments(incoming, todayDate, force = false) {
   }
 }
 
-async function pingTeamsTabsToScrape() {
+async function scrapeAllOpenTeamsTabs() {
+  const captured = [];
+  let scannedTabs = 0;
+  let scannedFrames = 0;
+
   try {
     const tabs = await chrome.tabs.query({ url: TEAMS_URL_PATTERNS });
-    let pinged = 0;
     for (const tab of tabs) {
       if (!tab.id) continue;
+      scannedTabs++;
       try {
-        await chrome.tabs.sendMessage(tab.id, { type: "ROWE_TRIGGER_SCRAPE" });
-        pinged++;
+        // Ensure scraper is injected into ALREADY-OPEN tabs & ALL nested iframes (e.g. Assignments iframe)
+        await chrome.scripting.executeScript({
+          target: { tabId: tab.id, allFrames: true },
+          files: ["src/scraper.js"],
+        });
       } catch {
-        // Tab might not have content script ready yet
+        // Ignore frames we can't inject into (e.g. sandboxed/blank iframes)
+      }
+
+      try {
+        const frameResults = await chrome.scripting.executeScript({
+          target: { tabId: tab.id, allFrames: true },
+          func: () => {
+            if (typeof window.__roweScrapeTeamsAssignments === "function") {
+              return window.__roweScrapeTeamsAssignments();
+            }
+            return null;
+          },
+        });
+        for (const frame of frameResults || []) {
+          scannedFrames++;
+          const res = frame && frame.result;
+          if (res && Array.isArray(res.assignments) && res.assignments.length > 0) {
+            captured.push(...res.assignments);
+          }
+        }
+      } catch {
+        // Fallback: ping content script directly
+        try {
+          const resp = await chrome.tabs.sendMessage(tab.id, { type: "ROWE_TRIGGER_SCRAPE" });
+          if (resp && Array.isArray(resp.assignments)) {
+            captured.push(...resp.assignments);
+          }
+        } catch {}
       }
     }
-    return pinged;
-  } catch {
-    return 0;
-  }
+  } catch {}
+
+  return { captured, scannedTabs, scannedFrames };
 }
 
-// Install/startup: register periodic alarm
-chrome.runtime.onInstalled.addListener(() => {
+// Install/startup: register periodic alarm & immediately scan any already-open Teams tabs
+chrome.runtime.onInstalled.addListener(async () => {
   chrome.alarms.create(ALARM_NAME, { periodInMinutes: 15 });
+  const { captured } = await scrapeAllOpenTeamsTabs();
+  if (captured.length > 0) {
+    await handleCapturedAssignments(captured, getLocalTodayKey(), false);
+  }
 });
 chrome.runtime.onStartup.addListener(async () => {
   chrome.alarms.create(ALARM_NAME, { periodInMinutes: 15 });
@@ -339,7 +377,10 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
     const state = await loadState();
     await updateBadge(state.cachedAssignments, state.autoPinWithinDays);
     if (state.autoSyncEnabled && isAuthenticated(state)) {
-      await pingTeamsTabsToScrape();
+      const { captured } = await scrapeAllOpenTeamsTabs();
+      if (captured.length > 0) {
+        await handleCapturedAssignments(captured, getLocalTodayKey(), false);
+      }
     }
   }
 });
@@ -361,13 +402,15 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         }
         case "ROWE_LOGIN_ACCOUNT": {
           const body = await loginWithAccount(msg.serverUrl, msg.email, msg.password);
-          const syncRes = await handleCapturedAssignments([], getLocalTodayKey(), true);
+          const { captured } = await scrapeAllOpenTeamsTabs();
+          const syncRes = await handleCapturedAssignments(captured, getLocalTodayKey(), true);
           sendResponse({ ok: true, user: body.user, syncRes });
           return;
         }
         case "ROWE_SAVE_CONNECTION": {
           const body = await saveConnectionAuth(msg.connectionUrl, msg.connectionToken || "");
-          const syncRes = await handleCapturedAssignments([], getLocalTodayKey(), true);
+          const { captured } = await scrapeAllOpenTeamsTabs();
+          const syncRes = await handleCapturedAssignments(captured, getLocalTodayKey(), true);
           sendResponse({ ok: true, manifest: body, syncRes });
           return;
         }
@@ -395,10 +438,9 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           return;
         }
         case "ROWE_SYNC_NOW": {
-          const pinged = await pingTeamsTabsToScrape();
-          // Also immediately push cached assignments so user sees instant feedback
-          const res = await handleCapturedAssignments([], getLocalTodayKey(), true);
-          sendResponse({ ok: res.ok !== false, pinged, ...res });
+          const { captured, scannedTabs, scannedFrames } = await scrapeAllOpenTeamsTabs();
+          const res = await handleCapturedAssignments(captured, getLocalTodayKey(), true);
+          sendResponse({ ok: res.ok !== false, capturedCount: captured.length, scannedTabs, scannedFrames, ...res });
           return;
         }
         case "ROWE_CLEAR_CACHE": {

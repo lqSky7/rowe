@@ -1,6 +1,9 @@
-// Runs in ISOLATED world across all frames on teams.cloud.microsoft & assignments.onenote.com.
-// Combines passive API captures from interceptor.js with a resilient DOM scraper
-// tailored to Microsoft Teams Assignments (Forthcoming / Past due / Completed).
+// Runs in ISOLATED world across all frames on Teams & Assignments origins.
+// Combines:
+//  1) Passive API captures from MAIN-world interceptor.js
+//  2) Shadow-DOM-aware card scraper
+//  3) Resilient ordered text-line parser tailored to Teams Assignments UI
+//     (Forthcoming / Past due / Completed, "5 Jan 2027" + "Tuesday", "Due at 23:59", course, points).
 
 (() => {
   if (window.__ROWE_TEAMS_SCRAPER_INSTALLED__) return;
@@ -21,7 +24,19 @@
     dec: 11, december: 11,
   };
 
-  const apiCapturedByKey = new Map(); // normalized key -> assignment
+  const WEEKDAYS = new Set([
+    "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+    "mon", "tue", "tues", "wed", "thu", "thur", "thurs", "fri", "sat", "sun",
+  ]);
+
+  const UI_NOISE_LINES = new Set([
+    "forthcoming", "upcoming", "assigned", "past due", "completed", "returned",
+    "load previous", "load more", "filter", "search", "assignments", "activity",
+    "chat", "teams", "calendar", "calls", "onedrive", "copilot", "apps",
+    "all classes", "drafts", "grades",
+  ]);
+
+  const apiCapturedByKey = new Map();
   let lastDispatchedHash = "";
   let debounceTimer = null;
 
@@ -47,26 +62,35 @@
     };
   }
 
+  function inferYear(monthIdx, day) {
+    const now = new Date();
+    const y = now.getFullYear();
+    const candidate = new Date(y, monthIdx, day);
+    const diffDays = (candidate - now) / 86400000;
+    if (diffDays < -180) return y + 1;
+    return y;
+  }
+
   function parseDateHeaderText(raw) {
     const text = (raw || "").replace(/\s+/g, " ").trim();
     if (!text || text.length > 64) return null;
     const lower = text.toLowerCase();
 
     const now = new Date();
-    if (/^today\b/.test(lower)) {
+    if (/^today(?:\s+[a-z]+)?$/.test(lower)) {
       return { year: now.getFullYear(), monthIdx: now.getMonth(), day: now.getDate() };
     }
-    if (/^tomorrow\b/.test(lower)) {
+    if (/^tomorrow(?:\s+[a-z]+)?$/.test(lower)) {
       const t = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
       return { year: t.getFullYear(), monthIdx: t.getMonth(), day: t.getDate() };
     }
-    if (/^yesterday\b/.test(lower)) {
+    if (/^yesterday(?:\s+[a-z]+)?$/.test(lower)) {
       const y = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
       return { year: y.getFullYear(), monthIdx: y.getMonth(), day: y.getDate() };
     }
 
-    // Format 1 (Teams UK/India/Intl, e.g. "5 Jan 2027 Tuesday" or "5 January 2027")
-    let m = text.match(/^(\d{1,2})\s+([A-Za-z]{3,9})(?:\s+(\d{4}))?(?:\s+[A-Za-z]+)?$/);
+    // Format 1: "5 Jan 2027", "5 Jan 2027 Tuesday", "5 January 2027"
+    let m = text.match(/^(\d{1,2})\s+([A-Za-z]{3,9})(?:,?\s+(\d{4}))?(?:\s+[A-Za-z]+)?$/);
     if (m) {
       const day = parseInt(m[1], 10);
       const monthIdx = MONTHS[m[2].toLowerCase()];
@@ -76,7 +100,7 @@
       }
     }
 
-    // Format 2 (US, e.g. "Jan 5, 2027 Tuesday" or "January 5 2027" or "Tuesday, Jan 5, 2027")
+    // Format 2: "Jan 5, 2027", "Jan 5 2027 Tuesday", "Tuesday, Jan 5, 2027"
     m = text.match(/^(?:[A-Za-z]+,?\s+)?([A-Za-z]{3,9})\s+(\d{1,2})(?:,?\s+(\d{4}))?(?:\s+[A-Za-z]+)?$/);
     if (m) {
       const monthIdx = MONTHS[m[1].toLowerCase()];
@@ -90,19 +114,8 @@
     return null;
   }
 
-  function inferYear(monthIdx, day) {
-    const now = new Date();
-    const y = now.getFullYear();
-    const candidate = new Date(y, monthIdx, day);
-    // If date is more than 6 months in the past, assume next year
-    const diffDays = (candidate - now) / 86400000;
-    if (diffDays < -180) return y + 1;
-    return y;
-  }
-
   function parseTimeFromLine(line) {
     const text = (line || "").trim();
-    // 12-hour e.g. "Due at 11:59 PM" or "Due 11:59 pm"
     let m = text.match(/(\d{1,2}):(\d{2})\s*(am|pm)\b/i);
     if (m) {
       let h = parseInt(m[1], 10);
@@ -112,7 +125,6 @@
       if (ampm === "am" && h === 12) h = 0;
       if (h >= 0 && h <= 23 && min >= 0 && min <= 59) return { hour: h, minute: min };
     }
-    // 24-hour e.g. "Due at 23:59"
     m = text.match(/\b(\d{1,2}):(\d{2})\b/);
     if (m) {
       const h = parseInt(m[1], 10);
@@ -122,14 +134,122 @@
     return { hour: 23, minute: 59 };
   }
 
+  function looksLikePointsLine(line) {
+    return /^(\d+(?:\.\d+)?\s*(?:points?|pts?)|no points)$/i.test((line || "").trim());
+  }
+
+  function looksLikeDueLine(line) {
+    const s = (line || "").trim();
+    if (!s || s.length > 100) return false;
+    return /^due\b/i.test(s) || /\bdue\s+at\s+\d/i.test(s) || /^turned in\b/i.test(s) || /^submitted\b/i.test(s);
+  }
+
+  function looksLikeAvatarInitials(line) {
+    return /^[A-Z0-9]{1,3}$/.test((line || "").trim());
+  }
+
+  function isNoiseLine(line) {
+    const s = (line || "").trim();
+    if (!s) return true;
+    const lower = s.toLowerCase();
+    if (UI_NOISE_LINES.has(lower)) return true;
+    if (WEEKDAYS.has(lower)) return true;
+    if (looksLikeAvatarInitials(s)) return true;
+    if (looksLikePointsLine(s)) return true;
+    if (parseDateHeaderText(s) !== null) return true;
+    return false;
+  }
+
+  // Deep-query elements including inside open Shadow DOM trees
+  function queryAllDeep(root, predicate, out = []) {
+    if (!root) return out;
+    const stack = [root];
+    while (stack.length > 0) {
+      const node = stack.pop();
+      if (!node) continue;
+      if (node.nodeType === Node.ELEMENT_NODE) {
+        if (predicate(node)) out.push(node);
+        if (node.shadowRoot) {
+          stack.push(node.shadowRoot);
+        }
+      }
+      const children = node.children;
+      if (children && children.length > 0) {
+        for (let i = children.length - 1; i >= 0; i--) {
+          stack.push(children[i]);
+        }
+      }
+    }
+    return out;
+  }
+
+  // Collect ordered visible text lines traversing open Shadow DOM as well as normal DOM
+  function collectOrderedLines(root) {
+    const lines = [];
+    const BLOCK_TAGS = new Set([
+      "DIV", "P", "LI", "TR", "SECTION", "ARTICLE", "HEADER", "FOOTER", "MAIN",
+      "H1", "H2", "H3", "H4", "H5", "H6", "BUTTON", "A", "BR",
+    ]);
+
+    let current = "";
+    function flush() {
+      const cleaned = current.replace(/\s+/g, " ").trim();
+      if (cleaned) lines.push(cleaned);
+      current = "";
+    }
+
+    function walk(node) {
+      if (!node) return;
+      if (node.nodeType === Node.TEXT_NODE) {
+        const val = (node.nodeValue || "").replace(/\s+/g, " ");
+        if (val.trim()) {
+          current += (current && !current.endsWith(" ") ? " " : "") + val.trim();
+        }
+        return;
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE && node.nodeType !== Node.DOCUMENT_FRAGMENT_NODE) {
+        return;
+      }
+      if (node.nodeType === Node.ELEMENT_NODE) {
+        const tag = node.tagName;
+        if (tag === "SCRIPT" || tag === "STYLE" || tag === "NOSCRIPT" || tag === "SVG") return;
+        const style = window.getComputedStyle(node);
+        if (style.display === "none" || style.visibility === "hidden") return;
+        if (tag === "BR") {
+          flush();
+          return;
+        }
+        const isBlock = BLOCK_TAGS.has(tag) || style.display === "block" || style.display === "flex" || style.display === "grid" || style.display === "list-item";
+        if (isBlock) flush();
+
+        if (node.shadowRoot) {
+          for (const child of node.shadowRoot.childNodes) walk(child);
+        }
+        for (const child of node.childNodes) walk(child);
+
+        if (isBlock) flush();
+      } else {
+        for (const child of node.childNodes) walk(child);
+      }
+    }
+
+    walk(root);
+    flush();
+    return lines;
+  }
+
   function detectActiveTabStatus() {
-    const tabs = document.querySelectorAll('[role="tab"], button[aria-selected], button[aria-pressed]');
-    for (const el of tabs) {
+    const tabEls = queryAllDeep(
+      document.body,
+      (el) =>
+        el.getAttribute("role") === "tab" ||
+        el.hasAttribute("aria-selected") ||
+        el.hasAttribute("aria-pressed")
+    );
+    for (const el of tabEls) {
       const selected =
         el.getAttribute("aria-selected") === "true" ||
-        el.getAttribute("aria-pressed") === "true" ||
-        el.className?.toString().toLowerCase().includes("selected") ||
-        el.className?.toString().toLowerCase().includes("active");
+        el.getAttribute("aria-pressed") === "true";
       if (!selected) continue;
       const txt = (el.textContent || "").trim().toLowerCase();
       if (txt.includes("completed") || txt.includes("turned in") || txt.includes("graded")) {
@@ -145,242 +265,120 @@
     return "forthcoming";
   }
 
-  function isElementVisible(el) {
-    if (!el || !el.isConnected) return false;
-    const style = window.getComputedStyle(el);
-    if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") {
-      return false;
-    }
-    const rect = el.getBoundingClientRect();
-    return rect.width > 0 && rect.height > 0;
-  }
+  // Primary universal DOM parser: walks ordered visible text lines (including Shadow DOM).
+  // Handles exact Teams layout:
+  //   5 Jan 2027 [Tuesday]
+  //   [WP]
+  //   Lab -2 HTML Functions updation
+  //   Due at 23:59
+  //   Web Programming Lab L29+L30+L39+L40
+  //   10 points
+  function scrapeAssignmentsFromTextLines(lines, activeStatus) {
+    const results = [];
+    let currentDate = null;
 
-  function looksLikePointsLine(line) {
-    return /^(\d+(?:\.\d+)?\s*(?:points?|pts?)|no points)$/i.test(line.trim());
-  }
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
 
-  function looksLikeDueLine(line) {
-    return /\bdue\b/i.test(line) || /\bturned in\b/i.test(line) || /\bsubmitted\b/i.test(line);
-  }
-
-  function looksLikeAvatarInitials(line) {
-    // e.g. "WP", "CS", "ML" 1-3 uppercase letters/digits
-    return /^[A-Z0-9]{1,3}$/.test(line.trim());
-  }
-
-  function extractCardData(cardEl, fallbackDateObj, activeStatus) {
-    const rawLines = (cardEl.innerText || "")
-      .split(/\r?\n/)
-      .map((s) => s.trim())
-      .filter(Boolean);
-
-    if (rawLines.length < 2) return null;
-
-    let dueLineIdx = rawLines.findIndex((l) => looksLikeDueLine(l));
-    if (dueLineIdx === -1) return null;
-
-    const dueLine = rawLines[dueLineIdx];
-    let points = "";
-    const filteredLines = [];
-
-    for (let i = 0; i < rawLines.length; i++) {
-      const line = rawLines[i];
-      if (i === dueLineIdx) continue;
-      if (looksLikePointsLine(line)) {
-        points = line;
+      // Update current date header when encountering "5 Jan 2027" or "5 Jan 2027 Tuesday"
+      const parsedDate = parseDateHeaderText(line);
+      if (parsedDate) {
+        currentDate = parsedDate;
         continue;
       }
-      if (looksLikeAvatarInitials(line) && i < dueLineIdx) {
-        continue;
+
+      if (!looksLikeDueLine(line)) continue;
+
+      // Look backward up to 3 lines for the assignment title (skipping 2-letter course badge like "WP" or weekday)
+      let title = "";
+      for (let back = 1; back <= 3 && i - back >= 0; back++) {
+        const cand = lines[i - back];
+        if (looksLikeDueLine(cand)) break;
+        if (isNoiseLine(cand)) continue;
+        title = cand;
+        break;
       }
-      filteredLines.push({ idx: i, text: line });
-    }
+      if (!title || title.length < 2 || title.length > 260) continue;
 
-    // Title is typically the line right before the "Due at ..." line (excluding 2-letter course initials badge)
-    const beforeDue = filteredLines.filter((x) => x.idx < dueLineIdx);
-    const afterDue = filteredLines.filter((x) => x.idx > dueLineIdx);
-
-    const title = beforeDue.length > 0 ? beforeDue[beforeDue.length - 1].text : (afterDue[0]?.text || "");
-    if (!title || title.length < 2 || title.length > 260) return null;
-
-    // Course name is typically immediately after the "Due at ..." line
-    let courseName = "";
-    if (afterDue.length > 0) {
-      courseName = afterDue[0].text;
-    } else if (beforeDue.length > 1) {
-      courseName = beforeDue[0].text;
-    }
-
-    // Parse date from dueLine itself if present, else fallback to date section header above the card
-    let dateObj = fallbackDateObj;
-    const inlineDateMatch = dueLine.match(
-      /\b(\d{1,2}\s+[A-Za-z]{3,9}(?:\s+\d{4})?|[A-Za-z]{3,9}\s+\d{1,2}(?:,?\s+\d{4})?|today|tomorrow|yesterday)\b/i
-    );
-    if (inlineDateMatch) {
-      const parsedInline = parseDateHeaderText(inlineDateMatch[1]);
-      if (parsedInline) dateObj = parsedInline;
-    }
-
-    const { hour, minute } = parseTimeFromLine(dueLine);
-    let dueAt = "";
-    let dueDate = "";
-    let dueTime = `${pad2(hour)}:${pad2(minute)}`;
-    if (dateObj) {
-      const dt = toLocalIsoDateTime(dateObj.year, dateObj.monthIdx, dateObj.day, hour, minute);
-      dueAt = dt.dueAt;
-      dueDate = dt.dueDate;
-      dueTime = dt.dueTime;
-    }
-
-    let status = activeStatus;
-    if (/\bturned in\b|\bsubmitted\b/i.test(dueLine)) {
-      status = "completed";
-    } else if (dueAt && status === "forthcoming") {
-      const dueMs = Date.parse(dueAt);
-      if (!Number.isNaN(dueMs) && dueMs < Date.now() && activeStatus === "past_due") {
-        status = "past_due";
-      }
-    }
-
-    // Try to locate a native assignment ID on data-* attributes if present
-    const nativeId =
-      cardEl.getAttribute("data-assignment-id") ||
-      cardEl.getAttribute("data-tid-assignment-id") ||
-      cardEl.dataset?.assignmentId ||
-      "";
-
-    const linkEl = cardEl.tagName === "A" ? cardEl : cardEl.querySelector("a[href]");
-    const url = (linkEl && linkEl.href) || "https://teams.cloud.microsoft/";
-
-    return {
-      externalId: nativeId ? `teams:${nativeId}` : "",
-      title,
-      courseName,
-      dueAt,
-      dueDate,
-      dueTime,
-      points,
-      status,
-      url,
-    };
-  }
-
-  function scrapeAssignmentsFromDOM() {
-    if (!document.body) return [];
-
-    // Fast sanity check: does this frame contain assignment-like text?
-    const bodyText = document.body.innerText || "";
-    if (!/\bdue\b/i.test(bodyText) && !/\bforthcoming\b/i.test(bodyText) && !/\bpast due\b/i.test(bodyText)) {
-      return [];
-    }
-
-    const activeStatus = detectActiveTabStatus();
-
-    // Collect date headers and assignment cards in document order using TreeWalker
-    const dateHeaders = [];
-    const dueNodes = [];
-
-    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT);
-    let el;
-    while ((el = walker.nextNode())) {
-      if (!isElementVisible(el)) continue;
-
-      // Avoid huge wrapper containers
-      const childCount = el.children.length;
-      const text = (el.innerText || "").trim();
-      if (!text) continue;
-
-      // Date header detection (compact leaf or heading-like container)
-      if (text.length <= 48 && childCount <= 3 && !text.includes("\n")) {
-        const parsedDate = parseDateHeaderText(text);
-        if (parsedDate) {
-          const rect = el.getBoundingClientRect();
-          // Ignore calendar mini-cells; section headers sit on the left side of the list
-          if (rect.height >= 14 && rect.height <= 64) {
-            dateHeaders.push({ el, dateObj: parsedDate, top: rect.top });
-          }
+      // Look forward up to 3 lines for course name and points
+      let courseName = "";
+      let points = "";
+      for (let fwd = 1; fwd <= 3 && i + fwd < lines.length; fwd++) {
+        const cand = lines[i + fwd];
+        if (looksLikeDueLine(cand) || parseDateHeaderText(cand) !== null) break;
+        if (looksLikeAvatarInitials(cand)) break; // Start of next card
+        if (looksLikePointsLine(cand)) {
+          points = cand;
           continue;
         }
-      }
-
-      // Leaf text node containing "Due at 23:59" / "Due ..."
-      if (childCount === 0 && text.length <= 96 && looksLikeDueLine(text)) {
-        dueNodes.push(el);
-      }
-    }
-
-    if (dueNodes.length === 0) return [];
-
-    // For each "Due ..." leaf, walk up to its containing assignment card element
-    const cardSet = new Set();
-    const cards = [];
-    for (const dueEl of dueNodes) {
-      let cur = dueEl.parentElement;
-      let chosenCard = null;
-      for (let hops = 0; hops < 7 && cur && cur !== document.body; hops++) {
-        const rect = cur.getBoundingClientRect();
-        const txt = (cur.innerText || "").trim();
-        const lines = txt.split(/\r?\n/).filter((l) => l.trim().length > 0);
-        // An assignment card is typically 48–220px tall, wide, and has 2–8 lines
-        if (rect.height >= 44 && rect.height <= 240 && rect.width >= 200 && lines.length >= 2 && lines.length <= 10) {
-          // Make sure we don't climb into a container holding multiple cards
-          const dueCount = (txt.match(/\bdue\b/gi) || []).length;
-          if (dueCount <= 2) {
-            chosenCard = cur;
-            const role = cur.getAttribute("role");
-            if (role === "listitem" || role === "button" || cur.tagName === "BUTTON" || cur.tagName === "LI") {
-              break;
-            }
-          } else {
+        if (WEEKDAYS.has(cand.toLowerCase()) || UI_NOISE_LINES.has(cand.toLowerCase())) {
+          continue;
+        }
+        if (!courseName) {
+          // Verify this isn't the title of the NEXT card (if the line right after it is another "Due ...")
+          if (i + fwd + 1 < lines.length && looksLikeDueLine(lines[i + fwd + 1])) {
             break;
           }
+          courseName = cand;
         }
-        cur = cur.parentElement;
       }
-      if (chosenCard && !cardSet.has(chosenCard)) {
-        cardSet.add(chosenCard);
-        cards.push(chosenCard);
-      }
-    }
 
-    const results = [];
-    for (const card of cards) {
-      const cardRect = card.getBoundingClientRect();
-      // Find the nearest date header positioned visually above this card
-      let nearestDate = null;
-      let bestTop = -Infinity;
-      for (const hdr of dateHeaders) {
-        if (hdr.top <= cardRect.top + 6 && hdr.top > bestTop) {
-          bestTop = hdr.top;
-          nearestDate = hdr.dateObj;
-        }
+      // Check inline date on due line if present, else use section date header
+      let dateObj = currentDate;
+      const inlineDateMatch = line.match(
+        /\b(\d{1,2}\s+[A-Za-z]{3,9}(?:\s+\d{4})?|[A-Za-z]{3,9}\s+\d{1,2}(?:,?\s+\d{4})?|today|tomorrow|yesterday)\b/i
+      );
+      if (inlineDateMatch) {
+        const parsedInline = parseDateHeaderText(inlineDateMatch[1]);
+        if (parsedInline) dateObj = parsedInline;
       }
-      const extracted = extractCardData(card, nearestDate, activeStatus);
-      if (extracted) {
-        results.push(extracted);
+
+      const { hour, minute } = parseTimeFromLine(line);
+      let dueAt = "";
+      let dueDate = "";
+      let dueTime = `${pad2(hour)}:${pad2(minute)}`;
+      if (dateObj) {
+        const dt = toLocalIsoDateTime(dateObj.year, dateObj.monthIdx, dateObj.day, hour, minute);
+        dueAt = dt.dueAt;
+        dueDate = dt.dueDate;
+        dueTime = dt.dueTime;
       }
+
+      let status = activeStatus;
+      if (/^turned in\b|^submitted\b/i.test(line)) {
+        status = "completed";
+      }
+
+      results.push({
+        externalId: "",
+        title,
+        courseName,
+        dueAt,
+        dueDate,
+        dueTime,
+        points,
+        status,
+        url: "https://teams.cloud.microsoft/",
+      });
     }
 
     return results;
   }
 
-  function assignmentKey(a) {
-    if (a.externalId) return a.externalId.toLowerCase();
-    return `${(a.courseName || "").trim().toLowerCase()}|${(a.title || "").trim().toLowerCase()}`;
-  }
-
-  function mergeAndDispatch(force = false) {
-    const domItems = scrapeAssignmentsFromDOM();
-    const merged = new Map();
-
-    // Start with API-captured assignments (richer native IDs & exact ISO timestamps)
-    for (const [k, item] of apiCapturedByKey.entries()) {
-      merged.set(k, item);
+  function scrapeCurrentFrame() {
+    if (!document.body) {
+      return { assignments: [], frameUrl: window.location.href, lineCount: 0 };
     }
 
-    // Merge DOM-scraped items (don't overwrite richer API record for same title+course)
+    const lines = collectOrderedLines(document.body);
+    const activeStatus = detectActiveTabStatus();
+    const domItems = scrapeAssignmentsFromTextLines(lines, activeStatus);
+
+    const merged = new Map();
     const apiByTitleCourse = new Map();
-    for (const item of apiCapturedByKey.values()) {
+
+    for (const [k, item] of apiCapturedByKey.entries()) {
+      merged.set(k, item);
       const tc = `${(item.courseName || "").trim().toLowerCase()}|${(item.title || "").trim().toLowerCase()}`;
       apiByTitleCourse.set(tc, item);
     }
@@ -399,42 +397,61 @@
       }
     }
 
-    const list = Array.from(merged.values());
-    if (list.length === 0 && !force) return;
+    return {
+      assignments: Array.from(merged.values()),
+      todayDate: toLocalIsoDate(new Date()),
+      frameUrl: window.location.href,
+      lineCount: lines.length,
+    };
+  }
+
+  function assignmentKey(a) {
+    if (a.externalId) return a.externalId.toLowerCase();
+    return `${(a.courseName || "").trim().toLowerCase()}|${(a.title || "").trim().toLowerCase()}`;
+  }
+
+  function dispatchScraped(force = false) {
+    const snap = scrapeCurrentFrame();
+    const list = snap.assignments;
+    if (list.length === 0 && !force) return snap;
 
     const fingerprint = JSON.stringify(
       list
         .map((a) => `${a.externalId}|${a.title}|${a.courseName}|${a.dueAt}|${a.dueDate}|${a.status}`)
         .sort()
     );
-    if (!force && fingerprint === lastDispatchedHash) return;
+    if (!force && fingerprint === lastDispatchedHash) return snap;
     lastDispatchedHash = fingerprint;
 
-    try {
-      chrome.runtime.sendMessage(
-        {
-          type: "ROWE_ASSIGNMENTS_CAPTURED",
-          assignments: list,
-          todayDate: toLocalIsoDate(new Date()),
-          frameUrl: window.location.href,
-          force,
-        },
-        () => {
-          void chrome.runtime.lastError;
-        }
-      );
-    } catch {
-      // Extension context may be invalidated after reload
+    if (list.length > 0) {
+      try {
+        chrome.runtime.sendMessage(
+          {
+            type: "ROWE_ASSIGNMENTS_CAPTURED",
+            assignments: list,
+            todayDate: snap.todayDate,
+            frameUrl: snap.frameUrl,
+            force,
+          },
+          () => {
+            void chrome.runtime.lastError;
+          }
+        );
+      } catch {}
     }
+    return snap;
   }
 
-  function scheduleScrape(delayMs = 900) {
+  function scheduleScrape(delayMs = 800) {
     if (debounceTimer) clearTimeout(debounceTimer);
     debounceTimer = setTimeout(() => {
       debounceTimer = null;
-      mergeAndDispatch(false);
+      dispatchScraped(false);
     }, delayMs);
   }
+
+  // Expose synchronous entry point for chrome.scripting.executeScript from background.js
+  window.__roweScrapeTeamsAssignments = () => scrapeCurrentFrame();
 
   // Receive intercepted API payloads from MAIN-world interceptor.js
   window.addEventListener("message", (event) => {
@@ -443,17 +460,16 @@
     }
     const items = Array.isArray(event.data.assignments) ? event.data.assignments : [];
     for (const item of items) {
-      const key = assignmentKey(item);
-      apiCapturedByKey.set(key, item);
+      apiCapturedByKey.set(assignmentKey(item), item);
     }
-    scheduleScrape(400);
+    scheduleScrape(350);
   });
 
-  // Listen for manual or alarm-triggered scrape commands from background/popup
+  // Listen for manual or alarm-triggered scrape commands
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg && msg.type === "ROWE_TRIGGER_SCRAPE") {
-      mergeAndDispatch(true);
-      sendResponse({ ok: true });
+      const snap = dispatchScraped(true);
+      sendResponse({ ok: true, count: snap.assignments.length, assignments: snap.assignments, todayDate: snap.todayDate });
       return true;
     }
     return false;
@@ -461,17 +477,15 @@
 
   // Silent MutationObserver for Teams SPA navigation & lazy-loaded assignment cards
   const observer = new MutationObserver(() => {
-    scheduleScrape(1100);
+    scheduleScrape(900);
   });
 
   if (document.body) {
     observer.observe(document.body, { childList: true, subtree: true });
   }
 
-  // Initial passive scan after Teams finishes rendering
-  setTimeout(() => mergeAndDispatch(false), 1800);
-  setTimeout(() => mergeAndDispatch(false), 4500);
-
-  // Periodic gentle re-scan while frame stays open (every 3 min)
-  setInterval(() => mergeAndDispatch(false), 180000);
+  // Initial passive scans
+  setTimeout(() => dispatchScraped(false), 1200);
+  setTimeout(() => dispatchScraped(false), 3500);
+  setInterval(() => dispatchScraped(false), 120000);
 })();

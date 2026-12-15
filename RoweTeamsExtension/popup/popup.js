@@ -244,12 +244,14 @@ signOutBtn.addEventListener("click", async () => {
 syncNowBtn.addEventListener("click", async () => {
   syncNowBtn.disabled = true;
   syncNowBtn.textContent = "Syncing…";
-  await send({ type: "ROWE_SYNC_NOW" });
-  setTimeout(async () => {
-    syncNowBtn.disabled = false;
-    syncNowBtn.textContent = "Sync Now";
-    await refreshUI();
-  }, 550);
+  const res = await send({ type: "ROWE_SYNC_NOW" });
+  syncNowBtn.disabled = false;
+  syncNowBtn.textContent = "Sync Now";
+  await refreshUI();
+  if (res && !res.ok && res.error) {
+    syncError.textContent = res.error;
+    syncError.classList.remove("hidden");
+  }
 });
 
 openTeamsBtn.addEventListener("click", () => {
