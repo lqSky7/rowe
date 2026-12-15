@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.78",
+          "buildVersion": "74",
+          "date": "2026-12-15",
+          "localizedDescription": "Pinned tasks (below habits with translucent accent highlight), Microsoft Teams persistent daily repeating assignment tasks with <3d auto-pinning in Teams purple, Teams icon after task checkboxes, and Chrome extension + backend/MCP sync.",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.78/Rowe-1.0.78.ipa",
+          "size": 11278047,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.77",
           "buildVersion": "73",
           "date": "2026-12-14",
