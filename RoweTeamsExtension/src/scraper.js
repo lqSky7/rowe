@@ -33,7 +33,7 @@
     "forthcoming", "upcoming", "assigned", "past due", "completed", "returned",
     "load previous", "load more", "filter", "search", "assignments", "activity",
     "chat", "teams", "calendar", "calls", "onedrive", "copilot", "apps",
-    "all classes", "drafts", "grades",
+    "all classes", "drafts", "grades", "view assignment",
   ]);
 
   const apiCapturedByKey = new Map();
@@ -263,13 +263,16 @@
     return "";
   }
 
-  function detectActiveTabStatus() {
-    // 1. Check URL / hash hints first if explicit
+  // Returns { isAssignmentsView, activeStatus } so we NEVER scrape Teams Channel Chat
+  // or Activity feed "View assignment" Adaptive Cards (which never reflect completion state).
+  function detectAssignmentsViewAndTab() {
     const hrefLower = (window.location.href || "").toLowerCase();
-    if (hrefLower.includes("tab=completed") || hrefLower.includes("/completed")) return "completed";
-    if (hrefLower.includes("tab=pastdue") || hrefLower.includes("past_due") || hrefLower.includes("/pastdue")) return "past_due";
+    const isDedicatedAssignmentsHost =
+      hrefLower.includes("assignments.onenote.com") ||
+      hrefLower.includes("assignments.teams.microsoft.com") ||
+      hrefLower.includes("edu.microsoft.com");
 
-    // 2. Find all candidate tab elements (Forthcoming / Past due / Completed) across DOM & Shadow DOM
+    // Find all candidate tab elements (Forthcoming / Past due / Completed) across DOM & Shadow DOM
     const candidates = queryAllDeep(document.body, (el) => {
       const role = el.getAttribute("role");
       const tag = el.tagName;
@@ -279,7 +282,21 @@
       return false;
     });
 
-    // 2a. Explicit ARIA / data selection attributes
+    const foundStatuses = new Set(candidates.map((el) => tabStatusFromText(el.textContent)).filter(Boolean));
+    // Require at least 2 of the Assignments tab bar tabs (e.g. Forthcoming + Past due / Completed) OR dedicated assignments host
+    const isAssignmentsView = foundStatuses.size >= 2 || isDedicatedAssignmentsHost;
+    if (!isAssignmentsView) {
+      return { isAssignmentsView: false, activeStatus: "forthcoming" };
+    }
+
+    if (hrefLower.includes("tab=completed") || hrefLower.includes("/completed")) {
+      return { isAssignmentsView: true, activeStatus: "completed" };
+    }
+    if (hrefLower.includes("tab=pastdue") || hrefLower.includes("past_due") || hrefLower.includes("/pastdue")) {
+      return { isAssignmentsView: true, activeStatus: "past_due" };
+    }
+
+    // Explicit ARIA / data selection attributes
     for (const el of candidates) {
       const status = tabStatusFromText(el.textContent);
       if (!status) continue;
@@ -291,22 +308,22 @@
         el.getAttribute("data-selected") === "true" ||
         el.getAttribute("data-active") === "true"
       ) {
-        return status;
+        return { isAssignmentsView: true, activeStatus: status };
       }
     }
 
-    // 2b. Fluent UI roving tabindex (only active tab has tabindex="0" while sibling tabs have tabindex="-1")
+    // Fluent UI roving tabindex (only active tab has tabindex="0" while sibling tabs have tabindex="-1")
     const hasNegativeSibling = candidates.some((el) => el.getAttribute("tabindex") === "-1");
     if (hasNegativeSibling) {
       for (const el of candidates) {
         if (el.getAttribute("tabindex") === "0") {
           const status = tabStatusFromText(el.textContent);
-          if (status) return status;
+          if (status) return { isAssignmentsView: true, activeStatus: status };
         }
       }
     }
 
-    // 2c. Class name or visual active underline / fontWeight comparison among the 3 tabs
+    // Class name or visual active underline / fontWeight comparison among the 3 tabs
     let bestStatus = "";
     let bestScore = 0;
     for (const el of candidates) {
@@ -327,16 +344,15 @@
         bestStatus = status;
       }
     }
-    if (bestStatus) return bestStatus;
+    if (bestStatus) return { isAssignmentsView: true, activeStatus: bestStatus };
 
-    // 2d. Page-level checkmark / completed indicators when we couldn't identify tab buttons
     const completedCheckmarks = queryAllDeep(document.body, (el) => {
       const label = (el.getAttribute("aria-label") || el.getAttribute("title") || "").toLowerCase();
       return label.includes("turned in") || label.includes("handed in") || label.includes("completed assignment");
     });
-    if (completedCheckmarks.length > 0) return "completed";
+    if (completedCheckmarks.length > 0) return { isAssignmentsView: true, activeStatus: "completed" };
 
-    return "forthcoming";
+    return { isAssignmentsView: true, activeStatus: "forthcoming" };
   }
 
   // Primary universal DOM parser: walks ordered visible text lines (including Shadow DOM).
@@ -377,9 +393,14 @@
       // Look forward up to 3 lines for course name, points, and completed/graded markers
       let courseName = "";
       let points = "";
+      let isChannelChatCard = false;
       let cardLooksCompleted = looksLikeCompletedLine(line);
       for (let fwd = 1; fwd <= 3 && i + fwd < lines.length; fwd++) {
         const cand = lines[i + fwd];
+        if (cand.trim().toLowerCase() === "view assignment") {
+          isChannelChatCard = true;
+          break;
+        }
         if (looksLikeDueLine(cand) || parseDateHeaderText(cand) !== null) break;
         if (looksLikeAvatarInitials(cand)) break; // Start of next card
         if (looksLikeCompletedLine(cand)) {
@@ -403,6 +424,9 @@
         }
       }
 
+      // Never scrape Teams Channel Post Adaptive Cards ("View assignment") which never update on submission
+      if (isChannelChatCard) continue;
+
       // Check inline date on due line if present, else use section date header
       let dateObj = currentDate;
       const inlineDateMatch = line.match(
@@ -412,6 +436,9 @@
         const parsedInline = parseDateHeaderText(inlineDateMatch[1]);
         if (parsedInline) dateObj = parsedInline;
       }
+
+      // Real Assignments tab cards ALWAYS have a due date (either from section header or inline)
+      if (!dateObj) continue;
 
       const { hour, minute } = parseTimeFromLine(line);
       let dueAt = "";
@@ -450,9 +477,9 @@
       return { assignments: [], frameUrl: window.location.href, lineCount: 0 };
     }
 
-    const lines = collectOrderedLines(document.body);
-    const activeStatus = detectActiveTabStatus();
-    const domItems = scrapeAssignmentsFromTextLines(lines, activeStatus);
+    const { isAssignmentsView, activeStatus } = detectAssignmentsViewAndTab();
+    const lines = isAssignmentsView ? collectOrderedLines(document.body) : [];
+    const domItems = isAssignmentsView ? scrapeAssignmentsFromTextLines(lines, activeStatus) : [];
 
     const merged = new Map();
     const apiByTitleCourse = new Map();

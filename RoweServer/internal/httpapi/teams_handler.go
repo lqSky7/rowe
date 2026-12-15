@@ -210,8 +210,22 @@ func (h *TeamsIntegrationHandler) syncAssignments(ctx context.Context, userID st
 	}
 
 	for docID, holder := range docsByID {
-		for bi, blk := range holder.blocks {
-			indexExistingBlock(docID, bi, blk)
+		for bi := range holder.blocks {
+			blk := &holder.blocks[bi]
+			// Auto-clean legacy bogus Teams channel-post cards ("View assignment")
+			if blk.DeletedAt == nil && blk.Task != nil &&
+				normalizeTaskSource(blk.Task.Source) == "teams" &&
+				strings.EqualFold(strings.TrimSpace(blk.Task.CourseName), "view assignment") {
+				delAt := now
+				blk.DeletedAt = &delAt
+				blk.UpdatedAt = now
+				if bi < len(holder.rawBlocks) {
+					holder.rawBlocks[bi], _ = mergeBlockPatch(holder.rawBlocks[bi], *blk)
+				}
+				holder.dirty = true
+				continue
+			}
+			indexExistingBlock(docID, bi, *blk)
 		}
 	}
 
@@ -243,6 +257,9 @@ func (h *TeamsIntegrationHandler) syncAssignments(ctx context.Context, userID st
 			continue
 		}
 		course := strings.TrimSpace(raw.CourseName)
+		if strings.EqualFold(course, "view assignment") {
+			continue
+		}
 		extID := normalizeTeamsExternalID(raw.ExternalID, title, course)
 		if seenIncoming[extID] {
 			continue

@@ -20,13 +20,21 @@
   function looksRelevantUrl(url) {
     if (!url || typeof url !== "string") return false;
     const lower = url.toLowerCase();
+    // Never inspect Teams chat/channel message feeds (which contain old "View assignment" Adaptive Cards)
+    if (
+      lower.includes("/messages") ||
+      lower.includes("/conversations") ||
+      lower.includes("/threads") ||
+      lower.includes("chatsvc") ||
+      lower.includes("/activity")
+    ) {
+      return false;
+    }
     return (
       lower.includes("assignments.onenote.com") ||
       lower.includes("assignments.teams.microsoft.com") ||
       lower.includes("/education/") ||
-      lower.includes("/assignments") ||
-      lower.includes("/submissions") ||
-      lower.includes("/edu/classes") ||
+      lower.includes("/edu/") ||
       lower.includes("getassignments") ||
       lower.includes("studentassignments")
     );
