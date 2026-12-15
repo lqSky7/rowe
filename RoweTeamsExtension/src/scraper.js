@@ -89,8 +89,8 @@
       return { year: y.getFullYear(), monthIdx: y.getMonth(), day: y.getDate() };
     }
 
-    // Format 1: "5 Jan 2027", "5 Jan 2027 Tuesday", "5 January 2027"
-    let m = text.match(/^(\d{1,2})\s+([A-Za-z]{3,9})(?:,?\s+(\d{4}))?(?:\s+[A-Za-z]+)?$/);
+    // Format 1: "5 Jan 2027", "5 Jan 2027 Tuesday", "5 Jan 2027, Tuesday", "5 January 2027"
+    let m = text.match(/^(\d{1,2})\s+([A-Za-z]{3,9})(?:,?\s+(\d{4}))?(?:\s*,?\s*[A-Za-z]+)?$/);
     if (m) {
       const day = parseInt(m[1], 10);
       const monthIdx = MONTHS[m[2].toLowerCase()];
@@ -101,7 +101,7 @@
     }
 
     // Format 2: "Jan 5, 2027", "Jan 5 2027 Tuesday", "Tuesday, Jan 5, 2027"
-    m = text.match(/^(?:[A-Za-z]+,?\s+)?([A-Za-z]{3,9})\s+(\d{1,2})(?:,?\s+(\d{4}))?(?:\s+[A-Za-z]+)?$/);
+    m = text.match(/^(?:[A-Za-z]+,?\s+)?([A-Za-z]{3,9})\s+(\d{1,2})(?:,?\s+(\d{4}))?(?:\s*,?\s*[A-Za-z]+)?$/);
     if (m) {
       const monthIdx = MONTHS[m[1].toLowerCase()];
       const day = parseInt(m[2], 10);
@@ -193,58 +193,55 @@
     return out;
   }
 
-  // Collect ordered visible text lines traversing open Shadow DOM as well as normal DOM
+  // Collect visually laid-out lines using native innerText (which respects flex/grid/inline-flex
+  // stacking) PLUS any open Shadow DOM subtrees.
   function collectOrderedLines(root) {
     const lines = [];
-    const BLOCK_TAGS = new Set([
-      "DIV", "P", "LI", "TR", "SECTION", "ARTICLE", "HEADER", "FOOTER", "MAIN",
-      "H1", "H2", "H3", "H4", "H5", "H6", "BUTTON", "A", "BR",
-    ]);
+    const seenShadow = new Set();
 
-    let current = "";
-    function flush() {
-      const cleaned = current.replace(/\s+/g, " ").trim();
-      if (cleaned) lines.push(cleaned);
-      current = "";
-    }
-
-    function walk(node) {
-      if (!node) return;
-      if (node.nodeType === Node.TEXT_NODE) {
-        const val = (node.nodeValue || "").replace(/\s+/g, " ");
-        if (val.trim()) {
-          current += (current && !current.endsWith(" ") ? " " : "") + val.trim();
-        }
-        return;
-      }
-      if (node.nodeType !== Node.ELEMENT_NODE && node.nodeType !== Node.DOCUMENT_FRAGMENT_NODE) {
-        return;
-      }
-      if (node.nodeType === Node.ELEMENT_NODE) {
-        const tag = node.tagName;
-        if (tag === "SCRIPT" || tag === "STYLE" || tag === "NOSCRIPT" || tag === "SVG") return;
-        const style = window.getComputedStyle(node);
-        if (style.display === "none" || style.visibility === "hidden") return;
-        if (tag === "BR") {
-          flush();
-          return;
-        }
-        const isBlock = BLOCK_TAGS.has(tag) || style.display === "block" || style.display === "flex" || style.display === "grid" || style.display === "list-item";
-        if (isBlock) flush();
-
-        if (node.shadowRoot) {
-          for (const child of node.shadowRoot.childNodes) walk(child);
-        }
-        for (const child of node.childNodes) walk(child);
-
-        if (isBlock) flush();
-      } else {
-        for (const child of node.childNodes) walk(child);
+    function pushText(raw) {
+      if (!raw || typeof raw !== "string") return;
+      for (const part of raw.split(/\r?\n/)) {
+        const cleaned = part.replace(/\s+/g, " ").trim();
+        if (cleaned) lines.push(cleaned);
       }
     }
 
-    walk(root);
-    flush();
+    if (root && typeof root.innerText === "string" && root.innerText.trim().length > 0) {
+      pushText(root.innerText);
+    }
+
+    // Also inspect open Shadow DOM trees (not included in host.innerText in Chromium)
+    const shadowHosts = queryAllDeep(root, (el) => Boolean(el.shadowRoot));
+    for (const host of shadowHosts) {
+      const sr = host.shadowRoot;
+      if (!sr || seenShadow.has(sr)) continue;
+      seenShadow.add(sr);
+      for (const child of sr.children || []) {
+        if (typeof child.innerText === "string") {
+          pushText(child.innerText);
+        } else if (typeof child.textContent === "string") {
+          pushText(child.textContent);
+        }
+      }
+    }
+
+    // Fallback for test environments without innerText
+    if (lines.length === 0 && root) {
+      const stack = [root];
+      while (stack.length > 0) {
+        const node = stack.pop();
+        if (!node) continue;
+        if (node.nodeType === Node.TEXT_NODE) {
+          pushText(node.nodeValue || "");
+        } else if (node.childNodes && node.childNodes.length > 0) {
+          for (let i = node.childNodes.length - 1; i >= 0; i--) {
+            stack.push(node.childNodes[i]);
+          }
+        }
+      }
+    }
+
     return lines;
   }
 
@@ -265,24 +262,33 @@
 
   // Returns { isAssignmentsView, activeStatus } so we NEVER scrape Teams Channel Chat
   // or Activity feed "View assignment" Adaptive Cards (which never reflect completion state).
-  function detectAssignmentsViewAndTab() {
+  function detectAssignmentsViewAndTab(lines) {
     const hrefLower = (window.location.href || "").toLowerCase();
     const isDedicatedAssignmentsHost =
       hrefLower.includes("assignments.onenote.com") ||
       hrefLower.includes("assignments.teams.microsoft.com") ||
+      hrefLower.includes("assignments.office.com") ||
       hrefLower.includes("edu.microsoft.com");
+
+    // Check standalone lines first (works regardless of whether tabs are <button>, <div>, <span>, or custom web components!)
+    const lineStatuses = new Set();
+    for (const ln of lines || []) {
+      const s = tabStatusFromText(ln);
+      if (s) lineStatuses.add(s);
+    }
 
     // Find all candidate tab elements (Forthcoming / Past due / Completed) across DOM & Shadow DOM
     const candidates = queryAllDeep(document.body, (el) => {
-      const role = el.getAttribute("role");
-      const tag = el.tagName;
-      if (role === "tab" || tag === "BUTTON" || tag === "A" || el.hasAttribute("aria-selected") || el.hasAttribute("aria-pressed")) {
-        return tabStatusFromText(el.textContent) !== "";
-      }
-      return false;
+      if (el.children && el.children.length > 4) return false;
+      const txt = (el.textContent || "").trim();
+      return tabStatusFromText(txt) !== "";
     });
 
-    const foundStatuses = new Set(candidates.map((el) => tabStatusFromText(el.textContent)).filter(Boolean));
+    const foundStatuses = new Set([
+      ...lineStatuses,
+      ...candidates.map((el) => tabStatusFromText(el.textContent)).filter(Boolean),
+    ]);
+
     // Require at least 2 of the Assignments tab bar tabs (e.g. Forthcoming + Past due / Completed) OR dedicated assignments host
     const isAssignmentsView = foundStatuses.size >= 2 || isDedicatedAssignmentsHost;
     if (!isAssignmentsView) {
@@ -474,11 +480,11 @@
 
   function scrapeCurrentFrame() {
     if (!document.body) {
-      return { assignments: [], frameUrl: window.location.href, lineCount: 0 };
+      return { assignments: [], frameUrl: window.location.href, lineCount: 0, isAssignmentsView: false, activeStatus: "" };
     }
 
-    const { isAssignmentsView, activeStatus } = detectAssignmentsViewAndTab();
-    const lines = isAssignmentsView ? collectOrderedLines(document.body) : [];
+    const lines = collectOrderedLines(document.body);
+    const { isAssignmentsView, activeStatus } = detectAssignmentsViewAndTab(lines);
     const domItems = isAssignmentsView ? scrapeAssignmentsFromTextLines(lines, activeStatus) : [];
 
     const merged = new Map();
@@ -536,6 +542,8 @@
       todayDate: toLocalIsoDate(new Date()),
       frameUrl: window.location.href,
       lineCount: lines.length,
+      isAssignmentsView,
+      activeStatus,
     };
   }
 

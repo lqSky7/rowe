@@ -60,6 +60,7 @@ async function loadState() {
     "lastSyncSummary",
     "lastSyncError",
     "lastSyncedFingerprint",
+    "lastScanDiag",
   ]);
   return {
     serverUrl: normalizeBaseUrl(data.serverUrl || DEFAULT_SERVER_URL),
@@ -76,6 +77,7 @@ async function loadState() {
     lastSyncSummary: data.lastSyncSummary || null,
     lastSyncError: data.lastSyncError || null,
     lastSyncedFingerprint: data.lastSyncedFingerprint || "",
+    lastScanDiag: data.lastScanDiag || null,
   };
 }
 
@@ -343,20 +345,28 @@ async function scrapeAllOpenTeamsTabs() {
   const captured = [];
   let scannedTabs = 0;
   let scannedFrames = 0;
+  const frameDiagnostics = [];
 
   try {
-    const tabs = await chrome.tabs.query({ url: TEAMS_URL_PATTERNS });
-    for (const tab of tabs) {
-      if (!tab.id) continue;
+    const matchedTabs = await chrome.tabs.query({ url: TEAMS_URL_PATTERNS });
+    const activeTabs = await chrome.tabs.query({ active: true, currentWindow: true });
+    const tabsById = new Map();
+    for (const t of [...matchedTabs, ...activeTabs]) {
+      if (!t || !t.id || !t.url) continue;
+      if (/microsoft|teams|onenote|office|sharepoint/i.test(t.url)) {
+        tabsById.set(t.id, t);
+      }
+    }
+
+    for (const tab of tabsById.values()) {
       scannedTabs++;
       try {
-        // Ensure scraper is injected into ALREADY-OPEN tabs & ALL nested iframes (e.g. Assignments iframe)
         await chrome.scripting.executeScript({
           target: { tabId: tab.id, allFrames: true },
           files: ["src/scraper.js"],
         });
-      } catch {
-        // Ignore frames we can't inject into (e.g. sandboxed/blank iframes)
+      } catch (e) {
+        frameDiagnostics.push(`injectErr:${String(e?.message || e).slice(0, 60)}`);
       }
 
       try {
@@ -366,29 +376,36 @@ async function scrapeAllOpenTeamsTabs() {
             if (typeof window.__roweScrapeTeamsAssignments === "function") {
               return window.__roweScrapeTeamsAssignments();
             }
-            return null;
+            return { frameUrl: window.location.href, noScraper: true };
           },
         });
         for (const frame of frameResults || []) {
           scannedFrames++;
           const res = frame && frame.result;
-          if (res && Array.isArray(res.assignments) && res.assignments.length > 0) {
+          if (!res) continue;
+          let host = "";
+          try {
+            host = new URL(res.frameUrl).host;
+          } catch {
+            host = String(res.frameUrl || "").slice(0, 40);
+          }
+          frameDiagnostics.push(
+            `${host}(view=${res.isAssignmentsView ? res.activeStatus : "no"},ln=${res.lineCount || 0},n=${res.assignments?.length || 0})`
+          );
+          if (Array.isArray(res.assignments) && res.assignments.length > 0) {
             captured.push(...res.assignments);
           }
         }
-      } catch {
-        // Fallback: ping content script directly
-        try {
-          const resp = await chrome.tabs.sendMessage(tab.id, { type: "ROWE_TRIGGER_SCRAPE" });
-          if (resp && Array.isArray(resp.assignments)) {
-            captured.push(...resp.assignments);
-          }
-        } catch {}
+      } catch (e) {
+        frameDiagnostics.push(`execErr:${String(e?.message || e).slice(0, 60)}`);
       }
     }
   } catch {}
 
-  return { captured, scannedTabs, scannedFrames };
+  const diagText = `Tabs:${scannedTabs} Frames:${scannedFrames} · ${frameDiagnostics.slice(0, 5).join(", ")}`;
+  await chrome.storage.local.set({ lastScanDiag: diagText });
+
+  return { captured, scannedTabs, scannedFrames, diagText };
 }
 
 // Install/startup: register periodic alarm, drop stale cache from pre-1.0.2, & scan open Teams tabs

@@ -117,8 +117,10 @@ function renderAssignments(state) {
   if (items.length === 0) {
     const empty = document.createElement("div");
     empty.className = "empty-state";
+    const diag = state.lastScanDiag ? `\n\nScan: ${state.lastScanDiag}` : "";
+    empty.style.whiteSpace = "pre-line";
     empty.textContent =
-      "No assignments captured yet. Open Assignments in teams.cloud.microsoft and this extension will silently sync them to Rowe.";
+      "No assignments captured yet. Open Assignments in teams.cloud.microsoft and click Sync Now." + diag;
     assignmentsList.appendChild(empty);
     return;
   }
