@@ -2,11 +2,10 @@ import SwiftUI
 import UIKit
 import RoweCore
 
-// MARK: - Expanding Floating Liquid Glass Search Bar
+// MARK: - Expanding Floating Liquid Glass Search Bar (Dynamic Island Morph, 60/120fps)
 
 struct IOSExpandableSearchBar: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorScheme) private var colorScheme
 
     @Bindable var store: WorkspaceStore
     @Binding var progress: CGFloat
@@ -24,12 +23,16 @@ struct IOSExpandableSearchBar: View {
     @State private var didGainInitialFocus: Bool = false
     @FocusState private var isFocused: Bool
 
-    private let searchBarHeight: CGFloat = 48
+    private let searchBarHeight: CGFloat = 52
 
     private var reduceMotion: Bool { store.settings.reduceAnimations }
 
     private var contextDisplayName: String {
         store.tabTitle(for: store.currentDestination)
+    }
+
+    private var darkSurfaceAccent: Color {
+        Color(hex: store.settings.accentColor.resolvedHex(isDark: true))
     }
 
     private var items: [IOSQuickOpenItem] {
@@ -47,11 +50,22 @@ struct IOSExpandableSearchBar: View {
         return list
     }
 
-    private var darkSurfaceAccent: Color {
-        Color(hex: store.settings.accentColor.resolvedHex(isDark: true))
-    }
-
     private var hasDynamicIsland: Bool { safeAreaTop >= 51 }
+
+    // Static gradient so Metal never reallocates gradient stops during open/close frames.
+    private static let obsidianToClearGlass = LinearGradient(
+        stops: [
+            .init(color: .black, location: 0.00),
+            .init(color: .black, location: 0.28),
+            .init(color: .black.opacity(0.95), location: 0.52),
+            .init(color: .black.opacity(0.82), location: 0.68),
+            .init(color: .black.opacity(0.34), location: 0.84),
+            .init(color: .black.opacity(0.06), location: 0.93),
+            .init(color: .clear, location: 1.00)
+        ],
+        startPoint: .top,
+        endPoint: .bottom
+    )
 
     var body: some View {
         let clamped = max(0, min(1, progress))
@@ -59,13 +73,13 @@ struct IOSExpandableSearchBar: View {
         let islandWidth: CGFloat = 126
         let islandHeight: CGFloat = 37
         let islandTop: CGFloat = hasDynamicIsland ? 11 : max(8, safeAreaTop + 4)
-        let expandedWidth: CGFloat = min(560, max(280, screenWidth - 24))
-        let expandedHeight: CGFloat = max(180, contentHeight) + (hasDynamicIsland ? 42 : 8) + overPull * 64
+        let expandedWidth: CGFloat = min(560, max(280, screenWidth - 20))
+        let topIslandClearance: CGFloat = hasDynamicIsland ? 42 : 8
+        let expandedHeight: CGFloat = max(240, contentHeight) + topIslandClearance + overPull * 56
 
         let currentWidth = islandWidth + (expandedWidth - islandWidth) * clamped
         let currentHeight = islandHeight + (expandedHeight - islandHeight) * clamped
-        let currentCornerRadius: CGFloat = 18.5 + (34.0 - 18.5) * clamped
-        let contentOpacity = Double(pow(clamped, 1.8))
+        let currentCornerRadius: CGFloat = 18.5 + (44.0 - 18.5) * clamped
         let shape = RoundedRectangle(cornerRadius: currentCornerRadius, style: .continuous)
 
         ZStack(alignment: .top) {
@@ -75,27 +89,28 @@ struct IOSExpandableSearchBar: View {
                 reduceTransparency: reduceTransparency
             )
 
-            // 2. Deep almost-black vertical veil fading to transparent clear glass
-            //    ONLY across the bottom area of the menu. While collapsing back into
-            //    the Dynamic Island (clamped -> 0), all stops interpolate smoothly to solid black.
-            LinearGradient(
-                stops: [
-                    .init(color: .black, location: 0.00),
-                    .init(color: .black, location: 0.28),
-                    .init(color: .black.opacity(0.95 * clamped + (1.0 - clamped)), location: 0.52),
-                    .init(color: .black.opacity(0.84 * clamped + (1.0 - clamped)), location: 0.69),
-                    .init(color: .black.opacity(0.36 * clamped + (1.0 - clamped)), location: 0.84),
-                    .init(color: .black.opacity(0.08 * clamped + (1.0 - clamped)), location: 0.93),
-                    .init(color: .black.opacity(1.0 - clamped), location: 1.00)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .allowsHitTesting(false)
+            // 2. Static obsidian-black-to-clear-glass veil (clear only at the bottom area)
+            Self.obsidianToClearGlass
+                .allowsHitTesting(false)
 
-            // 3. Search bar & results
-            resultsContainer(clamped: clamped)
-                .opacity(contentOpacity)
+            // 3. Single-float GPU opacity veil that melts back to solid pitch black
+            //    as the sheet retracts into the hardware Dynamic Island.
+            Color.black
+                .opacity(Double(1.0 - clamped))
+                .allowsHitTesting(false)
+        }
+        // Keep the entire inner search header + ScrollView at FIXED expanded dimensions
+        // clipped to the morphing container so UIKit ScrollView/TextField NEVER re-layout
+        // during the open/close spring — guaranteeing locked 60/120fps frames.
+        .overlay(alignment: .top) {
+            fixedExpandedContent(topIslandClearance: topIslandClearance)
+                .frame(width: expandedWidth, height: expandedHeight, alignment: .top)
+                .opacity(isExpanded ? 1.0 : 0.0)
+                .offset(y: isExpanded ? 0 : -10)
+                .animation(
+                    reduceMotion ? .easeInOut(duration: 0.12) : .easeOut(duration: 0.22),
+                    value: isExpanded
+                )
                 .environment(\.colorScheme, .dark)
         }
         .frame(width: currentWidth, height: currentHeight, alignment: .top)
@@ -106,8 +121,8 @@ struct IOSExpandableSearchBar: View {
                     LinearGradient(
                         colors: [
                             .white.opacity(0.14 * clamped),
-                            .white.opacity(0.07 * clamped),
-                            .white.opacity(0.24 * clamped)
+                            .white.opacity(0.06 * clamped),
+                            .white.opacity(0.26 * clamped)
                         ],
                         startPoint: .top,
                         endPoint: .bottom
@@ -115,116 +130,93 @@ struct IOSExpandableSearchBar: View {
                     lineWidth: 0.75
                 )
         )
-        .shadow(color: .black.opacity(0.38 * clamped), radius: 22, y: 10)
         .allowsHitTesting(isExpanded)
         .padding(.top, islandTop)
-        .geometryGroup()
-            .onChange(of: isExpanded) { _, expanded in
-                focusTask?.cancel()
-                if expanded {
-                    // Slight delay so keyboard presentation doesn't stall the bouncy expansion spring
-                    focusTask = Task { @MainActor in
-                        try? await Task.sleep(nanoseconds: reduceMotion ? 70_000_000 : 150_000_000)
-                        guard !Task.isCancelled, isExpanded else { return }
-                        isFocused = true
-                    }
-                } else {
-                    didGainInitialFocus = false
-                    isFocused = false
-                    if !searchText.isEmpty {
-                        searchText = ""
-                    }
+        .onChange(of: isExpanded) { _, expanded in
+            focusTask?.cancel()
+            if expanded {
+                focusTask = Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: reduceMotion ? 50_000_000 : 90_000_000)
+                    guard !Task.isCancelled, isExpanded else { return }
+                    isFocused = true
+                }
+            } else {
+                didGainInitialFocus = false
+                isFocused = false
+                if !searchText.isEmpty {
+                    searchText = ""
                 }
             }
-            .onChange(of: isFocused) { _, focused in
-                if focused {
-                    didGainInitialFocus = true
-                } else if isExpanded && didGainInitialFocus {
-                    onCollapse()
-                }
+        }
+        .onChange(of: isFocused) { _, focused in
+            if focused {
+                didGainInitialFocus = true
+            } else if isExpanded && didGainInitialFocus {
+                onCollapse()
             }
-            .onChange(of: searchText) { _, newValue in
-                store.performContextualSearch(query: newValue)
-            }
-            .onDisappear {
-                focusTask?.cancel()
-                focusTask = nil
-            }
+        }
+        .onChange(of: searchText) { _, newValue in
+            store.performContextualSearch(query: newValue)
+        }
+        .onDisappear {
+            focusTask?.cancel()
+            focusTask = nil
+        }
     }
 
-    @ViewBuilder
-    private func resultsContainer(clamped: CGFloat) -> some View {
-        let topIslandClearance: CGFloat = (hasDynamicIsland ? 40 : 6) * clamped
-        if #available(iOS 26.0, *) {
+    private func fixedExpandedContent(topIslandClearance: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            Spacer().frame(height: topIslandClearance)
+
+            searchBarHeader
+
+            Rectangle()
+                .fill(Color.white.opacity(0.14))
+                .frame(height: 0.5)
+                .padding(.horizontal, 18)
+
             ScrollView(.vertical) {
                 resultsListContent
             }
-            .safeAreaBar(edge: .top, spacing: 0) {
-                VStack(spacing: 0) {
-                    Spacer().frame(height: topIslandClearance)
-                    searchBarHeader
-                }
-                .background(
-                    LinearGradient(
-                        colors: [.black, .black.opacity(0.92), .clear],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-            }
             .scrollIndicators(.hidden)
-            .scrollEdgeEffectStyle(.soft, for: .top)
             .scrollDismissesKeyboard(.interactively)
-        } else {
-            VStack(spacing: 0) {
-                Spacer().frame(height: topIslandClearance)
-                searchBarHeader
-                if isExpanded {
-                    Divider().opacity(0.2)
-                    ScrollView(.vertical) {
-                        resultsListContent
-                    }
-                    .scrollIndicators(.hidden)
-                    .scrollDismissesKeyboard(.interactively)
-                } else {
-                    Spacer(minLength: 0)
-                }
-            }
-            .frame(maxHeight: .infinity, alignment: .top)
         }
     }
 
     private var resultsListContent: some View {
-        LazyVStack(alignment: .leading, spacing: 8) {
-            ForEach(items) { item in
+        let currentItems = items
+        return LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(currentItems.enumerated()), id: \.element.id) { index, item in
                 rowView(for: item)
+
+                if index < currentItems.count - 1 {
+                    Rectangle()
+                        .fill(Color.white.opacity(0.12))
+                        .frame(height: 0.5)
+                        .padding(.leading, 54)
+                        .padding(.trailing, 18)
+                }
             }
 
             contextFooter
-                .padding(.top, 4)
+                .padding(.horizontal, 18)
+                .padding(.top, 12)
+                .padding(.bottom, 22)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        // Stay clean frosted glass while pulling; reveal rows smoothly once locked open
-        .opacity(isExpanded ? 1.0 : 0.0)
-        .offset(y: isExpanded ? 0 : 10)
-        .animation(
-            reduceMotion ? .easeInOut(duration: 0.14) : .spring(response: 0.30, dampingFraction: 0.86),
-            value: isExpanded
-        )
+        .padding(.top, 4)
     }
 
     private var searchBarHeader: some View {
-        HStack(spacing: 10) {
-            RoweIcon("magnifyingglass", size: 15.5, weight: .semibold)
-                .foregroundStyle(isExpanded ? Color.white : Color.white.opacity(0.72))
+        HStack(spacing: 12) {
+            RoweIcon("magnifyingglass", size: 17, weight: .semibold)
+                .foregroundStyle(.white.opacity(0.82))
 
             TextField(
                 "",
                 text: $searchText,
-                prompt: Text("Search \(contextDisplayName)…").foregroundStyle(Color.white.opacity(0.54))
+                prompt: Text("Search \(contextDisplayName)…").foregroundStyle(Color.white.opacity(0.46))
             )
-            .font(.system(size: 16, weight: .medium))
+            .font(.system(size: 18, weight: .medium))
             .foregroundStyle(.white)
             .tint(darkSurfaceAccent)
             .focused($isFocused)
@@ -259,10 +251,10 @@ struct IOSExpandableSearchBar: View {
                         store.rebuildSearchIndex()
                     }
                 } label: {
-                    RoweIcon("slider.horizontal.3", size: 13.5, weight: .medium)
-                        .foregroundStyle(.white.opacity(0.85))
-                        .frame(width: 28, height: 28)
-                        .background(Circle().fill(Color.white.opacity(0.14)))
+                    RoweIcon("slider.horizontal.3", size: 14, weight: .medium)
+                        .foregroundStyle(.white.opacity(0.82))
+                        .frame(width: 30, height: 30)
+                        .background(Circle().fill(Color.white.opacity(0.12)))
                 }
 
                 Button {
@@ -270,53 +262,47 @@ struct IOSExpandableSearchBar: View {
                     if !searchText.isEmpty {
                         searchText = ""
                     } else {
+                        isFocused = false
                         onCollapse()
                     }
                 } label: {
-                    RoweIcon("xmark", size: 11.5, weight: .bold)
-                        .foregroundStyle(.white.opacity(0.85))
-                        .frame(width: 28, height: 28)
-                        .background(Circle().fill(Color.white.opacity(0.16)))
+                    RoweIcon("xmark", size: 12, weight: .bold)
+                        .foregroundStyle(.white.opacity(0.84))
+                        .frame(width: 30, height: 30)
+                        .background(Circle().fill(Color.white.opacity(0.14)))
                 }
                 .buttonStyle(RowePressScaleStyle())
-                .transition(.scale(scale: 0.7).combined(with: .opacity))
             }
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 18)
         .frame(height: searchBarHeight)
     }
 
     private var contextFooter: some View {
         HStack(spacing: 8) {
             Label("Context: \(contextDisplayName)", systemImage: "scope")
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(.white.opacity(0.72))
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.white.opacity(0.62))
                 .lineLimit(1)
 
             let activeLabel = searchText.trimmingCharacters(in: .whitespaces).isEmpty
                 ? store.settings.searchMaxDepth.label
                 : store.contextualSearchResponse.reachedDepth.label
             Text("·")
-                .foregroundStyle(.white.opacity(0.45))
+                .foregroundStyle(.white.opacity(0.38))
             Text(activeLabel)
-                .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.76))
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.68))
 
             if !searchText.trimmingCharacters(in: .whitespaces).isEmpty && store.contextualSearchResponse.servedFromCache {
                 Text("Cached")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.82))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1.5)
-                    .background(Capsule().fill(Color.black.opacity(0.32)))
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.74))
             }
 
             Spacer()
         }
-        .shadow(color: .black.opacity(0.45), radius: 3, y: 1)
-        .padding(.horizontal, 4)
-        .padding(.top, 4)
-        .padding(.bottom, 10)
+        .shadow(color: .black.opacity(0.40), radius: 2, y: 1)
     }
 
     @ViewBuilder
@@ -376,24 +362,20 @@ struct IOSExpandableSearchBar: View {
             IOSHaptics.shared.tap()
             action()
         } label: {
-            HStack(spacing: 12) {
-                RoweIcon(icon, size: 14, weight: .medium)
-                    .foregroundStyle(isPrimaryScope ? darkSurfaceAccent : .white.opacity(0.76))
-                    .frame(width: 28, height: 28)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(isPrimaryScope ? darkSurfaceAccent.opacity(0.18) : Color.white.opacity(0.10))
-                    )
+            HStack(spacing: 14) {
+                RoweIcon(icon, size: 17, weight: .medium)
+                    .foregroundStyle(isPrimaryScope ? darkSurfaceAccent : .white.opacity(0.72))
+                    .frame(width: 22)
 
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 2.5) {
                     Text(title)
-                        .font(.system(size: 14.5, weight: .medium))
+                        .font(.system(size: 17, weight: .medium))
                         .foregroundStyle(.white)
                         .lineLimit(1)
                     if !subtitle.isEmpty {
                         Text(subtitle)
-                            .font(.system(size: 12))
-                            .foregroundStyle(.white.opacity(0.66))
+                            .font(.system(size: 13.5))
+                            .foregroundStyle(.white.opacity(0.58))
                             .lineLimit(1)
                     }
                 }
@@ -402,32 +384,20 @@ struct IOSExpandableSearchBar: View {
 
                 if let badge, !badge.isEmpty {
                     Text(badge)
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(isPrimaryScope ? darkSurfaceAccent : .white.opacity(0.78))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2.5)
-                        .background(
-                            Capsule()
-                                .fill(isPrimaryScope ? darkSurfaceAccent.opacity(0.18) : Color.white.opacity(0.10))
-                        )
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(isPrimaryScope ? darkSurfaceAccent : .white.opacity(0.50))
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.32))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.09), lineWidth: 0.6)
-                    )
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .shadow(color: .black.opacity(0.32), radius: 2, y: 1)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 13)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(RowePressScaleStyle())
+        .buttonStyle(.plain)
     }
 
     private func activate(_ item: IOSQuickOpenItem) {
+        isFocused = false
         onCollapse()
         switch item {
         case .newDocument:

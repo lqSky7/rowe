@@ -1,14 +1,40 @@
-name: Release macOS App
+name: Release macOS App (DMG)
 
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version tag (defaults to Info.plist CFBundleShortVersionString)"
+        description: "Release version tag (defaults to RoweApp/RoweIOS/Info.plist CFBundleShortVersionString)"
+        required: false
+      build:
+        description: "Build number (defaults to RoweApp/RoweIOS/Info.plist CFBundleVersion)"
         required: false
       notes:
         description: "Release notes"
         required: false
+      runner:
+        description: "Runner label (defaults to macos-latest)"
+        required: false
+        default: "macos-latest"
+  workflow_call:
+    inputs:
+      version:
+        description: "Release version tag"
+        required: false
+        type: string
+      build:
+        description: "Build number"
+        required: false
+        type: string
+      notes:
+        description: "Release notes"
+        required: false
+        type: string
+      runner:
+        description: "Runner label (defaults to macos-latest)"
+        required: false
+        type: string
+        default: "macos-latest"
 
 permissions:
   contents: write
@@ -19,7 +45,7 @@ concurrency:
 
 jobs:
   release-macos:
-    runs-on: macos-latest
+    runs-on: ${{ inputs.runner || 'macos-latest' }}
     timeout-minutes: 30
     steps:
       - name: Checkout repository
@@ -29,30 +55,42 @@ jobs:
         id: meta
         env:
           INPUT_VERSION: ${{ inputs.version }}
+          INPUT_BUILD: ${{ inputs.build }}
           INPUT_NOTES: ${{ inputs.notes }}
         run: |
-          PLIST_VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" RoweApp/RoweMacOS/App/Info.plist)
+          PLIST_VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" RoweApp/RoweIOS/Info.plist)
+          PLIST_BUILD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" RoweApp/RoweIOS/Info.plist)
           VERSION="${INPUT_VERSION:-$PLIST_VERSION}"
+          BUILD="${INPUT_BUILD:-$PLIST_BUILD}"
           TAG="macos-v${VERSION}"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "build=${BUILD}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          NOTES="${INPUT_NOTES:-Rowe macOS ${VERSION}}"
+          NOTES="${INPUT_NOTES:-Rowe macOS ${VERSION}.}"
           printf '%s\n' "$NOTES" > "$RUNNER_TEMP/notes.txt"
 
       - name: Build Rowe.app
         working-directory: RoweApp
         run: |
           chmod +x install.sh
-          ./install.sh --build-only
+          ./install.sh --build-only \
+            --version="${{ steps.meta.outputs.version }}" \
+            --build="${{ steps.meta.outputs.build }}"
 
-      - name: Package .zip and .dmg
+      - name: Package .dmg (with Applications shortcut) and .zip
         id: pkg
         run: |
           V="${{ steps.meta.outputs.version }}"
           ZIP_NAME="Rowe-macOS-${V}.zip"
           DMG_NAME="Rowe-macOS-${V}.dmg"
+          DMG_STAGE="$RUNNER_TEMP/dmg-stage"
+          rm -rf "$DMG_STAGE"
+          mkdir -p "$DMG_STAGE"
+          cp -R RoweApp/build/Rowe.app "$DMG_STAGE/Rowe.app"
+          ln -s /Applications "$DMG_STAGE/Applications"
           ditto -c -k --sequesterRsrc --keepParent RoweApp/build/Rowe.app "$ZIP_NAME"
-          hdiutil create -volname "Rowe" -srcfolder RoweApp/build/Rowe.app -ov -format UDZO "$DMG_NAME"
+          hdiutil create -volname "Rowe ${V}" -srcfolder "$DMG_STAGE" -ov -format UDZO "$DMG_NAME"
+          rm -rf "$DMG_STAGE"
           echo "zip=$ZIP_NAME" >> "$GITHUB_OUTPUT"
           echo "dmg=$DMG_NAME" >> "$GITHUB_OUTPUT"
 
@@ -62,9 +100,9 @@ jobs:
         run: |
           TAG="${{ steps.meta.outputs.tag }}"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "${{ steps.pkg.outputs.zip }}" "${{ steps.pkg.outputs.dmg }}" --clobber
+            gh release upload "$TAG" "${{ steps.pkg.outputs.dmg }}" "${{ steps.pkg.outputs.zip }}" --clobber
           else
-            gh release create "$TAG" "${{ steps.pkg.outputs.zip }}" "${{ steps.pkg.outputs.dmg }}" \
+            gh release create "$TAG" "${{ steps.pkg.outputs.dmg }}" "${{ steps.pkg.outputs.zip }}" \
               --target "${{ github.sha }}" \
               --title "Rowe macOS ${{ steps.meta.outputs.version }}" \
               --notes-file "$RUNNER_TEMP/notes.txt"

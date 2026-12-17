@@ -7,17 +7,41 @@ APP_NAME="Rowe"
 APP_BUNDLE="$BUILD_DIR/$APP_NAME.app"
 INSTALL_DIR="/Applications"
 BUILD_ONLY=false
+APP_VERSION="${ROWE_VERSION:-}"
+APP_BUILD="${ROWE_BUILD:-}"
 
 for arg in "$@"; do
     case "$arg" in
         --build-only) BUILD_ONLY=true ;;
         --install-dir=*) INSTALL_DIR="${arg#*=}" ;;
+        --version=*) APP_VERSION="${arg#*=}" ;;
+        --build=*) APP_BUILD="${arg#*=}" ;;
         -h|--help)
-            echo "Usage: ./install.sh [--build-only] [--install-dir=/Applications]"
+            echo "Usage: ./install.sh [--build-only] [--install-dir=/Applications] [--version=X.Y.Z] [--build=N]"
             exit 0
             ;;
     esac
 done
+
+if [[ -z "$APP_VERSION" ]]; then
+    if [[ -f "$SCRIPT_DIR/RoweIOS/Info.plist" ]]; then
+        APP_VERSION="$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$SCRIPT_DIR/RoweIOS/Info.plist" 2>/dev/null || echo "1.0.0")"
+    elif [[ -f "$SCRIPT_DIR/RoweMacOS/App/Info.plist" ]]; then
+        APP_VERSION="$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$SCRIPT_DIR/RoweMacOS/App/Info.plist" 2>/dev/null || echo "1.0.0")"
+    else
+        APP_VERSION="1.0.0"
+    fi
+fi
+
+if [[ -z "$APP_BUILD" ]]; then
+    if [[ -f "$SCRIPT_DIR/RoweIOS/Info.plist" ]]; then
+        APP_BUILD="$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$SCRIPT_DIR/RoweIOS/Info.plist" 2>/dev/null || echo "1")"
+    elif [[ -f "$SCRIPT_DIR/RoweMacOS/App/Info.plist" ]]; then
+        APP_BUILD="$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$SCRIPT_DIR/RoweMacOS/App/Info.plist" 2>/dev/null || echo "1")"
+    else
+        APP_BUILD="1"
+    fi
+fi
 
 # Select an SDK that works cleanly with the active Swift toolchain.
 # CommandLineTools on macOS 27 ships MacOSX26.x SDK alongside MacOSX27.x without Xcode's SwiftUIMacros plugin.
@@ -253,7 +277,7 @@ if [[ -d "$SCRIPT_DIR/RoweMacOS/Resources/Shaders" ]]; then
     fi
 fi
 
-cat > "$APP_BUNDLE/Contents/Info.plist" <<'PLIST'
+cat > "$APP_BUNDLE/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -277,9 +301,9 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<'PLIST'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0.0</string>
+    <string>${APP_VERSION}</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>${APP_BUILD}</string>
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.productivity</string>
     <key>LSMinimumSystemVersion</key>

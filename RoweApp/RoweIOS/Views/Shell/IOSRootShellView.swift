@@ -466,8 +466,7 @@ struct IOSRootShellView: View {
     }
 
     private var shellZStack: some View {
-        let searchBlurProgress = max(0, min(1, searchCoordinator.progress))
-        return ZStack(alignment: .bottomTrailing) {
+        ZStack(alignment: .bottomTrailing) {
             CompactTabBarContainer(
                 store: store,
                 visibleTabs: visibleTabs,
@@ -797,8 +796,7 @@ struct IOSRootShellView: View {
                     .frame(width: geo.size.width, height: geo.size.height)
                 }
                 .ignoresSafeArea()
-                .opacity(Double(max(0, 1 - searchBlurProgress * 1.6)))
-                .allowsHitTesting(searchBlurProgress < 0.05)
+                .modifier(IOSSearchFadeModifier(coordinator: searchCoordinator))
             }
 
             // Pure SwiftUI refracting Liquid Glass Bubble flight overlay (zero UIKit layerEffect conflicts)
@@ -864,60 +862,30 @@ struct IOSRootShellView: View {
                 )
             }
 
-            // Floating Pull-to-Search Liquid Glass Expandable Search Bar
-            if searchCoordinator.isVisible || searchCoordinator.progress > 0.005 || searchCoordinator.isExpanded {
-                let clampedProgress = max(0, min(1, searchCoordinator.progress))
-                Color.black.opacity(0.16 * clampedProgress)
-                    .ignoresSafeArea()
-                    .allowsHitTesting(searchCoordinator.isExpanded)
-                    .onTapGesture {
-                        searchCoordinator.collapse(store: store, reduceMotion: store.settings.reduceAnimations)
+            // Floating Pull-to-Search Liquid Glass Expandable Search Bar (isolated observation for locked 60/120fps)
+            IOSExpandableSearchOverlay(
+                store: store,
+                coordinator: searchCoordinator,
+                resolvedAccent: resolvedAccent,
+                measuredTopSafeArea: measuredTopSafeArea,
+                onNavigateRoute: { route, targetTab in
+                    if let targetTab {
+                        selectedTab = visibleTabs.contains(targetTab) ? targetTab : .home
                     }
-                    .gesture(
-                        DragGesture(minimumDistance: 10)
-                            .onEnded { value in
-                                if value.translation.height < -32 || value.translation.height > 48 {
-                                    searchCoordinator.collapse(store: store, reduceMotion: store.settings.reduceAnimations)
-                                }
-                            }
-                    )
-
-                GeometryReader { quickGeo in
-                    let maxContentH = max(240, min(440, quickGeo.size.height - keyboardHeight - 130))
-                    IOSExpandableSearchBar(
-                        store: store,
-                        progress: $searchCoordinator.progress,
-                        isExpanded: $searchCoordinator.isExpanded,
-                        resolvedAccent: resolvedAccent,
-                        contentHeight: maxContentH,
-                        safeAreaTop: measuredTopSafeArea,
-                        screenWidth: quickGeo.size.width,
-                        onNavigateRoute: { route, targetTab in
-                            if let targetTab {
-                                selectedTab = visibleTabs.contains(targetTab) ? targetTab : .home
-                            }
-                            switch selectedTab {
-                            case .home: homePath.append(route)
-                            case .classes: classesPath.append(route)
-                            case .pinboard: pinboardPath.append(route)
-                            case .calendar: calendarPath.append(route)
-                            case .events: eventsPath.append(route)
-                            }
-                        },
-                        onOpenPin: { pinId in
-                            selectedTab = .pinboard
-                            pinboardPath.removeAll()
-                            store.highlightedPinId = pinId
-                        },
-                        onCollapse: {
-                            searchCoordinator.collapse(store: store, reduceMotion: store.settings.reduceAnimations)
-                        }
-                    )
-                    .frame(width: quickGeo.size.width, height: quickGeo.size.height, alignment: .top)
+                    switch selectedTab {
+                    case .home: homePath.append(route)
+                    case .classes: classesPath.append(route)
+                    case .pinboard: pinboardPath.append(route)
+                    case .calendar: calendarPath.append(route)
+                    case .events: eventsPath.append(route)
+                    }
+                },
+                onOpenPin: { pinId in
+                    selectedTab = .pinboard
+                    pinboardPath.removeAll()
+                    store.highlightedPinId = pinId
                 }
-                .ignoresSafeArea(.container, edges: .top)
-                .allowsHitTesting(searchCoordinator.isExpanded)
-            }
+            )
         }
     }
 
@@ -2090,6 +2058,72 @@ private struct IOSQuickOpenView: View {
         case .newDocument:
             let doc = store.createDocument(openImmediately: false)
             onNavigateRoute(.document(doc.id), nil)
+        }
+    }
+}
+
+// MARK: - Isolated Search Overlay & Fade Modifier (Prevents Root Shell Re-renders During Search Morph)
+
+private struct IOSSearchFadeModifier: ViewModifier {
+    let coordinator: IOSExpandableSearchCoordinator
+
+    func body(content: Content) -> some View {
+        let clamped = max(0, min(1, coordinator.progress))
+        content
+            .opacity(Double(max(0, 1 - clamped * 1.6)))
+            .allowsHitTesting(clamped < 0.05)
+    }
+}
+
+private struct IOSExpandableSearchOverlay: View {
+    @Bindable var store: WorkspaceStore
+    @Bindable var coordinator: IOSExpandableSearchCoordinator
+    let resolvedAccent: Color
+    let measuredTopSafeArea: CGFloat
+    var onNavigateRoute: (IOSRoute, IOSTab?) -> Void
+    var onOpenPin: (String) -> Void
+
+    var body: some View {
+        if coordinator.isVisible || coordinator.progress > 0.005 || coordinator.isExpanded {
+            let clampedProgress = max(0, min(1, coordinator.progress))
+            ZStack(alignment: .top) {
+                Color.black.opacity(0.18 * clampedProgress)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(coordinator.isExpanded)
+                    .onTapGesture {
+                        coordinator.collapse(store: store, reduceMotion: store.settings.reduceAnimations)
+                    }
+                    .gesture(
+                        DragGesture(minimumDistance: 10)
+                            .onEnded { value in
+                                if value.translation.height < -32 || value.translation.height > 48 {
+                                    coordinator.collapse(store: store, reduceMotion: store.settings.reduceAnimations)
+                                }
+                            }
+                    )
+
+                GeometryReader { quickGeo in
+                    // Fixed height independent of keyboardHeight so opening/closing the keyboard never resizes mid-spring
+                    let stableContentH = max(280, min(430, quickGeo.size.height * 0.50))
+                    IOSExpandableSearchBar(
+                        store: store,
+                        progress: $coordinator.progress,
+                        isExpanded: $coordinator.isExpanded,
+                        resolvedAccent: resolvedAccent,
+                        contentHeight: stableContentH,
+                        safeAreaTop: measuredTopSafeArea,
+                        screenWidth: quickGeo.size.width,
+                        onNavigateRoute: onNavigateRoute,
+                        onOpenPin: onOpenPin,
+                        onCollapse: {
+                            coordinator.collapse(store: store, reduceMotion: store.settings.reduceAnimations)
+                        }
+                    )
+                    .frame(width: quickGeo.size.width, height: quickGeo.size.height, alignment: .top)
+                }
+                .ignoresSafeArea(.container, edges: .top)
+                .allowsHitTesting(coordinator.isExpanded)
+            }
         }
     }
 }

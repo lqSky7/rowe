@@ -510,14 +510,14 @@ final class IOSExpandableSearchCoordinator {
 
     static func expandAnimation(reduceMotion: Bool) -> Animation {
         reduceMotion
-            ? .easeInOut(duration: 0.18)
-            : .bouncy(duration: 0.44, extraBounce: 0.14)
+            ? .easeInOut(duration: 0.16)
+            : .spring(response: 0.36, dampingFraction: 0.82)
     }
 
     static func collapseAnimation(reduceMotion: Bool) -> Animation {
         reduceMotion
-            ? .easeInOut(duration: 0.16)
-            : .bouncy(duration: 0.38, extraBounce: 0.06)
+            ? .easeInOut(duration: 0.14)
+            : .spring(response: 0.30, dampingFraction: 0.90)
     }
 
     func updatePullProgress(_ rawProgress: CGFloat) {
@@ -552,20 +552,35 @@ final class IOSExpandableSearchCoordinator {
         withAnimation(Self.collapseAnimation(reduceMotion: reduceMotion)) {
             progress = 0
         }
-        scheduleHide(after: reduceMotion ? 0.18 : 0.42)
+        scheduleHide(after: reduceMotion ? 0.18 : 0.36)
     }
 
     func expand(store: WorkspaceStore, reduceMotion: Bool) {
         hideTask?.cancel()
         hideTask = nil
+        let wasVisible = isVisible
         isVisible = true
         isPulling = false
-        withAnimation(Self.expandAnimation(reduceMotion: reduceMotion)) {
-            isExpanded = true
-            progress = 1
-        }
         if !store.isQuickOpenPresented {
             store.isQuickOpenPresented = true
+        }
+        if wasVisible {
+            withAnimation(Self.expandAnimation(reduceMotion: reduceMotion)) {
+                isExpanded = true
+                progress = 1
+            }
+        } else {
+            progress = 0
+            isExpanded = false
+            // Mount the pill at Dynamic Island size first so CoreAnimation springs smoothly from 0 -> 1.
+            Task { @MainActor [weak self] in
+                await Task.yield()
+                guard let self, self.isVisible else { return }
+                withAnimation(Self.expandAnimation(reduceMotion: reduceMotion)) {
+                    self.isExpanded = true
+                    self.progress = 1
+                }
+            }
         }
     }
 
@@ -578,7 +593,7 @@ final class IOSExpandableSearchCoordinator {
         if store.isQuickOpenPresented {
             store.isQuickOpenPresented = false
         }
-        scheduleHide(after: reduceMotion ? 0.18 : 0.42)
+        scheduleHide(after: reduceMotion ? 0.18 : 0.36)
     }
 
     private func scheduleHide(after seconds: Double) {

@@ -1,4 +1,4 @@
-name: Release iOS IPA (FlareStore)
+name: Release iOS & macOS (FlareStore + DMG)
 
 on:
   workflow_dispatch:
@@ -7,9 +7,13 @@ on:
         description: 'Release notes (default "Version X.Y.Z.")'
         required: false
       runner:
-        description: "Runner label (macos-latest or xcode-27)"
+        description: "iOS runner label (macos-latest or xcode-27)"
         required: false
         default: "xcode-27"
+      macos_runner:
+        description: "macOS runner label (defaults to macos-latest)"
+        required: false
+        default: "macos-latest"
 
 permissions:
   contents: write
@@ -22,6 +26,9 @@ jobs:
   release-ios:
     runs-on: ${{ inputs.runner || 'xcode-27' }}
     timeout-minutes: 45
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      build: ${{ steps.v.outputs.build }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -102,3 +109,14 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -am "chore(altstore): add $TAG"
           git push origin main
+
+  release-macos:
+    needs: release-ios
+    uses: ./.github/workflows/release-macos.yml
+    permissions:
+      contents: write
+    with:
+      version: ${{ needs.release-ios.outputs.version }}
+      build: ${{ needs.release-ios.outputs.build }}
+      notes: ${{ inputs.notes || '' }}
+      runner: ${{ inputs.macos_runner || 'macos-latest' }}
