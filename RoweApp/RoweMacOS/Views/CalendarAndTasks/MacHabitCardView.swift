@@ -31,7 +31,6 @@ struct MacHabitCardView: View {
     @State private var popScale: CGFloat = 1.0
     @State private var accentFlash: Bool = false
     @State private var isHovered: Bool = false
-    @State private var habitBurstTrigger: Int = 0
     @FocusState private var isNoteFieldFocused: Bool
 
     private var meta: HabitMetadata {
@@ -79,14 +78,8 @@ struct MacHabitCardView: View {
 
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 11) {
-                ZStack {
-                    RoweRadialTickBurst(trigger: habitBurstTrigger, color: selectedAccent, size: 42, reduceMotion: reduceMotion)
-                    completionOrb
-                }
-                .padding(.top, 1)
-                .onChange(of: isCompleted) { old, new in
-                    if !old && new { habitBurstTrigger += 1 }
-                }
+                completionOrb
+                    .padding(.top, 1)
 
                 VStack(alignment: .leading, spacing: 5) {
                     AnimatedStrikethroughText(

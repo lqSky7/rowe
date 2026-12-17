@@ -136,7 +136,7 @@ struct IOSSettingsView: View {
 
     private func settingsRow(_ title: String, icon: String, badge: String? = nil) -> some View {
         HStack(spacing: 14) {
-            RoweKineticIcon(icon, size: 17, reduceMotion: store.settings.reduceAnimations)
+            RoweIcon(icon, size: 17)
                 .foregroundStyle(.secondary)
                 .frame(width: 24)
             Text(title)

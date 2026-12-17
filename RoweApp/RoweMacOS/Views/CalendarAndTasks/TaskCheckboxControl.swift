@@ -4,6 +4,8 @@ import RoweCore
 /// Craft-style task checkbox supporting zero-latency single-click completion (with accent glow)
 /// and instant double-click cross-out (`canceled`) with red glow + trackpad buzz vibration.
 struct TaskCheckboxControl: View {
+    @Environment(\.roweAccentColor) private var roweAccentColor
+
     let state: TaskCompletionState
     var prefersDarkCheckmark: Bool = false
     var accentOverride: Color? = nil
@@ -13,7 +15,6 @@ struct TaskCheckboxControl: View {
     @State private var popScale: CGFloat = 1.0
     @State private var isFlashingRed: Bool = false
     @State private var isFlashingAccent: Bool = false
-    @State private var burstTrigger: Int = 0
 
     var body: some View {
         Button {
@@ -34,7 +35,6 @@ struct TaskCheckboxControl: View {
                     HapticsManager.shared.taskComplete()
                     SoundManager.shared.playComplete()
                     triggerAccentFlash()
-                    burstTrigger += 1
                     onChange(.completed)
                 case .completed, .canceled:
                     HapticsManager.shared.tap()
@@ -43,8 +43,6 @@ struct TaskCheckboxControl: View {
             }
         } label: {
             ZStack {
-                RoweRadialTickBurst(trigger: burstTrigger, color: resolvedAccent, size: 32)
-
                 RoundedRectangle(cornerRadius: 4.5, style: .continuous)
                     .fill(isFlashingRed ? Color.red : fillColor)
                     .frame(width: 16, height: 16)
@@ -64,7 +62,7 @@ struct TaskCheckboxControl: View {
                     .animation(.easeOut(duration: 0.16), value: isFlashingAccent)
 
                 if state == .completed && !isFlashingRed {
-                    RoweKineticIcon("checkmark", size: 10, weight: .bold, trigger: burstTrigger)
+                    RoweIcon("checkmark", size: 10, weight: .bold)
                         .foregroundStyle(prefersDarkCheckmark ? Color.black.opacity(0.88) : Color.white)
                         .transition(.scale(scale: 0.35).combined(with: .opacity))
                 } else if state == .canceled || isFlashingRed {
@@ -82,7 +80,7 @@ struct TaskCheckboxControl: View {
     }
 
     private var resolvedAccent: Color {
-        accentOverride ?? Color.accentColor
+        accentOverride ?? roweAccentColor
     }
 
     private var glowColor: Color {

@@ -17,8 +17,6 @@ struct CraftWindowShell: View {
     @State private var taskFlightCoordinator = MacTaskFlightCoordinator()
     @State private var downsyncWaveCoordinator = MacDownsyncWaveCoordinator()
     @State private var showOnboarding: Bool = !UserDefaults.standard.bool(forKey: "rowe.hasCompletedOnboarding")
-    @State private var lastWasDocument: Bool = false
-    @State private var spatialZoomDirection: Int = 0
 
     private var isDarkAppearance: Bool {
         switch store.settings.appearanceMode {
@@ -74,19 +72,7 @@ struct CraftWindowShell: View {
                     ZStack {
                         mainContentRouter
                             .id(store.currentDestination)
-                            .transition(
-                                spatialZoomDirection > 0
-                                    ? .asymmetric(
-                                        insertion: .scale(scale: 0.96).combined(with: .opacity),
-                                        removal: .scale(scale: 1.02).combined(with: .opacity)
-                                    )
-                                    : (spatialZoomDirection < 0
-                                        ? .asymmetric(
-                                            insertion: .scale(scale: 1.02).combined(with: .opacity),
-                                            removal: .scale(scale: 0.96).combined(with: .opacity)
-                                        )
-                                        : .roweUnblur)
-                            )
+                            .transition(.opacity)
 
                         // Workspace-wide full-rainbow sync wave scoped strictly to the content pane
                         // so the live NSVisualEffectView sidebar never turns gray or loses vibrancy
@@ -98,22 +84,9 @@ struct CraftWindowShell: View {
                         }
                     }
                     .animation(
-                        store.settings.reduceAnimations
-                            ? .linear(duration: 0.08)
-                            : .spring(response: 0.30, dampingFraction: 0.84),
+                        store.settings.reduceAnimations ? .linear(duration: 0.08) : .easeInOut(duration: 0.18),
                         value: store.currentDestination
                     )
-                    .onChange(of: store.currentDestination) { _, newDest in
-                        let nowIsDoc: Bool = if case .document = newDest { true } else { false }
-                        if nowIsDoc && !lastWasDocument {
-                            spatialZoomDirection = 1
-                        } else if !nowIsDoc && lastWasDocument {
-                            spatialZoomDirection = -1
-                        } else {
-                            spatialZoomDirection = 0
-                        }
-                        lastWasDocument = nowIsDoc
-                    }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Color(nsColor: .controlBackgroundColor).opacity(0.65))
                     .background(

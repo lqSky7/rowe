@@ -301,6 +301,7 @@ struct WorkspaceSidebarView: View {
                 }
                 .padding(.horizontal, 8)
                 .padding(.bottom, 12)
+                .animation(RoweMotion.pillGlide(reduceMotion: store.settings.reduceAnimations), value: store.currentDestination)
             }
 
             Divider().opacity(0.28).padding(.horizontal, 14)
@@ -422,9 +423,7 @@ struct WorkspaceSidebarView: View {
         let reduceMotion = store.settings.reduceAnimations
         return Button {
             HapticsManager.shared.tap()
-            withAnimation(RoweMotion.pillGlide(reduceMotion: reduceMotion)) {
-                action()
-            }
+            action()
         } label: {
             HStack(spacing: 11) {
                 RoweKineticIcon(
@@ -486,14 +485,12 @@ struct WorkspaceSidebarView: View {
     private func sidebarFolderRow(_ folder: Folder, count: Int) -> some View {
         let rowId = "folder-\(folder.id)"
         let isSelected = store.currentDestination == .folder(folder.id)
-        let isDropTarget = dropHighlightTarget == rowId
+        let isDropTarget = dropHighlightTarget == "folder:\(folder.id)"
         let isHovered = hoveredRowId == rowId
         let reduceMotion = store.settings.reduceAnimations
         return Button {
             HapticsManager.shared.tap()
-            withAnimation(RoweMotion.pillGlide(reduceMotion: reduceMotion)) {
-                store.navigate(to: .folder(folder.id))
-            }
+            store.navigate(to: .folder(folder.id))
         } label: {
             HStack(spacing: 8) {
                 RoweIcon("chevron.right", size: 10.5, weight: .semibold)

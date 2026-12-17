@@ -7,7 +7,6 @@ struct ClassesView: View {
     @State private var isSearchExpanded: Bool = false
     @State private var showNewClassSheet: Bool = false
     @State private var customizingClassDoc: RoweDocument? = nil
-    @State private var hoveredClassId: String? = nil
     @State private var renamingDocId: String? = nil
     @State private var renameDraft: String = ""
 
@@ -124,10 +123,6 @@ struct ClassesView: View {
                                 RoweClassCardView(document: doc)
                             }
                             .buttonStyle(RowePressScaleButtonStyle())
-                            .roweTactileCard(isHovered: hoveredClassId == doc.id, reduceMotion: store.settings.reduceAnimations)
-                            .onHover { hovering in
-                                hoveredClassId = hovering ? doc.id : (hoveredClassId == doc.id ? nil : hoveredClassId)
-                            }
                             .contextMenu {
                                 Button("Open Class") {
                                     store.ensureDailyClassPageIfNeeded(docId: doc.id)

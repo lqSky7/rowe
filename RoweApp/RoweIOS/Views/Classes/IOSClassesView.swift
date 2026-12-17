@@ -69,8 +69,7 @@ struct IOSClassesView: View {
                     },
                     onToggleLock: { doc in
                         store.requestToggleLock(for: doc.id)
-                    },
-                    zoomNamespace: zoomNamespace
+                    }
                 )
             } else {
                 classicClassesScrollView(classes: classes, isSearching: isSearching)

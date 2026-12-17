@@ -461,8 +461,7 @@ struct IOSHomeView: View {
                             crazyZoomLevel = .overview
                         }
                     }
-                },
-                zoomNamespace: zoomNamespace
+                }
             )
         }
     }

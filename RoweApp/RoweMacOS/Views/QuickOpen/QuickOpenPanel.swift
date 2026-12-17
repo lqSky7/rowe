@@ -54,7 +54,7 @@ struct QuickOpenPanel: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                RoweKineticIcon("magnifyingglass", size: 16, trigger: selectionTrigger)
+                RoweKineticIcon("magnifyingglass", size: 16, trigger: selectionTrigger, reduceMotion: store.settings.reduceAnimations)
                     .foregroundStyle(.secondary)
                 TextField("Search \(contextDisplayName) or anything…", text: $query)
                     .textFieldStyle(.plain)
@@ -145,6 +145,7 @@ struct QuickOpenPanel: View {
         .roweGlassRoundedRect(radius: 18)
         .onAppear {
             selectedIndex = 0
+            selectionTrigger += 1
             installKeyMonitor()
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 40_000_000)
@@ -222,7 +223,7 @@ struct QuickOpenPanel: View {
             action()
         } label: {
             HStack(spacing: 10) {
-                RoweKineticIcon(icon, size: 13.5, isActive: isSelected)
+                RoweKineticIcon(icon, size: 13.5, isActive: isSelected, reduceMotion: store.settings.reduceAnimations)
                     .foregroundStyle(isSelected ? .primary : .secondary)
                     .frame(width: 22)
                 VStack(alignment: .leading, spacing: 2) {
@@ -324,14 +325,18 @@ struct QuickOpenPanel: View {
             case 126: // Up Arrow
                 let count = items.count
                 if count > 0 {
-                    selectedIndex = (selectedIndex - 1 + count) % count
+                    withAnimation(RoweMotion.pillGlide(reduceMotion: store.settings.reduceAnimations)) {
+                        selectedIndex = (selectedIndex - 1 + count) % count
+                    }
                     HapticsManager.shared.tap()
                 }
                 return nil
             case 125: // Down Arrow
                 let count = items.count
                 if count > 0 {
-                    selectedIndex = (selectedIndex + 1) % count
+                    withAnimation(RoweMotion.pillGlide(reduceMotion: store.settings.reduceAnimations)) {
+                        selectedIndex = (selectedIndex + 1) % count
+                    }
                     HapticsManager.shared.tap()
                 }
                 return nil

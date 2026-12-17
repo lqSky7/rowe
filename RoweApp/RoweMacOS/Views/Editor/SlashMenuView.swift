@@ -118,7 +118,6 @@ struct SlashMenuView: View {
     @State private var filterText: String = ""
     @State private var keyMonitor: Any?
     @State private var keyboardScrollToken: Int = 0
-    @State private var iconTriggers: [String: Int] = [:]
     @Namespace private var selectionPillNS
 
     // Concentric radii: outer 16 - inset 6 = inner 10
@@ -220,7 +219,7 @@ struct SlashMenuView: View {
                                                 .foregroundStyle(isSelected ? .primary : .secondary)
                                                 .frame(width: 20)
                                         } else if let icon = item.icon {
-                                            RoweKineticIcon(icon, size: 13, trigger: iconTriggers[item.id, default: 0])
+                                            RoweIcon(icon, size: 13)
                                                 .foregroundStyle(isSelected ? .primary : .secondary)
                                                 .frame(width: 20)
                                         }
@@ -262,12 +261,6 @@ struct SlashMenuView: View {
                     .padding(containerInset)
                 }
                 .frame(height: dynamicListHeight)
-                .onChange(of: selectedIndex) { _, newIdx in
-                    let items = entries
-                    if newIdx >= 0 && newIdx < items.count {
-                        iconTriggers[items[newIdx].id, default: 0] += 1
-                    }
-                }
                 .onChange(of: keyboardScrollToken) { _, _ in
                     let items = entries
                     if selectedIndex >= 0 && selectedIndex < items.count {

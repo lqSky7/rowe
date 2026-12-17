@@ -30,6 +30,7 @@ enum DocumentSidebarTab: String, CaseIterable, Hashable {
 }
 
 struct DocumentSidebarView: View {
+    @Environment(\.colorScheme) private var colorScheme
     @Bindable var store: WorkspaceStore
     let document: RoweDocument
     @Binding var selectedTab: DocumentSidebarTab
@@ -197,7 +198,10 @@ struct DocumentSidebarView: View {
                 ForEach(tasks) { block in
                     let state = block.task?.state ?? .pending
                     HStack(alignment: .top, spacing: 8) {
-                        TaskCheckboxControl(state: state) { newState in
+                        TaskCheckboxControl(
+                            state: state,
+                            prefersDarkCheckmark: store.settings.accentColor.prefersDarkForeground(isDark: colorScheme == .dark)
+                        ) { newState in
                             store.setTaskState(docId: document.id, blockId: block.id, state: newState)
                         }
                         AnimatedStrikethroughText(
@@ -274,7 +278,10 @@ struct DocumentSidebarView: View {
     private func sidebarCalendarTaskRow(_ item: ResolvedTaskItem) -> some View {
         let state = item.block.task?.state ?? .pending
         return HStack(alignment: .top, spacing: 8) {
-            TaskCheckboxControl(state: state) { newState in
+            TaskCheckboxControl(
+                state: state,
+                prefersDarkCheckmark: store.settings.accentColor.prefersDarkForeground(isDark: colorScheme == .dark)
+            ) { newState in
                 store.setTaskState(docId: item.documentId, blockId: item.block.id, state: newState)
             }
             VStack(alignment: .leading, spacing: 2) {

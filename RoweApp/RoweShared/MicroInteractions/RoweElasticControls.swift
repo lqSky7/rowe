@@ -1,148 +1,10 @@
 import SwiftUI
 import RoweCore
 
-// MARK: - 1. Squishy Liquid-Droplet Toggle Switch
+// MARK: - 1. Liquid Ink-Droplet Accent Picker
 
-/// Custom squishy liquid-droplet toggle switch that stretches horizontally mid-flight
-/// and supports both tap and horizontal drag scrubbing.
-public struct RoweElasticToggle: View {
-    @Binding public var isOn: Bool
-    public var accentColor: Color
-    public var reduceMotion: Bool
-    public var hapticEnabled: Bool
-
-    @State private var isPressed = false
-    @State private var isMidFlight = false
-    @State private var dragFraction: CGFloat? = nil
-    @State private var flightTask: Task<Void, Never>?
-
-    public init(
-        isOn: Binding<Bool>,
-        accentColor: Color = .accentColor,
-        reduceMotion: Bool = false,
-        hapticEnabled: Bool = true
-    ) {
-        self._isOn = isOn
-        self.accentColor = accentColor
-        self.reduceMotion = reduceMotion
-        self.hapticEnabled = hapticEnabled
-    }
-
-    #if os(macOS)
-    private let trackW: CGFloat = 48
-    private let trackH: CGFloat = 28
-    private let thumbBase: CGFloat = 22
-    #else
-    private let trackW: CGFloat = 52
-    private let trackH: CGFloat = 30
-    private let thumbBase: CGFloat = 24
-    #endif
-
-    private var effectiveFraction: CGFloat {
-        dragFraction ?? (isOn ? 1.0 : 0.0)
-    }
-
-    public var body: some View {
-        let frac = effectiveFraction
-        let stretch = (isPressed || isMidFlight || dragFraction != nil) ? (reduceMotion ? 1.0 : 1.34) : 1.0
-        let thumbW = thumbBase * stretch
-        let thumbH = thumbBase * (isMidFlight || isPressed ? (reduceMotion ? 1.0 : 0.88) : 1.0)
-        let travel = trackW - thumbW - 6
-        let offsetX = -travel * 0.5 + travel * frac
-
-        ZStack {
-            Capsule()
-                .fill(frac > 0.5 ? accentColor : Color.primary.opacity(0.14))
-                .overlay(
-                    Capsule()
-                        .strokeBorder(
-                            LinearGradient(
-                                colors: [.white.opacity(frac > 0.5 ? 0.42 : 0.20), .clear],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            ),
-                            lineWidth: 0.75
-                        )
-                )
-                .frame(width: trackW, height: trackH)
-                .shadow(color: frac > 0.5 ? accentColor.opacity(0.28) : .clear, radius: 6, y: 2)
-
-            Capsule()
-                .fill(.white)
-                .overlay(
-                    Capsule()
-                        .fill(
-                            LinearGradient(
-                                colors: [.white.opacity(0.95), .white.opacity(0.65)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                )
-                .shadow(color: .black.opacity(0.18), radius: 2.5, y: 1)
-                .frame(width: thumbW, height: thumbH)
-                .offset(x: offsetX)
-        }
-        #if os(iOS)
-        .frame(minWidth: 52, minHeight: 44)
-        #else
-        .frame(minWidth: 48, minHeight: 30)
-        #endif
-        .contentShape(Rectangle())
-        .gesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { value in
-                    if !isPressed {
-                        withAnimation(.easeOut(duration: 0.1)) { isPressed = true }
-                    }
-                    if abs(value.translation.width) > 3 {
-                        let base: CGFloat = isOn ? 1.0 : 0.0
-                        let next = min(1, max(0, base + value.translation.width / max(1, trackW - thumbBase)))
-                        dragFraction = next
-                    }
-                }
-                .onEnded { value in
-                    let targetOn: Bool
-                    if let df = dragFraction, abs(value.translation.width) > 4 {
-                        targetOn = df >= 0.5
-                    } else {
-                        targetOn = !isOn
-                    }
-                    withAnimation(.easeOut(duration: 0.1)) {
-                        isPressed = false
-                        dragFraction = nil
-                    }
-                    if targetOn != isOn {
-                        triggerToggle(to: targetOn)
-                    }
-                }
-        )
-        .accessibilityAddTraits(.isButton)
-        .accessibilityValue(isOn ? "On" : "Off")
-        .onDisappear { flightTask?.cancel() }
-    }
-
-    private func triggerToggle(to next: Bool) {
-        RoweMicroFeedback.snap(enabled: hapticEnabled)
-        flightTask?.cancel()
-        withAnimation(RoweMotion.dropletSwitch(reduceMotion: reduceMotion)) {
-            isMidFlight = true
-            isOn = next
-        }
-        flightTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 140_000_000)
-            guard !Task.isCancelled else { return }
-            withAnimation(RoweMotion.dropletSwitch(reduceMotion: reduceMotion)) {
-                isMidFlight = false
-            }
-        }
-    }
-}
-
-// MARK: - 2. Liquid Ink-Droplet Accent Picker
-
-/// Glossy 3D ink-droplet accent color picker with gliding selection halo
-/// and radial neighbor ripple wave on tap.
+/// Glossy 3D ink-droplet accent color picker with gliding selection halo,
+/// contrast-aware checkmark, and radial neighbor ripple wave on tap.
 public struct RoweInkDropletAccentPicker: View {
     @Environment(\.colorScheme) private var colorScheme
 
@@ -193,13 +55,14 @@ public struct RoweInkDropletAccentPicker: View {
     ) -> some View {
         let isSelected = selection == choice
         let swatchColor = Color(roweMicroHex: choice.resolvedHex(isDark: isDark))
+        let checkInk: Color = choice.prefersDarkForeground(isDark: isDark) ? Color.black.opacity(0.84) : .white
 
         let rippleScale: CGFloat = {
             guard rippleActive, let center = rippleCenterIndex, !reduceMotion else { return 1.0 }
             let dist = abs(index - center)
-            if dist == 0 { return 1.18 }
-            if dist == 1 { return 1.09 }
-            if dist == 2 { return 1.04 }
+            if dist == 0 { return 1.16 }
+            if dist == 1 { return 1.08 }
+            if dist == 2 { return 1.03 }
             return 1.0
         }()
 
@@ -213,7 +76,7 @@ public struct RoweInkDropletAccentPicker: View {
             ZStack {
                 if isSelected {
                     Circle()
-                        .strokeBorder(swatchColor.opacity(0.65), lineWidth: 2.2)
+                        .strokeBorder(swatchColor.opacity(0.70), lineWidth: 2.2)
                         .frame(width: size + 9, height: size + 9)
                         .matchedGeometryEffect(id: "accentHalo", in: haloNS)
                 }
@@ -222,44 +85,55 @@ public struct RoweInkDropletAccentPicker: View {
                     .fill(swatchColor)
                     .frame(width: isSelected ? size + 2 : size, height: isSelected ? size + 2 : size)
                     .overlay(
-                        // Glossy top-left specular crescent
                         Circle()
                             .fill(
                                 LinearGradient(
-                                    colors: [.white.opacity(0.45), .clear],
+                                    colors: [.white.opacity(0.38), .clear],
                                     startPoint: .topLeading,
                                     endPoint: .center
                                 )
                             )
                             .padding(2)
                     )
-                    .shadow(color: isSelected ? swatchColor.opacity(0.40) : .clear, radius: 6, y: 2)
+                    .overlay {
+                        if isSelected {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: size * 0.38, weight: .bold))
+                                .foregroundStyle(checkInk)
+                                .transition(.scale(scale: 0.4).combined(with: .opacity))
+                        }
+                    }
+                    .shadow(color: isSelected ? swatchColor.opacity(0.38) : .clear, radius: 6, y: 2)
                     .scaleEffect(rippleScale)
             }
             .frame(width: hitSize, height: hitSize)
             .contentShape(Circle())
         }
         .buttonStyle(.plain)
+        #if os(macOS)
+        .help(choice.rawValue)
+        #endif
+        .accessibilityLabel(choice.rawValue)
         .onDisappear { rippleTask?.cancel() }
     }
 
     private func triggerRipple(at index: Int) {
         rippleTask?.cancel()
         rippleCenterIndex = index
-        withAnimation(.spring(response: 0.22, dampingFraction: 0.55)) {
+        withAnimation(.spring(response: 0.22, dampingFraction: 0.56)) {
             rippleActive = true
         }
         rippleTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 160_000_000)
             guard !Task.isCancelled else { return }
-            withAnimation(.spring(response: 0.30, dampingFraction: 0.68)) {
+            withAnimation(.spring(response: 0.30, dampingFraction: 0.70)) {
                 rippleActive = false
             }
         }
     }
 }
 
-// MARK: - 3. Wave-Tick Vernier Scale Ruler (macOS Interface Scale)
+// MARK: - 2. Wave-Tick Vernier Scale Ruler (macOS Interface Scale)
 
 /// Engraved horizontal vernier scale ruler with Gaussian wave-magnified ticks
 /// around the active thumb/hover position and haptic detents on 5% steps.
@@ -301,16 +175,16 @@ public struct RoweVernierScaleRuler: View {
                 Text("Aa")
                     .font(.system(size: 16 * CGFloat(scale), weight: .semibold, design: .rounded))
                     .foregroundStyle(accentColor)
-                    .frame(width: 36, height: 28)
+                    .frame(width: 38, height: 28)
                     .animation(RoweMotion.pillGlide(reduceMotion: reduceMotion), value: scale)
 
                 GeometryReader { geo in
                     let w = max(1, geo.size.width)
                     let activeFrac = hoverFraction ?? currentFraction
                     let thumbX = w * currentFraction
+                    let thumbW: CGFloat = isDragging ? 18 : 14
 
                     ZStack(alignment: .leading) {
-                        // Engraved ticks with Gaussian wave magnification
                         HStack(spacing: 0) {
                             ForEach(0..<tickCount, id: \.self) { idx in
                                 let tickFrac = CGFloat(idx) / CGFloat(tickCount - 1)
@@ -318,27 +192,33 @@ public struct RoweVernierScaleRuler: View {
                                 let dist = abs(tickFrac - activeFrac)
                                 let wave = reduceMotion ? 0 : exp(-pow(dist / 0.11, 2))
                                 let baseH: CGFloat = isMajor ? 14 : 8
-                                let h = baseH + wave * 12
+                                let h = baseH + wave * 11
+                                let opacity = min(1.0, (isMajor ? 0.42 : 0.22) + Double(wave) * 0.42)
 
                                 RoundedRectangle(cornerRadius: 1)
-                                    .fill(dist < 0.04 ? accentColor : Color.primary.opacity(isMajor ? 0.42 : 0.20 + wave * 0.45))
+                                    .fill(dist < 0.045 ? accentColor : Color.primary.opacity(opacity))
                                     .frame(width: isMajor ? 2 : 1.5, height: h)
                                     .frame(maxWidth: .infinity)
                             }
                         }
                         .frame(height: 30)
+                        .animation(
+                            reduceMotion ? .easeOut(duration: 0.10) : .interactiveSpring(response: 0.22, dampingFraction: 0.80),
+                            value: activeFrac
+                        )
 
-                        // Glass thumb pill
+                        // Sculpted thumb pill
                         Capsule()
                             .fill(.white)
                             .overlay(Capsule().strokeBorder(accentColor, lineWidth: 2))
-                            .shadow(color: .black.opacity(0.16), radius: 4, y: 1.5)
-                            .frame(width: isDragging ? 18 : 14, height: 24)
-                            .offset(x: min(max(0, thumbX - (isDragging ? 9 : 7)), w - (isDragging ? 18 : 14)))
+                            .shadow(color: .black.opacity(0.20), radius: 4, y: 1.5)
+                            .frame(width: thumbW, height: 24)
+                            .offset(x: min(max(0, thumbX - thumbW * 0.5), w - thumbW))
                             .animation(RoweMotion.pillGlide(reduceMotion: reduceMotion), value: isDragging)
                     }
                     .frame(height: 34)
                     .contentShape(Rectangle())
+                    #if os(macOS)
                     .onContinuousHover { phase in
                         switch phase {
                         case .active(let loc):
@@ -347,6 +227,7 @@ public struct RoweVernierScaleRuler: View {
                             hoverFraction = nil
                         }
                     }
+                    #endif
                     .gesture(
                         DragGesture(minimumDistance: 0)
                             .onChanged { value in
@@ -371,7 +252,6 @@ public struct RoweVernierScaleRuler: View {
                 .frame(height: 34)
             }
 
-            // Quick-snap preset pills with gliding selection capsule
             HStack(spacing: 8) {
                 ForEach(presets, id: \.self) { preset in
                     let isSelected = abs(scale - preset) < 0.01
@@ -409,10 +289,11 @@ public struct RoweVernierScaleRuler: View {
     }
 }
 
-// MARK: - 4. Animated Sun / Moon / Diagonal-Curtain Theme Picker
+// MARK: - 3. Animated Theme Picker (Platform-Authentic iPhone / macOS Miniature)
 
-/// Interactive 3-card AppearanceMode picker with animated celestial glyphs
-/// and a gliding active selection border.
+/// Interactive 3-card AppearanceMode picker featuring platform-authentic miniature
+/// iPhone (iOS) or macOS window (macOS) previews, animated celestial icons, and a
+/// gliding selection ring.
 public struct RoweAnimatedThemePicker: View {
     @Binding public var selection: AppearanceMode
     public var accentColor: Color
@@ -448,7 +329,7 @@ public struct RoweAnimatedThemePicker: View {
                 } label: {
                     VStack(spacing: 8) {
                         themeCardArtwork(mode: mode, isSelected: isSelected)
-                            .frame(height: isCompactMobile ? 106 : 92)
+                            .frame(height: isCompactMobile ? 114 : 94)
                             .clipShape(RoundedRectangle(cornerRadius: isCompactMobile ? 16 : 12, style: .continuous))
                             .overlay(
                                 RoundedRectangle(cornerRadius: isCompactMobile ? 16 : 12, style: .continuous)
@@ -486,32 +367,31 @@ public struct RoweAnimatedThemePicker: View {
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )
-                miniPreviewWindow(isDark: false)
-                // Animated Sun in top-right
+                miniDevicePreview(isDark: false)
                 Image(systemName: "sun.max.fill")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(Color(roweMicroHex: "#D97706"))
                     .rotationEffect(.degrees(isSelected && !reduceMotion ? 30 : 0))
-                    .scaleEffect(isSelected ? 1.12 : 0.95)
+                    .scaleEffect(isSelected ? 1.12 : 0.94)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                    .padding(7)
+                    .padding(6)
             }
 
         case .dark:
             ZStack {
                 LinearGradient(
-                    colors: [Color(roweMicroHex: "#3C4659"), Color(roweMicroHex: "#1A1E29")],
+                    colors: [Color(roweMicroHex: "#3C4659"), Color(roweMicroHex: "#171B24")],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )
-                miniPreviewWindow(isDark: true)
+                miniDevicePreview(isDark: true)
                 Image(systemName: "moon.stars.fill")
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(Color(roweMicroHex: "#E2E8F0"))
                     .offset(y: isSelected ? -1 : 1)
-                    .scaleEffect(isSelected ? 1.12 : 0.95)
+                    .scaleEffect(isSelected ? 1.12 : 0.94)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                    .padding(7)
+                    .padding(6)
             }
 
         case .system:
@@ -522,15 +402,15 @@ public struct RoweAnimatedThemePicker: View {
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
-                    miniPreviewWindow(isDark: false)
+                    miniDevicePreview(isDark: false)
 
                     ZStack {
                         LinearGradient(
-                            colors: [Color(roweMicroHex: "#3C4659"), Color(roweMicroHex: "#1A1E29")],
+                            colors: [Color(roweMicroHex: "#3C4659"), Color(roweMicroHex: "#171B24")],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         )
-                        miniPreviewWindow(isDark: true)
+                        miniDevicePreview(isDark: true)
                     }
                     .mask(
                         HStack(spacing: 0) {
@@ -543,35 +423,108 @@ public struct RoweAnimatedThemePicker: View {
         }
     }
 
-    private func miniPreviewWindow(isDark: Bool) -> some View {
-        HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 3) {
-                Circle().fill(Color.primary.opacity(0.25)).frame(width: 3, height: 3)
-                RoundedRectangle(cornerRadius: 1).fill(isDark ? Color.white.opacity(0.24) : Color.black.opacity(0.18)).frame(width: 14, height: 2.5)
-                RoundedRectangle(cornerRadius: 1).fill(isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.10)).frame(width: 10, height: 2)
-                Spacer()
-            }
-            .padding(5)
-            .frame(width: 24)
-            .background(isDark ? Color(roweMicroHex: "#23262D") : Color(roweMicroHex: "#F2EFE9"))
+    @ViewBuilder
+    private func miniDevicePreview(isDark: Bool) -> some View {
+        if isCompactMobile {
+            // Authentic miniature iPhone with Dynamic Island + iOS card UI
+            VStack(spacing: 5) {
+                Capsule()
+                    .fill(Color.black.opacity(0.88))
+                    .frame(width: 22, height: 5)
+                    .padding(.top, 5)
 
-            VStack(alignment: .leading, spacing: 4) {
-                RoundedRectangle(cornerRadius: 1.5).fill(isDark ? Color.white.opacity(0.75) : Color.black.opacity(0.70)).frame(width: 26, height: 3.5)
-                RoundedRectangle(cornerRadius: 1).fill(isDark ? Color.white.opacity(0.25) : Color.black.opacity(0.20)).frame(width: 36, height: 2.5)
-                HStack(spacing: 3) {
-                    RoundedRectangle(cornerRadius: 1).fill(accentColor).frame(width: 4, height: 4)
-                    RoundedRectangle(cornerRadius: 1).fill(isDark ? Color.white.opacity(0.35) : Color.black.opacity(0.25)).frame(width: 24, height: 2.5)
+                VStack(alignment: .leading, spacing: 3.5) {
+                    RoundedRectangle(cornerRadius: 1.5)
+                        .fill(isDark ? Color.white.opacity(0.82) : Color.black.opacity(0.75))
+                        .frame(width: 30, height: 3.5)
+                    RoundedRectangle(cornerRadius: 1)
+                        .fill(isDark ? Color.white.opacity(0.28) : Color.black.opacity(0.20))
+                        .frame(width: 44, height: 2.5)
+                    HStack(spacing: 3) {
+                        RoundedRectangle(cornerRadius: 1)
+                            .fill(accentColor)
+                            .frame(width: 5, height: 5)
+                        RoundedRectangle(cornerRadius: 1)
+                            .fill(isDark ? Color.white.opacity(0.36) : Color.black.opacity(0.26))
+                            .frame(width: 28, height: 2.5)
+                    }
                 }
-                Spacer()
+                .padding(6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(isDark ? Color(roweMicroHex: "#24272F") : Color(roweMicroHex: "#F4F1EB"))
+                )
+                .padding(.horizontal, 6)
+
+                Spacer(minLength: 0)
+
+                // Miniature iOS floating tab pill
+                Capsule()
+                    .fill(isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.08))
+                    .frame(width: 36, height: 7)
+                    .padding(.bottom, 6)
             }
-            .padding(6)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(isDark ? Color(roweMicroHex: "#191B1F") : Color.white)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(isDark ? Color(roweMicroHex: "#14161A") : Color.white)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.10), lineWidth: 0.75)
+            )
+            .shadow(color: .black.opacity(0.18), radius: 4, y: 2)
+            .padding(.horizontal, 14)
+            .padding(.top, 12)
+            .padding(.bottom, 6)
+        } else {
+            // Authentic miniature macOS window with traffic lights + sidebar + doc pane
+            HStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 2.5) {
+                        Circle().fill(Color(roweMicroHex: "#FF5F57")).frame(width: 3.5, height: 3.5)
+                        Circle().fill(Color(roweMicroHex: "#FEBC2E")).frame(width: 3.5, height: 3.5)
+                        Circle().fill(Color(roweMicroHex: "#28C840")).frame(width: 3.5, height: 3.5)
+                    }
+                    RoundedRectangle(cornerRadius: 1)
+                        .fill(isDark ? Color.white.opacity(0.28) : Color.black.opacity(0.20))
+                        .frame(width: 16, height: 2.5)
+                    RoundedRectangle(cornerRadius: 1)
+                        .fill(isDark ? Color.white.opacity(0.16) : Color.black.opacity(0.12))
+                        .frame(width: 12, height: 2)
+                    Spacer()
+                }
+                .padding(5)
+                .frame(width: 26)
+                .background(isDark ? Color(roweMicroHex: "#23262D") : Color(roweMicroHex: "#F2EFE9"))
+
+                VStack(alignment: .leading, spacing: 4) {
+                    RoundedRectangle(cornerRadius: 1.5)
+                        .fill(isDark ? Color.white.opacity(0.80) : Color.black.opacity(0.72))
+                        .frame(width: 28, height: 3.5)
+                    RoundedRectangle(cornerRadius: 1)
+                        .fill(isDark ? Color.white.opacity(0.26) : Color.black.opacity(0.20))
+                        .frame(width: 40, height: 2.5)
+                    HStack(spacing: 3) {
+                        RoundedRectangle(cornerRadius: 1).fill(accentColor).frame(width: 4.5, height: 4.5)
+                        RoundedRectangle(cornerRadius: 1)
+                            .fill(isDark ? Color.white.opacity(0.36) : Color.black.opacity(0.25))
+                            .frame(width: 24, height: 2.5)
+                    }
+                    Spacer()
+                }
+                .padding(6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(isDark ? Color(roweMicroHex: "#181A1F") : Color.white)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(isDark ? Color.white.opacity(0.12) : Color.black.opacity(0.08), lineWidth: 0.5)
+            )
+            .shadow(color: .black.opacity(0.18), radius: 4, y: 2)
+            .padding(.horizontal, 12)
+            .padding(.top, 14)
+            .padding(.bottom, 0)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-        .shadow(color: .black.opacity(0.16), radius: 4, y: 2)
-        .padding(.horizontal, 12)
-        .padding(.top, 14)
-        .padding(.bottom, 0)
     }
 }

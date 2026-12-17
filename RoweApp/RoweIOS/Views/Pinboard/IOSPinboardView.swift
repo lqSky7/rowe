@@ -1254,23 +1254,6 @@ private struct IOSPinDetailSheet: View {
             .tabViewStyle(.page(indexDisplayMode: attachments.count > 1 ? .automatic : .never))
             .frame(height: stageH)
             .animation(.spring(response: 0.32, dampingFraction: 0.86), value: stageH)
-            .overlay(alignment: .topTrailing) {
-                RoweCollapsibleMediaMenu(
-                    reduceMotion: store.settings.reduceAnimations,
-                    hapticEnabled: store.settings.enableHaptics,
-                    onCopy: { copyImageAttachment(activeAtt) },
-                    onSave: {
-                        if let data = Data(base64Encoded: activeAtt.imageBase64),
-                           let uiImg = UIImage(data: data) {
-                            UIImageWriteToSavedPhotosAlbum(uiImg, nil, nil, nil)
-                        }
-                    },
-                    onFullSize: {
-                        copyImageAttachment(activeAtt)
-                    }
-                )
-                .padding(10)
-            }
 
             if attachments.count > 1 {
                 Text("\(safeIdx + 1) / \(attachments.count)")
