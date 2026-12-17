@@ -1285,7 +1285,6 @@ struct IOSCrazyHomeSectionsStackView: View {
             }
         }
         .contentShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
-        .modifier(ConditionalMatchedZoomSourceModifier(id: "doc-\(doc.id)", namespace: zoomNamespace))
         .onTapGesture {
             if tier == .pill {
                 IOSHaptics.shared.tap()

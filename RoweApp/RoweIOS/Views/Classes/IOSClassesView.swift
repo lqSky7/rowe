@@ -59,7 +59,6 @@ struct IOSClassesView: View {
                         store.ensureDailyClassPageIfNeeded(docId: docId)
                         onOpenDoc(docId)
                     },
-                    zoomNamespace: zoomNamespace,
                     onRenameDoc: { doc in
                         renameDraft = doc.title
                         renamingDocId = doc.id
@@ -70,7 +69,8 @@ struct IOSClassesView: View {
                     },
                     onToggleLock: { doc in
                         store.requestToggleLock(for: doc.id)
-                    }
+                    },
+                    zoomNamespace: zoomNamespace
                 )
             } else {
                 classicClassesScrollView(classes: classes, isSearching: isSearching)
