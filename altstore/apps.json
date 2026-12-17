@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.84",
+          "buildVersion": "80",
+          "date": "2026-12-17",
+          "localizedDescription": "Optimize iOS Dynamic Island search to locked 60/120fps with 44pt rounded corners and clean unboxed big-text results with hairline separators, and publish paired macOS DMG releases automatically.",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.84/Rowe-1.0.84.ipa",
+          "size": 11480881,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.83",
           "buildVersion": "79",
           "date": "2026-12-17",
