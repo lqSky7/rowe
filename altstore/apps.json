@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.79",
+          "buildVersion": "75",
+          "date": "2026-12-17",
+          "localizedDescription": "Fix iOS Docs horizontal overflow line-wrapping while typing; add Settings > Appearance toggles to hide Classes and Calendar views on iOS & macOS",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.79/Rowe-1.0.79.ipa",
+          "size": 11285013,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.78",
           "buildVersion": "74",
           "date": "2026-12-15",
