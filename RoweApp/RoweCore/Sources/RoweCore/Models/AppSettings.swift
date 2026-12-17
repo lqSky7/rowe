@@ -230,6 +230,8 @@ public struct AppSettings: Codable, Hashable, Sendable {
     public var crazyCalendarTaskComposer: Bool
     public var crazyAllDocsView: Bool
     public var crazyClassView: Bool
+    public var hideClassesTab: Bool
+    public var hideCalendarTab: Bool
     public var selectedAppIconIndex: Int
     public var allDocsViewStyleRaw: String
     public var allDocsSortOrderRaw: String
@@ -272,6 +274,8 @@ public struct AppSettings: Codable, Hashable, Sendable {
         crazyCalendarTaskComposer: Bool = false,
         crazyAllDocsView: Bool = false,
         crazyClassView: Bool = false,
+        hideClassesTab: Bool = false,
+        hideCalendarTab: Bool = false,
         selectedAppIconIndex: Int = 0,
         allDocsViewStyleRaw: String = "grid",
         allDocsSortOrderRaw: String = "Updated",
@@ -309,6 +313,8 @@ public struct AppSettings: Codable, Hashable, Sendable {
         self.crazyCalendarTaskComposer = crazyCalendarTaskComposer
         self.crazyAllDocsView = crazyAllDocsView
         self.crazyClassView = crazyClassView
+        self.hideClassesTab = hideClassesTab
+        self.hideCalendarTab = hideCalendarTab
         self.selectedAppIconIndex = selectedAppIconIndex
         self.allDocsViewStyleRaw = allDocsViewStyleRaw
         self.allDocsSortOrderRaw = allDocsSortOrderRaw
@@ -349,6 +355,8 @@ public struct AppSettings: Codable, Hashable, Sendable {
         crazyCalendarTaskComposer = try c.decodeIfPresent(Bool.self, forKey: .crazyCalendarTaskComposer) ?? false
         crazyAllDocsView = try c.decodeIfPresent(Bool.self, forKey: .crazyAllDocsView) ?? false
         crazyClassView = try c.decodeIfPresent(Bool.self, forKey: .crazyClassView) ?? false
+        hideClassesTab = try c.decodeIfPresent(Bool.self, forKey: .hideClassesTab) ?? false
+        hideCalendarTab = try c.decodeIfPresent(Bool.self, forKey: .hideCalendarTab) ?? false
         selectedAppIconIndex = try c.decodeIfPresent(Int.self, forKey: .selectedAppIconIndex) ?? 0
         allDocsViewStyleRaw = try c.decodeIfPresent(String.self, forKey: .allDocsViewStyleRaw) ?? "grid"
         allDocsSortOrderRaw = try c.decodeIfPresent(String.self, forKey: .allDocsSortOrderRaw) ?? "Updated"

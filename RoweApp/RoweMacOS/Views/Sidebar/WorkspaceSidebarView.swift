@@ -80,13 +80,15 @@ struct WorkspaceSidebarView: View {
                         dropHighlightTarget = targeted ? "allDocs" : (dropHighlightTarget == "allDocs" ? nil : dropHighlightTarget)
                     }
 
-                    sidebarActionRow(
-                        title: "Classes",
-                        icon: "books.vertical",
-                        badgeCount: store.classDocuments.count,
-                        isSelected: store.currentDestination == .classes
-                    ) {
-                        store.navigate(to: .classes)
+                    if !store.settings.hideClassesTab {
+                        sidebarActionRow(
+                            title: "Classes",
+                            icon: "books.vertical",
+                            badgeCount: store.classDocuments.count,
+                            isSelected: store.currentDestination == .classes
+                        ) {
+                            store.navigate(to: .classes)
+                        }
                     }
 
                     sidebarActionRow(
@@ -101,13 +103,22 @@ struct WorkspaceSidebarView: View {
                     sidebarActionRow(title: "Tasks", icon: "checkmark.circle", isSelected: store.currentDestination == .tasks) {
                         store.navigate(to: .tasks)
                     }
-                    sidebarActionRow(title: "Calendar", icon: "calendar", isSelected: store.currentDestination == .calendar) {
-                        store.navigate(to: .calendar)
-                    }
                     .onGeometryChange(for: CGRect.self) { proxy in
                         proxy.frame(in: .named("macWindowSpace"))
                     } action: { frame in
-                        flightCoordinator?.reportCalendarNavFrame(frame)
+                        if store.settings.hideCalendarTab {
+                            flightCoordinator?.reportCalendarNavFrame(frame)
+                        }
+                    }
+                    if !store.settings.hideCalendarTab {
+                        sidebarActionRow(title: "Calendar", icon: "calendar", isSelected: store.currentDestination == .calendar) {
+                            store.navigate(to: .calendar)
+                        }
+                        .onGeometryChange(for: CGRect.self) { proxy in
+                            proxy.frame(in: .named("macWindowSpace"))
+                        } action: { frame in
+                            flightCoordinator?.reportCalendarNavFrame(frame)
+                        }
                     }
 
                     Divider()

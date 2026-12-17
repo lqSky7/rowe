@@ -3717,6 +3717,9 @@ private struct IOSBlockTextView: UIViewRepresentable {
         tv.currentTextStyle = block.textStyle
         tv.backgroundColor = .clear
         tv.isScrollEnabled = false
+        tv.textContainer.widthTracksTextView = true
+        tv.textContainer.lineBreakMode = .byWordWrapping
+        tv.textContainer.maximumNumberOfLines = 0
         tv.textContainer.lineFragmentPadding = 0
         tv.textContainerInset = UIEdgeInsets(top: IOSBlockTextStyleHelper.verticalInset, left: 0, bottom: IOSBlockTextStyleHelper.verticalInset, right: 0)
         tv.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -3971,7 +3974,7 @@ private final class RoweIOSUITextView: UITextView {
         let storage = NSTextStorage()
         let lm = NSLayoutManager()
         let tc = NSTextContainer(size: CGSize(width: 300, height: CGFloat.greatestFiniteMagnitude))
-        tc.widthTracksTextView = false
+        tc.widthTracksTextView = true
         tc.lineBreakMode = .byWordWrapping
         tc.maximumNumberOfLines = 0
         tc.lineFragmentPadding = 0
@@ -4099,12 +4102,14 @@ private final class RoweIOSUITextView: UITextView {
     }
 
     override func layoutSubviews() {
-        super.layoutSubviews()
         if bounds.width.isFinite, bounds.width > 0 {
             let targetWidth = max(20, bounds.width - textContainerInset.left - textContainerInset.right)
             if !textContainer.size.width.isFinite || abs(textContainer.size.width - targetWidth) > 0.5 {
                 textContainer.size = CGSize(width: targetWidth, height: CGFloat.greatestFiniteMagnitude)
             }
+        }
+        super.layoutSubviews()
+        if bounds.width.isFinite, bounds.width > 0 {
             if cachedWidth > 0, abs(bounds.width - cachedWidth) >= 0.5 {
                 cachedHeight = nil
                 cachedWidth = -1

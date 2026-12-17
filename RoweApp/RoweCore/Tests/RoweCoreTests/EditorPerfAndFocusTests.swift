@@ -162,7 +162,7 @@ struct EditorPerfAndFocusTests {
         // 5. Both static and editable iOS text views support multi-line wrapping, immediate wrap-height commit, and horizontal container bounds
         #expect(iosEditorSrc.contains("tc.lineBreakMode = .byWordWrapping"))
         #expect(iosEditorSrc.contains("tc.maximumNumberOfLines = 0"))
-        #expect(iosEditorSrc.contains("tc.widthTracksTextView = false"))
+        #expect(iosEditorSrc.contains("tc.widthTracksTextView = true"))
         #expect(iosEditorSrc.contains("if heightChanged || emptyToggled"))
         #expect(iosEditorSrc.contains(".containerRelativeFrame(.horizontal)"))
         #expect(iosEditorSrc.contains("width: UIView.noIntrinsicMetric"))

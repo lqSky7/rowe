@@ -154,6 +154,31 @@ struct IOSRootShellView: View {
         Color(hex: store.settings.accentColor.resolvedHex(isDark: isDarkMode))
     }
 
+    private var visibleTabs: [IOSTab] {
+        IOSTab.allCases.filter { tab in
+            switch tab {
+            case .classes: !store.settings.hideClassesTab
+            case .events: !store.settings.hideCalendarTab
+            default: true
+            }
+        }
+    }
+
+    private func ensureSelectedTabIsVisible() {
+        let visible = visibleTabs
+        guard !visible.contains(selectedTab) else { return }
+        let wasInSettings = isInsideSettings
+        if selectedTab == .classes {
+            classesPath.removeAll()
+        } else if selectedTab == .events {
+            eventsPath.removeAll()
+        }
+        if wasInSettings && homePath.last != .settings {
+            homePath.append(.settings)
+        }
+        selectedTab = visible.first ?? .home
+    }
+
     private var activePath: [IOSRoute] {
         switch selectedTab {
         case .home: homePath
@@ -322,7 +347,14 @@ struct IOSRootShellView: View {
                         showOnboarding = true
                     }
                     sanitizePersistedPaths()
+                    ensureSelectedTabIsVisible()
                 }
+            }
+            .onChange(of: store.settings.hideClassesTab) { _, _ in
+                ensureSelectedTabIsVisible()
+            }
+            .onChange(of: store.settings.hideCalendarTab) { _, _ in
+                ensureSelectedTabIsVisible()
             }
             .onChange(of: store.settings.enableHaptics) { _, enabled in
                 IOSHaptics.shared.isEnabled = enabled
@@ -430,6 +462,7 @@ struct IOSRootShellView: View {
         return ZStack(alignment: .bottomTrailing) {
             CompactTabBarContainer(
                 store: store,
+                visibleTabs: visibleTabs,
                 selectedTab: $selectedTab,
                 homePath: $homePath,
                 classesPath: $classesPath,
@@ -498,9 +531,10 @@ struct IOSRootShellView: View {
                 },
                 onTabBarFrameChange: { rect in
                     tabBarPillRect = rect
-                    if rect.width > 60 {
+                    if rect.width > 60, let calIdx = visibleTabs.firstIndex(of: .calendar), !visibleTabs.isEmpty {
+                        let frac = (CGFloat(calIdx) + 0.5) / CGFloat(visibleTabs.count)
                         flightCoordinator.calendarTabCenter = CGPoint(
-                            x: rect.minX + rect.width * (7.0 / 10.0),
+                            x: rect.minX + rect.width * frac,
                             y: rect.midY
                         )
                     }
@@ -849,7 +883,9 @@ struct IOSRootShellView: View {
                         resolvedAccent: resolvedAccent,
                         contentHeight: maxContentH,
                         onNavigateRoute: { route, targetTab in
-                            if let targetTab { selectedTab = targetTab }
+                            if let targetTab {
+                                selectedTab = visibleTabs.contains(targetTab) ? targetTab : .home
+                            }
                             switch selectedTab {
                             case .home: homePath.append(route)
                             case .classes: classesPath.append(route)
@@ -1013,6 +1049,7 @@ struct IOSRootShellView: View {
 
     private func handleShellAppear() {
         IOSHaptics.shared.isEnabled = store.settings.enableHaptics
+        ensureSelectedTabIsVisible()
         syncStoreDestination(for: selectedTab)
         if store.hasLoadedFromDisk {
             if !store.settings.hasCompletedOnboarding {
@@ -1038,10 +1075,20 @@ final class CompactTabBarController: UITabBarController {
 
     private var desiredTabBarWidth: CGFloat {
         // Flush leading x=0 so iOS 26's built-in Liquid Glass pill inset aligns crisply (~18pt from left edge).
-        // Leave 70pt on the trailing edge so all 5 tabs breathe comfortably while staying clear of both
+        // Leave 70pt on the trailing edge so tabs breathe comfortably while staying clear of both
         // the floating '+' circle and the Crazy Composer corner orb.
         let maxAvailable = max(256, view.bounds.width - 70)
-        return min(maxAvailable, 376)
+        let tabCount = viewControllers?.count ?? 5
+        let cap: CGFloat = switch tabCount {
+        case ...3: 280
+        case 4: 332
+        default: 376
+        }
+        return min(maxAvailable, cap)
+    }
+
+    func refreshCompactTabBarLayout() {
+        applyCompactTabBarFrame()
     }
 
     private func applyCompactTabBarFrame(reportChange: Bool = true) {
@@ -1387,6 +1434,7 @@ private struct IOSEventsTabRoot: View {
 
 private struct CompactTabBarContainer: UIViewControllerRepresentable {
     @Bindable var store: WorkspaceStore
+    let visibleTabs: [IOSTab]
     @Binding var selectedTab: IOSTab
     @Binding var homePath: [IOSRoute]
     @Binding var classesPath: [IOSRoute]
@@ -1467,8 +1515,18 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
             rootView: IOSEventsTabRoot(store: store, path: $eventsPath, bridge: bridge)
         )
 
-        controller.viewControllers = [homeVC, classesVC, pinboardVC, calVC, eventsVC]
-        controller.selectedIndex = selectedTab.rawValue
+        let allTabControllers: [IOSTab: UIViewController] = [
+            .home: homeVC,
+            .classes: classesVC,
+            .pinboard: pinboardVC,
+            .calendar: calVC,
+            .events: eventsVC
+        ]
+        context.coordinator.tabControllers = allTabControllers
+        context.coordinator.lastVisibleTabs = visibleTabs
+
+        controller.viewControllers = visibleTabs.compactMap { allTabControllers[$0] }
+        controller.selectedIndex = visibleTabs.firstIndex(of: selectedTab) ?? 0
         controller.tabBar.tintColor = UIColor(resolvedAccent)
         controller.hidesCompactTabBar = hidesTabBar
         controller.onTabBarFrameChange = onTabBarFrameChange
@@ -1489,8 +1547,18 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
         coord.bridge.onEditTask = onEditTask
         coord.bridge.onReplayOnboarding = onReplayOnboarding
 
-        if uiViewController.selectedIndex != selectedTab.rawValue {
-            uiViewController.selectedIndex = selectedTab.rawValue
+        if coord.lastVisibleTabs != visibleTabs {
+            coord.lastVisibleTabs = visibleTabs
+            let nextVCs = visibleTabs.compactMap { coord.tabControllers[$0] }
+            uiViewController.setViewControllers(nextVCs, animated: false)
+            applyAppearanceStyle(to: uiViewController)
+            uiViewController.refreshCompactTabBarLayout()
+        }
+
+        let targetIdx = visibleTabs.firstIndex(of: selectedTab) ?? 0
+        if uiViewController.selectedIndex != targetIdx,
+           targetIdx < (uiViewController.viewControllers?.count ?? 0) {
+            uiViewController.selectedIndex = targetIdx
         }
         if uiViewController.hidesCompactTabBar != hidesTabBar {
             uiViewController.hidesCompactTabBar = hidesTabBar
@@ -1513,14 +1581,10 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
 
         if coord.lastIconPack != store.settings.iconPack {
             coord.lastIconPack = store.settings.iconPack
-            if let vcs = uiViewController.viewControllers {
-                for (idx, vc) in vcs.enumerated() {
-                    if let tab = IOSTab(rawValue: idx) {
-                        let imgs = RoweIconRenderer.tabBarImages(systemName: tab.icon, size: 22, pack: store.settings.iconPack)
-                        vc.tabBarItem.image = imgs.image
-                        vc.tabBarItem.selectedImage = imgs.selectedImage
-                    }
-                }
+            for (tab, vc) in coord.tabControllers {
+                let imgs = RoweIconRenderer.tabBarImages(systemName: tab.icon, size: 22, pack: store.settings.iconPack)
+                vc.tabBarItem.image = imgs.image
+                vc.tabBarItem.selectedImage = imgs.selectedImage
             }
         }
 
@@ -1551,6 +1615,8 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
         var lastInterfaceStyle: UIUserInterfaceStyle?
         var lastAccentKey: String = ""
         var lastIconPack: IconPackChoice = .sfSymbols
+        var tabControllers: [IOSTab: UIViewController] = [:]
+        var lastVisibleTabs: [IOSTab] = IOSTab.allCases
 
         init(parent: CompactTabBarContainer) {
             self.parent = parent
@@ -1583,7 +1649,7 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
         func tabBarController(_ tabBarController: UITabBarController, didSelect viewController: UIViewController) {
             IOSHaptics.shared.toggle()
             IOSKeyboard.dismiss()
-            guard let tab = IOSTab(rawValue: tabBarController.selectedIndex) else { return }
+            guard let tab = IOSTab(rawValue: viewController.tabBarItem.tag) else { return }
             if tab == parent.selectedTab {
                 switch tab {
                 case .home:

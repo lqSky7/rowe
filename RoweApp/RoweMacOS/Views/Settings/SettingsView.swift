@@ -475,6 +475,36 @@ struct SettingsView: View {
         }
 
         VStack(alignment: .leading, spacing: 8) {
+            Text("Sidebar & Navigation")
+                .font(.system(size: 13, weight: .semibold))
+            settingsCard {
+                settingsToggleRow(
+                    "Hide Classes",
+                    subtitle: "Hide the Classes view from the sidebar.",
+                    isOn: Binding(
+                        get: { store.settings.hideClassesTab },
+                        set: { val in
+                            HapticsManager.shared.toggle()
+                            store.updateSettings { $0.hideClassesTab = val }
+                        }
+                    )
+                )
+                Divider().opacity(0.25)
+                settingsToggleRow(
+                    "Hide Calendar",
+                    subtitle: "Hide the Calendar view from the sidebar.",
+                    isOn: Binding(
+                        get: { store.settings.hideCalendarTab },
+                        set: { val in
+                            HapticsManager.shared.toggle()
+                            store.updateSettings { $0.hideCalendarTab = val }
+                        }
+                    )
+                )
+            }
+        }
+
+        VStack(alignment: .leading, spacing: 8) {
             Text("Additional Options")
                 .font(.system(size: 13, weight: .semibold))
             settingsCard {

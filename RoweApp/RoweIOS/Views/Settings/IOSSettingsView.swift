@@ -402,6 +402,43 @@ private struct IOSAppearanceSettingsView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 10) {
+                    Text("Tab Bar").font(.system(size: 16, weight: .bold))
+                    VStack(spacing: 12) {
+                        Toggle(isOn: Binding(
+                            get: { store.settings.hideClassesTab },
+                            set: { val in
+                                IOSHaptics.shared.toggle()
+                                store.updateSettings { $0.hideClassesTab = val }
+                            }
+                        )) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("Hide Classes")
+                                Text("Remove the Classes tab from the tab bar.")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        Divider().opacity(0.25)
+                        Toggle(isOn: Binding(
+                            get: { store.settings.hideCalendarTab },
+                            set: { val in
+                                IOSHaptics.shared.toggle()
+                                store.updateSettings { $0.hideCalendarTab = val }
+                            }
+                        )) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("Hide Calendar")
+                                Text("Remove the Calendar tab from the tab bar.")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .padding(16)
+                    .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.primary.opacity(0.07)))
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
                     Text("Documents & Tasks").font(.system(size: 16, weight: .bold))
                     VStack(spacing: 12) {
                         Toggle(isOn: Binding(
