@@ -2,10 +2,16 @@ import AppKit
 import SwiftUI
 import RoweCore
 
+/// Completely overhauled macOS Connections view matching the pure two-card editorial layout:
+/// a serene spotlight switcher card paired with a dominant atmospheric gradient card.
 struct ConnectionsView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Bindable var store: WorkspaceStore
+
+    @State private var selectedKind: ConnectionKind = .mcp
+    @State private var spotlightIndex: Int = 0
     @State private var activeEditor: ConnectionEditorMode?
+    @State private var showAllPopover = false
     @State private var copiedId: String?
 
     private enum ConnectionEditorMode: Identifiable {
@@ -28,6 +34,16 @@ struct ConnectionsView: View {
         store.settings.reduceAnimations
     }
 
+    private var isDark: Bool {
+        colorScheme == .dark
+    }
+
+    private var canvasBackground: Color {
+        isDark
+            ? Color(red: 0.06, green: 0.065, blue: 0.08)
+            : Color(red: 0.96, green: 0.965, blue: 0.98)
+    }
+
     private var mcpConnections: [ConnectionItem] {
         store.connections.filter { $0.kind == .mcp }
     }
@@ -36,56 +52,75 @@ struct ConnectionsView: View {
         store.connections.filter { $0.kind == .api }
     }
 
+    private var activeConnections: [ConnectionItem] {
+        selectedKind == .mcp ? mcpConnections : apiConnections
+    }
+
+    private var clampedSpotlightIndex: Int {
+        guard !activeConnections.isEmpty else { return 0 }
+        return min(max(spotlightIndex, 0), activeConnections.count - 1)
+    }
+
+    private var spotlightConnection: ConnectionItem? {
+        guard !activeConnections.isEmpty else { return nil }
+        return activeConnections[clampedSpotlightIndex]
+    }
+
     var body: some View {
         ZStack {
-            VStack(spacing: 0) {
-                topBar
-                    .padding(.leading, store.isLeftSidebarVisible ? 20 : 58)
-                    .padding(.trailing, 20)
-                    .padding(.top, 14)
-                    .padding(.bottom, 10)
+            canvasBackground.ignoresSafeArea()
+
+            VStack(spacing: 18) {
+                minimalTopBar
+                    .padding(.leading, store.isLeftSidebarVisible ? 24 : 62)
+                    .padding(.trailing, 24)
+                    .padding(.top, 16)
                     .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: store.isLeftSidebarVisible)
 
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 26) {
-                        heroBanner
-
-                        if !store.isSignedIn {
-                            serverStatusBanner(
-                                icon: "person.crop.circle.badge.exclamationmark",
-                                text: "Sign in to your Rowe account to mint real account-bound MCP & API URLs and sync connections across devices.",
-                                tint: .orange
-                            )
-                        } else if let err = store.connectionOperationError, !err.isEmpty {
-                            serverStatusBanner(
-                                icon: "exclamationmark.triangle.fill",
-                                text: err,
-                                tint: .red
-                            )
-                        }
-
-                        connectionSection(
-                            title: "MCP Connections",
-                            subtitle: "Model Context Protocol endpoints for AI assistants",
-                            items: mcpConnections,
-                            kind: .mcp
-                        )
-
-                        connectionSection(
-                            title: "API Connections",
-                            subtitle: "REST & Webhook endpoints for automations and shortcuts",
-                            items: apiConnections,
-                            kind: .api
-                        )
-                    }
-                    .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: store.connections.map(\.id))
-                    .frame(maxWidth: 1160, alignment: .leading)
+                if !store.isSignedIn {
+                    subtleStatusLine(
+                        icon: "person.crop.circle.badge.exclamationmark",
+                        text: "Sign in to your Rowe account to mint real synced \(selectedKind.rawValue) URLs.",
+                        tint: .orange
+                    )
                     .padding(.horizontal, 28)
-                    .padding(.top, 10)
-                    .padding(.bottom, 48)
-                    .frame(maxWidth: .infinity)
+                } else if let err = store.connectionOperationError, !err.isEmpty {
+                    subtleStatusLine(
+                        icon: "exclamationmark.triangle.fill",
+                        text: err,
+                        tint: .red
+                    )
+                    .padding(.horizontal, 28)
                 }
+
+                // Pure two-card canvas filling the window with generous breathing room
+                GeometryReader { geo in
+                    let isWide = geo.size.width >= 760
+                    if isWide {
+                        HStack(spacing: 20) {
+                            spotlightSwitcherCard
+                                .frame(width: min(max(geo.size.width * 0.38, 320), 420))
+                                .frame(maxHeight: .infinity)
+                            bottomGradientHeroCard
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
+                        .frame(maxWidth: 1120, maxHeight: min(max(geo.size.height - 20, 440), 620))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                    } else {
+                        VStack(spacing: 16) {
+                            spotlightSwitcherCard
+                            bottomGradientHeroCard
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
+                .padding(.horizontal, 28)
+                .padding(.bottom, 28)
             }
+            .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: store.connections.map(\.id))
+            .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: selectedKind)
+            .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: clampedSpotlightIndex)
 
             if let mode = activeEditor {
                 Color.black.opacity(0.22)
@@ -137,283 +172,536 @@ struct ConnectionsView: View {
         .task {
             await store.syncConnectionsAndFoldersFromBackend()
         }
+        .onChange(of: selectedKind) { _, _ in
+            spotlightIndex = 0
+        }
+        .onChange(of: activeConnections.count) { _, newCount in
+            if newCount == 0 {
+                spotlightIndex = 0
+            } else if spotlightIndex >= newCount {
+                spotlightIndex = newCount - 1
+            }
+        }
     }
 
     private func openDraft(kind: ConnectionKind) {
         HapticsManager.shared.tap()
+        selectedKind = kind
         withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
             activeEditor = .create(store.makeDraftConnection(kind: kind))
         }
     }
 
-    private var topBar: some View {
+    // MARK: - Minimal Top Bar
+
+    private var minimalTopBar: some View {
         HStack(spacing: 12) {
-            GlassCircleButton(systemImage: "chevron.left", helpText: "Back") {
+            circularTopButton(icon: "arrow.left", helpText: "Back") {
+                HapticsManager.shared.tap()
                 store.goBack()
             }
 
-            RoweGlassCircleMenu(
-                systemImage: "plus",
-                helpText: "New Connection",
-                size: 32,
-                items: [
-                    RoweGlassActionMenuItem(title: "New MCP Connection", icon: "cpu") {
-                        openDraft(kind: .mcp)
-                    },
-                    RoweGlassActionMenuItem(title: "New API Connection", icon: "network") {
-                        openDraft(kind: .api)
-                    }
-                ]
-            )
+            Spacer()
 
-            Text("Connections")
-                .font(.system(size: 16, weight: .semibold))
+            HStack(spacing: 20) {
+                minimalKindTab(.mcp)
+                minimalKindTab(.api)
+            }
 
             Spacer()
 
-            Text("\(store.connections.count) Active")
-                .font(.system(size: 12, weight: .medium, design: .rounded))
-                .foregroundStyle(.secondary)
-                .contentTransition(.numericText())
-                .padding(.horizontal, 11)
-                .padding(.vertical, 5)
-                .roweGlassCapsule(interactive: false)
-        }
-    }
-
-    private var heroBanner: some View {
-        HStack(spacing: 24) {
-            ConnectionsHeroArtwork(accentColor: accent)
-                .frame(width: 92, height: 92)
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Connect Rowe to Your Tools")
-                    .font(.system(size: 21, weight: .bold, design: .rounded))
-                    .foregroundStyle(.primary)
-
-                Text("Expose scoped workspace access over MCP or REST API with granular read/write permissions.")
-                    .font(.system(size: 13.5))
-                    .foregroundStyle(.secondary)
-                    .lineSpacing(2)
-
-                HStack(spacing: 10) {
-                    GlassPillButton("Add MCP Server", systemImage: "cpu") {
-                        openDraft(kind: .mcp)
+            HStack(spacing: 8) {
+                if activeConnections.count > 1 {
+                    circularTopButton(icon: "list.bullet", helpText: "All Connections") {
+                        HapticsManager.shared.tap()
+                        showAllPopover.toggle()
                     }
-                    GlassPillButton("Add API Endpoint", systemImage: "network") {
-                        openDraft(kind: .api)
-                    }
-                }
-                .padding(.top, 6)
-            }
+                    .popover(isPresented: $showAllPopover, arrowEdge: .bottom) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("\(selectedKind.rawValue) Connections")
+                                .font(.system(size: 13, weight: .semibold))
+                                .padding(.horizontal, 10)
+                                .padding(.top, 6)
 
-            Spacer(minLength: 0)
-        }
-        .padding(22)
-        .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(Color.primary.opacity(0.045))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
-                )
-        )
-    }
-
-    private func connectionSection(
-        title: String,
-        subtitle: String,
-        items: [ConnectionItem],
-        kind: ConnectionKind
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.system(size: 15.5, weight: .semibold))
-                    Text(subtitle)
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                GlassPillButton("New", systemImage: "plus") {
-                    openDraft(kind: kind)
-                }
-            }
-
-            if items.isEmpty {
-                Button {
-                    openDraft(kind: kind)
-                } label: {
-                    HStack(spacing: 14) {
-                        ConnectionKindVectorBadge(kind: kind, accentColor: accent, size: 42)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("No \(kind.rawValue) connections yet")
-                                .font(.system(size: 13.5, weight: .semibold))
-                                .foregroundStyle(.primary)
-                            Text("Click to configure your first \(kind.rawValue) endpoint")
-                                .font(.system(size: 12))
-                                .foregroundStyle(.secondary)
+                            ForEach(Array(activeConnections.enumerated()), id: \.element.id) { idx, item in
+                                Button {
+                                    HapticsManager.shared.tap()
+                                    spotlightIndex = idx
+                                    showAllPopover = false
+                                    withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
+                                        activeEditor = .edit(item)
+                                    }
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        Text("\(idx + 1)")
+                                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                            .foregroundStyle(.secondary)
+                                            .frame(width: 22, height: 22)
+                                            .background(Circle().fill(Color.primary.opacity(0.06)))
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text(item.name)
+                                                .font(.system(size: 13, weight: .medium))
+                                                .foregroundStyle(.primary)
+                                                .lineLimit(1)
+                                            Text(scopeSummary(for: item))
+                                                .font(.system(size: 11))
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        Spacer()
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
                         }
-                        Spacer()
+                        .padding(8)
+                        .frame(width: 260)
                     }
-                    .padding(16)
-                    .background(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .fill(Color.primary.opacity(0.04))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                    .strokeBorder(Color.primary.opacity(0.12), style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
-                            )
-                    )
                 }
-                .buttonStyle(RowePressScaleButtonStyle())
-                .transition(.roweUnblur)
-            } else {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 380), spacing: 16)], spacing: 16) {
-                    ForEach(items) { item in
-                        connectionCard(item: item)
-                            .transition(.roweUnblur)
-                    }
+
+                circularTopButton(icon: "plus", helpText: "New \(selectedKind.rawValue) Connection") {
+                    openDraft(kind: selectedKind)
                 }
             }
         }
     }
 
-    private func serverStatusBanner(icon: String, text: String, tint: Color) -> some View {
-        HStack(spacing: 10) {
-            RoweIcon(icon, size: 13, weight: .semibold)
+    private func circularTopButton(icon: String, helpText: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            RoweIcon(icon, size: 13.5, weight: .medium)
+                .foregroundStyle(.primary)
+                .frame(width: 34, height: 34)
+                .background(
+                    Circle()
+                        .fill(isDark ? Color.white.opacity(0.09) : Color.white)
+                        .shadow(color: Color.black.opacity(isDark ? 0.0 : 0.045), radius: 7, y: 2)
+                )
+        }
+        .buttonStyle(RowePressScaleButtonStyle())
+        .help(helpText)
+    }
+
+    private func minimalKindTab(_ kind: ConnectionKind) -> some View {
+        let isSelected = selectedKind == kind
+        return Button {
+            guard selectedKind != kind else { return }
+            HapticsManager.shared.tap()
+            withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
+                selectedKind = kind
+                spotlightIndex = 0
+            }
+        } label: {
+            Text(kind.rawValue)
+                .font(.system(size: 13.5, weight: isSelected ? .semibold : .regular, design: .rounded))
+                .foregroundStyle(isSelected ? Color.primary : Color.secondary.opacity(0.75))
+                .padding(.vertical, 6)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func subtleStatusLine(icon: String, text: String, tint: Color) -> some View {
+        HStack(spacing: 8) {
+            RoweIcon(icon, size: 12.5, weight: .semibold)
                 .foregroundStyle(tint)
             Text(text)
-                .font(.system(size: 12.5))
+                .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(.secondary)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.vertical, 8)
+        .frame(maxWidth: 1120)
         .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(tint.opacity(0.08))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(tint.opacity(0.22), lineWidth: 0.75)
-                )
+            Capsule()
+                .fill(tint.opacity(isDark ? 0.14 : 0.08))
         )
     }
+
+    // MARK: - Card 1: Spotlight Switcher Card
+
+    private var spotlightSwitcherCard: some View {
+        let _ = store.lastConnectionSecretRevision
+        let item = spotlightConnection
+
+        return VStack(alignment: .leading, spacing: 20) {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(item?.name ?? "No \(selectedKind.rawValue) yet")
+                        .font(.system(size: 20, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text(item.map { "#\(shortConnectionCode($0))" } ?? "#READY-TO-MINT")
+                        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 8)
+
+                if !activeConnections.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(0..<activeConnections.count, id: \.self) { idx in
+                                let isSelected = idx == clampedSpotlightIndex
+                                Button {
+                                    HapticsManager.shared.tap()
+                                    withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
+                                        spotlightIndex = idx
+                                    }
+                                } label: {
+                                    Text("\(idx + 1)")
+                                        .font(.system(size: 12, weight: isSelected ? .semibold : .medium, design: .rounded))
+                                        .foregroundStyle(isSelected ? .primary : .secondary)
+                                        .frame(width: 29, height: 29)
+                                        .background(
+                                            Circle()
+                                                .fill(
+                                                    isSelected
+                                                        ? (isDark ? Color.white.opacity(0.18) : Color.white)
+                                                        : Color.primary.opacity(isDark ? 0.06 : 0.04)
+                                                )
+                                                .shadow(
+                                                    color: Color.black.opacity(isSelected && !isDark ? 0.08 : 0.0),
+                                                    radius: 6,
+                                                    y: 2
+                                                )
+                                        )
+                                }
+                                .buttonStyle(RowePressScaleButtonStyle())
+                            }
+                        }
+                        .padding(2)
+                    }
+                    .frame(maxWidth: 145, alignment: .trailing)
+                }
+            }
+
+            Spacer(minLength: 0)
+
+            VStack(alignment: .leading, spacing: 18) {
+                RoweIsometricArtwork(
+                    kind: selectedKind == .mcp ? .mcpNode : .apiNode,
+                    size: 116
+                )
+                .frame(maxWidth: .infinity, alignment: .center)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    if let item {
+                        let status = connectionStatus(for: item)
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(status.color)
+                                .frame(width: 7.5, height: 7.5)
+                            Text(status.title)
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(.primary)
+                        }
+
+                        Text("\(scopeSummary(for: item)) · \(item.permission.rawValue)\n\(item.accessMode.displayName)")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.secondary)
+                            .lineSpacing(3)
+                    } else {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(Color(red: 0.95, green: 0.42, blue: 0.34))
+                                .frame(width: 7.5, height: 7.5)
+                            Text("Ready to Connect")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(.primary)
+                        }
+
+                        Text("Create a scoped \(selectedKind.rawValue) endpoint to connect your tools.")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.secondary)
+                            .lineSpacing(3)
+                    }
+                }
+            }
+
+            Spacer(minLength: 0)
+
+            if let item {
+                HStack(spacing: 8) {
+                    Text(item.endpointURL)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer(minLength: 4)
+                    Button {
+                        HapticsManager.shared.tap()
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(item.endpointURL, forType: .string)
+                        copiedId = item.id
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+                            if copiedId == item.id { copiedId = nil }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            RoweIcon(copiedId == item.id ? "checkmark" : "doc.on.doc", size: 11, weight: .semibold)
+                            Text(copiedId == item.id ? "Copied" : "Copy")
+                                .font(.system(size: 11.5, weight: .medium))
+                        }
+                        .foregroundStyle(copiedId == item.id ? Color.green : .primary.opacity(0.8))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Capsule().fill(Color.primary.opacity(0.06)))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.top, 4)
+            }
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .fill(isDark ? Color.white.opacity(0.06) : Color.white)
+                .shadow(color: Color.black.opacity(isDark ? 0.0 : 0.045), radius: 18, y: 6)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .onTapGesture {
+            if let item {
+                HapticsManager.shared.tap()
+                withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
+                    activeEditor = .edit(item)
+                }
+            } else {
+                openDraft(kind: selectedKind)
+            }
+        }
+    }
+
+    // MARK: - Card 2: Dominant Atmospheric Gradient Card
+
+    private var bottomGradientHeroCard: some View {
+        let isMCP = selectedKind == .mcp
+        let badgeIcons = isMCP
+            ? ["sparkles", "terminal", "doc.text"]
+            : ["network", "bolt.fill", "curlybraces"]
+
+        return Button {
+            openDraft(kind: selectedKind)
+        } label: {
+            ZStack {
+                editorialHeroGradientBackground(isMCP: isMCP)
+
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(alignment: .top) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(isMCP ? "Rowe MCP" : "Rowe API")
+                                .font(.system(size: 17, weight: .semibold, design: .rounded))
+                                .foregroundStyle(Color.white.opacity(0.95))
+                            Text(
+                                activeConnections.isEmpty
+                                    ? (isMCP ? "Live SSE · OAuth 2.1" : "Scoped REST · Bearer")
+                                    : "\(activeConnections.count) active · \(isMCP ? "OAuth 2.1" : "REST")"
+                            )
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(Color.white.opacity(0.78))
+                        }
+
+                        Spacer()
+
+                        Button {
+                            HapticsManager.shared.tap()
+                            withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
+                                selectedKind = isMCP ? .api : .mcp
+                                spotlightIndex = 0
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Capsule()
+                                    .fill(Color.white.opacity(isMCP ? 0.92 : 0.38))
+                                    .frame(width: isMCP ? 30 : 12, height: 2.5)
+                                Capsule()
+                                    .fill(Color.white.opacity(isMCP ? 0.38 : 0.92))
+                                    .frame(width: isMCP ? 12 : 30, height: 2.5)
+                            }
+                            .padding(.vertical, 8)
+                            .padding(.leading, 8)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    Spacer(minLength: 40)
+
+                    HStack(spacing: 12) {
+                        Text(isMCP ? "Built for agents" : "Built for workflows")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(Color.white.opacity(0.90))
+
+                        HStack(spacing: -8) {
+                            ForEach(Array(badgeIcons.enumerated()), id: \.offset) { index, symbol in
+                                ZStack {
+                                    Circle()
+                                        .fill(Color.white.opacity(isDark ? 0.18 : 0.32))
+                                        .overlay(
+                                            Circle()
+                                                .strokeBorder(Color.white.opacity(0.76), lineWidth: 1.1)
+                                        )
+                                    RoweIcon(symbol, size: 12.5, weight: .semibold)
+                                        .foregroundStyle(Color.white)
+                                }
+                                .frame(width: 30, height: 30)
+                                .zIndex(Double(badgeIcons.count - index))
+                            }
+                        }
+                    }
+                    .padding(.bottom, 20)
+
+                    HStack(alignment: .bottom, spacing: 18) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(isMCP ? "Connect, Sync,\nand Automate" : "Query, Trigger,\nand Build")
+                                .font(.system(size: 32, weight: .light, design: .rounded))
+                                .foregroundStyle(Color.white.opacity(0.95))
+                                .lineSpacing(2)
+                            Text(isMCP ? "MCP Endpoints" : "API Endpoints")
+                                .font(.system(size: 34, weight: .bold, design: .rounded))
+                                .foregroundStyle(Color.white)
+                        }
+                        .multilineTextAlignment(.leading)
+
+                        Spacer(minLength: 12)
+
+                        ZStack {
+                            Circle()
+                                .fill(Color.white.opacity(isDark ? 0.10 : 0.12))
+                                .overlay(
+                                    Circle()
+                                        .strokeBorder(Color.white.opacity(0.84), lineWidth: 1.3)
+                                )
+                            RoweIcon("arrow.up.right", size: 22, weight: .medium)
+                                .foregroundStyle(Color.white)
+                        }
+                        .frame(width: 64, height: 64)
+                    }
+                }
+                .padding(30)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipShape(RoundedRectangle(cornerRadius: 32, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 32, style: .continuous)
+                    .strokeBorder(Color.white.opacity(isDark ? 0.14 : 0.45), lineWidth: 0.75)
+            )
+            .shadow(
+                color: isDark
+                    ? Color.black.opacity(0.30)
+                    : Color(red: 0.90, green: 0.68, blue: 0.36).opacity(0.24),
+                radius: 22,
+                y: 10
+            )
+        }
+        .buttonStyle(RowePressScaleButtonStyle())
+    }
+
+    @ViewBuilder
+    private func editorialHeroGradientBackground(isMCP: Bool) -> some View {
+        if isDark {
+            ZStack {
+                LinearGradient(
+                    stops: isMCP
+                        ? [
+                            .init(color: Color(red: 0.11, green: 0.15, blue: 0.27), location: 0.0),
+                            .init(color: Color(red: 0.17, green: 0.19, blue: 0.31), location: 0.36),
+                            .init(color: Color(red: 0.27, green: 0.22, blue: 0.27), location: 0.68),
+                            .init(color: Color(red: 0.44, green: 0.30, blue: 0.17), location: 1.0)
+                        ]
+                        : [
+                            .init(color: Color(red: 0.10, green: 0.17, blue: 0.26), location: 0.0),
+                            .init(color: Color(red: 0.15, green: 0.22, blue: 0.30), location: 0.38),
+                            .init(color: Color(red: 0.28, green: 0.22, blue: 0.25), location: 0.70),
+                            .init(color: Color(red: 0.46, green: 0.27, blue: 0.19), location: 1.0)
+                        ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+
+                RadialGradient(
+                    colors: [Color(red: 0.42, green: 0.54, blue: 0.88).opacity(0.25), .clear],
+                    center: .topTrailing,
+                    startRadius: 10,
+                    endRadius: 340
+                )
+
+                RadialGradient(
+                    colors: [Color(red: 0.88, green: 0.58, blue: 0.26).opacity(0.30), .clear],
+                    center: .bottomLeading,
+                    startRadius: 10,
+                    endRadius: 360
+                )
+            }
+        } else {
+            ZStack {
+                LinearGradient(
+                    stops: isMCP
+                        ? [
+                            .init(color: Color(red: 0.77, green: 0.84, blue: 0.98), location: 0.0),
+                            .init(color: Color(red: 0.86, green: 0.89, blue: 0.97), location: 0.26),
+                            .init(color: Color(red: 0.95, green: 0.90, blue: 0.83), location: 0.56),
+                            .init(color: Color(red: 0.96, green: 0.80, blue: 0.55), location: 0.84),
+                            .init(color: Color(red: 0.94, green: 0.73, blue: 0.42), location: 1.0)
+                        ]
+                        : [
+                            .init(color: Color(red: 0.76, green: 0.87, blue: 0.97), location: 0.0),
+                            .init(color: Color(red: 0.85, green: 0.91, blue: 0.96), location: 0.28),
+                            .init(color: Color(red: 0.95, green: 0.90, blue: 0.85), location: 0.58),
+                            .init(color: Color(red: 0.96, green: 0.77, blue: 0.60), location: 0.86),
+                            .init(color: Color(red: 0.93, green: 0.68, blue: 0.50), location: 1.0)
+                        ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+
+                RadialGradient(
+                    colors: [Color.white.opacity(0.34), .clear],
+                    center: .topLeading,
+                    startRadius: 10,
+                    endRadius: 320
+                )
+
+                RadialGradient(
+                    colors: [Color(red: 0.98, green: 0.74, blue: 0.36).opacity(0.38), .clear],
+                    center: .bottomLeading,
+                    startRadius: 15,
+                    endRadius: 360
+                )
+            }
+        }
+    }
+
+    // MARK: - Helpers
 
     private func scopeSummary(for item: ConnectionItem) -> String {
         if item.documentScope == .selectedFolders {
             let count = item.selectedFolderIds.count
-            return count == 1 ? "Selected Folders (1 folder)" : "Selected Folders (\(count) folders)"
+            return count == 1 ? "1 folder" : "\(count) folders"
         }
         return item.documentScope.rawValue
     }
 
-    private func connectionCard(item: ConnectionItem) -> some View {
-        let _ = store.lastConnectionSecretRevision
-        let hasFreshSecret = store.lastIssuedConnectionSecrets[item.id] != nil
-
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 12) {
-                ConnectionKindVectorBadge(kind: item.kind, accentColor: accent, size: 42)
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(item.name)
-                        .font(.system(size: 14.5, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(scopeSummary(for: item))
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                }
-                Spacer(minLength: 0)
-            }
-            .contentShape(Rectangle())
-            .onTapGesture {
-                HapticsManager.shared.tap()
-                withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
-                    activeEditor = .edit(item)
-                }
-            }
-
-            // Endpoint URL pill with sibling quick-copy button (no nested Button inside Button)
-            HStack(spacing: 8) {
-                RoweIcon("link", size: 10.5)
-                    .foregroundStyle(.secondary)
-                Text(item.endpointURL)
-                    .font(.system(size: 11.5, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Spacer(minLength: 4)
-                Button {
-                    HapticsManager.shared.tap()
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(item.endpointURL, forType: .string)
-                    copiedId = item.id
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
-                        if copiedId == item.id { copiedId = nil }
-                    }
-                } label: {
-                    RoweIcon(copiedId == item.id ? "checkmark" : "doc.on.doc", size: 11, weight: .semibold)
-                        .foregroundStyle(copiedId == item.id ? Color.green : .secondary)
-                        .frame(width: 26, height: 24)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help("Copy Endpoint URL")
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(Color.primary.opacity(0.055))
-            )
-
-            Spacer(minLength: 0)
-
-            ConnectionsBadgeFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
-                badgePill(item.permission.rawValue, icon: "lock")
-                badgePill(item.accessMode.displayName, icon: "shield")
-                if hasFreshSecret {
-                    badgePill(item.kind == .mcp ? "Secret Ready" : "Token Ready", icon: "key.fill")
-                } else if !item.isSyncedWithServer {
-                    badgePill("Offline Draft", icon: "icloud.slash")
-                }
-            }
-            .contentShape(Rectangle())
-            .onTapGesture {
-                HapticsManager.shared.tap()
-                withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
-                    activeEditor = .edit(item)
-                }
-            }
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(Color.primary.opacity(0.045))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
-                )
-        )
+    private func shortConnectionCode(_ item: ConnectionItem) -> String {
+        let cleaned = item.id.replacingOccurrences(of: "-", with: "").uppercased()
+        return String(cleaned.prefix(10))
     }
 
-    private func badgePill(_ text: String, icon: String) -> some View {
-        HStack(spacing: 4) {
-            RoweIcon(icon, size: 9.5)
-            Text(text)
-                .font(.system(size: 11, weight: .medium))
-                .fixedSize()
+    private func connectionStatus(for item: ConnectionItem) -> (title: String, color: Color) {
+        let hasFreshSecret = store.lastIssuedConnectionSecrets[item.id] != nil
+        if hasFreshSecret {
+            return (item.kind == .mcp ? "Secret Ready" : "Token Ready", Color(red: 0.20, green: 0.78, blue: 0.35))
         }
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 9)
-        .padding(.vertical, 4)
-        .background(Capsule().fill(Color.primary.opacity(0.06)))
+        if !item.isSyncedWithServer {
+            return ("Offline Draft", Color(red: 0.95, green: 0.42, blue: 0.34))
+        }
+        if item.accessMode == .publicAccess {
+            return ("Public Endpoint", Color(red: 0.20, green: 0.78, blue: 0.35))
+        }
+        return ("Live Endpoint", Color(red: 0.20, green: 0.78, blue: 0.35))
     }
 }
 
