@@ -4346,17 +4346,17 @@ private struct IOSCachedDocumentImageView: View {
                             }
                         }
 
-                    Button {
-                        IOSHaptics.shared.tap()
-                        UIPasteboard.general.image = UIImage(cgImage: cg)
-                    } label: {
-                        RoweIcon("doc.on.doc", size: 12, weight: .semibold)
-                            .foregroundStyle(.white)
-                            .frame(width: 30, height: 30)
-                            .background(Circle().fill(.black.opacity(0.48)))
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(RowePressScaleStyle())
+                    RoweCollapsibleMediaMenu(
+                        onCopy: {
+                            UIPasteboard.general.image = UIImage(cgImage: cg)
+                        },
+                        onSave: {
+                            UIImageWriteToSavedPhotosAlbum(UIImage(cgImage: cg), nil, nil, nil)
+                        },
+                        onFullSize: {
+                            onPreview()
+                        }
+                    )
                     .padding(8)
                 }
             } else if failedToDecode {

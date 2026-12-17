@@ -1719,6 +1719,8 @@ private struct MacCachedDocumentImageView: View {
 
     @State private var cgImage: CGImage?
     @State private var failedToDecode = false
+    @State private var isHoveringImage = false
+    @State private var isShowingFullSize = false
 
     private var maxPixel: Int { largeDocumentImages ? 1800 : 960 }
     private var cacheId: String { "mac-doc-img-\(blockId)-\(maxPixel)-\(base64.count)-\(base64.prefix(16))" }
@@ -1734,16 +1736,64 @@ private struct MacCachedDocumentImageView: View {
                 let maxW: CGFloat = largeDocumentImages ? .infinity : 440
                 let effectiveMaxW = min(maxW, maxH * aspect)
 
-                Image(decorative: cg, scale: 1.0)
-                    .resizable()
-                    .aspectRatio(aspect, contentMode: .fit)
-                    .frame(maxWidth: effectiveMaxW)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(pageInkColor.opacity(0.10), lineWidth: 0.75)
-                    )
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                ZStack(alignment: .topTrailing) {
+                    Image(decorative: cg, scale: 1.0)
+                        .resizable()
+                        .aspectRatio(aspect, contentMode: .fit)
+                        .frame(maxWidth: effectiveMaxW)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(pageInkColor.opacity(0.10), lineWidth: 0.75)
+                        )
+
+                    if isHoveringImage {
+                        RoweCollapsibleMediaMenu(
+                            onCopy: {
+                                let nsImg = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.writeObjects([nsImg])
+                            },
+                            onSave: {
+                                let panel = NSSavePanel()
+                                panel.allowedContentTypes = [.png]
+                                panel.nameFieldStringValue = "Rowe-Image.png"
+                                if panel.runModal() == .OK, let url = panel.url {
+                                    let rep = NSBitmapImageRep(cgImage: cg)
+                                    if let data = rep.representation(using: .png, properties: [:]) {
+                                        try? data.write(to: url)
+                                    }
+                                }
+                            },
+                            onFullSize: {
+                                isShowingFullSize = true
+                            }
+                        )
+                        .padding(8)
+                        .transition(.scale(scale: 0.85).combined(with: .opacity))
+                    }
+                }
+                .onHover { hovering in
+                    withAnimation(RoweMotion.pillGlide(reduceMotion: false)) {
+                        isHoveringImage = hovering
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .sheet(isPresented: $isShowingFullSize) {
+                    VStack(spacing: 12) {
+                        HStack {
+                            Spacer()
+                            Button("Done") { isShowingFullSize = false }
+                                .keyboardShortcut(.escape, modifiers: [])
+                        }
+                        Image(decorative: cg, scale: 1.0)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    .padding(18)
+                    .frame(minWidth: 520, minHeight: 420)
+                }
                     .contextMenu {
                         Button("Copy Image") {
                             let nsImg = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))

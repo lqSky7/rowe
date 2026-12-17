@@ -39,6 +39,9 @@ struct SettingsView: View {
     @State private var editedEmail: String = ""
     @State private var editedBio: String = ""
     @State private var craftImportStatus: String?
+    @Namespace private var settingsNavNS
+    @State private var hoveredCategory: SettingsCategory? = nil
+    @State private var navHoverTriggers: [SettingsCategory: Int] = [:]
 
     var body: some View {
         HStack(spacing: 0) {
@@ -145,14 +148,22 @@ struct SettingsView: View {
 
     private func settingsNavRow(_ cat: SettingsCategory) -> some View {
         let selected = selectedCategory == cat
+        let isHovered = hoveredCategory == cat
         return Button {
             HapticsManager.shared.tap()
-            store.selectedSettingsSectionId = cat.rawValue
+            withAnimation(RoweMotion.pillGlide(reduceMotion: store.settings.reduceAnimations)) {
+                store.selectedSettingsSectionId = cat.rawValue
+            }
         } label: {
             HStack(spacing: 9) {
-                RoweIcon(cat.icon, size: 13)
-                    .foregroundStyle(selected ? .primary : .secondary)
-                    .frame(width: 18)
+                RoweKineticIcon(
+                    cat.icon,
+                    size: 13,
+                    trigger: navHoverTriggers[cat, default: 0],
+                    reduceMotion: store.settings.reduceAnimations
+                )
+                .foregroundStyle(selected ? .primary : .secondary)
+                .frame(width: 18)
                 Text(cat.rawValue)
                     .font(.system(size: 13, weight: selected ? .medium : .regular))
                 if cat == .focusPatterns {
@@ -167,10 +178,28 @@ struct SettingsView: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(selected ? Color.primary.opacity(0.08) : Color.clear))
+            .background {
+                if selected {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.primary.opacity(0.09))
+                        .matchedGeometryEffect(id: "settingsSelectedPill", in: settingsNavNS)
+                } else if isHovered {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.primary.opacity(0.05))
+                        .matchedGeometryEffect(id: "settingsHoverPill", in: settingsNavNS)
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .onHover { hovering in
+            withAnimation(RoweMotion.pillGlide(reduceMotion: store.settings.reduceAnimations)) {
+                hoveredCategory = hovering ? cat : (hoveredCategory == cat ? nil : hoveredCategory)
+            }
+            if hovering {
+                navHoverTriggers[cat, default: 0] += 1
+            }
+        }
     }
 
     // MARK: - Space Settings (with Local Avatar Picker)
@@ -311,28 +340,19 @@ struct SettingsView: View {
         .frame(maxWidth: .infinity)
         .padding(.vertical, 4)
 
-        HStack(spacing: 18) {
-            ForEach(AppearanceMode.allCases, id: \.self) { mode in
-                let isSelected = store.settings.appearanceMode == mode
-                Button {
-                    HapticsManager.shared.tap()
-                    store.updateSettings { $0.appearanceMode = mode }
-                } label: {
-                    VStack(spacing: 8) {
-                        AppearanceModeArtwork(mode: mode)
-                            .frame(height: 92)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .strokeBorder(isSelected ? Color.primary : Color.primary.opacity(0.12), lineWidth: isSelected ? 2 : 0.75)
-                            )
-                        Text(mode.rawValue)
-                            .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
-                    }
-                }
-                .buttonStyle(.plain)
-            }
-        }
+        let accent = Color(hex: store.settings.accentColor.resolvedHex(isDark: colorScheme == .dark))
+        let reduceMotion = store.settings.reduceAnimations
+
+        RoweAnimatedThemePicker(
+            selection: Binding(
+                get: { store.settings.appearanceMode },
+                set: { mode in store.updateSettings { $0.appearanceMode = mode } }
+            ),
+            accentColor: accent,
+            isCompactMobile: false,
+            reduceMotion: reduceMotion,
+            hapticEnabled: store.settings.enableHaptics
+        )
         .padding(16)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.05)))
 
@@ -342,25 +362,14 @@ struct SettingsView: View {
             Text("Controls across the app will use the selected accent color.")
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
-            HStack(spacing: 12) {
-                ForEach(AccentColorChoice.allCases, id: \.self) { choice in
-                    let isSelected = store.settings.accentColor == choice
-                    Button {
-                        HapticsManager.shared.tap()
-                        store.updateSettings { $0.accentColor = choice }
-                    } label: {
-                        Circle()
-                            .fill(Color(hex: choice.hex))
-                            .frame(width: 24, height: 24)
-                            .overlay(
-                                Circle()
-                                    .strokeBorder(Color.primary, lineWidth: isSelected ? 2 : 0)
-                                    .padding(-3)
-                            )
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
+            RoweInkDropletAccentPicker(
+                selection: Binding(
+                    get: { store.settings.accentColor },
+                    set: { choice in store.updateSettings { $0.accentColor = choice } }
+                ),
+                reduceMotion: reduceMotion,
+                hapticEnabled: store.settings.enableHaptics
+            )
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.05)))
@@ -408,44 +417,17 @@ struct SettingsView: View {
             Text("Scale the entire macOS app interface, sidebar, and typography.")
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
-            VStack(spacing: 12) {
-                Slider(
-                    value: Binding(
-                        get: { store.settings.macOSUIScale },
-                        set: { val in
-                            let snapped = (val * 20).rounded() / 20
-                            store.updateSettings { $0.macOSUIScale = min(max(snapped, 0.85), 1.35) }
-                        }
-                    ),
-                    in: 0.85...1.35,
-                    step: 0.05
-                )
-                HStack(spacing: 8) {
-                    ForEach([0.90, 1.00, 1.10, 1.20, 1.30], id: \.self) { preset in
-                        let isSelected = abs(store.settings.macOSUIScale - preset) < 0.01
-                        let accent = Color(hex: store.settings.accentColor.resolvedHex(isDark: colorScheme == .dark))
-                        Button {
-                            HapticsManager.shared.tap()
-                            store.updateSettings { $0.macOSUIScale = preset }
-                        } label: {
-                            Text("\(Int(round(preset * 100)))%")
-                                .font(.system(size: 12, weight: isSelected ? .semibold : .medium).monospacedDigit())
-                                .foregroundStyle(isSelected ? accent : .primary)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 6)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .fill(isSelected ? accent.opacity(0.14) : Color.primary.opacity(0.06))
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .strokeBorder(isSelected ? accent.opacity(0.55) : Color.clear, lineWidth: 1)
-                                )
-                        }
-                        .buttonStyle(.plain)
+            RoweVernierScaleRuler(
+                scale: Binding(
+                    get: { store.settings.macOSUIScale },
+                    set: { val in
+                        store.updateSettings { $0.macOSUIScale = min(max(val, 0.85), 1.35) }
                     }
-                }
-            }
+                ),
+                accentColor: accent,
+                reduceMotion: reduceMotion,
+                hapticEnabled: store.settings.enableHaptics
+            )
             .padding(14)
             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.05)))
         }
@@ -454,23 +436,39 @@ struct SettingsView: View {
             Text("Sound & Haptics")
                 .font(.system(size: 13, weight: .semibold))
             settingsCard {
-                settingsToggleRow("Enable Sound", isOn: Binding(
-                    get: { store.settings.enableSound },
-                    set: { val in
-                        store.updateSettings { $0.enableSound = val }
-                        SoundManager.shared.isEnabled = val
-                        HapticsManager.shared.toggle()
-                    }
-                ))
+                RoweAppearanceDioramaCard(
+                    kind: .sound,
+                    title: "Enable Sound",
+                    subtitle: "Play subtle tactile chimes when completing tasks or toggling controls.",
+                    isOn: Binding(
+                        get: { store.settings.enableSound },
+                        set: { val in
+                            store.updateSettings { $0.enableSound = val }
+                            SoundManager.shared.isEnabled = val
+                            if val { SoundManager.shared.playComplete() }
+                        }
+                    ),
+                    accentColor: accent,
+                    reduceMotion: reduceMotion,
+                    hapticEnabled: store.settings.enableHaptics
+                )
                 Divider().opacity(0.25)
-                settingsToggleRow("Enable Haptics", isOn: Binding(
-                    get: { store.settings.enableHaptics },
-                    set: { val in
-                        store.updateSettings { $0.enableHaptics = val }
-                        HapticsManager.shared.isEnabled = val
-                        if val { HapticsManager.shared.taskCrossOutBuzz() }
-                    }
-                ))
+                RoweAppearanceDioramaCard(
+                    kind: .haptics,
+                    title: "Enable Haptics",
+                    subtitle: "Trigger trackpad haptic detents on snaps, toggles, and cross-outs.",
+                    isOn: Binding(
+                        get: { store.settings.enableHaptics },
+                        set: { val in
+                            store.updateSettings { $0.enableHaptics = val }
+                            HapticsManager.shared.isEnabled = val
+                            if val { HapticsManager.shared.taskCrossOutBuzz() }
+                        }
+                    ),
+                    accentColor: accent,
+                    reduceMotion: reduceMotion,
+                    hapticEnabled: store.settings.enableHaptics
+                )
             }
         }
 
@@ -478,28 +476,30 @@ struct SettingsView: View {
             Text("Sidebar & Navigation")
                 .font(.system(size: 13, weight: .semibold))
             settingsCard {
-                settingsToggleRow(
-                    "Hide Classes",
+                RoweAppearanceDioramaCard(
+                    kind: .hideClasses,
+                    title: "Hide Classes",
                     subtitle: "Hide the Classes view from the sidebar.",
                     isOn: Binding(
                         get: { store.settings.hideClassesTab },
-                        set: { val in
-                            HapticsManager.shared.toggle()
-                            store.updateSettings { $0.hideClassesTab = val }
-                        }
-                    )
+                        set: { val in store.updateSettings { $0.hideClassesTab = val } }
+                    ),
+                    accentColor: accent,
+                    reduceMotion: reduceMotion,
+                    hapticEnabled: store.settings.enableHaptics
                 )
                 Divider().opacity(0.25)
-                settingsToggleRow(
-                    "Hide Calendar",
+                RoweAppearanceDioramaCard(
+                    kind: .hideCalendar,
+                    title: "Hide Calendar",
                     subtitle: "Hide the Calendar view from the sidebar.",
                     isOn: Binding(
                         get: { store.settings.hideCalendarTab },
-                        set: { val in
-                            HapticsManager.shared.toggle()
-                            store.updateSettings { $0.hideCalendarTab = val }
-                        }
-                    )
+                        set: { val in store.updateSettings { $0.hideCalendarTab = val } }
+                    ),
+                    accentColor: accent,
+                    reduceMotion: reduceMotion,
+                    hapticEnabled: store.settings.enableHaptics
                 )
             }
         }
@@ -508,61 +508,83 @@ struct SettingsView: View {
             Text("Additional Options")
                 .font(.system(size: 13, weight: .semibold))
             settingsCard {
-                settingsToggleRow("Apply Document Style to the App", isOn: Binding(
-                    get: { store.settings.applyDocumentStyleToApp },
-                    set: { val in
-                        HapticsManager.shared.toggle()
-                        store.updateSettings { $0.applyDocumentStyleToApp = val }
-                    }
-                ))
+                RoweAppearanceDioramaCard(
+                    kind: .applyDocStyleToApp,
+                    title: "Apply Document Style to the App",
+                    subtitle: "Tint the surrounding sidebar and chrome with the active document's paper theme.",
+                    isOn: Binding(
+                        get: { store.settings.applyDocumentStyleToApp },
+                        set: { val in store.updateSettings { $0.applyDocumentStyleToApp = val } }
+                    ),
+                    accentColor: accent,
+                    reduceMotion: reduceMotion,
+                    hapticEnabled: store.settings.enableHaptics
+                )
                 Divider().opacity(0.25)
-                settingsToggleRow(
-                    "Large Images in Docs",
+                RoweAppearanceDioramaCard(
+                    kind: .largeDocImages,
+                    title: "Large Images in Docs",
                     subtitle: "Render images at full document width instead of compact thumbnails.",
                     isOn: Binding(
                         get: { store.settings.largeDocumentImages },
-                        set: { val in
-                            HapticsManager.shared.toggle()
-                            store.updateSettings { $0.largeDocumentImages = val }
-                        }
-                    )
+                        set: { val in store.updateSettings { $0.largeDocumentImages = val } }
+                    ),
+                    accentColor: accent,
+                    reduceMotion: reduceMotion,
+                    hapticEnabled: store.settings.enableHaptics
                 )
                 Divider().opacity(0.25)
-                settingsToggleRow(
-                    "Liquid Glass Habit Cards",
+                RoweAppearanceDioramaCard(
+                    kind: .liquidGlassHabitCards,
+                    title: "Liquid Glass Habit Cards",
                     subtitle: "Use Liquid Glass instead of Ultra-Thin Material for Habit Cards.",
                     isOn: Binding(
                         get: { store.settings.useLiquidGlassHabitCards },
-                        set: { val in
-                            HapticsManager.shared.toggle()
-                            store.updateSettings { $0.useLiquidGlassHabitCards = val }
-                        }
-                    )
+                        set: { val in store.updateSettings { $0.useLiquidGlassHabitCards = val } }
+                    ),
+                    accentColor: accent,
+                    reduceMotion: reduceMotion,
+                    hapticEnabled: store.settings.enableHaptics
                 )
                 Divider().opacity(0.25)
-                settingsToggleRow("Reduce Animations", isOn: Binding(
-                    get: { store.settings.reduceAnimations },
-                    set: { val in
-                        HapticsManager.shared.toggle()
-                        store.updateSettings { $0.reduceAnimations = val }
-                    }
-                ))
+                RoweAppearanceDioramaCard(
+                    kind: .reduceAnimations,
+                    title: "Reduce Animations",
+                    subtitle: "Replace elastic springs and bounces with calm, direct transitions.",
+                    isOn: Binding(
+                        get: { store.settings.reduceAnimations },
+                        set: { val in store.updateSettings { $0.reduceAnimations = val } }
+                    ),
+                    accentColor: accent,
+                    reduceMotion: reduceMotion,
+                    hapticEnabled: store.settings.enableHaptics
+                )
                 Divider().opacity(0.25)
-                settingsToggleRow("Crazy Task Compose Animation", isOn: Binding(
-                    get: { store.settings.crazyTaskComposeAnimation },
-                    set: { val in
-                        HapticsManager.shared.toggle()
-                        store.updateSettings { $0.crazyTaskComposeAnimation = val }
-                    }
-                ))
+                RoweAppearanceDioramaCard(
+                    kind: .crazyTaskCompose,
+                    title: "Crazy Task Compose Animation",
+                    subtitle: "Launch new tasks as refractive Liquid Glass droplets into your list.",
+                    isOn: Binding(
+                        get: { store.settings.crazyTaskComposeAnimation },
+                        set: { val in store.updateSettings { $0.crazyTaskComposeAnimation = val } }
+                    ),
+                    accentColor: accent,
+                    reduceMotion: reduceMotion,
+                    hapticEnabled: store.settings.enableHaptics
+                )
                 Divider().opacity(0.25)
-                settingsToggleRow("Crazy Sync Animation", isOn: Binding(
-                    get: { store.settings.crazySyncAnimation },
-                    set: { val in
-                        HapticsManager.shared.toggle()
-                        store.updateSettings { $0.crazySyncAnimation = val }
-                    }
-                ))
+                RoweAppearanceDioramaCard(
+                    kind: .crazySyncWave,
+                    title: "Crazy Sync Animation",
+                    subtitle: "Sweep a shimmering rainbow wave across the workspace on sync.",
+                    isOn: Binding(
+                        get: { store.settings.crazySyncAnimation },
+                        set: { val in store.updateSettings { $0.crazySyncAnimation = val } }
+                    ),
+                    accentColor: accent,
+                    reduceMotion: reduceMotion,
+                    hapticEnabled: store.settings.enableHaptics
+                )
             }
         }
 

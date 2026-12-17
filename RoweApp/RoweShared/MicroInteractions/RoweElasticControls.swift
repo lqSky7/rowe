@@ -1,0 +1,577 @@
+import SwiftUI
+import RoweCore
+
+// MARK: - 1. Squishy Liquid-Droplet Toggle Switch
+
+/// Custom squishy liquid-droplet toggle switch that stretches horizontally mid-flight
+/// and supports both tap and horizontal drag scrubbing.
+public struct RoweElasticToggle: View {
+    @Binding public var isOn: Bool
+    public var accentColor: Color
+    public var reduceMotion: Bool
+    public var hapticEnabled: Bool
+
+    @State private var isPressed = false
+    @State private var isMidFlight = false
+    @State private var dragFraction: CGFloat? = nil
+    @State private var flightTask: Task<Void, Never>?
+
+    public init(
+        isOn: Binding<Bool>,
+        accentColor: Color = .accentColor,
+        reduceMotion: Bool = false,
+        hapticEnabled: Bool = true
+    ) {
+        self._isOn = isOn
+        self.accentColor = accentColor
+        self.reduceMotion = reduceMotion
+        self.hapticEnabled = hapticEnabled
+    }
+
+    #if os(macOS)
+    private let trackW: CGFloat = 48
+    private let trackH: CGFloat = 28
+    private let thumbBase: CGFloat = 22
+    #else
+    private let trackW: CGFloat = 52
+    private let trackH: CGFloat = 30
+    private let thumbBase: CGFloat = 24
+    #endif
+
+    private var effectiveFraction: CGFloat {
+        dragFraction ?? (isOn ? 1.0 : 0.0)
+    }
+
+    public var body: some View {
+        let frac = effectiveFraction
+        let stretch = (isPressed || isMidFlight || dragFraction != nil) ? (reduceMotion ? 1.0 : 1.34) : 1.0
+        let thumbW = thumbBase * stretch
+        let thumbH = thumbBase * (isMidFlight || isPressed ? (reduceMotion ? 1.0 : 0.88) : 1.0)
+        let travel = trackW - thumbW - 6
+        let offsetX = -travel * 0.5 + travel * frac
+
+        ZStack {
+            Capsule()
+                .fill(frac > 0.5 ? accentColor : Color.primary.opacity(0.14))
+                .overlay(
+                    Capsule()
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [.white.opacity(frac > 0.5 ? 0.42 : 0.20), .clear],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.75
+                        )
+                )
+                .frame(width: trackW, height: trackH)
+                .shadow(color: frac > 0.5 ? accentColor.opacity(0.28) : .clear, radius: 6, y: 2)
+
+            Capsule()
+                .fill(.white)
+                .overlay(
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [.white.opacity(0.95), .white.opacity(0.65)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                )
+                .shadow(color: .black.opacity(0.18), radius: 2.5, y: 1)
+                .frame(width: thumbW, height: thumbH)
+                .offset(x: offsetX)
+        }
+        #if os(iOS)
+        .frame(minWidth: 52, minHeight: 44)
+        #else
+        .frame(minWidth: 48, minHeight: 30)
+        #endif
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { value in
+                    if !isPressed {
+                        withAnimation(.easeOut(duration: 0.1)) { isPressed = true }
+                    }
+                    if abs(value.translation.width) > 3 {
+                        let base: CGFloat = isOn ? 1.0 : 0.0
+                        let next = min(1, max(0, base + value.translation.width / max(1, trackW - thumbBase)))
+                        dragFraction = next
+                    }
+                }
+                .onEnded { value in
+                    let targetOn: Bool
+                    if let df = dragFraction, abs(value.translation.width) > 4 {
+                        targetOn = df >= 0.5
+                    } else {
+                        targetOn = !isOn
+                    }
+                    withAnimation(.easeOut(duration: 0.1)) {
+                        isPressed = false
+                        dragFraction = nil
+                    }
+                    if targetOn != isOn {
+                        triggerToggle(to: targetOn)
+                    }
+                }
+        )
+        .accessibilityAddTraits(.isButton)
+        .accessibilityValue(isOn ? "On" : "Off")
+        .onDisappear { flightTask?.cancel() }
+    }
+
+    private func triggerToggle(to next: Bool) {
+        RoweMicroFeedback.snap(enabled: hapticEnabled)
+        flightTask?.cancel()
+        withAnimation(RoweMotion.dropletSwitch(reduceMotion: reduceMotion)) {
+            isMidFlight = true
+            isOn = next
+        }
+        flightTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 140_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(RoweMotion.dropletSwitch(reduceMotion: reduceMotion)) {
+                isMidFlight = false
+            }
+        }
+    }
+}
+
+// MARK: - 2. Liquid Ink-Droplet Accent Picker
+
+/// Glossy 3D ink-droplet accent color picker with gliding selection halo
+/// and radial neighbor ripple wave on tap.
+public struct RoweInkDropletAccentPicker: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    @Binding public var selection: AccentColorChoice
+    public var reduceMotion: Bool
+    public var hapticEnabled: Bool
+
+    @Namespace private var haloNS
+    @State private var rippleCenterIndex: Int? = nil
+    @State private var rippleActive = false
+    @State private var rippleTask: Task<Void, Never>?
+
+    public init(
+        selection: Binding<AccentColorChoice>,
+        reduceMotion: Bool = false,
+        hapticEnabled: Bool = true
+    ) {
+        self._selection = selection
+        self.reduceMotion = reduceMotion
+        self.hapticEnabled = hapticEnabled
+    }
+
+    public var body: some View {
+        let choices = AccentColorChoice.allCases
+        let isDark = colorScheme == .dark
+
+        #if os(iOS)
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 5), spacing: 14) {
+            ForEach(Array(choices.enumerated()), id: \.element) { idx, choice in
+                swatchButton(choice: choice, index: idx, isDark: isDark, size: 36, hitSize: 44)
+            }
+        }
+        #else
+        HStack(spacing: 10) {
+            ForEach(Array(choices.enumerated()), id: \.element) { idx, choice in
+                swatchButton(choice: choice, index: idx, isDark: isDark, size: 26, hitSize: 34)
+            }
+        }
+        #endif
+    }
+
+    private func swatchButton(
+        choice: AccentColorChoice,
+        index: Int,
+        isDark: Bool,
+        size: CGFloat,
+        hitSize: CGFloat
+    ) -> some View {
+        let isSelected = selection == choice
+        let swatchColor = Color(roweMicroHex: choice.resolvedHex(isDark: isDark))
+
+        let rippleScale: CGFloat = {
+            guard rippleActive, let center = rippleCenterIndex, !reduceMotion else { return 1.0 }
+            let dist = abs(index - center)
+            if dist == 0 { return 1.18 }
+            if dist == 1 { return 1.09 }
+            if dist == 2 { return 1.04 }
+            return 1.0
+        }()
+
+        return Button {
+            RoweMicroFeedback.snap(enabled: hapticEnabled)
+            withAnimation(RoweMotion.elasticBouncy(reduceMotion: reduceMotion)) {
+                selection = choice
+            }
+            triggerRipple(at: index)
+        } label: {
+            ZStack {
+                if isSelected {
+                    Circle()
+                        .strokeBorder(swatchColor.opacity(0.65), lineWidth: 2.2)
+                        .frame(width: size + 9, height: size + 9)
+                        .matchedGeometryEffect(id: "accentHalo", in: haloNS)
+                }
+
+                Circle()
+                    .fill(swatchColor)
+                    .frame(width: isSelected ? size + 2 : size, height: isSelected ? size + 2 : size)
+                    .overlay(
+                        // Glossy top-left specular crescent
+                        Circle()
+                            .fill(
+                                LinearGradient(
+                                    colors: [.white.opacity(0.45), .clear],
+                                    startPoint: .topLeading,
+                                    endPoint: .center
+                                )
+                            )
+                            .padding(2)
+                    )
+                    .shadow(color: isSelected ? swatchColor.opacity(0.40) : .clear, radius: 6, y: 2)
+                    .scaleEffect(rippleScale)
+            }
+            .frame(width: hitSize, height: hitSize)
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onDisappear { rippleTask?.cancel() }
+    }
+
+    private func triggerRipple(at index: Int) {
+        rippleTask?.cancel()
+        rippleCenterIndex = index
+        withAnimation(.spring(response: 0.22, dampingFraction: 0.55)) {
+            rippleActive = true
+        }
+        rippleTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 160_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(.spring(response: 0.30, dampingFraction: 0.68)) {
+                rippleActive = false
+            }
+        }
+    }
+}
+
+// MARK: - 3. Wave-Tick Vernier Scale Ruler (macOS Interface Scale)
+
+/// Engraved horizontal vernier scale ruler with Gaussian wave-magnified ticks
+/// around the active thumb/hover position and haptic detents on 5% steps.
+public struct RoweVernierScaleRuler: View {
+    @Binding public var scale: Double
+    public var accentColor: Color
+    public var reduceMotion: Bool
+    public var hapticEnabled: Bool
+
+    @Namespace private var presetNS
+    @State private var hoverFraction: CGFloat? = nil
+    @State private var isDragging = false
+    @State private var lastDetentStep: Int = 0
+
+    private let minScale: Double = 0.85
+    private let maxScale: Double = 1.35
+    private let tickCount: Int = 21 // 85% to 135% every 2.5%
+    private let presets: [Double] = [0.90, 1.00, 1.10, 1.20, 1.30]
+
+    public init(
+        scale: Binding<Double>,
+        accentColor: Color = .accentColor,
+        reduceMotion: Bool = false,
+        hapticEnabled: Bool = true
+    ) {
+        self._scale = scale
+        self.accentColor = accentColor
+        self.reduceMotion = reduceMotion
+        self.hapticEnabled = hapticEnabled
+    }
+
+    private var currentFraction: CGFloat {
+        CGFloat((scale - minScale) / (maxScale - minScale))
+    }
+
+    public var body: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 12) {
+                Text("Aa")
+                    .font(.system(size: 16 * CGFloat(scale), weight: .semibold, design: .rounded))
+                    .foregroundStyle(accentColor)
+                    .frame(width: 36, height: 28)
+                    .animation(RoweMotion.pillGlide(reduceMotion: reduceMotion), value: scale)
+
+                GeometryReader { geo in
+                    let w = max(1, geo.size.width)
+                    let activeFrac = hoverFraction ?? currentFraction
+                    let thumbX = w * currentFraction
+
+                    ZStack(alignment: .leading) {
+                        // Engraved ticks with Gaussian wave magnification
+                        HStack(spacing: 0) {
+                            ForEach(0..<tickCount, id: \.self) { idx in
+                                let tickFrac = CGFloat(idx) / CGFloat(tickCount - 1)
+                                let isMajor = idx % 2 == 0
+                                let dist = abs(tickFrac - activeFrac)
+                                let wave = reduceMotion ? 0 : exp(-pow(dist / 0.11, 2))
+                                let baseH: CGFloat = isMajor ? 14 : 8
+                                let h = baseH + wave * 12
+
+                                RoundedRectangle(cornerRadius: 1)
+                                    .fill(dist < 0.04 ? accentColor : Color.primary.opacity(isMajor ? 0.42 : 0.20 + wave * 0.45))
+                                    .frame(width: isMajor ? 2 : 1.5, height: h)
+                                    .frame(maxWidth: .infinity)
+                            }
+                        }
+                        .frame(height: 30)
+
+                        // Glass thumb pill
+                        Capsule()
+                            .fill(.white)
+                            .overlay(Capsule().strokeBorder(accentColor, lineWidth: 2))
+                            .shadow(color: .black.opacity(0.16), radius: 4, y: 1.5)
+                            .frame(width: isDragging ? 18 : 14, height: 24)
+                            .offset(x: min(max(0, thumbX - (isDragging ? 9 : 7)), w - (isDragging ? 18 : 14)))
+                            .animation(RoweMotion.pillGlide(reduceMotion: reduceMotion), value: isDragging)
+                    }
+                    .frame(height: 34)
+                    .contentShape(Rectangle())
+                    .onContinuousHover { phase in
+                        switch phase {
+                        case .active(let loc):
+                            hoverFraction = min(1, max(0, loc.x / w))
+                        case .ended:
+                            hoverFraction = nil
+                        }
+                    }
+                    .gesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { value in
+                                isDragging = true
+                                let frac = min(1, max(0, value.location.x / w))
+                                hoverFraction = frac
+                                let raw = minScale + Double(frac) * (maxScale - minScale)
+                                let snapped = (raw * 20).rounded() / 20
+                                let stepInt = Int(round(snapped * 100))
+                                if stepInt != lastDetentStep {
+                                    lastDetentStep = stepInt
+                                    RoweMicroFeedback.detent(enabled: hapticEnabled)
+                                }
+                                scale = min(max(snapped, minScale), maxScale)
+                            }
+                            .onEnded { _ in
+                                isDragging = false
+                                hoverFraction = nil
+                            }
+                    )
+                }
+                .frame(height: 34)
+            }
+
+            // Quick-snap preset pills with gliding selection capsule
+            HStack(spacing: 8) {
+                ForEach(presets, id: \.self) { preset in
+                    let isSelected = abs(scale - preset) < 0.01
+                    Button {
+                        RoweMicroFeedback.tap(enabled: hapticEnabled)
+                        withAnimation(RoweMotion.elasticBouncy(reduceMotion: reduceMotion)) {
+                            scale = preset
+                        }
+                    } label: {
+                        Text("\(Int(round(preset * 100)))%")
+                            .font(.system(size: 12, weight: isSelected ? .semibold : .medium).monospacedDigit())
+                            .foregroundStyle(isSelected ? accentColor : .primary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                            .background {
+                                if isSelected {
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(accentColor.opacity(0.15))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                .strokeBorder(accentColor.opacity(0.55), lineWidth: 1)
+                                        )
+                                        .matchedGeometryEffect(id: "scalePresetPill", in: presetNS)
+                                } else {
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(Color.primary.opacity(0.06))
+                                }
+                            }
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - 4. Animated Sun / Moon / Diagonal-Curtain Theme Picker
+
+/// Interactive 3-card AppearanceMode picker with animated celestial glyphs
+/// and a gliding active selection border.
+public struct RoweAnimatedThemePicker: View {
+    @Binding public var selection: AppearanceMode
+    public var accentColor: Color
+    public var isCompactMobile: Bool
+    public var reduceMotion: Bool
+    public var hapticEnabled: Bool
+
+    @Namespace private var themeBorderNS
+
+    public init(
+        selection: Binding<AppearanceMode>,
+        accentColor: Color = .accentColor,
+        isCompactMobile: Bool = false,
+        reduceMotion: Bool = false,
+        hapticEnabled: Bool = true
+    ) {
+        self._selection = selection
+        self.accentColor = accentColor
+        self.isCompactMobile = isCompactMobile
+        self.reduceMotion = reduceMotion
+        self.hapticEnabled = hapticEnabled
+    }
+
+    public var body: some View {
+        HStack(spacing: isCompactMobile ? 14 : 18) {
+            ForEach(AppearanceMode.allCases, id: \.self) { mode in
+                let isSelected = selection == mode
+                Button {
+                    RoweMicroFeedback.snap(enabled: hapticEnabled)
+                    withAnimation(RoweMotion.elasticBouncy(reduceMotion: reduceMotion)) {
+                        selection = mode
+                    }
+                } label: {
+                    VStack(spacing: 8) {
+                        themeCardArtwork(mode: mode, isSelected: isSelected)
+                            .frame(height: isCompactMobile ? 106 : 92)
+                            .clipShape(RoundedRectangle(cornerRadius: isCompactMobile ? 16 : 12, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: isCompactMobile ? 16 : 12, style: .continuous)
+                                    .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75)
+                            )
+                            .overlay {
+                                if isSelected {
+                                    RoundedRectangle(cornerRadius: isCompactMobile ? 16 : 12, style: .continuous)
+                                        .strokeBorder(accentColor, lineWidth: 2.2)
+                                        .shadow(color: accentColor.opacity(0.30), radius: 6, y: 2)
+                                        .matchedGeometryEffect(id: "themeActiveBorder", in: themeBorderNS)
+                                }
+                            }
+                            .scaleEffect(isSelected ? 1.02 : 0.98)
+
+                        Text(mode.rawValue)
+                            .font(.system(size: isCompactMobile ? 13.5 : 12.5, weight: isSelected ? .semibold : .regular))
+                            .foregroundStyle(isSelected ? accentColor : .primary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func themeCardArtwork(mode: AppearanceMode, isSelected: Bool) -> some View {
+        switch mode {
+        case .light:
+            ZStack {
+                LinearGradient(
+                    colors: [Color(roweMicroHex: "#F4E2C8"), Color(roweMicroHex: "#E3C198")],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                miniPreviewWindow(isDark: false)
+                // Animated Sun in top-right
+                Image(systemName: "sun.max.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color(roweMicroHex: "#D97706"))
+                    .rotationEffect(.degrees(isSelected && !reduceMotion ? 30 : 0))
+                    .scaleEffect(isSelected ? 1.12 : 0.95)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                    .padding(7)
+            }
+
+        case .dark:
+            ZStack {
+                LinearGradient(
+                    colors: [Color(roweMicroHex: "#3C4659"), Color(roweMicroHex: "#1A1E29")],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                miniPreviewWindow(isDark: true)
+                Image(systemName: "moon.stars.fill")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(Color(roweMicroHex: "#E2E8F0"))
+                    .offset(y: isSelected ? -1 : 1)
+                    .scaleEffect(isSelected ? 1.12 : 0.95)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                    .padding(7)
+            }
+
+        case .system:
+            GeometryReader { geo in
+                ZStack {
+                    LinearGradient(
+                        colors: [Color(roweMicroHex: "#F4E2C8"), Color(roweMicroHex: "#E3C198")],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                    miniPreviewWindow(isDark: false)
+
+                    ZStack {
+                        LinearGradient(
+                            colors: [Color(roweMicroHex: "#3C4659"), Color(roweMicroHex: "#1A1E29")],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                        miniPreviewWindow(isDark: true)
+                    }
+                    .mask(
+                        HStack(spacing: 0) {
+                            Color.clear.frame(width: geo.size.width * (isSelected ? 0.46 : 0.50))
+                            Color.black
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    private func miniPreviewWindow(isDark: Bool) -> some View {
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 3) {
+                Circle().fill(Color.primary.opacity(0.25)).frame(width: 3, height: 3)
+                RoundedRectangle(cornerRadius: 1).fill(isDark ? Color.white.opacity(0.24) : Color.black.opacity(0.18)).frame(width: 14, height: 2.5)
+                RoundedRectangle(cornerRadius: 1).fill(isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.10)).frame(width: 10, height: 2)
+                Spacer()
+            }
+            .padding(5)
+            .frame(width: 24)
+            .background(isDark ? Color(roweMicroHex: "#23262D") : Color(roweMicroHex: "#F2EFE9"))
+
+            VStack(alignment: .leading, spacing: 4) {
+                RoundedRectangle(cornerRadius: 1.5).fill(isDark ? Color.white.opacity(0.75) : Color.black.opacity(0.70)).frame(width: 26, height: 3.5)
+                RoundedRectangle(cornerRadius: 1).fill(isDark ? Color.white.opacity(0.25) : Color.black.opacity(0.20)).frame(width: 36, height: 2.5)
+                HStack(spacing: 3) {
+                    RoundedRectangle(cornerRadius: 1).fill(accentColor).frame(width: 4, height: 4)
+                    RoundedRectangle(cornerRadius: 1).fill(isDark ? Color.white.opacity(0.35) : Color.black.opacity(0.25)).frame(width: 24, height: 2.5)
+                }
+                Spacer()
+            }
+            .padding(6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(isDark ? Color(roweMicroHex: "#191B1F") : Color.white)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .shadow(color: .black.opacity(0.16), radius: 4, y: 2)
+        .padding(.horizontal, 12)
+        .padding(.top, 14)
+        .padding(.bottom, 0)
+    }
+}

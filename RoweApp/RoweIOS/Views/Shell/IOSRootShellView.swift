@@ -882,6 +882,8 @@ struct IOSRootShellView: View {
                         isExpanded: $searchCoordinator.isExpanded,
                         resolvedAccent: resolvedAccent,
                         contentHeight: maxContentH,
+                        safeAreaTop: quickGeo.safeAreaInsets.top,
+                        screenWidth: quickGeo.size.width,
                         onNavigateRoute: { route, targetTab in
                             if let targetTab {
                                 selectedTab = visibleTabs.contains(targetTab) ? targetTab : .home
@@ -903,13 +905,9 @@ struct IOSRootShellView: View {
                             searchCoordinator.collapse(store: store, reduceMotion: store.settings.reduceAnimations)
                         }
                     )
-                    .padding(.top, 10)
-                    .scaleEffect(searchCoordinator.isExpanded ? 1.0 : (0.88 + 0.12 * clampedProgress), anchor: .top)
-                    .offset(y: searchCoordinator.isExpanded ? 0 : (-18 * (1 - clampedProgress)))
-                    .opacity(searchCoordinator.isExpanded ? 1.0 : Double(min(1.0, clampedProgress * 2.2)))
-                    .allowsHitTesting(searchCoordinator.isExpanded)
                     .frame(width: quickGeo.size.width, height: quickGeo.size.height, alignment: .top)
                 }
+                .ignoresSafeArea(.container, edges: .top)
                 .allowsHitTesting(searchCoordinator.isExpanded)
             }
         }

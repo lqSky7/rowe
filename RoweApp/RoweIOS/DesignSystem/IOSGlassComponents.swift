@@ -511,13 +511,13 @@ final class IOSExpandableSearchCoordinator {
     static func expandAnimation(reduceMotion: Bool) -> Animation {
         reduceMotion
             ? .easeInOut(duration: 0.18)
-            : .interactiveSpring(response: 0.36, dampingFraction: 0.84)
+            : .bouncy(duration: 0.44, extraBounce: 0.14)
     }
 
     static func collapseAnimation(reduceMotion: Bool) -> Animation {
         reduceMotion
             ? .easeInOut(duration: 0.16)
-            : .spring(response: 0.32, dampingFraction: 0.92)
+            : .bouncy(duration: 0.38, extraBounce: 0.06)
     }
 
     func updatePullProgress(_ rawProgress: CGFloat) {
@@ -552,7 +552,7 @@ final class IOSExpandableSearchCoordinator {
         withAnimation(Self.collapseAnimation(reduceMotion: reduceMotion)) {
             progress = 0
         }
-        scheduleHide(after: reduceMotion ? 0.18 : 0.36)
+        scheduleHide(after: reduceMotion ? 0.18 : 0.42)
     }
 
     func expand(store: WorkspaceStore, reduceMotion: Bool) {
@@ -578,7 +578,7 @@ final class IOSExpandableSearchCoordinator {
         if store.isQuickOpenPresented {
             store.isQuickOpenPresented = false
         }
-        scheduleHide(after: reduceMotion ? 0.18 : 0.36)
+        scheduleHide(after: reduceMotion ? 0.18 : 0.42)
     }
 
     private func scheduleHide(after seconds: Double) {

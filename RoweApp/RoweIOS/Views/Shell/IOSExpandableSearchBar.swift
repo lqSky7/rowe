@@ -10,6 +10,8 @@ struct IOSExpandableSearchBar: View {
     @Binding var isExpanded: Bool
     let resolvedAccent: Color
     let contentHeight: CGFloat
+    var safeAreaTop: CGFloat = 59
+    var screenWidth: CGFloat = 393
     var onNavigateRoute: (IOSRoute, IOSTab?) -> Void
     var onOpenPin: (String) -> Void
     var onCollapse: () -> Void
@@ -41,34 +43,57 @@ struct IOSExpandableSearchBar: View {
         return list
     }
 
+    private var hasDynamicIsland: Bool { safeAreaTop >= 51 }
+
     var body: some View {
         let clamped = max(0, min(1, progress))
         let overPull = max(0, progress - 1)
-        let expandedHeight = max(searchBarHeight + 80, contentHeight)
-        let height: CGFloat = searchBarHeight
-            + (expandedHeight - searchBarHeight) * clamped
-            + overPull * 72
+        let islandWidth: CGFloat = 126
+        let islandHeight: CGFloat = 37
+        let islandTop: CGFloat = hasDynamicIsland ? 11 : max(8, safeAreaTop + 4)
+        let expandedWidth: CGFloat = min(560, max(280, screenWidth - 24))
+        let expandedHeight: CGFloat = max(180, contentHeight) + (hasDynamicIsland ? 42 : 8) + overPull * 64
 
-        resultsContainer
-            .frame(height: height)
+        let currentWidth = islandWidth + (expandedWidth - islandWidth) * clamped
+        let currentHeight = islandHeight + (expandedHeight - islandHeight) * clamped
+        let currentCornerRadius: CGFloat = 18.5 + (34.0 - 18.5) * clamped
+        let contentOpacity = Double(pow(clamped, 1.8))
+
+        resultsContainer(clamped: clamped)
+            .opacity(contentOpacity)
+            .frame(width: currentWidth, height: currentHeight, alignment: .top)
             .allowsHitTesting(isExpanded)
-            .overlay {
-                if !isExpanded {
-                    Color.clear
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            withAnimation(IOSExpandableSearchCoordinator.expandAnimation(reduceMotion: reduceMotion)) {
-                                isExpanded = true
-                                progress = 1
-                            }
-                        }
-                }
+            .background {
+                // Continuous Siri-iOS-27 black-to-transparent vertical gradient
+                // melting from pitch black over the Dynamic Island into clear Liquid Glass.
+                LinearGradient(
+                    stops: [
+                        .init(color: .black.opacity(0.98), location: 0.00),
+                        .init(color: .black.opacity(0.98), location: 0.11),
+                        .init(color: .black.opacity(0.84 * clamped + 0.98 * (1 - clamped)), location: 0.18),
+                        .init(color: .black.opacity(0.52 * clamped + 0.98 * (1 - clamped)), location: 0.28),
+                        .init(color: .black.opacity(0.22 * clamped + 0.98 * (1 - clamped)), location: 0.52),
+                        .init(color: .black.opacity(0.05 * clamped + 0.98 * (1 - clamped)), location: 0.80),
+                        .init(color: .black.opacity(1 - clamped), location: 1.00)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
             }
-            .clipShape(.rect(cornerRadius: 30, style: .continuous))
-            .modifier(ExpandableSearchGlassModifier())
-            // Max button inset on both sides is 60pt when minimized; expands to full width at progress == 1
-            .padding(.horizontal, 60 * (1 - clamped))
-            .padding(.horizontal, 15)
+            .clipShape(.rect(cornerRadius: currentCornerRadius, style: .continuous))
+            .modifier(ExpandableSearchGlassModifier(cornerRadius: currentCornerRadius))
+            .overlay(
+                RoundedRectangle(cornerRadius: currentCornerRadius, style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [.white.opacity(0.22 * clamped), .white.opacity(0.08 * clamped)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.75
+                    )
+            )
+            .padding(.top, islandTop)
             .geometryGroup()
             .onChange(of: isExpanded) { _, expanded in
                 focusTask?.cancel()
@@ -96,19 +121,24 @@ struct IOSExpandableSearchBar: View {
     }
 
     @ViewBuilder
-    private var resultsContainer: some View {
+    private func resultsContainer(clamped: CGFloat) -> some View {
+        let topIslandClearance: CGFloat = (hasDynamicIsland ? 40 : 6) * clamped
         if #available(iOS 26.0, *) {
             ScrollView(.vertical) {
                 resultsListContent
             }
             .safeAreaBar(edge: .top, spacing: 0) {
-                searchBarHeader
+                VStack(spacing: 0) {
+                    Spacer().frame(height: topIslandClearance)
+                    searchBarHeader
+                }
             }
             .scrollIndicators(.hidden)
             .scrollEdgeEffectStyle(.soft, for: .top)
             .scrollDismissesKeyboard(.interactively)
         } else {
             VStack(spacing: 0) {
+                Spacer().frame(height: topIslandClearance)
                 searchBarHeader
                 if isExpanded {
                     Divider().opacity(0.2)
@@ -146,18 +176,23 @@ struct IOSExpandableSearchBar: View {
     }
 
     private var searchBarHeader: some View {
-        let clamped = max(0, min(1, progress))
-        return HStack(spacing: 10) {
-            RoweIcon("magnifyingglass", size: 15.5, weight: .semibold)
-                .foregroundStyle(isExpanded ? resolvedAccent : .secondary)
+        HStack(spacing: 10) {
+            RoweKineticIcon("magnifyingglass", size: 15.5, weight: .semibold, isActive: isExpanded, reduceMotion: reduceMotion)
+                .foregroundStyle(isExpanded ? Color.white : Color.white.opacity(0.72))
 
-            TextField("Search \(contextDisplayName)…", text: $searchText)
-                .font(.system(size: 16))
-                .focused($isFocused)
-                .submitLabel(.search)
-                .onSubmit {
-                    if let first = items.first { activate(first) }
-                }
+            TextField(
+                "",
+                text: $searchText,
+                prompt: Text("Search \(contextDisplayName)…").foregroundStyle(Color.white.opacity(0.54))
+            )
+            .font(.system(size: 16, weight: .medium))
+            .foregroundStyle(.white)
+            .tint(resolvedAccent)
+            .focused($isFocused)
+            .submitLabel(.search)
+            .onSubmit {
+                if let first = items.first { activate(first) }
+            }
 
             if isExpanded {
                 Menu {
@@ -186,9 +221,9 @@ struct IOSExpandableSearchBar: View {
                     }
                 } label: {
                     RoweIcon("slider.horizontal.3", size: 13.5, weight: .medium)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.white.opacity(0.85))
                         .frame(width: 28, height: 28)
-                        .background(Circle().fill(Color.primary.opacity(0.08)))
+                        .background(Circle().fill(Color.white.opacity(0.14)))
                 }
 
                 Button {
@@ -199,19 +234,17 @@ struct IOSExpandableSearchBar: View {
                         onCollapse()
                     }
                 } label: {
-                    RoweIcon("xmark", size: 11.5, weight: .bold)
-                        .foregroundStyle(.secondary)
+                    RoweKineticIcon("xmark", size: 11.5, weight: .bold, reduceMotion: reduceMotion)
+                        .foregroundStyle(.white.opacity(0.85))
                         .frame(width: 28, height: 28)
-                        .background(Circle().fill(Color.primary.opacity(0.10)))
+                        .background(Circle().fill(Color.white.opacity(0.16)))
                 }
                 .buttonStyle(RowePressScaleStyle())
                 .transition(.scale(scale: 0.7).combined(with: .opacity))
             }
         }
-        .padding(.horizontal, 15)
+        .padding(.horizontal, 16)
         .frame(height: searchBarHeight)
-        // Slight top padding as the 30pt corner radius rounds the top edges
-        .padding(.top, 5 * clamped)
     }
 
     private var contextFooter: some View {
@@ -397,13 +430,15 @@ struct IOSExpandableSearchBar: View {
 }
 
 private struct ExpandableSearchGlassModifier: ViewModifier {
+    let cornerRadius: CGFloat
+
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
             content
-                .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 30))
+                .glassEffect(.regular.interactive(), in: .rect(cornerRadius: cornerRadius))
         } else {
             content
-                .roweIOSGlassRoundedRect(radius: 30, interactive: false)
+                .roweIOSGlassRoundedRect(radius: cornerRadius, interactive: false)
         }
     }
 }

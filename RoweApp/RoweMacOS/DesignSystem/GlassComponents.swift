@@ -383,6 +383,7 @@ struct RoweGlassMenuPicker<Item: Hashable>: View {
 
     @State private var isOpen = false
     @State private var hoveredItem: Item?
+    @Namespace private var pickerHoverNS
 
     init(
         items: [Item],
@@ -441,19 +442,23 @@ struct RoweGlassMenuPicker<Item: Hashable>: View {
                         }
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6.5)
-                        .background(
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .fill(
-                                    isSelected
-                                        ? roweAccentColor.opacity(isHovered ? 0.26 : 0.18)
-                                        : (isHovered ? Color.primary.opacity(0.09) : Color.clear)
-                                )
-                        )
+                        .background {
+                            if isSelected {
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .fill(roweAccentColor.opacity(isHovered ? 0.26 : 0.18))
+                            } else if isHovered {
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .fill(Color.primary.opacity(0.09))
+                                    .matchedGeometryEffect(id: "pickerHoverPill", in: pickerHoverNS)
+                            }
+                        }
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .onHover { hovering in
-                        hoveredItem = hovering ? item : (hoveredItem == item ? nil : hoveredItem)
+                        withAnimation(RoweMotion.pillGlide(reduceMotion: false)) {
+                            hoveredItem = hovering ? item : (hoveredItem == item ? nil : hoveredItem)
+                        }
                     }
                 }
             }
@@ -505,6 +510,8 @@ struct RoweGlassActionMenu<Label: View>: View {
 
     @State private var isOpen = false
     @State private var hoveredId: String?
+    @State private var hoverCounts: [String: Int] = [:]
+    @Namespace private var hoverPillNS
 
     init(
         items: [RoweGlassActionMenuItem],
@@ -540,7 +547,7 @@ struct RoweGlassActionMenu<Label: View>: View {
                     } label: {
                         HStack(spacing: 8) {
                             if let icon = item.icon {
-                                RoweIcon(icon, size: 12)
+                                RoweKineticIcon(icon, size: 12, trigger: hoverCounts[item.id, default: 0])
                                     .foregroundStyle(item.isDestructive ? .red : .secondary)
                                     .frame(width: 16)
                             }
@@ -555,19 +562,26 @@ struct RoweGlassActionMenu<Label: View>: View {
                         }
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6.5)
-                        .background(
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .fill(
-                                    item.isSelected
-                                        ? roweAccentColor.opacity(isHovered ? 0.26 : 0.18)
-                                        : (isHovered ? Color.primary.opacity(0.09) : Color.clear)
-                                )
-                        )
+                        .background {
+                            if item.isSelected {
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .fill(roweAccentColor.opacity(isHovered ? 0.26 : 0.18))
+                            } else if isHovered {
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .fill(Color.primary.opacity(0.09))
+                                    .matchedGeometryEffect(id: "actionMenuHoverPill", in: hoverPillNS)
+                            }
+                        }
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .onHover { hovering in
-                        hoveredId = hovering ? item.id : (hoveredId == item.id ? nil : hoveredId)
+                        withAnimation(RoweMotion.pillGlide(reduceMotion: false)) {
+                            hoveredId = hovering ? item.id : (hoveredId == item.id ? nil : hoveredId)
+                        }
+                        if hovering {
+                            hoverCounts[item.id, default: 0] += 1
+                        }
                     }
                 }
             }
@@ -589,6 +603,8 @@ struct RoweGlassCircleMenu: View {
 
     @State private var isOpen = false
     @State private var hoveredId: String?
+    @State private var hoverCounts: [String: Int] = [:]
+    @Namespace private var hoverPillNS
 
     init(
         systemImage: String,
@@ -617,7 +633,7 @@ struct RoweGlassCircleMenu: View {
                     } label: {
                         HStack(spacing: 8) {
                             if let icon = item.icon {
-                                RoweIcon(icon, size: 12)
+                                RoweKineticIcon(icon, size: 12, trigger: hoverCounts[item.id, default: 0])
                                     .foregroundStyle(item.isDestructive ? .red : .secondary)
                                     .frame(width: 16)
                             }
@@ -632,19 +648,26 @@ struct RoweGlassCircleMenu: View {
                         }
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6.5)
-                        .background(
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .fill(
-                                    item.isSelected
-                                        ? roweAccentColor.opacity(isHovered ? 0.26 : 0.18)
-                                        : (isHovered ? Color.primary.opacity(0.09) : Color.clear)
-                                )
-                        )
+                        .background {
+                            if item.isSelected {
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .fill(roweAccentColor.opacity(isHovered ? 0.26 : 0.18))
+                            } else if isHovered {
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .fill(Color.primary.opacity(0.09))
+                                    .matchedGeometryEffect(id: "actionMenuHoverPill", in: hoverPillNS)
+                            }
+                        }
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .onHover { hovering in
-                        hoveredId = hovering ? item.id : (hoveredId == item.id ? nil : hoveredId)
+                        withAnimation(RoweMotion.pillGlide(reduceMotion: false)) {
+                            hoveredId = hovering ? item.id : (hoveredId == item.id ? nil : hoveredId)
+                        }
+                        if hovering {
+                            hoverCounts[item.id, default: 0] += 1
+                        }
                     }
                 }
             }

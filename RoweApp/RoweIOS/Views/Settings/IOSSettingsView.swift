@@ -136,7 +136,7 @@ struct IOSSettingsView: View {
 
     private func settingsRow(_ title: String, icon: String, badge: String? = nil) -> some View {
         HStack(spacing: 14) {
-            RoweIcon(icon, size: 17)
+            RoweKineticIcon(icon, size: 17, reduceMotion: store.settings.reduceAnimations)
                 .foregroundStyle(.secondary)
                 .frame(width: 24)
             Text(title)
@@ -306,30 +306,20 @@ private struct IOSAppearanceSettingsView: View {
                 .padding(.top, 4)
                 .padding(.bottom, 4)
 
-                // 3-iPhone Appearance Picker
-                HStack(spacing: 16) {
-                    ForEach(AppearanceMode.allCases, id: \.self) { mode in
-                        let selected = store.settings.appearanceMode == mode
-                        Button {
-                            IOSHaptics.shared.tap()
-                            store.updateSettings { $0.appearanceMode = mode }
-                        } label: {
-                            VStack(spacing: 8) {
-                                phonePreview(mode: mode)
-                                    .frame(height: 112)
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                            .strokeBorder(selected ? Color.accentColor : Color.primary.opacity(0.15), lineWidth: selected ? 2.5 : 1)
-                                    )
-                                Text(mode.rawValue)
-                                    .font(.system(size: 14, weight: selected ? .semibold : .regular))
-                                    .foregroundStyle(selected ? Color.accentColor : .primary)
-                            }
-                            .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(RowePressScaleStyle())
-                    }
-                }
+                let accent = Color(hex: store.settings.accentColor.resolvedHex(isDark: colorScheme == .dark))
+                let reduceMotion = store.settings.reduceAnimations
+
+                // 3-iPhone Animated Appearance Picker
+                RoweAnimatedThemePicker(
+                    selection: Binding(
+                        get: { store.settings.appearanceMode },
+                        set: { mode in store.updateSettings { $0.appearanceMode = mode } }
+                    ),
+                    accentColor: accent,
+                    isCompactMobile: true,
+                    reduceMotion: reduceMotion,
+                    hapticEnabled: store.settings.enableHaptics
+                )
                 .padding(16)
                 .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.primary.opacity(0.07)))
 
@@ -338,25 +328,14 @@ private struct IOSAppearanceSettingsView: View {
                     Text("Controls across the app will use the selected accent color.")
                         .font(.system(size: 13)).foregroundStyle(.secondary)
 
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 5), spacing: 16) {
-                        ForEach(AccentColorChoice.allCases, id: \.self) { choice in
-                            let selected = store.settings.accentColor == choice
-                            Button {
-                                IOSHaptics.shared.tap()
-                                store.updateSettings { $0.accentColor = choice }
-                            } label: {
-                                Circle()
-                                    .fill(Color(hex: choice.resolvedHex(isDark: colorScheme == .dark)))
-                                    .frame(width: 44, height: 44)
-                                    .overlay(
-                                        Circle()
-                                            .strokeBorder(Color(uiColor: .systemBackground), lineWidth: selected ? 3 : 0)
-                                            .padding(4)
-                                    )
-                            }
-                            .buttonStyle(RowePressScaleStyle())
-                        }
-                    }
+                    RoweInkDropletAccentPicker(
+                        selection: Binding(
+                            get: { store.settings.accentColor },
+                            set: { choice in store.updateSettings { $0.accentColor = choice } }
+                        ),
+                        reduceMotion: reduceMotion,
+                        hapticEnabled: store.settings.enableHaptics
+                    )
                     .padding(16)
                     .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.primary.opacity(0.07)))
                 }
@@ -383,19 +362,35 @@ private struct IOSAppearanceSettingsView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Sound & Haptics").font(.system(size: 16, weight: .bold))
                     VStack(spacing: 12) {
-                        Toggle("Enable Sound", isOn: Binding(
-                            get: { store.settings.enableSound },
-                            set: { val in store.updateSettings { $0.enableSound = val } }
-                        ))
+                        RoweAppearanceDioramaCard(
+                            kind: .sound,
+                            title: "Enable Sound",
+                            subtitle: "Subtle chimes on task completion and actions.",
+                            isOn: Binding(
+                                get: { store.settings.enableSound },
+                                set: { val in store.updateSettings { $0.enableSound = val } }
+                            ),
+                            accentColor: accent,
+                            reduceMotion: reduceMotion,
+                            hapticEnabled: store.settings.enableHaptics
+                        )
                         Divider().opacity(0.25)
-                        Toggle("Enable Haptics", isOn: Binding(
-                            get: { store.settings.enableHaptics },
-                            set: { val in
-                                store.updateSettings { $0.enableHaptics = val }
-                                IOSHaptics.shared.isEnabled = val
-                                if val { IOSHaptics.shared.tap() }
-                            }
-                        ))
+                        RoweAppearanceDioramaCard(
+                            kind: .haptics,
+                            title: "Enable Haptics",
+                            subtitle: "Tactile feedback on snaps, toggles, and gestures.",
+                            isOn: Binding(
+                                get: { store.settings.enableHaptics },
+                                set: { val in
+                                    store.updateSettings { $0.enableHaptics = val }
+                                    IOSHaptics.shared.isEnabled = val
+                                    if val { IOSHaptics.shared.tap() }
+                                }
+                            ),
+                            accentColor: accent,
+                            reduceMotion: reduceMotion,
+                            hapticEnabled: store.settings.enableHaptics
+                        )
                     }
                     .padding(16)
                     .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.primary.opacity(0.07)))
@@ -404,35 +399,31 @@ private struct IOSAppearanceSettingsView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Tab Bar").font(.system(size: 16, weight: .bold))
                     VStack(spacing: 12) {
-                        Toggle(isOn: Binding(
-                            get: { store.settings.hideClassesTab },
-                            set: { val in
-                                IOSHaptics.shared.toggle()
-                                store.updateSettings { $0.hideClassesTab = val }
-                            }
-                        )) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("Hide Classes")
-                                Text("Remove the Classes tab from the tab bar.")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
+                        RoweAppearanceDioramaCard(
+                            kind: .hideClasses,
+                            title: "Hide Classes",
+                            subtitle: "Remove the Classes tab from the tab bar.",
+                            isOn: Binding(
+                                get: { store.settings.hideClassesTab },
+                                set: { val in store.updateSettings { $0.hideClassesTab = val } }
+                            ),
+                            accentColor: accent,
+                            reduceMotion: reduceMotion,
+                            hapticEnabled: store.settings.enableHaptics
+                        )
                         Divider().opacity(0.25)
-                        Toggle(isOn: Binding(
-                            get: { store.settings.hideCalendarTab },
-                            set: { val in
-                                IOSHaptics.shared.toggle()
-                                store.updateSettings { $0.hideCalendarTab = val }
-                            }
-                        )) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("Hide Calendar")
-                                Text("Remove the Calendar tab from the tab bar.")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
+                        RoweAppearanceDioramaCard(
+                            kind: .hideCalendar,
+                            title: "Hide Calendar",
+                            subtitle: "Remove the Calendar tab from the tab bar.",
+                            isOn: Binding(
+                                get: { store.settings.hideCalendarTab },
+                                set: { val in store.updateSettings { $0.hideCalendarTab = val } }
+                            ),
+                            accentColor: accent,
+                            reduceMotion: reduceMotion,
+                            hapticEnabled: store.settings.enableHaptics
+                        )
                     }
                     .padding(16)
                     .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.primary.opacity(0.07)))
@@ -441,35 +432,31 @@ private struct IOSAppearanceSettingsView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Documents & Tasks").font(.system(size: 16, weight: .bold))
                     VStack(spacing: 12) {
-                        Toggle(isOn: Binding(
-                            get: { store.settings.largeDocumentImages },
-                            set: { val in
-                                IOSHaptics.shared.toggle()
-                                store.updateSettings { $0.largeDocumentImages = val }
-                            }
-                        )) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("Large Images in Docs")
-                                Text("Render images larger in documents instead of compact previews.")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
+                        RoweAppearanceDioramaCard(
+                            kind: .largeDocImages,
+                            title: "Large Images in Docs",
+                            subtitle: "Render images larger in documents instead of compact previews.",
+                            isOn: Binding(
+                                get: { store.settings.largeDocumentImages },
+                                set: { val in store.updateSettings { $0.largeDocumentImages = val } }
+                            ),
+                            accentColor: accent,
+                            reduceMotion: reduceMotion,
+                            hapticEnabled: store.settings.enableHaptics
+                        )
                         Divider().opacity(0.25)
-                        Toggle(isOn: Binding(
-                            get: { store.settings.useLiquidGlassHabitCards },
-                            set: { val in
-                                IOSHaptics.shared.toggle()
-                                store.updateSettings { $0.useLiquidGlassHabitCards = val }
-                            }
-                        )) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("Liquid Glass Habit Cards")
-                                Text("Use Liquid Glass instead of Ultra-Thin Material for Habit Cards.")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
+                        RoweAppearanceDioramaCard(
+                            kind: .liquidGlassHabitCards,
+                            title: "Liquid Glass Habit Cards",
+                            subtitle: "Use Liquid Glass instead of Ultra-Thin Material for Habit Cards.",
+                            isOn: Binding(
+                                get: { store.settings.useLiquidGlassHabitCards },
+                                set: { val in store.updateSettings { $0.useLiquidGlassHabitCards = val } }
+                            ),
+                            accentColor: accent,
+                            reduceMotion: reduceMotion,
+                            hapticEnabled: store.settings.enableHaptics
+                        )
                     }
                     .padding(16)
                     .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.primary.opacity(0.07)))
@@ -478,121 +465,100 @@ private struct IOSAppearanceSettingsView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Animations").font(.system(size: 16, weight: .bold))
                     VStack(spacing: 12) {
-                        Toggle("Reduce Animations", isOn: Binding(
-                            get: { store.settings.reduceAnimations },
-                            set: { val in
-                                IOSHaptics.shared.toggle()
-                                store.updateSettings { $0.reduceAnimations = val }
-                            }
-                        ))
+                        RoweAppearanceDioramaCard(
+                            kind: .reduceAnimations,
+                            title: "Reduce Animations",
+                            subtitle: "Replace elastic springs with calm, direct transitions.",
+                            isOn: Binding(
+                                get: { store.settings.reduceAnimations },
+                                set: { val in store.updateSettings { $0.reduceAnimations = val } }
+                            ),
+                            accentColor: accent,
+                            reduceMotion: reduceMotion,
+                            hapticEnabled: store.settings.enableHaptics
+                        )
                         Divider().opacity(0.25)
-                        Toggle("Crazy Task Compose Animation", isOn: Binding(
-                            get: { store.settings.crazyTaskComposeAnimation },
-                            set: { val in
-                                IOSHaptics.shared.toggle()
-                                store.updateSettings { $0.crazyTaskComposeAnimation = val }
-                            }
-                        ))
+                        RoweAppearanceDioramaCard(
+                            kind: .crazyTaskCompose,
+                            title: "Crazy Task Compose Animation",
+                            subtitle: "Launch new tasks as refractive Liquid Glass droplets.",
+                            isOn: Binding(
+                                get: { store.settings.crazyTaskComposeAnimation },
+                                set: { val in store.updateSettings { $0.crazyTaskComposeAnimation = val } }
+                            ),
+                            accentColor: accent,
+                            reduceMotion: reduceMotion,
+                            hapticEnabled: store.settings.enableHaptics
+                        )
                         Divider().opacity(0.25)
-                        Toggle("Crazy Sync Animation", isOn: Binding(
-                            get: { store.settings.crazySyncAnimation },
-                            set: { val in
-                                IOSHaptics.shared.toggle()
-                                store.updateSettings { $0.crazySyncAnimation = val }
-                            }
-                        ))
+                        RoweAppearanceDioramaCard(
+                            kind: .crazySyncWave,
+                            title: "Crazy Sync Animation",
+                            subtitle: "Sweep a shimmering rainbow wave across the workspace on sync.",
+                            isOn: Binding(
+                                get: { store.settings.crazySyncAnimation },
+                                set: { val in store.updateSettings { $0.crazySyncAnimation = val } }
+                            ),
+                            accentColor: accent,
+                            reduceMotion: reduceMotion,
+                            hapticEnabled: store.settings.enableHaptics
+                        )
                         Divider().opacity(0.25)
-                        Toggle(isOn: Binding(
-                            get: { store.settings.crazyPinboardComposer },
-                            set: { val in
-                                IOSHaptics.shared.toggle()
-                                store.updateSettings { $0.crazyPinboardComposer = val }
-                            }
-                        )) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 6) {
-                                    Text("Crazy Pinboard Composer")
-                                    Text("Experimental")
-                                        .font(.system(size: 10.5, weight: .semibold))
-                                        .foregroundStyle(.secondary)
-                                        .padding(.horizontal, 7)
-                                        .padding(.vertical, 2)
-                                        .background(Capsule().fill(Color.primary.opacity(0.08)))
-                                }
-                                Text("Swipe-up Liquid Glass shader bubble. Turn off for the standard Pinboard composer.")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
+                        RoweAppearanceDioramaCard(
+                            kind: .crazyPinboardComposer,
+                            title: "Crazy Pinboard Composer",
+                            subtitle: "Swipe-up Liquid Glass shader bubble. Turn off for the standard Pinboard composer.",
+                            badge: "Experimental",
+                            isOn: Binding(
+                                get: { store.settings.crazyPinboardComposer },
+                                set: { val in store.updateSettings { $0.crazyPinboardComposer = val } }
+                            ),
+                            accentColor: accent,
+                            reduceMotion: reduceMotion,
+                            hapticEnabled: store.settings.enableHaptics
+                        )
                         Divider().opacity(0.25)
-                        Toggle(isOn: Binding(
-                            get: { store.settings.crazyCalendarTaskComposer },
-                            set: { val in
-                                IOSHaptics.shared.toggle()
-                                store.updateSettings { $0.crazyCalendarTaskComposer = val }
-                            }
-                        )) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 6) {
-                                    Text("Crazy Calendar Task Composer")
-                                    Text("Experimental")
-                                        .font(.system(size: 10.5, weight: .semibold))
-                                        .foregroundStyle(.secondary)
-                                        .padding(.horizontal, 7)
-                                        .padding(.vertical, 2)
-                                        .background(Capsule().fill(Color.primary.opacity(0.08)))
-                                }
-                                Text("Swipe-up Liquid Glass shader bubble for Calendar tasks with full date, repeat & photo controls.")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
+                        RoweAppearanceDioramaCard(
+                            kind: .crazyCalendarTaskComposer,
+                            title: "Crazy Calendar Task Composer",
+                            subtitle: "Swipe-up Liquid Glass shader bubble for Calendar tasks with full date, repeat & photo controls.",
+                            badge: "Experimental",
+                            isOn: Binding(
+                                get: { store.settings.crazyCalendarTaskComposer },
+                                set: { val in store.updateSettings { $0.crazyCalendarTaskComposer = val } }
+                            ),
+                            accentColor: accent,
+                            reduceMotion: reduceMotion,
+                            hapticEnabled: store.settings.enableHaptics
+                        )
                         Divider().opacity(0.25)
-                        Toggle(isOn: Binding(
-                            get: { store.settings.crazyAllDocsView },
-                            set: { val in
-                                IOSHaptics.shared.toggle()
-                                store.updateSettings { $0.crazyAllDocsView = val }
-                            }
-                        )) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 6) {
-                                    Text("Crazy All Docs View")
-                                    Text("Experimental")
-                                        .font(.system(size: 10.5, weight: .semibold))
-                                        .foregroundStyle(.secondary)
-                                        .padding(.horizontal, 7)
-                                        .padding(.vertical, 2)
-                                        .background(Capsule().fill(Color.primary.opacity(0.08)))
-                                }
-                                Text("Transforms the Home tab and All Docs into a spatial accordion card stack with fanned previews, Dynamic Island split & pinch-to-zoom.")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
+                        RoweAppearanceDioramaCard(
+                            kind: .crazyAllDocsView,
+                            title: "Crazy All Docs View",
+                            subtitle: "Transforms the Home tab and All Docs into a spatial accordion card stack with fanned previews, Dynamic Island split & pinch-to-zoom.",
+                            badge: "Experimental",
+                            isOn: Binding(
+                                get: { store.settings.crazyAllDocsView },
+                                set: { val in store.updateSettings { $0.crazyAllDocsView = val } }
+                            ),
+                            accentColor: accent,
+                            reduceMotion: reduceMotion,
+                            hapticEnabled: store.settings.enableHaptics
+                        )
                         Divider().opacity(0.25)
-                        Toggle(isOn: Binding(
-                            get: { store.settings.crazyClassView },
-                            set: { val in
-                                IOSHaptics.shared.toggle()
-                                store.updateSettings { $0.crazyClassView = val }
-                            }
-                        )) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 6) {
-                                    Text("Crazy Class View")
-                                    Text("Experimental")
-                                        .font(.system(size: 10.5, weight: .semibold))
-                                        .foregroundStyle(.secondary)
-                                        .padding(.horizontal, 7)
-                                        .padding(.vertical, 2)
-                                        .background(Capsule().fill(Color.primary.opacity(0.08)))
-                                }
-                                Text("Transforms the Classes tab into a spatial accordion card stack with course previews, Dynamic Island split & pinch-to-zoom.")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
+                        RoweAppearanceDioramaCard(
+                            kind: .crazyClassView,
+                            title: "Crazy Class View",
+                            subtitle: "Transforms the Classes tab into a spatial accordion card stack with course previews, Dynamic Island split & pinch-to-zoom.",
+                            badge: "Experimental",
+                            isOn: Binding(
+                                get: { store.settings.crazyClassView },
+                                set: { val in store.updateSettings { $0.crazyClassView = val } }
+                            ),
+                            accentColor: accent,
+                            reduceMotion: reduceMotion,
+                            hapticEnabled: store.settings.enableHaptics
+                        )
                     }
                     .padding(16)
                     .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.primary.opacity(0.07)))
