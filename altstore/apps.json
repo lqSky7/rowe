@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.82",
+          "buildVersion": "78",
+          "date": "2026-12-17",
+          "localizedDescription": "Fix task checkbox accent color across macOS & iOS, revert Calendar/Tasks/Habits & document image overlay regressions, remove custom toggles in favor of native iOS/macOS switches, upgrade iOS Dynamic Island search to obsidian black fading into .glassEffect(.clear) at the bottom, and polish illustrated Appearance dioramas & pack-respecting kinetic icons.",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.82/Rowe-1.0.82.ipa",
+          "size": 11474933,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.81",
           "buildVersion": "77",
           "date": "2026-12-17",
