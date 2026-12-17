@@ -59,6 +59,7 @@ struct IOSClassesView: View {
                         store.ensureDailyClassPageIfNeeded(docId: docId)
                         onOpenDoc(docId)
                     },
+                    zoomNamespace: zoomNamespace,
                     onRenameDoc: { doc in
                         renameDraft = doc.title
                         renamingDocId = doc.id

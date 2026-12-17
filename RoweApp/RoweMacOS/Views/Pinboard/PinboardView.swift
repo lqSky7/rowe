@@ -1208,7 +1208,7 @@ private struct MacPinDetailModal: View {
     private func photoHeroStage(_ attachments: [PinMediaAttachment]) -> some View {
         let safeIndex = min(max(0, currentPhotoIndex), attachments.count - 1)
         let currentAtt = attachments[safeIndex]
-        return ZStack {
+        return ZStack(alignment: .topTrailing) {
             PinCachedCGImageView(
                 attachmentId: currentAtt.id,
                 base64: currentAtt.imageBase64,
@@ -1228,6 +1228,30 @@ private struct MacPinDetailModal: View {
                     }
                 }
             }
+
+            RoweCollapsibleMediaMenu(
+                reduceMotion: store.settings.reduceAnimations,
+                hapticEnabled: store.settings.enableHaptics,
+                onCopy: { copyImageAttachment(currentAtt) },
+                onSave: {
+                    if let data = Data(base64Encoded: currentAtt.imageBase64),
+                       let nsImg = NSImage(data: data),
+                       let tiff = nsImg.tiffRepresentation,
+                       let rep = NSBitmapImageRep(data: tiff),
+                       let png = rep.representation(using: .png, properties: [:]) {
+                        let panel = NSSavePanel()
+                        panel.allowedContentTypes = [.png]
+                        panel.nameFieldStringValue = "Rowe-Pin.png"
+                        if panel.runModal() == .OK, let url = panel.url {
+                            try? png.write(to: url)
+                        }
+                    }
+                },
+                onFullSize: {
+                    copyImageAttachment(currentAtt)
+                }
+            )
+            .padding(10)
 
             if attachments.count > 1 {
                 HStack {

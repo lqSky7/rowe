@@ -28,6 +28,8 @@ struct QuickOpenPanel: View {
     @State private var selectedIndex: Int = 0
     @State private var keyMonitor: Any?
     @FocusState private var isFocused: Bool
+    @Namespace private var quickOpenNS
+    @State private var selectionTrigger: Int = 0
 
     private var contextDisplayName: String {
         store.tabTitle(for: store.currentDestination)
@@ -52,7 +54,7 @@ struct QuickOpenPanel: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                RoweIcon("magnifyingglass", size: 16)
+                RoweKineticIcon("magnifyingglass", size: 16, trigger: selectionTrigger)
                     .foregroundStyle(.secondary)
                 TextField("Search \(contextDisplayName) or anything…", text: $query)
                     .textFieldStyle(.plain)
@@ -120,7 +122,11 @@ struct QuickOpenPanel: View {
                             rowView(for: item, isSelected: idx == selectedIndex)
                                 .id(item.id)
                                 .onHover { hovering in
-                                    if hovering { selectedIndex = idx }
+                                    if hovering {
+                                        withAnimation(RoweMotion.pillGlide(reduceMotion: store.settings.reduceAnimations)) {
+                                            selectedIndex = idx
+                                        }
+                                    }
                                 }
                         }
                     }
@@ -216,7 +222,7 @@ struct QuickOpenPanel: View {
             action()
         } label: {
             HStack(spacing: 10) {
-                RoweIcon(icon, size: 13.5)
+                RoweKineticIcon(icon, size: 13.5, isActive: isSelected)
                     .foregroundStyle(isSelected ? .primary : .secondary)
                     .frame(width: 22)
                 VStack(alignment: .leading, spacing: 2) {
@@ -242,10 +248,13 @@ struct QuickOpenPanel: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(isSelected ? Color.primary.opacity(0.11) : Color.clear)
-            )
+            .background {
+                if isSelected {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.primary.opacity(0.11))
+                        .matchedGeometryEffect(id: "quickOpenActivePill", in: quickOpenNS)
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

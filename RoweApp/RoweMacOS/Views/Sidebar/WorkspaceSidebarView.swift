@@ -11,6 +11,9 @@ struct WorkspaceSidebarView: View {
     @State private var renameFolderDraft = ""
     @State private var dropHighlightTarget: String? = nil
     @State private var isImportingMarkdown = false
+    @Namespace private var sidebarNavNS
+    @State private var hoveredRowId: String? = nil
+    @State private var rowTriggers: [String: Int] = [:]
 
     private var starredSection: SidebarSectionState {
         store.sidebarSections.first(where: { $0.type == .starred }) ?? SidebarSectionState(type: .starred)
@@ -159,6 +162,7 @@ struct WorkspaceSidebarView: View {
                         } else {
                             ForEach(starred) { doc in
                                 sidebarActionRow(
+                                    rowId: "starred-\(doc.id)",
                                     title: doc.displayTitle,
                                     icon: "star.fill",
                                     iconColor: .yellow,
@@ -270,6 +274,7 @@ struct WorkspaceSidebarView: View {
                         } else {
                             ForEach(pinned) { tag in
                                 sidebarActionRow(
+                                    rowId: "tag-\(tag.id)",
                                     title: tag.name,
                                     icon: "number",
                                     isSelected: store.currentDestination == .tag(tag.name)
@@ -389,6 +394,10 @@ struct WorkspaceSidebarView: View {
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.primary.opacity(0.85))
                 Spacer()
+                RoweIcon("chevron.right", size: 9.5, weight: .semibold)
+                    .foregroundStyle(.tertiary)
+                    .rotationEffect(.degrees(isCollapsed ? 0 : 90))
+                    .animation(RoweMotion.pillGlide(reduceMotion: store.settings.reduceAnimations), value: isCollapsed)
             }
             .padding(.horizontal, 10)
             .padding(.top, 14)
@@ -399,6 +408,7 @@ struct WorkspaceSidebarView: View {
     }
 
     private func sidebarActionRow(
+        rowId: String? = nil,
         title: String,
         icon: String,
         iconColor: Color = .secondary,
@@ -407,14 +417,25 @@ struct WorkspaceSidebarView: View {
         isDropTarget: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
-        Button {
+        let id = rowId ?? title
+        let isHovered = hoveredRowId == id
+        let reduceMotion = store.settings.reduceAnimations
+        return Button {
             HapticsManager.shared.tap()
-            action()
+            withAnimation(RoweMotion.pillGlide(reduceMotion: reduceMotion)) {
+                action()
+            }
         } label: {
             HStack(spacing: 11) {
-                RoweIcon(icon, size: 16.5, weight: .medium)
-                    .foregroundStyle(isSelected ? Color.primary : iconColor)
-                    .frame(width: 24, height: 24)
+                RoweKineticIcon(
+                    icon,
+                    size: 16.5,
+                    weight: .medium,
+                    trigger: rowTriggers[id, default: 0],
+                    reduceMotion: reduceMotion
+                )
+                .foregroundStyle(isSelected ? Color.primary : iconColor)
+                .frame(width: 24, height: 24)
                 Text(title)
                     .font(.system(size: 14.5, weight: isSelected ? .semibold : .medium))
                     .foregroundStyle(.primary)
@@ -425,14 +446,26 @@ struct WorkspaceSidebarView: View {
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
+                        .contentTransition(.numericText())
+                        .animation(RoweMotion.pillGlide(reduceMotion: reduceMotion), value: badgeCount)
                 }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8.5)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(isDropTarget ? Color.accentColor.opacity(0.18) : (isSelected ? Color.primary.opacity(0.11) : Color.clear))
-            )
+            .background {
+                if isDropTarget {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.accentColor.opacity(0.18))
+                } else if isSelected {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.primary.opacity(0.11))
+                        .matchedGeometryEffect(id: "sidebarSelectedPill", in: sidebarNavNS)
+                } else if isHovered {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.primary.opacity(0.055))
+                        .matchedGeometryEffect(id: "sidebarHoverPill", in: sidebarNavNS)
+                }
+            }
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(isDropTarget ? Color.accentColor : Color.clear, lineWidth: 1.2)
@@ -440,22 +473,41 @@ struct WorkspaceSidebarView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .onHover { hovering in
+            withAnimation(RoweMotion.pillGlide(reduceMotion: reduceMotion)) {
+                hoveredRowId = hovering ? id : (hoveredRowId == id ? nil : hoveredRowId)
+            }
+            if hovering {
+                rowTriggers[id, default: 0] += 1
+            }
+        }
     }
 
     private func sidebarFolderRow(_ folder: Folder, count: Int) -> some View {
+        let rowId = "folder-\(folder.id)"
         let isSelected = store.currentDestination == .folder(folder.id)
-        let isDropTarget = dropHighlightTarget == "folder:\(folder.id)"
+        let isDropTarget = dropHighlightTarget == rowId
+        let isHovered = hoveredRowId == rowId
+        let reduceMotion = store.settings.reduceAnimations
         return Button {
             HapticsManager.shared.tap()
-            store.navigate(to: .folder(folder.id))
+            withAnimation(RoweMotion.pillGlide(reduceMotion: reduceMotion)) {
+                store.navigate(to: .folder(folder.id))
+            }
         } label: {
             HStack(spacing: 8) {
                 RoweIcon("chevron.right", size: 10.5, weight: .semibold)
                     .foregroundStyle(.tertiary)
                     .frame(width: 12)
-                RoweIcon(folder.iconName, size: 15.5, weight: .medium)
-                    .foregroundStyle(.secondary)
-                    .frame(width: 22, height: 22)
+                RoweKineticIcon(
+                    folder.iconName,
+                    size: 15.5,
+                    weight: .medium,
+                    trigger: rowTriggers[rowId, default: 0],
+                    reduceMotion: reduceMotion
+                )
+                .foregroundStyle(.secondary)
+                .frame(width: 22, height: 22)
                 Text(folder.name)
                     .font(.system(size: 14, weight: isSelected ? .semibold : .medium))
                     .foregroundStyle(.primary)
@@ -466,14 +518,26 @@ struct WorkspaceSidebarView: View {
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
+                        .contentTransition(.numericText())
+                        .animation(RoweMotion.pillGlide(reduceMotion: reduceMotion), value: count)
                 }
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 7.5)
-            .background(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(isDropTarget ? Color.accentColor.opacity(0.18) : (isSelected ? Color.primary.opacity(0.11) : Color.clear))
-            )
+            .background {
+                if isDropTarget {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(Color.accentColor.opacity(0.18))
+                } else if isSelected {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(Color.primary.opacity(0.11))
+                        .matchedGeometryEffect(id: "sidebarSelectedPill", in: sidebarNavNS)
+                } else if isHovered {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(Color.primary.opacity(0.055))
+                        .matchedGeometryEffect(id: "sidebarHoverPill", in: sidebarNavNS)
+                }
+            }
             .overlay(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
                     .strokeBorder(isDropTarget ? Color.accentColor : Color.clear, lineWidth: 1.2)
@@ -481,22 +545,38 @@ struct WorkspaceSidebarView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .onHover { hovering in
+            withAnimation(RoweMotion.pillGlide(reduceMotion: reduceMotion)) {
+                hoveredRowId = hovering ? rowId : (hoveredRowId == rowId ? nil : hoveredRowId)
+            }
+            if hovering {
+                rowTriggers[rowId, default: 0] += 1
+            }
+        }
     }
 
     private var bottomUtilityBar: some View {
         let isTrashDrop = dropHighlightTarget == "trash"
+        let reduceMotion = store.settings.reduceAnimations
         return HStack(spacing: 16) {
             Button {
                 HapticsManager.shared.tap()
                 store.navigate(to: .trash)
             } label: {
-                RoweIcon(isTrashDrop ? "trash.fill" : "trash", size: 15.5, weight: .medium)
-                    .foregroundStyle(isTrashDrop ? .red : (store.currentDestination == .trash ? .primary : .secondary))
-                    .padding(6)
-                    .background(Circle().fill(isTrashDrop ? Color.red.opacity(0.15) : Color.clear))
+                RoweKineticIcon(
+                    isTrashDrop ? "trash.fill" : "trash",
+                    size: 15.5,
+                    weight: .medium,
+                    trigger: rowTriggers["util-trash", default: 0],
+                    reduceMotion: reduceMotion
+                )
+                .foregroundStyle(isTrashDrop ? .red : (store.currentDestination == .trash ? .primary : .secondary))
+                .padding(6)
+                .background(Circle().fill(isTrashDrop ? Color.red.opacity(0.15) : Color.clear))
             }
             .buttonStyle(.plain)
             .help("Trash (Drop documents here to move to Trash)")
+            .onHover { if $0 { rowTriggers["util-trash", default: 0] += 1 } }
             .dropDestination(for: String.self) { items, _ in
                 guard let docIds = extractDroppedDocIds(from: items) else { return false }
                 HapticsManager.shared.destructive()
@@ -518,21 +598,23 @@ struct WorkspaceSidebarView: View {
                     Task { _ = await store.importCraftExport(from: urls) }
                 }
             } label: {
-                RoweIcon("square.and.arrow.down", size: 13)
+                RoweKineticIcon("square.and.arrow.down", size: 13, trigger: rowTriggers["util-import", default: 0], reduceMotion: reduceMotion)
                     .foregroundStyle(.secondary)
             }
             .buttonStyle(.plain)
             .help("Import from Craft / Markdown")
+            .onHover { if $0 { rowTriggers["util-import", default: 0] += 1 } }
 
             Button {
                 HapticsManager.shared.tap()
                 store.navigate(to: .settings)
             } label: {
-                RoweIcon("gearshape", size: 13)
+                RoweKineticIcon("gearshape", size: 13, trigger: rowTriggers["util-settings", default: 0], reduceMotion: reduceMotion)
                     .foregroundStyle(store.currentDestination == .settings ? .primary : .secondary)
             }
             .buttonStyle(.plain)
             .help("Settings (⌘,)")
+            .onHover { if $0 { rowTriggers["util-settings", default: 0] += 1 } }
 
             Spacer()
 
@@ -540,11 +622,12 @@ struct WorkspaceSidebarView: View {
                 HapticsManager.shared.tap()
                 store.isQuickOpenPresented = true
             } label: {
-                RoweIcon("magnifyingglass", size: 13)
+                RoweKineticIcon("magnifyingglass", size: 13, trigger: rowTriggers["util-search", default: 0], reduceMotion: reduceMotion)
                     .foregroundStyle(.secondary)
             }
             .buttonStyle(.plain)
             .help("Quick Open (⌘O)")
+            .onHover { if $0 { rowTriggers["util-search", default: 0] += 1 } }
         }
     }
 

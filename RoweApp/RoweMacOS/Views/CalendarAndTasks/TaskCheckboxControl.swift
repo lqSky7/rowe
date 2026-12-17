@@ -13,6 +13,7 @@ struct TaskCheckboxControl: View {
     @State private var popScale: CGFloat = 1.0
     @State private var isFlashingRed: Bool = false
     @State private var isFlashingAccent: Bool = false
+    @State private var burstTrigger: Int = 0
 
     var body: some View {
         Button {
@@ -33,6 +34,7 @@ struct TaskCheckboxControl: View {
                     HapticsManager.shared.taskComplete()
                     SoundManager.shared.playComplete()
                     triggerAccentFlash()
+                    burstTrigger += 1
                     onChange(.completed)
                 case .completed, .canceled:
                     HapticsManager.shared.tap()
@@ -41,6 +43,8 @@ struct TaskCheckboxControl: View {
             }
         } label: {
             ZStack {
+                RoweRadialTickBurst(trigger: burstTrigger, color: resolvedAccent, size: 32)
+
                 RoundedRectangle(cornerRadius: 4.5, style: .continuous)
                     .fill(isFlashingRed ? Color.red : fillColor)
                     .frame(width: 16, height: 16)
@@ -60,7 +64,7 @@ struct TaskCheckboxControl: View {
                     .animation(.easeOut(duration: 0.16), value: isFlashingAccent)
 
                 if state == .completed && !isFlashingRed {
-                    RoweIcon("checkmark", size: 10, weight: .bold)
+                    RoweKineticIcon("checkmark", size: 10, weight: .bold, trigger: burstTrigger)
                         .foregroundStyle(prefersDarkCheckmark ? Color.black.opacity(0.88) : Color.white)
                         .transition(.scale(scale: 0.35).combined(with: .opacity))
                 } else if state == .canceled || isFlashingRed {

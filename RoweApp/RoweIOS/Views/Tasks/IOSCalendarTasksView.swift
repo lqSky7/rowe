@@ -807,6 +807,7 @@ struct IOSTaskRow: View, Equatable {
     @State private var lastTapDate: Date = .distantPast
     @State private var lastLocalToggleDate: Date = .distantPast
     @State private var isRescheduleLiftOpen: Bool = false
+    @State private var burstTrigger: Int = 0
 
     private var state: TaskCompletionState {
         item.block.task?.state ?? .pending
@@ -846,6 +847,13 @@ struct IOSTaskRow: View, Equatable {
     var body: some View {
         HStack(spacing: 10) {
             ZStack {
+                RoweRadialTickBurst(
+                    trigger: burstTrigger,
+                    color: rowAccent,
+                    size: 36,
+                    reduceMotion: store.settings.reduceAnimations
+                )
+
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(checkboxGlowColor)
                     .frame(width: 24, height: 24)
@@ -1193,6 +1201,7 @@ struct IOSTaskRow: View, Equatable {
         let next: TaskCompletionState = state == .pending ? .completed : .pending
         if next == .completed {
             IOSHaptics.shared.taskComplete()
+            burstTrigger += 1
             withAnimation(.easeOut(duration: 0.08)) { accentFlash = true }
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 340_000_000)

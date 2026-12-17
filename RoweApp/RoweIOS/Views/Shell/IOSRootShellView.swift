@@ -136,6 +136,7 @@ struct IOSRootShellView: View {
     @State private var pinBubbleCoordinator = IOSPinBubbleCoordinator()
     @State private var taskBubbleCoordinator = IOSCalendarTaskBubbleCoordinator()
     @State private var showOnboarding: Bool = !UserDefaults.standard.bool(forKey: "rowe.hasCompletedOnboarding")
+    @State private var measuredTopSafeArea: CGFloat = 59
     @Namespace private var composerMorphNS
 
     private var preferredScheme: ColorScheme? {
@@ -407,7 +408,14 @@ struct IOSRootShellView: View {
             .onChange(of: store.downsyncWaveId) { _, _ in
                 handleDownsyncWaveTrigger()
             }
-            .onChange(of: store.isQuickOpenPresented) { _, presented in
+            .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.safeAreaInsets.top
+        } action: { topInset in
+            if topInset > 0 {
+                measuredTopSafeArea = topInset
+            }
+        }
+        .onChange(of: store.isQuickOpenPresented) { _, presented in
                 if presented && !searchCoordinator.isExpanded {
                     searchCoordinator.expand(store: store, reduceMotion: store.settings.reduceAnimations)
                 } else if !presented && (searchCoordinator.isExpanded || searchCoordinator.progress > 0) {
@@ -882,7 +890,7 @@ struct IOSRootShellView: View {
                         isExpanded: $searchCoordinator.isExpanded,
                         resolvedAccent: resolvedAccent,
                         contentHeight: maxContentH,
-                        safeAreaTop: quickGeo.safeAreaInsets.top,
+                        safeAreaTop: measuredTopSafeArea,
                         screenWidth: quickGeo.size.width,
                         onNavigateRoute: { route, targetTab in
                             if let targetTab {

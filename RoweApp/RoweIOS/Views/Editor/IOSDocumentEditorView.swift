@@ -2276,6 +2276,7 @@ struct IOSDocumentEditorView: View {
 // MARK: - Isolated iOS Block Row (Prevents Cross-Block Re-evaluation on Every Keystroke)
 
 private struct IOSBlockRowView: View, Equatable {
+    @State private var todoBurstTrigger: Int = 0
     let store: WorkspaceStore
     let documentId: String
     let documentStyle: DocumentStyle
@@ -2448,11 +2449,15 @@ private struct IOSBlockRowView: View, Equatable {
                     let done = (block.task?.state ?? .pending) != .pending
                     Button {
                         IOSHaptics.shared.taskComplete()
+                        if !done { todoBurstTrigger += 1 }
                         store.setTaskState(docId: documentId, blockId: block.id, state: done ? .pending : .completed)
                     } label: {
-                        RoweIcon(done ? "checkmark.square.fill" : "square", size: 18)
-                            .foregroundStyle(done ? Color.accentColor : pageInkColor.opacity(0.45))
-                            .padding(.top, 2)
+                        ZStack {
+                            RoweRadialTickBurst(trigger: todoBurstTrigger, color: .accentColor, size: 32, reduceMotion: reduceMotion)
+                            RoweIcon(done ? "checkmark.square.fill" : "square", size: 18)
+                                .foregroundStyle(done ? Color.accentColor : pageInkColor.opacity(0.45))
+                        }
+                        .padding(.top, 2)
                     }
                     .buttonStyle(.plain)
                 } else if block.listStyle == .bullet {
@@ -2468,8 +2473,9 @@ private struct IOSBlockRowView: View, Equatable {
                         }
                     } label: {
                         RoweIcon("arrowtriangle.right.fill", size: 10)
-                            .foregroundStyle(pageInkColor.opacity(0.55))
+                            .foregroundStyle(block.isToggleExpanded ? pageInkColor.opacity(0.55) : Color.accentColor)
                             .rotationEffect(.degrees(block.isToggleExpanded ? 90 : 0))
+                            .animation(RoweMotion.elasticBouncy(reduceMotion: reduceMotion), value: block.isToggleExpanded)
                             .padding(.top, 6)
                     }
                     .buttonStyle(.plain)

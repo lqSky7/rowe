@@ -44,6 +44,20 @@ private enum CrazyCardTier: Equatable {
     case pill
 }
 
+private struct ConditionalMatchedZoomSourceModifier: ViewModifier {
+    let id: String
+    let namespace: Namespace.ID?
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if let namespace {
+            content.matchedTransitionSource(id: id, in: namespace)
+        } else {
+            content
+        }
+    }
+}
+
 private struct CrazyCardTopFrame: Equatable {
     let docId: String
     let title: String
@@ -72,6 +86,7 @@ struct IOSCrazyAllDocsStackView: View {
     var onToggleLock: ((RoweDocument) -> Void)? = nil
     var onPinchInProgress: ((CGFloat) -> Void)? = nil
     var onPinchInEnded: ((Bool) -> Void)? = nil
+    var zoomNamespace: Namespace.ID? = nil
 
     @State private var focusedDocId: String? = nil
     @State private var pinchingDocId: String? = nil
@@ -347,6 +362,7 @@ struct IOSCrazyAllDocsStackView: View {
             }
         }
         .contentShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
+        .modifier(ConditionalMatchedZoomSourceModifier(id: "doc-\(doc.id)", namespace: zoomNamespace))
         .onTapGesture {
             if isSelecting {
                 IOSHaptics.shared.tap()
@@ -1269,6 +1285,7 @@ struct IOSCrazyHomeSectionsStackView: View {
             }
         }
         .contentShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
+        .modifier(ConditionalMatchedZoomSourceModifier(id: "doc-\(doc.id)", namespace: zoomNamespace))
         .onTapGesture {
             if tier == .pill {
                 IOSHaptics.shared.tap()

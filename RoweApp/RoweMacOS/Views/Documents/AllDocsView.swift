@@ -732,11 +732,18 @@ struct AllDocsView: View {
             )
             .overlay(alignment: .topTrailing) {
                 HStack(spacing: 5) {
-                    if doc.isStarred && !isSelected {
-                        RoweIcon("star.fill", size: 10.5)
-                            .foregroundStyle(.yellow)
-                            .padding(5)
-                            .background(.ultraThinMaterial, in: Circle())
+                    if (doc.isStarred || isHovered) && !isSelected {
+                        Button {
+                            HapticsManager.shared.toggle()
+                            store.toggleStarDocument(docId: doc.id)
+                        } label: {
+                            RoweKineticIcon("star.fill", size: 10.5, isActive: doc.isStarred, reduceMotion: store.settings.reduceAnimations)
+                                .foregroundStyle(doc.isStarred ? .yellow : .white.opacity(0.85))
+                                .padding(5)
+                                .background(.ultraThinMaterial, in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(doc.isStarred ? "Unstar" : "Star")
                     }
                     if showSelectBadge {
                         Button {
@@ -764,6 +771,7 @@ struct AllDocsView: View {
                 .padding(8)
             }
             .scaleEffect(isDropTarget ? 1.02 : 1.0)
+            .roweTactileCard(isHovered: isHovered && !isDropTarget, reduceMotion: store.settings.reduceAnimations)
             .shadow(color: .black.opacity(isSelected ? 0.15 : 0.08), radius: 6, y: 2)
             .animation(CraftTheme.hoverEase(reduceMotion: store.settings.reduceAnimations), value: isHovered)
             .animation(CraftTheme.hoverEase(reduceMotion: store.settings.reduceAnimations), value: isSelected)

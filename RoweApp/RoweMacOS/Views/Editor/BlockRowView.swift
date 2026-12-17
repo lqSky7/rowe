@@ -547,9 +547,9 @@ struct BlockRowView: View, Equatable {
                 }
             } label: {
                 RoweIcon("arrowtriangle.right.fill", size: 9)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(block.isToggleExpanded ? Color.secondary : Color.accentColor)
                     .rotationEffect(.degrees(block.isToggleExpanded ? 90 : 0))
-                    .animation(.spring(response: 0.25, dampingFraction: 0.78), value: block.isToggleExpanded)
+                    .animation(RoweMotion.elasticBouncy(reduceMotion: reduceMotion), value: block.isToggleExpanded)
                     .frame(width: 18, height: 22)
                     .contentShape(Rectangle())
             }

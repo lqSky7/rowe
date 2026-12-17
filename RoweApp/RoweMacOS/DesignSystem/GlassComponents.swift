@@ -272,7 +272,7 @@ struct LiquidGlassSegmentedControl<Item: Hashable>: View {
                 .foregroundStyle(isSelected ? .primary : .secondary)
                 .lineLimit(1)
         case .symbol(let name, let accLabel):
-            RoweIcon(name, size: 15)
+            RoweKineticIcon(name, size: 15, isActive: isSelected)
                 .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
                 .foregroundStyle(isSelected ? .primary : .secondary)
                 .accessibilityLabel(accLabel ?? name)

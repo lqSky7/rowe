@@ -18,6 +18,7 @@ struct IOSExpandableSearchBar: View {
 
     @State private var searchText: String = ""
     @State private var focusTask: Task<Void, Never>?
+    @State private var didGainInitialFocus: Bool = false
     @FocusState private var isFocused: Bool
 
     private let searchBarHeight: CGFloat = 48
@@ -105,10 +106,18 @@ struct IOSExpandableSearchBar: View {
                         isFocused = true
                     }
                 } else {
+                    didGainInitialFocus = false
                     isFocused = false
                     if !searchText.isEmpty {
                         searchText = ""
                     }
+                }
+            }
+            .onChange(of: isFocused) { _, focused in
+                if focused {
+                    didGainInitialFocus = true
+                } else if isExpanded && didGainInitialFocus {
+                    onCollapse()
                 }
             }
             .onChange(of: searchText) { _, newValue in
@@ -336,7 +345,7 @@ struct IOSExpandableSearchBar: View {
             action()
         } label: {
             HStack(spacing: 12) {
-                RoweIcon(icon, size: 14, weight: .medium)
+                RoweKineticIcon(icon, size: 14, weight: .medium, isActive: isExpanded, reduceMotion: reduceMotion)
                     .foregroundStyle(isPrimaryScope ? resolvedAccent : .secondary)
                     .frame(width: 28, height: 28)
                     .background(

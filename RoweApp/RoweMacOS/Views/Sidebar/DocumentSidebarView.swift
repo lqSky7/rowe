@@ -40,6 +40,8 @@ struct DocumentSidebarView: View {
     @State private var currentMatchIndex: Int = 0
     @State private var showFindOptionsPopover = false
     @State private var showTabsDrawer = false
+    @Namespace private var tocHoverNS
+    @State private var hoveredHeadingId: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -83,6 +85,7 @@ struct DocumentSidebarView: View {
                 .padding(.horizontal, 14)
                 .padding(.bottom, 16)
             }
+            .animation(RoweMotion.pillGlide(reduceMotion: store.settings.reduceAnimations), value: selectedTab)
 
             Spacer(minLength: 0)
         }
@@ -150,10 +153,23 @@ struct DocumentSidebarView: View {
                             Spacer()
                         }
                         .padding(.leading, block.textStyle == .heading ? 12 : (block.textStyle == .subtitle ? 6 : 0))
-                        .padding(.vertical, 3)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 4)
+                        .background {
+                            if hoveredHeadingId == block.id {
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(Color.primary.opacity(0.06))
+                                    .matchedGeometryEffect(id: "tocHoverPill", in: tocHoverNS)
+                            }
+                        }
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .onHover { hovering in
+                        withAnimation(RoweMotion.pillGlide(reduceMotion: store.settings.reduceAnimations)) {
+                            hoveredHeadingId = hovering ? block.id : (hoveredHeadingId == block.id ? nil : hoveredHeadingId)
+                        }
+                    }
                 }
             }
         }

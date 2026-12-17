@@ -25,6 +25,8 @@ struct RightInspectorView: View {
     @State private var infoSubTab: InfoSubTab = .pageInfo
     @State private var insertSearchText: String = ""
     @State private var showWashiGallery = false
+    @State private var hoveredTileLabel: String? = nil
+    @State private var tileTriggers: [String: Int] = [:]
 
     private var activeBlock: Block? {
         guard let id = store.activeBlockId else { return document.blocks.first }
@@ -134,7 +136,7 @@ struct RightInspectorView: View {
                             .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75)
                     )
                     .overlay(
-                        RoweIcon(icon, size: 16, weight: .medium)
+                        RoweKineticIcon(icon, size: 16, weight: .medium, trigger: tileTriggers[label, default: 0], reduceMotion: store.settings.reduceAnimations)
                             .foregroundStyle(.primary)
                     )
                 Text(label)
@@ -145,6 +147,13 @@ struct RightInspectorView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(RowePressScaleButtonStyle())
+        .roweTactileCard(isHovered: hoveredTileLabel == label, reduceMotion: store.settings.reduceAnimations)
+        .onHover { hovering in
+            hoveredTileLabel = hovering ? label : (hoveredTileLabel == label ? nil : hoveredTileLabel)
+            if hovering {
+                tileTriggers[label, default: 0] += 1
+            }
+        }
     }
 
     // MARK: - Format Tab

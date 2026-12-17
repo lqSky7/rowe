@@ -451,6 +451,7 @@ struct IOSHomeView: View {
                 onRequestPermanentDelete: { doc in
                     docPendingPermanentDelete = doc
                 },
+                zoomNamespace: zoomNamespace,
                 onPinchInProgress: { progress in
                     pinchToOverviewProgress = progress
                 },

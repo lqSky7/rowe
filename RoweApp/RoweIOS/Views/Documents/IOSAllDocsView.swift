@@ -163,7 +163,8 @@ struct IOSAllDocsView: View {
                     },
                     onRequestPermanentDelete: { doc in
                         docPendingPermanentDelete = doc
-                    }
+                    },
+                    zoomNamespace: zoomNamespace
                 )
             } else {
                 docsScrollContent(docs: docs, isSearching: isSearching)
