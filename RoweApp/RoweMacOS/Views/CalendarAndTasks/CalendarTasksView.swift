@@ -48,7 +48,27 @@ struct CalendarTasksView: View {
                 .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: store.isLeftSidebarVisible)
 
             ScrollView {
+                let bucketed = tasksBucketedByDay()
+                let todayStart = calendar.startOfDay(for: Date())
+                let todayTasksUnique: [ResolvedTaskItem] = {
+                    var seen: Set<String> = []
+                    return (bucketed[todayStart] ?? []).filter { seen.insert($0.block.id).inserted }
+                }()
+                let todayCompletedCount = todayTasksUnique.filter { ($0.block.task?.state ?? .pending) != .pending }.count
+                let todayRemainingCount = todayTasksUnique.count - todayCompletedCount
+
                 LazyVStack(alignment: .leading, spacing: 18) {
+                    DailyTaskSummaryHeader(
+                        completedCount: todayCompletedCount,
+                        remainingCount: todayRemainingCount,
+                        fontSize: 21,
+                        ringSize: 46,
+                        reduceMotion: reduceMotion
+                    )
+                    .padding(.horizontal, 18)
+                    .padding(.top, 2)
+                    .padding(.bottom, 4)
+
                     Button {
                         HapticsManager.shared.tap()
                         withAnimation(.easeInOut(duration: 0.22)) {
@@ -68,7 +88,6 @@ struct CalendarTasksView: View {
                     .transaction { $0.animation = nil }
                     .padding(.leading, 18)
 
-                    let bucketed = tasksBucketedByDay()
                     ForEach(visibleDays, id: \.self) { day in
                         dayCard(for: day, tasks: bucketed[day] ?? [])
                     }

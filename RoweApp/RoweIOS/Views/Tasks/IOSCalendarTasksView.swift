@@ -84,6 +84,24 @@ struct IOSCalendarTasksView: View {
                     if mode == .calendar {
                         let cal = Calendar.current
                         let buckets = tasksBucketedByDay()
+                        let todayStart = cal.startOfDay(for: Date())
+                        let todayTasksUnique: [ResolvedTaskItem] = {
+                            var seen: Set<String> = []
+                            return (buckets[todayStart] ?? []).filter { seen.insert($0.block.id).inserted }
+                        }()
+                        let todayCompletedCount = todayTasksUnique.filter { ($0.block.task?.state ?? .pending) != .pending }.count
+                        let todayRemainingCount = todayTasksUnique.count - todayCompletedCount
+
+                        DailyTaskSummaryHeader(
+                            completedCount: todayCompletedCount,
+                            remainingCount: todayRemainingCount,
+                            fontSize: 20,
+                            ringSize: 48,
+                            reduceMotion: reduceMotion
+                        )
+                        .padding(.horizontal, 18)
+                        .padding(.top, 4)
+
                         LazyVStack(alignment: .leading, spacing: 34) {
                             ForEach(visibleDays, id: \.self) { day in
                                 daySection(for: day, dayTasks: buckets[cal.startOfDay(for: day)] ?? [])

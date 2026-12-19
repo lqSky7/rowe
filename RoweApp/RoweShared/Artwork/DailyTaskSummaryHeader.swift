@@ -1,0 +1,192 @@
+import SwiftUI
+
+/// Compact inline summary header for the Calendar Tasks view (macOS & iOS):
+/// "You have [calendar icon] X completed / and [checklist icon] Y tasks today"
+/// paired with a circular total/progress ring on the trailing edge.
+public struct DailyTaskSummaryHeader: View {
+    public let completedCount: Int
+    public let remainingCount: Int
+    public var fontSize: CGFloat = 20
+    public var ringSize: CGFloat = 48
+    public var reduceMotion: Bool = false
+
+    public init(
+        completedCount: Int,
+        remainingCount: Int,
+        fontSize: CGFloat = 20,
+        ringSize: CGFloat = 48,
+        reduceMotion: Bool = false
+    ) {
+        self.completedCount = max(0, completedCount)
+        self.remainingCount = max(0, remainingCount)
+        self.fontSize = fontSize
+        self.ringSize = ringSize
+        self.reduceMotion = reduceMotion
+    }
+
+    private var totalCount: Int {
+        completedCount + remainingCount
+    }
+
+    private var progress: CGFloat {
+        guard totalCount > 0 else { return 0 }
+        return min(1, max(0, CGFloat(completedCount) / CGFloat(totalCount)))
+    }
+
+    private var remainingWord: String {
+        remainingCount == 1 ? "task" : "tasks"
+    }
+
+    private var iconSize: CGFloat {
+        round(fontSize * 1.05)
+    }
+
+    private let warmAmber = Color(red: 0.99, green: 0.62, blue: 0.28)
+    private let skyCyan = Color(red: 0.36, green: 0.78, blue: 0.92)
+    private let ringGreen = Color(red: 0.26, green: 0.80, blue: 0.45)
+
+    public var body: some View {
+        HStack(alignment: .center, spacing: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .center, spacing: 7) {
+                    Text("You have")
+                        .font(.system(size: fontSize, weight: .regular))
+                        .foregroundStyle(.secondary)
+
+                    CalendarCompletedIcon(color: warmAmber)
+                        .frame(width: iconSize, height: iconSize)
+
+                    Text("\(completedCount) completed")
+                        .font(.system(size: fontSize, weight: .bold))
+                        .foregroundStyle(.primary)
+                        .contentTransition(.numericText())
+                }
+
+                HStack(alignment: .center, spacing: 7) {
+                    Text("and")
+                        .font(.system(size: fontSize, weight: .regular))
+                        .foregroundStyle(.secondary)
+
+                    ChecklistRemainingIcon(color: skyCyan)
+                        .frame(width: iconSize, height: iconSize)
+
+                    Text("\(remainingCount) \(remainingWord)")
+                        .font(.system(size: fontSize, weight: .bold))
+                        .foregroundStyle(.primary)
+                        .contentTransition(.numericText())
+
+                    Text("today")
+                        .font(.system(size: fontSize, weight: .regular))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+
+            Spacer(minLength: 8)
+
+            ZStack {
+                Circle()
+                    .stroke(Color.primary.opacity(0.11), lineWidth: 3.5)
+
+                Circle()
+                    .trim(from: 0, to: progress)
+                    .stroke(
+                        ringGreen,
+                        style: StrokeStyle(lineWidth: 3.5, lineCap: .round)
+                    )
+                    .rotationEffect(.degrees(-90))
+
+                Text("\(totalCount)")
+                    .font(.system(size: round(ringSize * 0.37), weight: .semibold, design: .rounded))
+                    .foregroundStyle(.primary)
+                    .contentTransition(.numericText())
+            }
+            .frame(width: ringSize, height: ringSize)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(completedCount) of \(totalCount) tasks completed today")
+        }
+        .animation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.82), value: completedCount)
+        .animation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.82), value: remainingCount)
+    }
+}
+
+private struct CalendarCompletedIcon: View {
+    let color: Color
+
+    var body: some View {
+        Canvas { ctx, size in
+            let w = size.width
+            let h = size.height
+            let line = max(1.5, w * 0.088)
+            let style = StrokeStyle(lineWidth: line, lineCap: .round, lineJoin: .round)
+
+            let bodyRect = CGRect(x: w * 0.10, y: h * 0.20, width: w * 0.78, height: h * 0.68)
+            ctx.stroke(
+                Path(roundedRect: bodyRect, cornerRadius: w * 0.16),
+                with: .color(color),
+                style: style
+            )
+
+            // Top binding pegs
+            var pegs = Path()
+            pegs.move(to: CGPoint(x: w * 0.32, y: h * 0.10))
+            pegs.addLine(to: CGPoint(x: w * 0.32, y: h * 0.26))
+            pegs.move(to: CGPoint(x: w * 0.66, y: h * 0.10))
+            pegs.addLine(to: CGPoint(x: w * 0.66, y: h * 0.26))
+            ctx.stroke(pegs, with: .color(color), style: style)
+
+            // Header divider line
+            var header = Path()
+            header.move(to: CGPoint(x: w * 0.10, y: h * 0.40))
+            header.addLine(to: CGPoint(x: w * 0.88, y: h * 0.40))
+            ctx.stroke(header, with: .color(color), style: style)
+
+            // Crisp checkmark inside body
+            var check = Path()
+            check.move(to: CGPoint(x: w * 0.32, y: h * 0.63))
+            check.addLine(to: CGPoint(x: w * 0.45, y: h * 0.75))
+            check.addLine(to: CGPoint(x: w * 0.68, y: h * 0.53))
+            ctx.stroke(check, with: .color(color), style: style)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+private struct ChecklistRemainingIcon: View {
+    let color: Color
+
+    var body: some View {
+        Canvas { ctx, size in
+            let w = size.width
+            let h = size.height
+            let line = max(1.5, w * 0.088)
+            let style = StrokeStyle(lineWidth: line, lineCap: .round, lineJoin: .round)
+
+            let box = CGRect(x: w * 0.10, y: h * 0.12, width: w * 0.80, height: h * 0.76)
+            ctx.stroke(
+                Path(roundedRect: box, cornerRadius: w * 0.20),
+                with: .color(color),
+                style: style
+            )
+
+            // Row 1 check + line
+            var r1 = Path()
+            r1.move(to: CGPoint(x: w * 0.26, y: h * 0.39))
+            r1.addLine(to: CGPoint(x: w * 0.34, y: h * 0.46))
+            r1.addLine(to: CGPoint(x: w * 0.45, y: h * 0.33))
+            r1.move(to: CGPoint(x: w * 0.55, y: h * 0.40))
+            r1.addLine(to: CGPoint(x: w * 0.74, y: h * 0.40))
+            ctx.stroke(r1, with: .color(color), style: style)
+
+            // Row 2 check + line
+            var r2 = Path()
+            r2.move(to: CGPoint(x: w * 0.26, y: h * 0.63))
+            r2.addLine(to: CGPoint(x: w * 0.34, y: h * 0.70))
+            r2.addLine(to: CGPoint(x: w * 0.45, y: h * 0.57))
+            r2.move(to: CGPoint(x: w * 0.55, y: h * 0.64))
+            r2.addLine(to: CGPoint(x: w * 0.74, y: h * 0.64))
+            ctx.stroke(r2, with: .color(color), style: style)
+        }
+        .accessibilityHidden(true)
+    }
+}
