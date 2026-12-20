@@ -63,6 +63,7 @@ struct SettingsView: View {
                     Text(selectedCategory.rawValue)
                         .font(.system(size: 15, weight: .semibold))
                     Spacer()
+                    settingsMascotHeaderBadge
                 }
                 .padding(.horizontal, 20)
                 .padding(.vertical, 14)
@@ -155,6 +156,7 @@ struct SettingsView: View {
             withAnimation(RoweMotion.pillGlide(reduceMotion: store.settings.reduceAnimations)) {
                 store.selectedSettingsSectionId = cat.rawValue
             }
+            RoweMascotReactionBus.shared.reactSettingCategorySelected(cat.rawValue)
         } label: {
             HStack(spacing: 9) {
                 RoweKineticIcon(
@@ -352,7 +354,10 @@ struct SettingsView: View {
         RoweAnimatedThemePicker(
             selection: Binding(
                 get: { store.settings.appearanceMode },
-                set: { mode in store.updateSettings { $0.appearanceMode = mode } }
+                set: { mode in
+                    store.updateSettings { $0.appearanceMode = mode }
+                    RoweMascotReactionBus.shared.reactSettingPicker("Appearance", value: mode.rawValue)
+                }
             ),
             accentColor: accent,
             isCompactMobile: false,
@@ -371,7 +376,10 @@ struct SettingsView: View {
             RoweInkDropletAccentPicker(
                 selection: Binding(
                     get: { store.settings.accentColor },
-                    set: { choice in store.updateSettings { $0.accentColor = choice } }
+                    set: { choice in
+                        store.updateSettings { $0.accentColor = choice }
+                        RoweMascotReactionBus.shared.reactSettingPicker("Accent", value: choice.rawValue)
+                    }
                 ),
                 reduceMotion: reduceMotion,
                 hapticEnabled: store.settings.enableHaptics
@@ -379,6 +387,22 @@ struct SettingsView: View {
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.05)))
+        }
+
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Mascot")
+                .font(.system(size: 13, weight: .semibold))
+            settingsCard {
+                BloubMascotCustomizationCard(
+                    settings: Binding(
+                        get: { store.settings },
+                        set: { updated in store.updateSettings { $0 = updated } }
+                    ),
+                    accentColor: accent,
+                    isDark: colorScheme == .dark,
+                    showSidebarToggle: true
+                )
+            }
         }
 
         VStack(alignment: .leading, spacing: 8) {
@@ -393,6 +417,7 @@ struct SettingsView: View {
                     set: { pack in
                         HapticsManager.shared.tap()
                         store.updateSettings { $0.iconPack = pack }
+                        RoweMascotReactionBus.shared.reactSettingPicker("Icon Pack", value: pack.rawValue)
                     }
                 ),
                 accentColor: Color(hex: store.settings.accentColor.resolvedHex(isDark: colorScheme == .dark))
@@ -452,6 +477,7 @@ struct SettingsView: View {
                             store.updateSettings { $0.enableSound = val }
                             SoundManager.shared.isEnabled = val
                             if val { SoundManager.shared.playComplete() }
+                            RoweMascotReactionBus.shared.reactSettingToggle("Sound", isOn: val)
                         }
                     ),
                     accentColor: accent,
@@ -469,6 +495,7 @@ struct SettingsView: View {
                             store.updateSettings { $0.enableHaptics = val }
                             HapticsManager.shared.isEnabled = val
                             if val { HapticsManager.shared.taskCrossOutBuzz() }
+                            RoweMascotReactionBus.shared.reactSettingToggle("Haptics", isOn: val)
                         }
                     ),
                     accentColor: accent,
@@ -488,7 +515,10 @@ struct SettingsView: View {
                     subtitle: "Hide the Classes view from the sidebar.",
                     isOn: Binding(
                         get: { store.settings.hideClassesTab },
-                        set: { val in store.updateSettings { $0.hideClassesTab = val } }
+                        set: { val in
+                            store.updateSettings { $0.hideClassesTab = val }
+                            RoweMascotReactionBus.shared.reactSettingToggle("Hide Classes", isOn: val)
+                        }
                     ),
                     accentColor: accent,
                     reduceMotion: reduceMotion,
@@ -501,7 +531,10 @@ struct SettingsView: View {
                     subtitle: "Hide the Calendar view from the sidebar.",
                     isOn: Binding(
                         get: { store.settings.hideCalendarTab },
-                        set: { val in store.updateSettings { $0.hideCalendarTab = val } }
+                        set: { val in
+                            store.updateSettings { $0.hideCalendarTab = val }
+                            RoweMascotReactionBus.shared.reactSettingToggle("Hide Calendar", isOn: val)
+                        }
                     ),
                     accentColor: accent,
                     reduceMotion: reduceMotion,
@@ -520,7 +553,10 @@ struct SettingsView: View {
                     subtitle: "Tint the surrounding sidebar and chrome with the active document's paper theme.",
                     isOn: Binding(
                         get: { store.settings.applyDocumentStyleToApp },
-                        set: { val in store.updateSettings { $0.applyDocumentStyleToApp = val } }
+                        set: { val in
+                            store.updateSettings { $0.applyDocumentStyleToApp = val }
+                            RoweMascotReactionBus.shared.reactSettingToggle("Document Style", isOn: val)
+                        }
                     ),
                     accentColor: accent,
                     reduceMotion: reduceMotion,
@@ -533,7 +569,10 @@ struct SettingsView: View {
                     subtitle: "Render images at full document width instead of compact thumbnails.",
                     isOn: Binding(
                         get: { store.settings.largeDocumentImages },
-                        set: { val in store.updateSettings { $0.largeDocumentImages = val } }
+                        set: { val in
+                            store.updateSettings { $0.largeDocumentImages = val }
+                            RoweMascotReactionBus.shared.reactSettingToggle("Large Images", isOn: val)
+                        }
                     ),
                     accentColor: accent,
                     reduceMotion: reduceMotion,
@@ -546,7 +585,10 @@ struct SettingsView: View {
                     subtitle: "Use Liquid Glass instead of Ultra-Thin Material for Habit Cards.",
                     isOn: Binding(
                         get: { store.settings.useLiquidGlassHabitCards },
-                        set: { val in store.updateSettings { $0.useLiquidGlassHabitCards = val } }
+                        set: { val in
+                            store.updateSettings { $0.useLiquidGlassHabitCards = val }
+                            RoweMascotReactionBus.shared.reactSettingToggle("Liquid Glass", isOn: val)
+                        }
                     ),
                     accentColor: accent,
                     reduceMotion: reduceMotion,
@@ -559,7 +601,10 @@ struct SettingsView: View {
                     subtitle: "Replace elastic springs and bounces with calm, direct transitions.",
                     isOn: Binding(
                         get: { store.settings.reduceAnimations },
-                        set: { val in store.updateSettings { $0.reduceAnimations = val } }
+                        set: { val in
+                            store.updateSettings { $0.reduceAnimations = val }
+                            RoweMascotReactionBus.shared.reactSettingToggle("Reduce Animations", isOn: val)
+                        }
                     ),
                     accentColor: accent,
                     reduceMotion: reduceMotion,
@@ -572,7 +617,10 @@ struct SettingsView: View {
                     subtitle: "Launch new tasks as refractive Liquid Glass droplets into your list.",
                     isOn: Binding(
                         get: { store.settings.crazyTaskComposeAnimation },
-                        set: { val in store.updateSettings { $0.crazyTaskComposeAnimation = val } }
+                        set: { val in
+                            store.updateSettings { $0.crazyTaskComposeAnimation = val }
+                            RoweMascotReactionBus.shared.reactSettingToggle("Crazy Compose", isOn: val)
+                        }
                     ),
                     accentColor: accent,
                     reduceMotion: reduceMotion,
@@ -585,7 +633,10 @@ struct SettingsView: View {
                     subtitle: "Sweep a shimmering rainbow wave across the workspace on sync.",
                     isOn: Binding(
                         get: { store.settings.crazySyncAnimation },
-                        set: { val in store.updateSettings { $0.crazySyncAnimation = val } }
+                        set: { val in
+                            store.updateSettings { $0.crazySyncAnimation = val }
+                            RoweMascotReactionBus.shared.reactSettingToggle("Crazy Sync", isOn: val)
+                        }
                     ),
                     accentColor: accent,
                     reduceMotion: reduceMotion,
@@ -641,43 +692,62 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Application Icon")
                 .font(.system(size: 13, weight: .semibold))
-            Text("Choose between Light and Dark macOS application icons.")
+            Text("Choose your macOS Dock icon or switch back to Rowe Legacy.")
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
-            HStack(spacing: 16) {
-                ForEach(RoweIconVariant.allCases) { variant in
-                    let isSelected = store.settings.selectedAppIconIndex == variant.rawValue
-                    Button {
-                        HapticsManager.shared.tap()
-                        store.updateSettings { $0.selectedAppIconIndex = variant.rawValue }
-                        RoweAppIconRenderer.applyDockIcon(
-                            variantIndex: variant.rawValue,
-                            accentHex: store.settings.accentColor.hex
-                        )
-                    } label: {
-                        VStack(spacing: 6) {
-                            RoweAppIconPreview(
-                                variant: variant,
-                                accentHex: store.settings.accentColor.hex,
-                                size: 54
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 12.5, style: .continuous)
-                                    .strokeBorder(isSelected ? Color.accentColor : Color.clear, lineWidth: 2.2)
-                                    .padding(-3)
-                            )
-                            Text(variant.label)
-                                .font(.system(size: 11.5, weight: isSelected ? .semibold : .regular))
-                                .foregroundStyle(isSelected ? .primary : .secondary)
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 16) {
+                    ForEach(RoweIconVariant.currentCases) { variant in
+                        appIconPickerButton(variant)
+                    }
+                }
+
+                Divider().opacity(0.25)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Rowe Legacy")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    HStack(spacing: 16) {
+                        ForEach(RoweIconVariant.legacyCases) { variant in
+                            appIconPickerButton(variant)
                         }
                     }
-                    .buttonStyle(.plain)
                 }
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.05)))
         }
+    }
+
+    private func appIconPickerButton(_ variant: RoweIconVariant) -> some View {
+        let isSelected = store.settings.selectedAppIconIndex == variant.rawValue
+        return Button {
+            HapticsManager.shared.tap()
+            store.updateSettings { $0.selectedAppIconIndex = variant.rawValue }
+            RoweAppIconRenderer.applyDockIcon(
+                variantIndex: variant.rawValue,
+                accentHex: store.settings.accentColor.hex
+            )
+        } label: {
+            VStack(spacing: 6) {
+                RoweAppIconPreview(
+                    variant: variant,
+                    accentHex: store.settings.accentColor.hex,
+                    size: 54
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12.5, style: .continuous)
+                        .strokeBorder(isSelected ? Color.accentColor : Color.clear, lineWidth: 2.2)
+                        .padding(-3)
+                )
+                Text(variant.shortLabel)
+                    .font(.system(size: 11.5, weight: isSelected ? .semibold : .regular))
+                    .foregroundStyle(isSelected ? .primary : .secondary)
+            }
+        }
+        .buttonStyle(.plain)
     }
 
     @ViewBuilder
@@ -706,7 +776,10 @@ struct SettingsView: View {
                         items: SearchMaxDepth.allCases,
                         selection: Binding(
                             get: { store.settings.searchMaxDepth },
-                            set: { depth in store.updateSettings { $0.searchMaxDepth = depth } }
+                            set: { depth in
+                                store.updateSettings { $0.searchMaxDepth = depth }
+                                RoweMascotReactionBus.shared.reactSettingPicker("Search Depth", value: depth.label)
+                            }
                         ),
                         height: 30,
                         title: \.label
@@ -724,6 +797,7 @@ struct SettingsView: View {
                         set: { val in
                             HapticsManager.shared.toggle()
                             store.updateSettings { $0.searchAutoDeepen = val }
+                            RoweMascotReactionBus.shared.reactSettingToggle("Search Auto-Deepen", isOn: val)
                         }
                     )
                 )
@@ -832,17 +906,26 @@ struct SettingsView: View {
         settingsCard {
             settingsToggleRow("Push Notifications", isOn: Binding(
                 get: { store.settings.pushNotificationsEnabled },
-                set: { val in store.updateSettings { $0.pushNotificationsEnabled = val } }
+                set: { val in
+                    store.updateSettings { $0.pushNotificationsEnabled = val }
+                    RoweMascotReactionBus.shared.reactSettingToggle("Push Notifications", isOn: val)
+                }
             ))
             Divider().opacity(0.25)
             settingsToggleRow("Email Notifications", isOn: Binding(
                 get: { store.settings.emailNotificationsEnabled },
-                set: { val in store.updateSettings { $0.emailNotificationsEnabled = val } }
+                set: { val in
+                    store.updateSettings { $0.emailNotificationsEnabled = val }
+                    RoweMascotReactionBus.shared.reactSettingToggle("Email Notifications", isOn: val)
+                }
             ))
             Divider().opacity(0.25)
             settingsToggleRow("Receive Daily Email", isOn: Binding(
                 get: { store.settings.dailyEmailEnabled },
-                set: { val in store.updateSettings { $0.dailyEmailEnabled = val } }
+                set: { val in
+                    store.updateSettings { $0.dailyEmailEnabled = val }
+                    RoweMascotReactionBus.shared.reactSettingToggle("Daily Email", isOn: val)
+                }
             ))
         }
     }
@@ -856,6 +939,7 @@ struct SettingsView: View {
             Divider().opacity(0.25)
             Button {
                 HapticsManager.shared.tap()
+                RoweMascotReactionBus.shared.reactSettingAction("Syncing now")
                 store.triggerSyncNow()
             } label: {
                 Label("Sync Now", systemImage: "arrow.triangle.2.circlepath")
@@ -887,6 +971,7 @@ struct SettingsView: View {
                     set: { enabled in
                         HapticsManager.shared.tap()
                         store.setSyncDiagnosticsEnabled(enabled)
+                        RoweMascotReactionBus.shared.reactSettingToggle("Diagnostics", isOn: enabled)
                     }
                 )
             )
@@ -895,6 +980,7 @@ struct SettingsView: View {
                 GlassPillButton("Copy Sync Logs", systemImage: "doc.on.doc") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(store.buildSyncDiagnosticLogText(), forType: .string)
+                    RoweMascotReactionBus.shared.reactSettingAction("Logs copied")
                 }
                 GlassPillButton("Reveal Log File", systemImage: "folder") {
                     if let url = store.exportSyncDiagnosticLogFile() {
@@ -903,6 +989,7 @@ struct SettingsView: View {
                 }
                 GlassPillButton("Clear Logs", systemImage: "trash") {
                     SyncDiagnosticLogger.shared.clear()
+                    RoweMascotReactionBus.shared.reactSettingAction("Logs cleared", isDestructive: true)
                 }
             }
         }
@@ -910,6 +997,7 @@ struct SettingsView: View {
         settingsCard {
             Button(role: .destructive) {
                 HapticsManager.shared.destructive()
+                RoweMascotReactionBus.shared.reactSettingAction("Resetting sync", isDestructive: true)
                 store.resetSync()
             } label: {
                 VStack(alignment: .leading, spacing: 3) {
@@ -1140,10 +1228,44 @@ struct SettingsView: View {
                     subtitle: "Walk through the welcome tour again",
                     icon: "sparkles"
                 ) {
+                    RoweMascotReactionBus.shared.reactSettingAction("Starting tour")
                     store.updateSettings { $0.hasCompletedOnboarding = false }
                 }
             }
         }
+    }
+
+    private var settingsMascotHeaderBadge: some View {
+        let reaction = RoweMascotReactionBus.shared.settingsReaction
+        let accent = Color(hex: store.settings.accentColor.resolvedHex(isDark: colorScheme == .dark))
+        let mascotColor = BloubMascotView.resolvedColor(for: store.settings.mascotColor, accent: accent, isDark: colorScheme == .dark)
+        return HStack(spacing: 8) {
+            if let caption = reaction.caption, !caption.isEmpty {
+                Text(caption)
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3.5)
+                    .background(Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.06)))
+                    .transition(.opacity.combined(with: .scale(scale: 0.88)))
+            }
+            BloubMascotView(
+                state: reaction.state,
+                expression: reaction.expression,
+                shape: store.settings.mascotShape,
+                style: store.settings.mascotStyle,
+                plushTransition: store.settings.mascotPlushTransition,
+                color: mascotColor,
+                size: 36,
+                reducedMotion: store.settings.reduceAnimations,
+                interactive: true
+            ) {
+                let pick = RoweMascotReactionBus.shared.reactSidebarTap()
+                RoweMascotReactionBus.shared.triggerSettings(state: pick.0, expression: pick.1, caption: pick.0.label, duration: 2.0, mirrorToSidebar: false)
+            }
+            .help("Bloub reacts to your settings changes")
+        }
+        .animation(store.settings.reduceAnimations ? nil : .spring(response: 0.30, dampingFraction: 0.82), value: reaction.caption)
     }
 
     private func aboutDisclosureRow(title: String, subtitle: String, icon: String, action: @escaping () -> Void) -> some View {

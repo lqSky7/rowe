@@ -1,0 +1,63 @@
+{
+  "fill": {
+    "linear-gradient": [
+      "extended-srgb:0.97647,0.81961,0.87451,1.00000",
+      "extended-srgb:0.90980,0.65490,0.74902,1.00000"
+    ]
+  },
+  "groups": [
+    {
+      "layers": [
+        {
+          "image-name": "rowe-mark.svg",
+          "name": "rowe-mark"
+        }
+      ],
+      "name": "Mark",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.4
+      },
+      "specular": true,
+      "translucency": {
+        "enabled": true,
+        "value": 0.2
+      }
+    },
+    {
+      "layers": [
+        {
+          "image-name": "glass-backdrop.svg",
+          "name": "glass-backdrop"
+        }
+      ],
+      "name": "Glass Background",
+      "shadow": {
+        "kind": "none",
+        "opacity": 0.0
+      },
+      "specular": true,
+      "translucency": {
+        "enabled": true,
+        "value": 0.55
+      }
+    }
+  ],
+  "supported-platforms": {
+    "circles": [
+      "watchOS"
+    ],
+    "squares": "shared"
+  },
+  "fill-specializations": [
+    {
+      "appearance": "dark",
+      "value": {
+        "linear-gradient": [
+          "extended-srgb:0.34902,0.18039,0.24314,1.00000",
+          "extended-srgb:0.17647,0.08627,0.12157,1.00000"
+        ]
+      }
+    }
+  ]
+}

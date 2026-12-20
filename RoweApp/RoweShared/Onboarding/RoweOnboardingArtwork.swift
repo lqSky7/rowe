@@ -355,8 +355,8 @@ public final class OnboardingCursorState {
     public init() {}
 }
 
-/// Cute ChatGPT-dots inspired monochrome Liquid Glass companion that smoothly follows the user's cursor,
-/// blinks naturally, tilts with parallax, reacts to clicks/taps, and hides its eyes on password fields.
+/// Native SwiftUI Bloub onboarding mascot (powered by @meowsora/bloub) replacing the legacy dots orb.
+/// Supports all 15 Bloub states and 16 expressions, interactive taps, hover tracking, and password privacy mode.
 public struct RoweOnboardingMascotView: View {
     @Environment(\.colorScheme) private var colorScheme
     public var mood: RoweMascotMood
@@ -364,273 +364,124 @@ public struct RoweOnboardingMascotView: View {
     public var cursorState: OnboardingCursorState?
     public var size: CGFloat
     public var reduceAnimations: Bool
+    public var stateOverride: BloubStateId?
+    public var expressionOverride: BloubExpressionId?
+    public var shape: BloubShapeId
+    public var style: BloubRenderStyle
+    public var accentColor: Color?
 
-    @State private var isBlinking = false
-    @State private var isHovered = false
-    @State private var bounceScale: CGFloat = 1.0
-    @State private var winkToggle = false
-    @State private var idleLook: CGPoint = .zero
-    @State private var orbitPhase: Double = 0
-    @State private var sparklePulse = false
+    @State private var tapOverrideState: BloubStateId?
+    @State private var tapOverrideExpression: BloubExpressionId?
+    @State private var tapResetTask: Task<Void, Never>?
+    @State private var tapIndex: Int = 0
 
     public init(
         mood: RoweMascotMood = .curious,
         cursorNormalized: CGPoint = .zero,
         cursorState: OnboardingCursorState? = nil,
         size: CGFloat = 86,
-        reduceAnimations: Bool = false
+        reduceAnimations: Bool = false,
+        stateOverride: BloubStateId? = nil,
+        expressionOverride: BloubExpressionId? = nil,
+        shape: BloubShapeId = .circle,
+        style: BloubRenderStyle = .plush,
+        accentColor: Color? = nil
     ) {
         self.mood = mood
         self.cursorNormalized = cursorNormalized
         self.cursorState = cursorState
         self.size = size
         self.reduceAnimations = reduceAnimations
+        self.stateOverride = stateOverride
+        self.expressionOverride = expressionOverride
+        self.shape = shape
+        self.style = style
+        self.accentColor = accentColor
     }
 
-    private var effectiveLook: CGPoint {
-        #if os(macOS)
-        let raw = cursorState?.normalized ?? cursorNormalized
-        let x = max(-1, min(1, raw.x))
-        let y = max(-1, min(1, raw.y))
-        return CGPoint(x: x, y: y)
-        #else
-        return idleLook
-        #endif
-    }
-
-    private var orbFill: LinearGradient {
-        if colorScheme == .dark {
-            return LinearGradient(
-                colors: [Color(white: 0.98), Color(white: 0.80)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-        } else {
-            return LinearGradient(
-                colors: [Color(white: 0.19), Color(white: 0.08)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
+    private var mappedStateAndExpression: (BloubStateId, BloubExpressionId) {
+        if let s = tapOverrideState, let e = tapOverrideExpression {
+            return (s, e)
+        }
+        if let s = stateOverride {
+            return (s, expressionOverride ?? defaultExpression(for: mood))
+        }
+        switch mood {
+        case .curious:
+            return (.idle, expressionOverride ?? .curious)
+        case .excited:
+            return (.wide, expressionOverride ?? .excited)
+        case .secretive:
+            return (.wink, expressionOverride ?? .wary)
+        case .hopeful:
+            return (.swirl, expressionOverride ?? .attentive)
+        case .helper:
+            return (.play, expressionOverride ?? .happy)
+        case .celebrating:
+            return (.orbit, expressionOverride ?? .proud)
+        case .shyPassword:
+            return (.idle, .shy)
         }
     }
 
-    private var eyeColor: Color {
-        colorScheme == .dark ? Color(white: 0.10) : Color(white: 0.98)
+    private func defaultExpression(for mood: RoweMascotMood) -> BloubExpressionId {
+        switch mood {
+        case .curious: return .curious
+        case .excited: return .excited
+        case .secretive: return .wary
+        case .hopeful: return .attentive
+        case .helper: return .happy
+        case .celebrating: return .proud
+        case .shyPassword: return .shy
+        }
     }
 
-    private var satelliteColor: Color {
-        colorScheme == .dark ? Color.white.opacity(0.72) : Color.primary.opacity(0.62)
+    private var resolvedColor: Color {
+        if let accentColor { return accentColor }
+        return colorScheme == .dark
+            ? Color(red: 0.62, green: 0.56, blue: 0.96)
+            : Color(red: 0.48, green: 0.40, blue: 0.92)
     }
 
     public var body: some View {
-        let eyeOffsetX = effectiveLook.x * size * 0.095
-        let eyeOffsetY = effectiveLook.y * size * 0.075
-        let bodyShiftX = effectiveLook.x * size * 0.032
-        let bodyShiftY = effectiveLook.y * size * 0.024
-        let tiltDeg = Double(effectiveLook.x) * (mood == .secretive ? 9.0 : 5.5)
-
-        ZStack {
-            // 3 orbiting mini satellite dots
-            if !reduceAnimations {
-                satelliteDot(radius: size * 0.62, angle: orbitPhase, dotSize: size * 0.13)
-                satelliteDot(radius: size * 0.70, angle: orbitPhase * 0.75 + 2.2, dotSize: size * 0.085)
-                satelliteDot(radius: size * 0.56, angle: -orbitPhase * 0.6 + 4.3, dotSize: size * 0.105)
-            } else {
-                satelliteDot(radius: size * 0.62, angle: 0.6, dotSize: size * 0.12)
-                satelliteDot(radius: size * 0.66, angle: 2.8, dotSize: size * 0.085)
-            }
-
-            // Celebration sparkle dots
-            if mood == .celebrating || sparklePulse {
-                ForEach(0..<4, id: \.self) { idx in
-                    let angle = Double(idx) * (.pi / 2.0) + .pi / 4.0
-                    let r = size * (sparklePulse ? 0.78 : 0.68)
-                    Circle()
-                        .fill(Color.primary.opacity(0.65))
-                        .frame(width: size * 0.07, height: size * 0.07)
-                        .offset(
-                            x: CGFloat(cos(angle)) * r,
-                            y: CGFloat(sin(angle)) * r - (sparklePulse ? 6 : 0)
-                        )
-                        .transition(.scale.combined(with: .opacity))
-                }
-            }
-
-            // Main organic dot/orb body
-            ZStack {
-                Circle()
-                    .fill(orbFill)
-                    .frame(width: size, height: size)
-                    .overlay(
-                        Circle()
-                            .strokeBorder(
-                                LinearGradient(
-                                    colors: [
-                                        Color.white.opacity(colorScheme == .dark ? 0.65 : 0.35),
-                                        Color.clear
-                                    ],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                ),
-                                lineWidth: max(1.0, size * 0.025)
-                            )
-                    )
-                    .shadow(
-                        color: Color.black.opacity(colorScheme == .dark ? 0.38 : 0.18),
-                        radius: size * 0.18,
-                        y: size * 0.09
-                    )
-
-                // Cute blush dots when hiding eyes on password field
-                if mood == .shyPassword {
-                    HStack(spacing: size * 0.42) {
-                        Circle()
-                            .fill(Color(red: 1.0, green: 0.56, blue: 0.62).opacity(0.55))
-                            .frame(width: size * 0.13, height: size * 0.10)
-                        Circle()
-                            .fill(Color(red: 1.0, green: 0.56, blue: 0.62).opacity(0.55))
-                            .frame(width: size * 0.13, height: size * 0.10)
-                    }
-                    .offset(y: size * 0.12)
-                    .transition(.opacity.combined(with: .scale(scale: 0.7)))
-                }
-
-                // Expressive eyes
-                HStack(spacing: size * 0.19) {
-                    eyeView(isLeft: true)
-                    eyeView(isLeft: false)
-                }
-                .offset(x: eyeOffsetX, y: eyeOffsetY - size * 0.02)
-                .animation(.spring(response: 0.24, dampingFraction: 0.74), value: eyeOffsetX)
-                .animation(.spring(response: 0.24, dampingFraction: 0.74), value: eyeOffsetY)
-            }
-            .offset(
-                x: bodyShiftX,
-                y: bodyShiftY + (mood == .celebrating ? -size * 0.04 : 0)
-            )
-            .rotationEffect(.degrees(tiltDeg))
-            .scaleEffect(bounceScale * (isHovered ? 1.06 : 1.0))
-            .animation(.spring(response: 0.30, dampingFraction: 0.66), value: bounceScale)
-            .animation(.spring(response: 0.28, dampingFraction: 0.72), value: isHovered)
-            .animation(.spring(response: 0.28, dampingFraction: 0.76), value: mood)
-            .animation(.spring(response: 0.28, dampingFraction: 0.76), value: tiltDeg)
-        }
-        .frame(width: size * 1.4, height: size * 1.25)
-        .contentShape(Circle())
-        #if os(macOS)
-        .onHover { hovering in
-            isHovered = hovering
-        }
-        #endif
-        .onTapGesture {
+        let pair = mappedStateAndExpression
+        BloubMascotView(
+            state: pair.0,
+            expression: pair.1,
+            shape: shape,
+            style: style,
+            plushTransition: .pop,
+            color: resolvedColor,
+            size: size * 1.28,
+            reducedMotion: reduceAnimations,
+            interactive: true
+        ) {
             triggerPlayfulTap()
-        }
-        .onAppear {
-            if !reduceAnimations {
-                withAnimation(.linear(duration: 9.0).repeatForever(autoreverses: false)) {
-                    orbitPhase = .pi * 2.0
-                }
-            }
-        }
-        .task(id: reduceAnimations) {
-            guard !reduceAnimations else { return }
-            while !Task.isCancelled {
-                let wait = Double.random(in: 3.1...4.9)
-                try? await Task.sleep(for: .seconds(wait))
-                guard !Task.isCancelled else { break }
-                if mood != .shyPassword && mood != .celebrating {
-                    withAnimation(.easeInOut(duration: 0.09)) { isBlinking = true }
-                    try? await Task.sleep(for: .milliseconds(120))
-                    withAnimation(.spring(response: 0.18, dampingFraction: 0.75)) { isBlinking = false }
-                }
-                #if !os(macOS)
-                withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) {
-                    idleLook = CGPoint(x: Double.random(in: -0.7...0.7), y: Double.random(in: -0.4...0.4))
-                }
-                #endif
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func satelliteDot(radius: CGFloat, angle: Double, dotSize: CGFloat) -> some View {
-        Circle()
-            .fill(satelliteColor)
-            .frame(width: dotSize, height: dotSize)
-            .offset(
-                x: CGFloat(cos(angle)) * radius,
-                y: CGFloat(sin(angle)) * radius * 0.78
-            )
-    }
-
-    @ViewBuilder
-    private func eyeView(isLeft: Bool) -> some View {
-        let eyeW = size * 0.135
-        let eyeH = size * 0.185
-
-        if mood == .shyPassword {
-            // Closed downward curved arc (not peeking!)
-            Capsule()
-                .fill(eyeColor)
-                .frame(width: eyeW * 1.15, height: max(2.5, size * 0.04))
-                .offset(y: size * 0.02)
-        } else if mood == .celebrating {
-            // Happy upward crescent
-            ArcEyeShape()
-                .stroke(eyeColor, style: StrokeStyle(lineWidth: max(2.6, size * 0.045), lineCap: .round))
-                .frame(width: eyeW * 1.25, height: eyeH * 0.55)
-        } else if (mood == .secretive || winkToggle) && !isLeft {
-            // Playful wink
-            Capsule()
-                .fill(eyeColor)
-                .frame(width: eyeW * 1.1, height: max(2.5, size * 0.04))
-        } else {
-            // Expressive glossy dot eye
-            Capsule()
-                .fill(eyeColor)
-                .frame(
-                    width: eyeW,
-                    height: isBlinking ? max(2.5, size * 0.03) : (mood == .excited ? eyeH * 1.12 : eyeH)
-                )
-                .overlay(alignment: .topTrailing) {
-                    if !isBlinking {
-                        Circle()
-                            .fill(colorScheme == .dark ? Color.white.opacity(0.65) : Color.black.opacity(0.28))
-                            .frame(width: eyeW * 0.34, height: eyeW * 0.34)
-                            .offset(x: -eyeW * 0.16, y: eyeH * 0.18)
-                    }
-                }
         }
     }
 
     private func triggerPlayfulTap() {
-        withAnimation(.spring(response: 0.18, dampingFraction: 0.45)) {
-            bounceScale = 0.86
-            winkToggle = true
-            sparklePulse = true
+        let reactions: [(BloubStateId, BloubExpressionId)] = [
+            (.wink, .laughing),
+            (.burst, .excited),
+            (.swirl, .happy),
+            (.comet, .proud),
+            (.play, .excited),
+            (.egg, .curious),
+            (.hexagon, .attentive),
+            (.notify, .surprised),
+            (.orbit, .proud),
+        ]
+        let pick = reactions[tapIndex % reactions.count]
+        tapIndex += 1
+        tapOverrideState = pick.0
+        tapOverrideExpression = pick.1
+        tapResetTask?.cancel()
+        tapResetTask = Task {
+            try? await Task.sleep(for: .seconds(2.2))
+            guard !Task.isCancelled else { return }
+            tapOverrideState = nil
+            tapOverrideExpression = nil
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
-            withAnimation(.spring(response: 0.32, dampingFraction: 0.52)) {
-                bounceScale = 1.0
-            }
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.52) {
-            withAnimation(.easeOut(duration: 0.25)) {
-                winkToggle = false
-                sparklePulse = false
-            }
-        }
-    }
-}
-
-private struct ArcEyeShape: Shape {
-    func path(in rect: CGRect) -> Path {
-        var p = Path()
-        p.move(to: CGPoint(x: rect.minX, y: rect.maxY))
-        p.addQuadCurve(
-            to: CGPoint(x: rect.maxX, y: rect.maxY),
-            control: CGPoint(x: rect.midX, y: rect.minY - rect.height * 0.35)
-        )
-        return p
     }
 }

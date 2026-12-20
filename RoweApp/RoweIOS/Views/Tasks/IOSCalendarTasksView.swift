@@ -97,7 +97,15 @@ struct IOSCalendarTasksView: View {
                             remainingCount: todayRemainingCount,
                             fontSize: 20,
                             ringSize: 48,
-                            reduceMotion: reduceMotion
+                            reduceMotion: reduceMotion,
+                            mascotShape: store.settings.mascotShape,
+                            mascotStyle: store.settings.mascotStyle,
+                            mascotPlushTransition: store.settings.mascotPlushTransition,
+                            mascotColor: BloubMascotView.resolvedColor(
+                                for: store.settings.mascotColor,
+                                accent: selectedAccent,
+                                isDark: colorScheme == .dark
+                            )
                         )
                         .padding(.horizontal, 18)
                         .padding(.top, 4)
@@ -359,6 +367,7 @@ struct IOSCalendarTasksView: View {
                             withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
                                 store.reorderOrRescheduleTask(sourceBlockId: sourceId, targetBlockId: item.block.id, targetDay: day)
                             }
+                            RoweMascotReactionBus.shared.reactTaskRescheduled()
                             dropTargetedTaskId = nil
                             return true
                         } isTargeted: { targeted in
@@ -449,6 +458,7 @@ struct IOSCalendarTasksView: View {
                             withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
                                 store.reorderOrRescheduleTask(sourceBlockId: sourceId, targetBlockId: item.block.id, targetDay: day)
                             }
+                            RoweMascotReactionBus.shared.reactTaskRescheduled()
                             dropTargetedTaskId = nil
                             return true
                         } isTargeted: { targeted in
@@ -567,6 +577,7 @@ struct IOSCalendarTasksView: View {
             withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
                 store.reorderOrRescheduleTask(sourceBlockId: sourceId, targetBlockId: nil, targetDay: day)
             }
+            RoweMascotReactionBus.shared.reactTaskRescheduled()
             dropTargetedDay = nil
             return true
         } isTargeted: { targeted in
@@ -586,6 +597,7 @@ struct IOSCalendarTasksView: View {
         if !wasCompleted {
             lingeringHabitKeys.insert(lingerKey)
             store.toggleHabitCompletion(id: habitDoc.id, on: day)
+            RoweMascotReactionBus.shared.reactHabitCompleted()
             habitLingerTimers[lingerKey] = Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 1_100_000_000)
                 guard !Task.isCancelled else { return }
@@ -608,6 +620,7 @@ struct IOSCalendarTasksView: View {
         habitLingerTimers[lingerKey]?.cancel()
         lingeringHabitKeys.insert(lingerKey)
         store.setHabitLog(id: habitDoc.id, on: day, isCompleted: true, note: note)
+        RoweMascotReactionBus.shared.reactHabitCompleted()
         habitLingerTimers[lingerKey] = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 1_100_000_000)
             guard !Task.isCancelled else { return }
@@ -736,11 +749,20 @@ struct IOSCalendarTasksView: View {
                 lingeringTaskIds.remove(id)
                 store.setTaskState(docId: item.documentId, blockId: id, state: newState)
             }
+            RoweMascotReactionBus.shared.reactTaskUncompleted()
             return
         }
 
         lingeringTaskIds.insert(id)
         store.setTaskState(docId: item.documentId, blockId: id, state: newState)
+        if newState == .canceled {
+            RoweMascotReactionBus.shared.reactTaskCanceled()
+        } else {
+            let todayStart = Calendar.current.startOfDay(for: Date())
+            let todayTasks = tasksBucketedByDay()[todayStart] ?? []
+            let remaining = todayTasks.filter { ($0.block.task?.state ?? .pending) == .pending }.count
+            RoweMascotReactionBus.shared.reactTaskCompleted(remaining: remaining, total: todayTasks.count)
+        }
 
         lingerTimers[id] = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 3_000_000_000)
@@ -1047,9 +1069,11 @@ struct IOSTaskRow: View, Equatable {
             Section {
                 Button(isEffectivelyPinned ? "Unpin Task" : "Pin Task", systemImage: isEffectivelyPinned ? "pin.slash" : "pin") {
                     IOSHaptics.shared.tap()
+                    let nextPinned = !isEffectivelyPinned
                     withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
-                        store.setTaskPinned(docId: item.documentId, blockId: item.block.id, isPinned: !isEffectivelyPinned)
+                        store.setTaskPinned(docId: item.documentId, blockId: item.block.id, isPinned: nextPinned)
                     }
+                    RoweMascotReactionBus.shared.reactTaskPinned(isPinned: nextPinned)
                 }
                 if let urlStr = item.block.task?.externalURL, let url = URL(string: urlStr) {
                     Button(isTeamsTask ? "Open in Teams" : (isCraftTask ? "Open in Craft" : "Open Link"), systemImage: "arrow.up.right.square") {
@@ -1059,10 +1083,12 @@ struct IOSTaskRow: View, Equatable {
                 Menu("Schedule Task", systemImage: "calendar") {
                     Button("Today", systemImage: "sun.max") {
                         updateTaskMeta { $0.scheduleDate = Calendar.current.startOfDay(for: Date()) }
+                        RoweMascotReactionBus.shared.reactTaskRescheduled()
                     }
                     Button("Tomorrow", systemImage: "sunrise") {
                         let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: Date()))
                         updateTaskMeta { $0.scheduleDate = tomorrow }
+                        RoweMascotReactionBus.shared.reactTaskRescheduled()
                     }
                 }
                 Button("Edit Task…", systemImage: "pencil") {
@@ -1100,6 +1126,7 @@ struct IOSTaskRow: View, Equatable {
                 Button("Delete Task", systemImage: "trash", role: .destructive) {
                     IOSHaptics.shared.errorBuzz()
                     store.deleteBlock(in: item.documentId, blockId: item.block.id)
+                    RoweMascotReactionBus.shared.reactTaskDeleted()
                 }
             }
         }
@@ -1201,6 +1228,7 @@ struct IOSTaskRow: View, Equatable {
 
     private func rescheduleTask(to date: Date) {
         updateTaskMeta { $0.scheduleDate = date }
+        RoweMascotReactionBus.shared.reactTaskRescheduled()
         withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
             isRescheduleLiftOpen = false
         }
@@ -1772,6 +1800,7 @@ struct IOSQuickAddTaskCard: View {
                     guard let item = editingItem else { return }
                     IOSHaptics.shared.errorBuzz()
                     store.deleteBlock(in: item.documentId, blockId: item.block.id)
+                    RoweMascotReactionBus.shared.reactTaskDeleted()
                     dismissCard()
                 } label: {
                     Text("Delete")
@@ -2092,6 +2121,7 @@ struct IOSQuickAddTaskCard: View {
                 repeatRule: repeatRule,
                 attachedImagesBase64: attachedImagesBase64
             )
+            RoweMascotReactionBus.shared.reactTaskAdded()
             if !reduceMotion && store.settings.crazyTaskComposeAnimation, let onCreatedTaskForFlight {
                 IOSHaptics.shared.tap()
                 isFocused = false

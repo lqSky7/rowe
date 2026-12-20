@@ -613,6 +613,7 @@ struct TaskEditorPopover: View {
                     attachedImagesBase64: attachedImages,
                     isPinned: isPinned
                 )
+                RoweMascotReactionBus.shared.reactTaskAdded()
                 if reminderDate != nil || taskState != .pending {
                     store.updateBlock(in: created.documentId, blockId: created.block.id) { blk in
                         blk.task?.reminderDate = reminderDate

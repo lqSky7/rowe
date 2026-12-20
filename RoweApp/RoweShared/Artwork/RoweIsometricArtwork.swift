@@ -31,6 +31,7 @@ public enum RoweIsometricKind: String, CaseIterable, Hashable, Sendable {
     case globalSearch       // Isometric layered index stack + harmonic sweeping lens & scan beam
     case spaceStats         // Isometric ascending 3-bar analytics pillars with synced burst & trendline dots
     case pinboardEmpty      // Isometric beveled pinboard slab + 2 pinned cards + synced diamond pushpin
+    case craftMacImport     // Isometric MacBook -> floating doc arc -> iPhone sync for iOS Craft import onboarding
 }
 
 // MARK: - Isometric Projection & Drawing Primitives
@@ -406,6 +407,8 @@ public struct RoweIsometricArtwork: View {
                     drawSpaceStatsScene(in: &ctx, iso: iso, t: elapsed, ink: ink, surface: surface, lw: lineW, thinW: thinW)
                 case .pinboardEmpty:
                     drawPinboardEmptyScene(in: &ctx, iso: iso, t: elapsed, ink: ink, surface: surface, lw: lineW, thinW: thinW)
+                case .craftMacImport:
+                    drawCraftMacImportScene(in: &ctx, iso: iso, t: elapsed, ink: ink, surface: surface, lw: lineW, thinW: thinW)
                 }
             }
         }
@@ -1242,6 +1245,133 @@ public struct RoweIsometricArtwork: View {
         iso.drawHollowDiamond(in: &ctx, at: pinPt, radius: 4.5 * iso.scale, ink: ink, surface: surface, lineWidth: lw)
         iso.drawBurstTicks(in: &ctx, origin: pinPt, anglesDeg: [-140, -90, -40], innerR: 7 * iso.scale, outerR: 13.5 * iso.scale, progress: burst, ink: ink, lineWidth: thinW)
         iso.drawIsoPill(in: &ctx, u: 16, v: 25, z: -10, length: 8, alongV: false, thickness: 2.5, ink: ink, surface: surface, lineWidth: thinW)
+    }
+
+    // MARK: - 20. Craft Mac Import -> iPhone Sync (iOS Onboarding Step 5)
+
+    private func drawCraftMacImportScene(
+        in ctx: inout GraphicsContext, iso: IsoProjector, t: Double,
+        ink: Color, surface: Color, lw: CGFloat, thinW: CGFloat
+    ) {
+        let period = 3.4
+        let phase = posMod(t, period) / period
+        let bob = CGFloat(smoothCycle(t, period: period))
+        let travel = CGFloat(easeInOutCubic(min(1.0, phase / 0.78)))
+        let arrivalBurst = phase > 0.70 && phase < 0.96 ? CGFloat((phase - 0.70) / 0.26) : 0
+        let receiveGlow = phase > 0.70 && phase < 0.96 ? sin(((phase - 0.70) / 0.26) * .pi) : 0
+
+        // 1. Left: Isometric MacBook workstation (base deck + hinged upright display)
+        let macZ = -11.5 + bob * 1.6
+        iso.drawSlab(
+            in: &ctx,
+            u0: -30, v0: -2, u1: -8, v1: 16,
+            zBottom: macZ - 3.6, zTop: macZ,
+            r: 2.6, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: true
+        )
+
+        // Subtle keyboard deck & trackpad lines on MacBook base
+        var deck = Path()
+        deck.move(to: iso.pt(-26, 2.5, macZ)); deck.addLine(to: iso.pt(-12, 2.5, macZ))
+        deck.move(to: iso.pt(-26, 6.0, macZ)); deck.addLine(to: iso.pt(-12, 6.0, macZ))
+        deck.move(to: iso.pt(-21, 11.5, macZ)); deck.addLine(to: iso.pt(-17, 11.5, macZ))
+        ctx.stroke(deck, with: .color(ink.opacity(0.38)), style: StrokeStyle(lineWidth: thinW, lineCap: .round))
+
+        // Upright hinged MacBook lid rising cleanly from back edge (v = -2)
+        let lidBL = iso.pt(-30, -2, macZ)
+        let lidBR = iso.pt(-8, -2, macZ)
+        let lidTR = iso.pt(-8, -5.5, macZ + 17.5)
+        let lidTL = iso.pt(-30, -5.5, macZ + 17.5)
+
+        // Thin back shell rim for 3D lid thickness
+        let shellBL = iso.pt(-30, -3.6, macZ)
+        let shellTL = iso.pt(-30, -7.1, macZ + 17.5)
+        let shellTR = iso.pt(-8, -7.1, macZ + 17.5)
+        var lidBack = Path()
+        lidBack.move(to: lidBL); lidBack.addLine(to: shellBL)
+        lidBack.addLine(to: shellTL); lidBack.addLine(to: shellTR)
+        lidBack.addLine(to: lidTR); lidBack.addLine(to: lidTL)
+        lidBack.closeSubpath()
+        ctx.fill(lidBack, with: .color(ink))
+        ctx.stroke(lidBack, with: .color(ink), style: StrokeStyle(lineWidth: thinW, lineCap: .round, lineJoin: .round))
+
+        // Front display panel (opaque occluding fill)
+        var lidFront = Path()
+        lidFront.move(to: lidBL); lidFront.addLine(to: lidBR)
+        lidFront.addLine(to: lidTR); lidFront.addLine(to: lidTL)
+        lidFront.closeSubpath()
+        ctx.fill(lidFront, with: .color(surface))
+        ctx.stroke(lidFront, with: .color(ink), style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round))
+
+        // Tiny Craft doc lines inside MacBook display
+        var screenRows = Path()
+        screenRows.move(to: iso.pt(-25.5, -4.4, macZ + 12.2)); screenRows.addLine(to: iso.pt(-13.5, -4.4, macZ + 12.2))
+        screenRows.move(to: iso.pt(-25.5, -3.7, macZ + 8.4)); screenRows.addLine(to: iso.pt(-16.0, -3.7, macZ + 8.4))
+        screenRows.move(to: iso.pt(-25.5, -3.0, macZ + 4.6)); screenRows.addLine(to: iso.pt(-18.5, -3.0, macZ + 4.6))
+        ctx.stroke(screenRows, with: .color(ink.opacity(0.42)), style: StrokeStyle(lineWidth: thinW, lineCap: .round))
+
+        // 2. Right: Slim portrait iPhone slab separated cleanly along (u - v)
+        let phoneZ = -7.5 + (1.0 - bob) * 1.6
+        iso.drawSlab(
+            in: &ctx,
+            u0: 12, v0: -18, u1: 26, v1: 2,
+            zBottom: phoneZ - 4.0, zTop: phoneZ,
+            r: 3.0, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: true
+        )
+
+        // iPhone dynamic-island pill + synced document lines
+        var phoneDetails = Path()
+        phoneDetails.move(to: iso.pt(17.2, -14.8, phoneZ)); phoneDetails.addLine(to: iso.pt(20.8, -14.8, phoneZ))
+        ctx.stroke(phoneDetails, with: .color(ink.opacity(0.75)), style: StrokeStyle(lineWidth: lw * 0.9, lineCap: .round))
+
+        var phoneRows = Path()
+        phoneRows.move(to: iso.pt(15.5, -9.5, phoneZ)); phoneRows.addLine(to: iso.pt(22.5, -9.5, phoneZ))
+        phoneRows.move(to: iso.pt(15.5, -5.0, phoneZ)); phoneRows.addLine(to: iso.pt(21.0, -5.0, phoneZ))
+        phoneRows.move(to: iso.pt(15.5, -0.5, phoneZ)); phoneRows.addLine(to: iso.pt(19.5, -0.5, phoneZ))
+        ctx.stroke(phoneRows, with: .color(ink.opacity(0.36 + 0.50 * receiveGlow)), style: StrokeStyle(lineWidth: thinW, lineCap: .round))
+
+        // 3. Overhead dashed sync arc from MacBook to iPhone
+        let pA = iso.pt(-16, -2, macZ + 18.5)
+        let pB = iso.pt(19, -8, phoneZ + 3.0)
+        let ctrl = CGPoint(x: (pA.x + pB.x) * 0.5 + 2.0 * iso.scale, y: min(pA.y, pB.y) - 21.0 * iso.scale)
+
+        var arc = Path()
+        arc.move(to: pA)
+        arc.addQuadCurve(to: pB, control: ctrl)
+        ctx.stroke(arc, with: .color(ink.opacity(0.45)), style: StrokeStyle(lineWidth: thinW, lineCap: .round, dash: [3.2 * iso.scale, 2.8 * iso.scale]))
+
+        // 4. Floating isometric document card gliding smoothly from Mac -> iPhone
+        if phase < 0.80 {
+            let u = 1.0 - travel
+            let fx = u * u * pA.x + 2 * u * travel * ctrl.x + travel * travel * pB.x
+            let fy = u * u * pA.y + 2 * u * travel * ctrl.y + travel * travel * pB.y
+            let docAlpha = sin(Double(travel) * .pi)
+            if docAlpha > 0.02 {
+                let cardScale = 0.72 + 0.28 * sin(Double(travel) * .pi)
+                let cardIso = IsoProjector(origin: CGPoint(x: fx, y: fy), scale: iso.scale * CGFloat(cardScale))
+                let docPlate = cardIso.roundedPlate(u0: -7.5, v0: -9.5, u1: 7.5, v1: 9.5, z: 0, r: 2.0)
+                ctx.fill(docPlate, with: .color(surface.opacity(docAlpha)))
+                ctx.stroke(docPlate, with: .color(ink.opacity(docAlpha)), style: StrokeStyle(lineWidth: lw * 0.95, lineCap: .round, lineJoin: .round))
+
+                var cardLines = Path()
+                cardLines.move(to: cardIso.pt(-4.0, -3.5, 0)); cardLines.addLine(to: cardIso.pt(4.0, -3.5, 0))
+                cardLines.move(to: cardIso.pt(-4.0, 1.5, 0)); cardLines.addLine(to: cardIso.pt(2.5, 1.5, 0))
+                ctx.stroke(cardLines, with: .color(ink.opacity(docAlpha * 0.65)), style: StrokeStyle(lineWidth: thinW * 0.9, lineCap: .round))
+            }
+        }
+
+        // 5. Crisp arrival burst ticks at iPhone upper shoulder + balanced ambient accents
+        iso.drawBurstTicks(
+            in: &ctx,
+            origin: iso.pt(22, -14, phoneZ + 2.5),
+            anglesDeg: [-110, -65, -25],
+            innerR: 5.5 * iso.scale,
+            outerR: 11.5 * iso.scale,
+            progress: arrivalBurst,
+            ink: ink,
+            lineWidth: thinW
+        )
+        iso.drawHollowDiamond(in: &ctx, at: iso.pt(-33, -9, macZ + 25 + bob * 2.5), radius: 2.4 * iso.scale, ink: ink, surface: surface, lineWidth: thinW)
+        iso.drawIsoPill(in: &ctx, u: 12, v: 13, z: -15, length: 8, alongV: false, thickness: 2.4, ink: ink, surface: surface, lineWidth: thinW)
     }
 }
 

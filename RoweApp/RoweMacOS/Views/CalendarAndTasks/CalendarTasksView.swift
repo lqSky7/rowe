@@ -64,7 +64,15 @@ struct CalendarTasksView: View {
                         remainingCount: todayRemainingCount,
                         fontSize: 21,
                         ringSize: 46,
-                        reduceMotion: reduceMotion
+                        reduceMotion: reduceMotion,
+                        mascotShape: store.settings.mascotShape,
+                        mascotStyle: store.settings.mascotStyle,
+                        mascotPlushTransition: store.settings.mascotPlushTransition,
+                        mascotColor: BloubMascotView.resolvedColor(
+                            for: store.settings.mascotColor,
+                            accent: selectedAccent,
+                            isDark: colorScheme == .dark
+                        )
                     )
                     .padding(.horizontal, 18)
                     .padding(.top, 2)
@@ -427,6 +435,7 @@ struct CalendarTasksView: View {
             withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
                 store.reorderOrRescheduleTask(sourceBlockId: blockId, targetBlockId: nil, targetDay: day)
             }
+            RoweMascotReactionBus.shared.reactTaskRescheduled()
             dropTargetedDay = nil
             return true
         } isTargeted: { targeted in
@@ -444,6 +453,7 @@ struct CalendarTasksView: View {
         if !wasCompleted {
             lingeringHabitKeys.insert(lingerKey)
             store.toggleHabitCompletion(id: habitDoc.id, on: day)
+            RoweMascotReactionBus.shared.reactHabitCompleted()
             habitLingerTimers[lingerKey] = Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 1_100_000_000)
                 guard !Task.isCancelled else { return }
@@ -466,6 +476,7 @@ struct CalendarTasksView: View {
         habitLingerTimers[lingerKey]?.cancel()
         lingeringHabitKeys.insert(lingerKey)
         store.setHabitLog(id: habitDoc.id, on: day, isCompleted: true, note: note)
+        RoweMascotReactionBus.shared.reactHabitCompleted()
         habitLingerTimers[lingerKey] = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 1_100_000_000)
             guard !Task.isCancelled else { return }
@@ -684,9 +695,11 @@ struct CalendarTasksView: View {
         .contextMenu {
             Button {
                 HapticsManager.shared.tap()
+                let nextPinned = !isEffectivelyPinned
                 withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
-                    store.setTaskPinned(docId: item.documentId, blockId: item.block.id, isPinned: !isEffectivelyPinned)
+                    store.setTaskPinned(docId: item.documentId, blockId: item.block.id, isPinned: nextPinned)
                 }
+                RoweMascotReactionBus.shared.reactTaskPinned(isPinned: nextPinned)
             } label: {
                 Label(isEffectivelyPinned ? "Unpin Task" : "Pin Task", systemImage: isEffectivelyPinned ? "pin.slash" : "pin")
             }
@@ -715,6 +728,7 @@ struct CalendarTasksView: View {
                 withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
                     store.deleteBlock(in: item.documentId, blockId: item.block.id)
                 }
+                RoweMascotReactionBus.shared.reactTaskDeleted()
             } label: {
                 Label("Delete Task", systemImage: "trash")
             }
@@ -726,6 +740,7 @@ struct CalendarTasksView: View {
             withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
                 store.reorderOrRescheduleTask(sourceBlockId: sourceId, targetBlockId: item.block.id, targetDay: day)
             }
+            RoweMascotReactionBus.shared.reactTaskRescheduled()
             dropTargetedTaskId = nil
             return true
         } isTargeted: { targeted in
@@ -747,12 +762,21 @@ struct CalendarTasksView: View {
             lingeringTaskIds.remove(id)
             showTodayCelebration = false
             store.setTaskState(docId: item.documentId, blockId: id, state: newState)
+            RoweMascotReactionBus.shared.reactTaskUncompleted()
             return
         }
 
         // Stay visible for 3s so double-click cross-out or quick undo never races with removal.
         lingeringTaskIds.insert(id)
         store.setTaskState(docId: item.documentId, blockId: id, state: newState)
+        if newState == .canceled {
+            RoweMascotReactionBus.shared.reactTaskCanceled()
+        } else {
+            let todayStart = calendar.startOfDay(for: Date())
+            let todayTasks = tasksBucketedByDay()[todayStart] ?? []
+            let remaining = todayTasks.filter { ($0.block.task?.state ?? .pending) == .pending }.count
+            RoweMascotReactionBus.shared.reactTaskCompleted(remaining: remaining, total: todayTasks.count)
+        }
 
         lingerTimers[id] = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 3_000_000_000)

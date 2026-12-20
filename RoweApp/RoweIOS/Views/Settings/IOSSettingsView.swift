@@ -112,6 +112,7 @@ struct IOSSettingsView: View {
 
                     Button {
                         IOSHaptics.shared.tap()
+                        RoweMascotReactionBus.shared.reactSettingAction("Starting tour")
                         store.updateSettings { $0.hasCompletedOnboarding = false }
                         onReplayOnboarding()
                     } label: {
@@ -138,6 +139,11 @@ struct IOSSettingsView: View {
         .toggleStyle(SwitchToggleStyle(tint: Color(hex: store.settings.accentColor.toggleTintHex(isDark: colorScheme == .dark))))
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                IOSSettingsMascotToolbarBadge(store: store)
+            }
+        }
     }
 
     private func settingsSection<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
@@ -384,7 +390,10 @@ private struct IOSAppearanceSettingsView: View {
                 RoweAnimatedThemePicker(
                     selection: Binding(
                         get: { store.settings.appearanceMode },
-                        set: { mode in store.updateSettings { $0.appearanceMode = mode } }
+                        set: { mode in
+                            store.updateSettings { $0.appearanceMode = mode }
+                            RoweMascotReactionBus.shared.reactSettingPicker("Appearance", value: mode.rawValue)
+                        }
                     ),
                     accentColor: accent,
                     isCompactMobile: true,
@@ -402,10 +411,28 @@ private struct IOSAppearanceSettingsView: View {
                     RoweInkDropletAccentPicker(
                         selection: Binding(
                             get: { store.settings.accentColor },
-                            set: { choice in store.updateSettings { $0.accentColor = choice } }
+                            set: { choice in
+                                store.updateSettings { $0.accentColor = choice }
+                                RoweMascotReactionBus.shared.reactSettingPicker("Accent", value: choice.rawValue)
+                            }
                         ),
                         reduceMotion: reduceMotion,
                         hapticEnabled: store.settings.enableHaptics
+                    )
+                    .padding(16)
+                    .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.primary.opacity(0.07)))
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Mascot").font(.system(size: 16, weight: .bold))
+                    BloubMascotCustomizationCard(
+                        settings: Binding(
+                            get: { store.settings },
+                            set: { updated in store.updateSettings { $0 = updated } }
+                        ),
+                        accentColor: accent,
+                        isDark: colorScheme == .dark,
+                        showSidebarToggle: false
                     )
                     .padding(16)
                     .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.primary.opacity(0.07)))
@@ -422,6 +449,7 @@ private struct IOSAppearanceSettingsView: View {
                             set: { pack in
                                 IOSHaptics.shared.tap()
                                 store.updateSettings { $0.iconPack = pack }
+                                RoweMascotReactionBus.shared.reactSettingPicker("Icon Pack", value: pack.rawValue)
                             }
                         ),
                         accentColor: Color(hex: store.settings.accentColor.resolvedHex(isDark: colorScheme == .dark))
@@ -439,7 +467,10 @@ private struct IOSAppearanceSettingsView: View {
                             subtitle: "Subtle chimes on task completion and actions.",
                             isOn: Binding(
                                 get: { store.settings.enableSound },
-                                set: { val in store.updateSettings { $0.enableSound = val } }
+                                set: { val in
+                                    store.updateSettings { $0.enableSound = val }
+                                    RoweMascotReactionBus.shared.reactSettingToggle("Sound", isOn: val)
+                                }
                             ),
                             accentColor: accent,
                             reduceMotion: reduceMotion,
@@ -456,6 +487,7 @@ private struct IOSAppearanceSettingsView: View {
                                     store.updateSettings { $0.enableHaptics = val }
                                     IOSHaptics.shared.isEnabled = val
                                     if val { IOSHaptics.shared.tap() }
+                                    RoweMascotReactionBus.shared.reactSettingToggle("Haptics", isOn: val)
                                 }
                             ),
                             accentColor: accent,
@@ -542,7 +574,10 @@ private struct IOSAppearanceSettingsView: View {
                             subtitle: "Replace elastic springs with calm, direct transitions.",
                             isOn: Binding(
                                 get: { store.settings.reduceAnimations },
-                                set: { val in store.updateSettings { $0.reduceAnimations = val } }
+                                set: { val in
+                                    store.updateSettings { $0.reduceAnimations = val }
+                                    RoweMascotReactionBus.shared.reactSettingToggle("Reduce Animations", isOn: val)
+                                }
                             ),
                             accentColor: accent,
                             reduceMotion: reduceMotion,
@@ -637,12 +672,82 @@ private struct IOSAppearanceSettingsView: View {
 
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Application Icon").font(.system(size: 16, weight: .bold))
-                    Text("Choose between Light and Dark home screen icons.")
+                    Text("Choose your home screen icon or switch back to Rowe Legacy.")
                         .font(.system(size: 13)).foregroundStyle(.secondary)
 
-                    HStack(spacing: 16) {
-                        appIconOption(title: "Light", index: 0, isDark: false)
-                        appIconOption(title: "Dark", index: 1, isDark: true)
+                    VStack(alignment: .leading, spacing: 16) {
+                        HStack(spacing: 14) {
+                            appIconOption(
+                                title: "Obsidian",
+                                index: 0,
+                                alternateName: nil,
+                                topHex: "#25272C",
+                                bottomHex: "#0C0D10",
+                                markColor: .white,
+                                isLightSurface: false,
+                                isLegacy: false
+                            )
+                            appIconOption(
+                                title: "Ivory",
+                                index: 1,
+                                alternateName: "AppIconIvory",
+                                topHex: "#FDFCFA",
+                                bottomHex: "#EAE8E3",
+                                markColor: Color(hex: "#18191D"),
+                                isLightSurface: true,
+                                isLegacy: false
+                            )
+                            appIconOption(
+                                title: "Blush",
+                                index: 2,
+                                alternateName: "AppIconBlush",
+                                topHex: "#F9D1DF",
+                                bottomHex: "#E8A7BF",
+                                markColor: .white,
+                                isLightSurface: false,
+                                isLegacy: false
+                            )
+                            appIconOption(
+                                title: "Slate",
+                                index: 3,
+                                alternateName: "AppIconSlate",
+                                topHex: "#3F7788",
+                                bottomHex: "#163C4B",
+                                markColor: .white,
+                                isLightSurface: false,
+                                isLegacy: false
+                            )
+                        }
+
+                        Divider().opacity(0.25)
+
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Rowe Legacy")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                            HStack(spacing: 16) {
+                                appIconOption(
+                                    title: "Legacy Light",
+                                    index: 4,
+                                    alternateName: "AppIconLegacyLight",
+                                    topHex: "#FCFBF8",
+                                    bottomHex: "#E8E3D8",
+                                    markColor: Color(hex: "#191B1E"),
+                                    isLightSurface: true,
+                                    isLegacy: true
+                                )
+                                appIconOption(
+                                    title: "Legacy Dark",
+                                    index: 5,
+                                    alternateName: "AppIconLegacyDark",
+                                    topHex: "#1C1D22",
+                                    bottomHex: "#0D0E12",
+                                    markColor: .white,
+                                    isLightSurface: false,
+                                    isLegacy: true
+                                )
+                            }
+                        }
                     }
                     .padding(16)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -653,15 +758,29 @@ private struct IOSAppearanceSettingsView: View {
         }
         .navigationTitle("Appearance & Sound")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                IOSSettingsMascotToolbarBadge(store: store)
+            }
+        }
     }
 
-    private func appIconOption(title: String, index: Int, isDark: Bool) -> some View {
+    private func appIconOption(
+        title: String,
+        index: Int,
+        alternateName: String?,
+        topHex: String,
+        bottomHex: String,
+        markColor: Color,
+        isLightSurface: Bool,
+        isLegacy: Bool
+    ) -> some View {
         let isSelected = store.settings.selectedAppIconIndex == index
         return Button {
             IOSHaptics.shared.tap()
             store.updateSettings { $0.selectedAppIconIndex = index }
             if UIApplication.shared.supportsAlternateIcons {
-                UIApplication.shared.setAlternateIconName(isDark ? "AppIconDark" : nil) { _ in }
+                UIApplication.shared.setAlternateIconName(alternateName) { _ in }
             }
         } label: {
             VStack(spacing: 6) {
@@ -669,22 +788,42 @@ private struct IOSAppearanceSettingsView: View {
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
                         .fill(
                             LinearGradient(
-                                colors: isDark
-                                    ? [Color(hex: "#1C1D22"), Color(hex: "#0D0E12")]
-                                    : [Color(hex: "#FCFBF8"), Color(hex: "#E8E3D8")],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
+                                colors: [Color(hex: topHex), Color(hex: bottomHex)],
+                                startPoint: .top,
+                                endPoint: .bottom
                             )
                         )
                         .overlay(
                             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .strokeBorder(isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.10), lineWidth: 1)
+                                .strokeBorder(isLightSurface ? Color.black.opacity(0.10) : Color.white.opacity(0.16), lineWidth: 1)
                         )
 
-                    RoweRibbonMark()
-                        .stroke(style: StrokeStyle(lineWidth: 2.8, lineCap: .round, lineJoin: .round))
-                        .foregroundStyle(isDark ? Color.white : Color(hex: "#191B1E"))
-                        .frame(width: 34, height: 26)
+                    if isLegacy {
+                        RoweRibbonMark()
+                            .stroke(style: StrokeStyle(lineWidth: 2.8, lineCap: .round, lineJoin: .round))
+                            .foregroundStyle(markColor)
+                            .frame(width: 34, height: 26)
+                    } else {
+                        RoundedRectangle(cornerRadius: 12.5, style: .continuous)
+                            .strokeBorder(
+                                LinearGradient(
+                                    colors: [
+                                        Color.white.opacity(isLightSurface ? 0.85 : 0.36),
+                                        Color.white.opacity(0.05),
+                                        Color.white.opacity(isLightSurface ? 0.55 : 0.22)
+                                    ],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                ),
+                                lineWidth: 1.4
+                            )
+                            .padding(2)
+
+                        IOSRoweArchitecturalMark()
+                            .fill(markColor)
+                            .shadow(color: Color.black.opacity(isLightSurface ? 0.12 : 0.24), radius: 2.2, x: 0, y: 1.2)
+                            .padding(12)
+                    }
                 }
                 .frame(width: 60, height: 60)
                 .overlay(
@@ -694,11 +833,59 @@ private struct IOSAppearanceSettingsView: View {
                 )
 
                 Text(title)
-                    .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
+                    .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
                     .foregroundStyle(isSelected ? Color.accentColor : .secondary)
+                    .lineLimit(1)
             }
         }
         .buttonStyle(RowePressScaleStyle())
+    }
+
+    private struct IOSRoweArchitecturalMark: Shape {
+        func path(in rect: CGRect) -> Path {
+            let s = min(rect.width, rect.height)
+            let ox = rect.midX - s / 2.0
+            let oy = rect.midY - s / 2.0
+            func pt(_ u: CGFloat, _ v: CGFloat) -> CGPoint {
+                CGPoint(x: ox + u * s, y: oy + v * s)
+            }
+
+            let c1T: CGFloat = 0.172, c1B: CGFloat = 0.258, c1XL: CGFloat = 0.135, c1R: CGFloat = 0.082
+            let c2T: CGFloat = 0.294, c2B: CGFloat = 0.379, c2XL: CGFloat = 0.213, c2R: CGFloat = 0.082
+            let chYTop: CGFloat = 0.4255, chYBeak: CGFloat = 0.5000
+            let chWCap: CGFloat = 0.1348, chWShaft: CGFloat = 0.0426, chR: CGFloat = 0.0426
+            let chXRs: [CGFloat] = [0.9716, 0.8014, 0.6312, 0.4610]
+
+            var path = Path()
+            path.move(to: pt(0, 0))
+            path.addLine(to: pt(1, 0))
+            path.addLine(to: pt(1, c1T))
+            path.addLine(to: pt(c1XL, c1T))
+            path.addLine(to: pt(c1XL, c1B - c1R))
+            path.addArc(center: pt(c1XL + c1R, c1B - c1R), radius: c1R * s, startAngle: .degrees(180), endAngle: .degrees(90), clockwise: true)
+            path.addLine(to: pt(1, c1B))
+            path.addLine(to: pt(1, c2T))
+            path.addLine(to: pt(c2XL, c2T))
+            path.addLine(to: pt(c2XL, c2B - c2R))
+            path.addArc(center: pt(c2XL + c2R, c2B - c2R), radius: c2R * s, startAngle: .degrees(180), endAngle: .degrees(90), clockwise: true)
+            path.addLine(to: pt(1, c2B))
+            path.addLine(to: pt(1, 1))
+            for xR in chXRs {
+                let xL = xR - chWCap
+                let xSL = xR - chWShaft
+                path.addLine(to: pt(xR, 1))
+                path.addLine(to: pt(xR, chYTop + chR))
+                path.addArc(center: pt(xR - chR, chYTop + chR), radius: chR * s, startAngle: .degrees(0), endAngle: .degrees(-90), clockwise: true)
+                path.addLine(to: pt(xL, chYTop))
+                path.addLine(to: pt(xL, chYBeak))
+                path.addLine(to: pt(xSL - chR, chYBeak))
+                path.addArc(center: pt(xSL - chR, chYBeak + chR), radius: chR * s, startAngle: .degrees(-90), endAngle: .degrees(0), clockwise: false)
+                path.addLine(to: pt(xSL, 1))
+            }
+            path.addLine(to: pt(0, 1))
+            path.closeSubpath()
+            return path
+        }
     }
 
     private func phonePreview(mode: AppearanceMode) -> some View {
@@ -855,7 +1042,10 @@ private struct IOSSearchSettingsView: View {
                         .foregroundStyle(.secondary)
                     Picker("Max Depth", selection: Binding(
                         get: { store.settings.searchMaxDepth },
-                        set: { depth in store.updateSettings { $0.searchMaxDepth = depth } }
+                        set: { depth in
+                            store.updateSettings { $0.searchMaxDepth = depth }
+                            RoweMascotReactionBus.shared.reactSettingPicker("Search Depth", value: depth.label)
+                        }
                     )) {
                         ForEach(SearchMaxDepth.allCases, id: \.self) { depth in
                             Text(depth.label).tag(depth)
@@ -872,6 +1062,7 @@ private struct IOSSearchSettingsView: View {
                         set: { val in
                             IOSHaptics.shared.toggle()
                             store.updateSettings { $0.searchAutoDeepen = val }
+                            RoweMascotReactionBus.shared.reactSettingToggle("Search Auto-Deepen", isOn: val)
                         }
                     )) {
                         VStack(alignment: .leading, spacing: 3) {
@@ -978,6 +1169,7 @@ private struct IOSDeveloperOptionsView: View {
             set: { enabled in
                 IOSHaptics.shared.tap()
                 store.setSyncDiagnosticsEnabled(enabled)
+                RoweMascotReactionBus.shared.reactSettingToggle("Diagnostics", isOn: enabled)
                 refreshLogStats()
             }
         )
@@ -1172,6 +1364,32 @@ private struct IOSDeveloperOptionsView: View {
             Text(value)
                 .font(.system(size: 13.5, weight: .medium, design: .monospaced))
                 .foregroundStyle(.primary)
+        }
+    }
+}
+
+private struct IOSSettingsMascotToolbarBadge: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Bindable var store: WorkspaceStore
+
+    var body: some View {
+        let reaction = RoweMascotReactionBus.shared.settingsReaction
+        let accent = Color(hex: store.settings.accentColor.resolvedHex(isDark: colorScheme == .dark))
+        let mascotColor = BloubMascotView.resolvedColor(for: store.settings.mascotColor, accent: accent, isDark: colorScheme == .dark)
+        BloubMascotView(
+            state: reaction.state,
+            expression: reaction.expression,
+            shape: store.settings.mascotShape,
+            style: store.settings.mascotStyle,
+            plushTransition: store.settings.mascotPlushTransition,
+            color: mascotColor,
+            size: 30,
+            reducedMotion: store.settings.reduceAnimations,
+            interactive: true
+        ) {
+            IOSHaptics.shared.tap()
+            let pick = RoweMascotReactionBus.shared.reactSidebarTap()
+            RoweMascotReactionBus.shared.triggerSettings(state: pick.0, expression: pick.1, caption: pick.0.label, duration: 2.0, mirrorToSidebar: false)
         }
     }
 }

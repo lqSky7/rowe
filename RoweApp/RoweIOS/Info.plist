@@ -12,14 +12,69 @@
 	<dict>
 		<key>CFBundleAlternateIcons</key>
 		<dict>
+			<key>AppIconIvory</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>AppIconIvory</string>
+				</array>
+				<key>CFBundleIconName</key>
+				<string>AppIconIvory</string>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
+			<key>AppIconBlush</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>AppIconBlush</string>
+				</array>
+				<key>CFBundleIconName</key>
+				<string>AppIconBlush</string>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
+			<key>AppIconSlate</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>AppIconSlate</string>
+				</array>
+				<key>CFBundleIconName</key>
+				<string>AppIconSlate</string>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
+			<key>AppIconLegacyLight</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>AppIconLegacyLight</string>
+				</array>
+				<key>CFBundleIconName</key>
+				<string>AppIconLegacyLight</string>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
+			<key>AppIconLegacyDark</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>AppIconLegacyDark</string>
+				</array>
+				<key>CFBundleIconName</key>
+				<string>AppIconLegacyDark</string>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
 			<key>AppIconDark</key>
 			<dict>
 				<key>CFBundleIconFiles</key>
 				<array>
-					<string>AppIconDark</string>
+					<string>AppIconLegacyDark</string>
 				</array>
 				<key>CFBundleIconName</key>
-				<string>AppIconDark</string>
+				<string>AppIconLegacyDark</string>
 				<key>UIPrerenderedIcon</key>
 				<false/>
 			</dict>
@@ -43,9 +98,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.97</string>
+	<string>1.0.98</string>
 	<key>CFBundleVersion</key>
-	<string>93</string>
+	<string>94</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSAppTransportSecurity</key>

@@ -353,32 +353,105 @@ struct WorkspaceSidebarView: View {
     }
 
     private var spaceHeader: some View {
-        HStack(spacing: 9) {
-            sidebarAvatarGraphic
-                .frame(width: 24, height: 24)
-                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.75)
-                )
-                .frame(width: 26, height: 26)
+        let isDark = store.settings.appearanceMode == .dark
+        let accent = Color(hex: store.settings.accentColor.resolvedHex(isDark: isDark))
+        let mascotColor = BloubMascotView.resolvedColor(for: store.settings.mascotColor, accent: accent, isDark: isDark)
+        let reaction = RoweMascotReactionBus.shared.sidebarReaction
 
-            Text(store.space.name)
-                .font(.system(size: 13.5, weight: .semibold))
-                .lineLimit(1)
-            Spacer()
-        }
-        .contentShape(Rectangle())
-        .help(store.isSignedIn ? "Signed in (\(store.authSession?.user.email ?? ""))" : "Sign In / Space Settings")
-        .onTapGesture {
-            HapticsManager.shared.tap()
-            withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
-                if store.isSignedIn {
-                    store.selectedSettingsSectionId = SettingsCategory.account.rawValue
-                    store.navigate(to: .settings)
-                } else {
-                    store.isLoginSheetPresented = true
+        return HStack(spacing: 9) {
+            HStack(spacing: 9) {
+                sidebarAvatarGraphic
+                    .frame(width: 24, height: 24)
+                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.75)
+                    )
+                    .frame(width: 26, height: 26)
+
+                Text(store.space.name)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .lineLimit(1)
+            }
+            .contentShape(Rectangle())
+            .help(store.isSignedIn ? "Signed in (\(store.authSession?.user.email ?? ""))" : "Sign In / Space Settings")
+            .onTapGesture {
+                HapticsManager.shared.tap()
+                withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                    if store.isSignedIn {
+                        store.selectedSettingsSectionId = SettingsCategory.account.rawValue
+                        store.navigate(to: .settings)
+                    } else {
+                        store.isLoginSheetPresented = true
+                    }
                 }
+            }
+
+            Spacer(minLength: 4)
+
+            if store.settings.showSidebarMascot {
+                BloubMascotView(
+                    state: reaction.state,
+                    expression: reaction.expression,
+                    shape: store.settings.mascotShape,
+                    style: store.settings.mascotStyle,
+                    plushTransition: store.settings.mascotPlushTransition,
+                    color: mascotColor,
+                    size: 36,
+                    reducedMotion: store.settings.reduceAnimations,
+                    interactive: true
+                ) {
+                    HapticsManager.shared.tap()
+                    _ = RoweMascotReactionBus.shared.reactSidebarTap()
+                }
+                .help("Bloub companion — click to interact, right-click to hide")
+                .contextMenu {
+                    Button("Play Random Animation") {
+                        _ = RoweMascotReactionBus.shared.reactSidebarTap()
+                    }
+                    Button("Customize Mascot…") {
+                        store.selectedSettingsSectionId = SettingsCategory.appearance.rawValue
+                        store.navigate(to: .settings)
+                    }
+                    Divider()
+                    Button("Hide Sidebar Mascot") {
+                        store.updateSettings { $0.showSidebarMascot = false }
+                    }
+                }
+                .transition(.scale(scale: 0.75).combined(with: .opacity))
+            }
+        }
+        .contextMenu {
+            Toggle("Show Sidebar Mascot", isOn: Binding(
+                get: { store.settings.showSidebarMascot },
+                set: { value in
+                    store.updateSettings { $0.showSidebarMascot = value }
+                }
+            ))
+        }
+        .onChange(of: store.currentDestination) { _, newDest in
+            guard store.settings.showSidebarMascot else { return }
+            switch newDest {
+            case .allDocs:
+                RoweMascotReactionBus.shared.triggerSidebar(state: .idle, expression: .attentive, duration: 1.4)
+            case .tasks:
+                RoweMascotReactionBus.shared.triggerSidebar(state: .play, expression: .excited, duration: 1.8)
+            case .calendar:
+                RoweMascotReactionBus.shared.triggerSidebar(state: .hexagon, expression: .curious, duration: 1.8)
+            case .pinboard:
+                RoweMascotReactionBus.shared.triggerSidebar(state: .notify, expression: .happy, duration: 1.8)
+            case .classes:
+                RoweMascotReactionBus.shared.triggerSidebar(state: .egg, expression: .curious, duration: 1.8)
+            case .trash:
+                RoweMascotReactionBus.shared.triggerSidebar(state: .alert, expression: .wary, duration: 1.8)
+            case .settings:
+                RoweMascotReactionBus.shared.triggerSidebar(state: .swirl, expression: .proud, duration: 1.8)
+            case .connections:
+                RoweMascotReactionBus.shared.triggerSidebar(state: .orbit, expression: .excited, duration: 2.2)
+            case .sharedWithMe:
+                RoweMascotReactionBus.shared.triggerSidebar(state: .wink, expression: .happy, duration: 1.8)
+            case .document, .folder, .tag:
+                RoweMascotReactionBus.shared.triggerSidebar(state: .thinking, expression: .curious, duration: 1.5)
             }
         }
     }

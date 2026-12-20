@@ -96,4 +96,38 @@ struct ColorAndPreferencesSyncTests {
         #expect(store.settings.accentColor == .babyPink)
         #expect(store.syncConflictDocumentCount == 0)
     }
+
+    @Test("AppSettings mascot properties default cleanly and decode backward-compatibly from legacy JSON")
+    func mascotSettingsDefaultsAndBackwardCompatibility() throws {
+        let defaults = AppSettings()
+        #expect(defaults.showSidebarMascot == true)
+        #expect(defaults.mascotShapeRaw == "circle")
+        #expect(defaults.mascotStyleRaw == "plush")
+        #expect(defaults.mascotColorRaw == "accent")
+        #expect(defaults.mascotPlushTransitionRaw == "flip")
+
+        // Legacy JSON missing all mascot keys must decode without throwing
+        let legacyJSON = #"{"appearanceMode":"Dark","accentColor":"Slate Sky"}"#
+        let decoded = try JSONDecoder().decode(AppSettings.self, from: Data(legacyJSON.utf8))
+        #expect(decoded.showSidebarMascot == true)
+        #expect(decoded.mascotShapeRaw == "circle")
+        #expect(decoded.mascotStyleRaw == "plush")
+        #expect(decoded.mascotColorRaw == "accent")
+        #expect(decoded.mascotPlushTransitionRaw == "flip")
+
+        // Round-trip custom mascot preferences
+        var custom = defaults
+        custom.showSidebarMascot = false
+        custom.mascotShapeRaw = "clover"
+        custom.mascotStyleRaw = "flat"
+        custom.mascotColorRaw = "lavender"
+        custom.mascotPlushTransitionRaw = "warp"
+        let encoded = try JSONEncoder().encode(custom)
+        let roundTripped = try JSONDecoder().decode(AppSettings.self, from: encoded)
+        #expect(roundTripped.showSidebarMascot == false)
+        #expect(roundTripped.mascotShapeRaw == "clover")
+        #expect(roundTripped.mascotStyleRaw == "flat")
+        #expect(roundTripped.mascotColorRaw == "lavender")
+        #expect(roundTripped.mascotPlushTransitionRaw == "warp")
+    }
 }

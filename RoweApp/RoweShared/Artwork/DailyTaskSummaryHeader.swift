@@ -9,19 +9,34 @@ public struct DailyTaskSummaryHeader: View {
     public var fontSize: CGFloat = 20
     public var ringSize: CGFloat = 48
     public var reduceMotion: Bool = false
+    public var mascotShape: BloubShapeId = .circle
+    public var mascotStyle: BloubRenderStyle = .plush
+    public var mascotPlushTransition: BloubPlushTransition = .flip
+    public var mascotColor: Color? = nil
+
+    @Environment(\.colorScheme) private var colorScheme
+    private var reactionBus: RoweMascotReactionBus { RoweMascotReactionBus.shared }
 
     public init(
         completedCount: Int,
         remainingCount: Int,
         fontSize: CGFloat = 20,
         ringSize: CGFloat = 48,
-        reduceMotion: Bool = false
+        reduceMotion: Bool = false,
+        mascotShape: BloubShapeId = .circle,
+        mascotStyle: BloubRenderStyle = .plush,
+        mascotPlushTransition: BloubPlushTransition = .flip,
+        mascotColor: Color? = nil
     ) {
         self.completedCount = max(0, completedCount)
         self.remainingCount = max(0, remainingCount)
         self.fontSize = fontSize
         self.ringSize = ringSize
         self.reduceMotion = reduceMotion
+        self.mascotShape = mascotShape
+        self.mascotStyle = mascotStyle
+        self.mascotPlushTransition = mascotPlushTransition
+        self.mascotColor = mascotColor
     }
 
     private var totalCount: Int {
@@ -50,11 +65,36 @@ public struct DailyTaskSummaryHeader: View {
         round(fontSize * 1.05)
     }
 
+    private var baselineExpression: BloubExpressionId {
+        if totalCount == 0 { return .sleepy }
+        if remainingCount == 0 { return .proud }
+        if completedCount > remainingCount { return .happy }
+        if remainingCount >= 10 { return .attentive }
+        return .neutral
+    }
+
+    private var effectiveMascotState: BloubStateId {
+        reactionBus.tasksReaction.state
+    }
+
+    private var effectiveMascotExpression: BloubExpressionId {
+        let r = reactionBus.tasksReaction
+        if r.state == .idle && r.expression == .neutral {
+            return baselineExpression
+        }
+        return r.expression
+    }
+
+    private var resolvedMascotColor: Color {
+        mascotColor ?? Color.accentColor
+    }
+
     private let warmAmber = Color(red: 0.99, green: 0.62, blue: 0.28)
     private let skyCyan = Color(red: 0.36, green: 0.78, blue: 0.92)
     private let ringGreen = Color(red: 0.26, green: 0.80, blue: 0.45)
 
     public var body: some View {
+        let reaction = reactionBus.tasksReaction
         HStack(alignment: .center, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .center, spacing: 7) {
@@ -93,32 +133,64 @@ public struct DailyTaskSummaryHeader: View {
 
             Spacer(minLength: 8)
 
-            ZStack {
-                Circle()
-                    .stroke(Color.primary.opacity(0.11), lineWidth: 3.5)
+            HStack(spacing: 10) {
+                if let caption = reaction.caption, !caption.isEmpty {
+                    Text(caption)
+                        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.06)))
+                        .transition(.opacity.combined(with: .scale(scale: 0.88)))
+                }
 
-                Circle()
-                    .trim(from: 0, to: progress)
-                    .stroke(
-                        ringGreen,
-                        style: StrokeStyle(lineWidth: 3.5, lineCap: .round)
-                    )
-                    .rotationEffect(.degrees(-90))
+                BloubMascotView(
+                    state: effectiveMascotState,
+                    expression: effectiveMascotExpression,
+                    shape: mascotShape,
+                    style: mascotStyle,
+                    plushTransition: mascotPlushTransition,
+                    color: resolvedMascotColor,
+                    size: round(ringSize * 1.12),
+                    reducedMotion: reduceMotion,
+                    interactive: true
+                ) {
+                    if remainingCount == 0 && totalCount > 0 {
+                        reactionBus.triggerTasks(state: .orbit, expression: .proud, caption: "All done!", duration: 2.6)
+                    } else {
+                        reactionBus.triggerTasks(state: .wink, expression: .happy, caption: "\(remainingCount) left!", duration: 2.0)
+                    }
+                }
+                .accessibilityLabel("Task mascot companion")
 
-                Text(formattedTotalCount)
-                    .font(.system(size: round(ringSize * 0.37), weight: .semibold, design: .rounded))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.65)
-                    .padding(.horizontal, 4)
-                    .contentTransition(.numericText())
+                ZStack {
+                    Circle()
+                        .stroke(Color.primary.opacity(0.11), lineWidth: 3.5)
+
+                    Circle()
+                        .trim(from: 0, to: progress)
+                        .stroke(
+                            ringGreen,
+                            style: StrokeStyle(lineWidth: 3.5, lineCap: .round)
+                        )
+                        .rotationEffect(.degrees(-90))
+
+                    Text(formattedTotalCount)
+                        .font(.system(size: round(ringSize * 0.37), weight: .semibold, design: .rounded))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.65)
+                        .padding(.horizontal, 4)
+                        .contentTransition(.numericText())
+                }
+                .frame(width: ringSize, height: ringSize)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(completedCount) of \(totalCount) tasks completed today")
             }
-            .frame(width: ringSize, height: ringSize)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(completedCount) of \(totalCount) tasks completed today")
         }
         .animation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.82), value: completedCount)
         .animation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.82), value: remainingCount)
+        .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.82), value: reaction.caption)
     }
 }
 

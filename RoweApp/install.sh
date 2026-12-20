@@ -135,8 +135,9 @@ swiftc \
 
 cp "$BUILD_DIR/core/libRoweCore.dylib" "$APP_BUNDLE/Contents/Frameworks/libRoweCore.dylib"
 
-# Generate AppIcon.icns from smoothed Rowe vector geometry + bundle Rowe.icon (Tahoe Light/Dark/Clear/Tinted)
-echo "==> Generating AppIcon.icns..."
+# Compile Icon Composer .icon bundle via actool into Assets.car when Xcode is available,
+# and generate AppIcon.icns fallback from the new Obsidian architectural colonnade mark.
+echo "==> Generating AppIcon.icns & bundling Icon Composer .icon assets..."
 ICONSET_DIR="$BUILD_DIR/AppIcon.iconset"
 mkdir -p "$ICONSET_DIR"
 
@@ -154,7 +155,7 @@ func renderIcon(px: Int, to path: String) {
         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
     ) else { return }
 
-    // Flip to top-left origin so SVG coordinates map directly
+    // Flip to top-left origin so normalized SVG coordinates map directly
     ctx.translateBy(x: 0, y: size)
     ctx.scaleBy(x: 1, y: -1)
 
@@ -163,58 +164,76 @@ func renderIcon(px: Int, to path: String) {
     let radius = box.width * 0.225
     let squircle = CGPath(roundedRect: box, cornerWidth: radius, cornerHeight: radius, transform: nil)
 
+    // Classic Obsidian gradient background
     ctx.saveGState()
     ctx.addPath(squircle)
     ctx.clip()
     let colors = [
-        CGColor(red: 0.988, green: 0.984, blue: 0.972, alpha: 1),
-        CGColor(red: 0.910, green: 0.890, blue: 0.847, alpha: 1)
+        CGColor(red: 0.145, green: 0.153, blue: 0.173, alpha: 1),
+        CGColor(red: 0.047, green: 0.051, blue: 0.063, alpha: 1)
     ] as CFArray
     if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) {
-        ctx.drawLinearGradient(grad, start: CGPoint(x: box.minX, y: box.minY), end: CGPoint(x: box.maxX, y: box.maxY), options: [])
+        ctx.drawLinearGradient(grad, start: CGPoint(x: box.midX, y: box.minY), end: CGPoint(x: box.midX, y: box.maxY), options: [])
     }
     ctx.restoreGState()
 
-    ctx.setStrokeColor(CGColor(red: 0, green: 0, blue: 0, alpha: 0.09))
-    ctx.setLineWidth(max(1.0, size * 0.008))
-    ctx.addPath(squircle)
+    // Specular glass edge rim
+    let innerBox = box.insetBy(dx: box.width * 0.025, dy: box.width * 0.025)
+    let innerSquircle = CGPath(roundedRect: innerBox, cornerWidth: radius * 0.92, cornerHeight: radius * 0.92, transform: nil)
+    ctx.setStrokeColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.22))
+    ctx.setLineWidth(max(1.0, size * 0.012))
+    ctx.addPath(innerSquircle)
     ctx.strokePath()
 
-    // Draw smoothed Rowe ribbon paths
-    let pad = box.width * 0.11
+    // Draw exact geometric Rowe architectural colonnade mark
+    let pad = box.width * 0.205
     let inner = box.insetBy(dx: pad, dy: pad)
-    let scale = min(inner.width / 1000.0, inner.height / 750.0)
-    let dx = inner.midX - 500.0 * scale
-    let dy = inner.midY - 375.0 * scale
-    func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: dx + x * scale, y: dy + y * scale) }
+    let s = min(inner.width, inner.height)
+    let ox = inner.midX - s / 2.0
+    let oy = inner.midY - s / 2.0
+    func pt(_ u: CGFloat, _ v: CGFloat) -> CGPoint { CGPoint(x: ox + u * s, y: oy + v * s) }
+
+    let c1T: CGFloat = 0.172, c1B: CGFloat = 0.258, c1XL: CGFloat = 0.135, c1R: CGFloat = 0.082
+    let c2T: CGFloat = 0.294, c2B: CGFloat = 0.379, c2XL: CGFloat = 0.213, c2R: CGFloat = 0.082
+    let chYTop: CGFloat = 0.4255, chYBeak: CGFloat = 0.5000
+    let chWCap: CGFloat = 0.1348, chWShaft: CGFloat = 0.0426, chR: CGFloat = 0.0426
+    let chXRs: [CGFloat] = [0.9716, 0.8014, 0.6312, 0.4610]
 
     let glyph = CGMutablePath()
-    glyph.move(to: pt(18, 292))
-    glyph.addCurve(to: pt(62, 278), control1: pt(34, 282), control2: pt(48, 278))
-    glyph.addCurve(to: pt(198, 382), control1: pt(114, 278), control2: pt(134, 382))
-    glyph.addCurve(to: pt(446, 300), control1: pt(268, 382), control2: pt(356, 336))
-    glyph.addCurve(to: pt(690, 232), control1: pt(536, 264), control2: pt(628, 232))
-    glyph.addCurve(to: pt(780, 318), control1: pt(744, 232), control2: pt(780, 268))
-    glyph.addCurve(to: pt(650, 460), control1: pt(780, 376), control2: pt(728, 424))
-    glyph.addCurve(to: pt(286, 558), control1: pt(534, 514), control2: pt(392, 558))
-    glyph.addCurve(to: pt(236, 510), control1: pt(252, 558), control2: pt(236, 538))
-    glyph.addCurve(to: pt(478, 408), control1: pt(236, 456), control2: pt(354, 408))
-    glyph.addCurve(to: pt(882, 490), control1: pt(628, 408), control2: pt(764, 490))
-    glyph.addCurve(to: pt(984, 458), control1: pt(928, 490), control2: pt(960, 472))
-
-    glyph.move(to: pt(400, 180))
-    glyph.addCurve(to: pt(600, 342), control1: pt(454, 184), control2: pt(594, 246))
-    glyph.addCurve(to: pt(484, 445), control1: pt(605, 402), control2: pt(548, 442))
-    glyph.addCurve(to: pt(296, 276), control1: pt(414, 448), control2: pt(302, 374))
-    glyph.addCurve(to: pt(400, 180), control1: pt(291, 212), control2: pt(344, 176))
+    glyph.move(to: pt(0, 0))
+    glyph.addLine(to: pt(1, 0))
+    glyph.addLine(to: pt(1, c1T))
+    glyph.addLine(to: pt(c1XL, c1T))
+    glyph.addLine(to: pt(c1XL, c1B - c1R))
+    glyph.addArc(center: pt(c1XL + c1R, c1B - c1R), radius: c1R * s, startAngle: .pi, endAngle: .pi / 2, clockwise: true)
+    glyph.addLine(to: pt(1, c1B))
+    glyph.addLine(to: pt(1, c2T))
+    glyph.addLine(to: pt(c2XL, c2T))
+    glyph.addLine(to: pt(c2XL, c2B - c2R))
+    glyph.addArc(center: pt(c2XL + c2R, c2B - c2R), radius: c2R * s, startAngle: .pi, endAngle: .pi / 2, clockwise: true)
+    glyph.addLine(to: pt(1, c2B))
+    glyph.addLine(to: pt(1, 1))
+    for xR in chXRs {
+        let xL = xR - chWCap
+        let xSL = xR - chWShaft
+        glyph.addLine(to: pt(xR, 1))
+        glyph.addLine(to: pt(xR, chYTop + chR))
+        glyph.addArc(center: pt(xR - chR, chYTop + chR), radius: chR * s, startAngle: 0, endAngle: -.pi / 2, clockwise: true)
+        glyph.addLine(to: pt(xL, chYTop))
+        glyph.addLine(to: pt(xL, chYBeak))
+        glyph.addLine(to: pt(xSL - chR, chYBeak))
+        glyph.addArc(center: pt(xSL - chR, chYBeak + chR), radius: chR * s, startAngle: -.pi / 2, endAngle: 0, clockwise: false)
+        glyph.addLine(to: pt(xSL, 1))
+    }
+    glyph.addLine(to: pt(0, 1))
     glyph.closeSubpath()
 
-    ctx.setStrokeColor(CGColor(red: 0.10, green: 0.106, blue: 0.118, alpha: 1))
-    ctx.setLineWidth(max(1.4, size * 0.028))
-    ctx.setLineCap(.round)
-    ctx.setLineJoin(.round)
+    ctx.saveGState()
+    ctx.setShadow(offset: CGSize(width: 0, height: -size * 0.015), blur: size * 0.03, color: CGColor(red: 0, green: 0, blue: 0, alpha: 0.35))
+    ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
     ctx.addPath(glyph)
-    ctx.strokePath()
+    ctx.fillPath()
+    ctx.restoreGState()
 
     if let cgImg = ctx.makeImage() {
         let rep = NSBitmapImageRep(cgImage: cgImg)
@@ -252,9 +271,39 @@ SWIFT
 swiftc -sdk "$SDK" -target "$TARGET" -framework AppKit -framework CoreGraphics "$BUILD_DIR/gen_icon.swift" -o "$BUILD_DIR/gen_icon"
 "$BUILD_DIR/gen_icon" "$ICONSET_DIR" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
 
-if [[ -d "$SCRIPT_DIR/RoweMacOS/Resources/Rowe.icon" ]]; then
-    cp -R "$SCRIPT_DIR/RoweMacOS/Resources/Rowe.icon" "$APP_BUNDLE/Contents/Resources/Rowe.icon"
+# Compile Icon Composer Rowe.icon into Assets.car via actool if Xcode's actool is available
+ACTOOL_BIN="$(xcrun -f actool 2>/dev/null || true)"
+if [[ -z "$ACTOOL_BIN" ]]; then
+    for xcode_dev in /Applications/Xcode*.app/Contents/Developer; do
+        if [[ -x "$xcode_dev/usr/bin/actool" ]]; then
+            ACTOOL_BIN="$xcode_dev/usr/bin/actool"
+            break
+        fi
+    done
 fi
+
+if [[ -n "$ACTOOL_BIN" && -d "$SCRIPT_DIR/RoweMacOS/Resources/Rowe.icon" ]]; then
+    echo "==> Compiling Rowe.icon via actool into Assets.car..."
+    "$ACTOOL_BIN" \
+        "$SCRIPT_DIR/RoweMacOS/Resources/Rowe.icon" \
+        --compile "$APP_BUNDLE/Contents/Resources" \
+        --output-format human-readable-text \
+        --notices --warnings --errors \
+        --output-partial-info-plist "$BUILD_DIR/icon-info.plist" \
+        --app-icon Rowe \
+        --include-all-app-icons \
+        --enable-on-demand-resources NO \
+        --development-region en \
+        --target-device mac \
+        --minimum-deployment-target 15.0 \
+        --platform macosx || true
+fi
+
+for icon_bundle in Rowe.icon RoweIvory.icon RoweBlush.icon RoweSlate.icon RoweLegacy.icon; do
+    if [[ -d "$SCRIPT_DIR/RoweMacOS/Resources/$icon_bundle" ]]; then
+        cp -R "$SCRIPT_DIR/RoweMacOS/Resources/$icon_bundle" "$APP_BUNDLE/Contents/Resources/$icon_bundle"
+    fi
+done
 
 if [[ -d "$SCRIPT_DIR/RoweMacOS/Resources/Wallpapers" ]]; then
     cp -R "$SCRIPT_DIR/RoweMacOS/Resources/Wallpapers" "$APP_BUNDLE/Contents/Resources/Wallpapers"

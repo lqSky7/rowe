@@ -257,6 +257,12 @@ public struct AppSettings: Codable, Hashable, Sendable {
 
     public var enableSyncDiagnostics: Bool
 
+    public var showSidebarMascot: Bool
+    public var mascotShapeRaw: String
+    public var mascotStyleRaw: String
+    public var mascotColorRaw: String
+    public var mascotPlushTransitionRaw: String
+
     public init(
         appearanceMode: AppearanceMode = .system,
         accentColor: AccentColorChoice = .graphite,
@@ -295,7 +301,12 @@ public struct AppSettings: Codable, Hashable, Sendable {
         searchMaxDepth: SearchMaxDepth = .everything,
         searchAutoDeepen: Bool = true,
         searchCacheLimit: Int = 128,
-        enableSyncDiagnostics: Bool = false
+        enableSyncDiagnostics: Bool = false,
+        showSidebarMascot: Bool = true,
+        mascotShapeRaw: String = "circle",
+        mascotStyleRaw: String = "plush",
+        mascotColorRaw: String = "accent",
+        mascotPlushTransitionRaw: String = "flip"
     ) {
         self.appearanceMode = appearanceMode
         self.accentColor = accentColor
@@ -335,6 +346,11 @@ public struct AppSettings: Codable, Hashable, Sendable {
         self.searchAutoDeepen = searchAutoDeepen
         self.searchCacheLimit = searchCacheLimit
         self.enableSyncDiagnostics = enableSyncDiagnostics
+        self.showSidebarMascot = showSidebarMascot
+        self.mascotShapeRaw = mascotShapeRaw
+        self.mascotStyleRaw = mascotStyleRaw
+        self.mascotColorRaw = mascotColorRaw
+        self.mascotPlushTransitionRaw = mascotPlushTransitionRaw
     }
 
     public init(from decoder: Decoder) throws {
@@ -377,6 +393,11 @@ public struct AppSettings: Codable, Hashable, Sendable {
         searchAutoDeepen = try c.decodeIfPresent(Bool.self, forKey: .searchAutoDeepen) ?? true
         searchCacheLimit = try c.decodeIfPresent(Int.self, forKey: .searchCacheLimit) ?? 128
         enableSyncDiagnostics = try c.decodeIfPresent(Bool.self, forKey: .enableSyncDiagnostics) ?? false
+        showSidebarMascot = try c.decodeIfPresent(Bool.self, forKey: .showSidebarMascot) ?? true
+        mascotShapeRaw = try c.decodeIfPresent(String.self, forKey: .mascotShapeRaw) ?? "circle"
+        mascotStyleRaw = try c.decodeIfPresent(String.self, forKey: .mascotStyleRaw) ?? "plush"
+        mascotColorRaw = try c.decodeIfPresent(String.self, forKey: .mascotColorRaw) ?? "accent"
+        mascotPlushTransitionRaw = try c.decodeIfPresent(String.self, forKey: .mascotPlushTransitionRaw) ?? "flip"
     }
 }
 
