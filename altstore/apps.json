@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.88",
+          "buildVersion": "84",
+          "date": "2026-12-20",
+          "localizedDescription": "Rebuilt Crazy Home / Docs / Editor pinch accordion: 1:1 zero-lag gesture tracking, pure GPU horizontal curtain-clip bloom (no text squish), removed LazyVStack relayout & full-screen blur jank + macOS/iOS UI polish (iOS 1.0.88)",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.88/Rowe-1.0.88.ipa",
+          "size": 11573504,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.86",
           "buildVersion": "82",
           "date": "2026-12-20",
