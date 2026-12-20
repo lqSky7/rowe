@@ -39,23 +39,23 @@ struct CalendarTasksView: View {
     }
 
     var body: some View {
+        let bucketed = tasksBucketedByDay()
+        let todayStart = calendar.startOfDay(for: Date())
+        let todayTasksUnique: [ResolvedTaskItem] = {
+            var seen: Set<String> = []
+            return (bucketed[todayStart] ?? []).filter { seen.insert($0.block.id).inserted }
+        }()
+        let todayCompletedCount = todayTasksUnique.filter { ($0.block.task?.state ?? .pending) != .pending }.count
+        let todayRemainingCount = todayTasksUnique.count - todayCompletedCount
+        let todayDateLabel = todayStart.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+        let headerSubtitle = todayRemainingCount == 0
+            ? "\(todayDateLabel) · All clear"
+            : "\(todayDateLabel) · \(todayRemainingCount) remaining"
+
         VStack(spacing: 0) {
-            topBar
-                .padding(.leading, store.isLeftSidebarVisible ? 20 : 58)
-                .padding(.trailing, 20)
-                .padding(.top, 14)
-                .padding(.bottom, 10)
-                .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: store.isLeftSidebarVisible)
+            topBar(subtitle: headerSubtitle)
 
             ScrollView {
-                let bucketed = tasksBucketedByDay()
-                let todayStart = calendar.startOfDay(for: Date())
-                let todayTasksUnique: [ResolvedTaskItem] = {
-                    var seen: Set<String> = []
-                    return (bucketed[todayStart] ?? []).filter { seen.insert($0.block.id).inserted }
-                }()
-                let todayCompletedCount = todayTasksUnique.filter { ($0.block.task?.state ?? .pending) != .pending }.count
-                let todayRemainingCount = todayTasksUnique.count - todayCompletedCount
 
                 LazyVStack(alignment: .leading, spacing: 18) {
                     DailyTaskSummaryHeader(
@@ -101,19 +101,21 @@ struct CalendarTasksView: View {
         }
     }
 
-    private var topBar: some View {
-        HStack(spacing: 12) {
-            GlassCircleButton(systemImage: "plus", helpText: "New Task (⌘L / ⌘J)") {
-                let today = calendar.startOfDay(for: Date())
-                withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
-                    store.activeTaskEditor = .create(defaultDate: today)
+    private func topBar(subtitle: String) -> some View {
+        RowePageHeader(
+            title: "Calendar",
+            subtitle: subtitle,
+            isSidebarVisible: store.isLeftSidebarVisible,
+            reduceMotion: reduceMotion,
+            leading: {
+                GlassCircleButton(systemImage: "plus", helpText: "New Task (⌘L / ⌘J)") {
+                    let today = calendar.startOfDay(for: Date())
+                    withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
+                        store.activeTaskEditor = .create(defaultDate: today)
+                    }
                 }
             }
-
-            Text("Calendar")
-                .font(.system(size: 16, weight: .semibold))
-
-            Spacer()
+        ) {
 
             GlassCircleButton(systemImage: "magnifyingglass", helpText: "Global Search (⌘K)") {
                 withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {

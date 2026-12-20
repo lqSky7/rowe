@@ -87,31 +87,49 @@ struct IOSSettingsView: View {
                     .buttonStyle(.plain)
                 }
 
-                // Replay Onboarding
-                Button {
-                    IOSHaptics.shared.tap()
-                    store.updateSettings { $0.hasCompletedOnboarding = false }
-                    onReplayOnboarding()
-                } label: {
+                // About & Onboarding
+                let shortVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0"
+                let buildNumber = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "1"
+                VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 14) {
-                        RoweIsometricArtwork(kind: .welcome, size: 42, isPaused: store.settings.reduceAnimations)
-
+                        RoweIsometricArtwork(kind: .welcome, size: 44, isPaused: store.settings.reduceAnimations)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Rowe for iOS")
-                                .font(.system(size: 15, weight: .semibold))
+                            Text("Rowe")
+                                .font(.system(size: 16, weight: .bold))
                                 .foregroundStyle(.primary)
-                            Text("Reset & Replay Onboarding")
-                                .font(.system(size: 12.5))
+                            Text("Version \(shortVersion) (Build \(buildNumber))")
+                                .font(.system(size: 12.5, weight: .medium))
+                                .monospacedDigit()
                                 .foregroundStyle(.secondary)
+                            Text("Local-first notes with end-to-end encrypted vault.")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.tertiary)
                         }
                         Spacer()
-                        RoweIcon("chevron.right", size: 12, weight: .semibold)
-                            .foregroundStyle(.tertiary)
                     }
-                    .padding(16)
-                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.primary.opacity(0.06)))
+
+                    Divider().opacity(0.2)
+
+                    Button {
+                        IOSHaptics.shared.tap()
+                        store.updateSettings { $0.hasCompletedOnboarding = false }
+                        onReplayOnboarding()
+                    } label: {
+                        HStack {
+                            Label("Replay Onboarding", systemImage: "sparkles")
+                                .font(.system(size: 14.5, weight: .medium))
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            RoweIcon("chevron.right", size: 12, weight: .semibold)
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(.vertical, 4)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(RowePressScaleStyle())
+                .padding(16)
+                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.primary.opacity(0.06)))
                 .padding(.horizontal, 18)
             }
             .padding(.bottom, 50)
@@ -159,15 +177,22 @@ struct IOSSettingsView: View {
     }
 }
 
-/// Matches IMG_5052 with live `.contentTransition(.numericText())` values.
+/// Matches IMG_5052 with horizontal key-value metrics, segmented footprint bar, and live numeric transitions.
 private struct IOSSpaceStatsView: View {
+    @Environment(\.colorScheme) private var colorScheme
     @Bindable var store: WorkspaceStore
 
     var body: some View {
-        let bytesStr = ByteCountFormatter.string(fromByteCount: store.stats.storageBytes, countStyle: .file)
-        let cloudBytesStr = ByteCountFormatter.string(fromByteCount: store.stats.cloudStorageBytes, countStyle: .file)
+        let localBytes = max(0, store.stats.storageBytes)
+        let cloudBytes = store.isSignedIn ? max(0, store.stats.cloudStorageBytes) : 0
+        let bytesStr = ByteCountFormatter.string(fromByteCount: localBytes, countStyle: .file)
+        let cloudBytesStr = ByteCountFormatter.string(fromByteCount: cloudBytes, countStyle: .file)
+        let totalBytes = max(1, localBytes + cloudBytes)
+        let localFraction = CGFloat(Double(localBytes) / Double(totalBytes))
+        let accent = Color(hex: store.settings.accentColor.resolvedHex(isDark: colorScheme == .dark))
         let hrs = store.stats.estimatedReadingMinutes / 60
         let mins = store.stats.estimatedReadingMinutes % 60
+        let readingLabel = hrs > 0 ? "~\(hrs)h \(mins)m read" : "~\(max(1, mins)) min read"
 
         ScrollView {
             VStack(spacing: 18) {
@@ -179,26 +204,58 @@ private struct IOSSpaceStatsView: View {
                         .font(.system(size: 13.5))
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
+                    HStack(spacing: 5) {
+                        RoweIcon("book.closed", size: 12, weight: .medium)
+                        Text(store.stats.wordCount == 0 ? "No reading time yet" : readingLabel)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .monospacedDigit()
+                    }
+                    .foregroundStyle(accent)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(accent.opacity(colorScheme == .dark ? 0.20 : 0.12)))
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.top, 4)
                 .padding(.bottom, 6)
 
                 statCard {
-                    statItem("Local Storage", value: bytesStr)
+                    GeometryReader { geo in
+                        let barW = max(0, geo.size.width)
+                        let localW = store.isSignedIn ? max(4, barW * localFraction) : barW
+                        HStack(spacing: 2) {
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .fill(accent)
+                                .frame(width: localW)
+                            if store.isSignedIn && cloudBytes > 0 {
+                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                    .fill(Color.blue.opacity(0.75))
+                                    .frame(maxWidth: .infinity)
+                            }
+                        }
+                    }
+                    .frame(height: 8)
+                    .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.primary.opacity(0.08)))
+                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+
+                    statItem("Local Storage", value: bytesStr, dotColor: accent)
                     Divider().opacity(0.25)
-                    statItem("Cloud Memory", value: store.isSignedIn ? cloudBytesStr : "Not Signed In")
+                    statItem(
+                        "Cloud Memory",
+                        value: store.isSignedIn ? cloudBytesStr : "Not Signed In",
+                        dotColor: store.isSignedIn ? Color.blue.opacity(0.75) : Color.secondary.opacity(0.35)
+                    )
                 }
                 statCard {
-                    statItem("Documents", value: "\(store.stats.documentCount)")
+                    statItem("Documents", value: store.stats.documentCount.formatted(.number))
                     Divider().opacity(0.25)
-                    statItem("Blocks", value: "\(store.stats.blockCount)")
+                    statItem("Blocks", value: store.stats.blockCount.formatted(.number))
                     Divider().opacity(0.25)
-                    statItem("Pages", value: "\(store.stats.pageCount)")
+                    statItem("Pages", value: store.stats.pageCount.formatted(.number))
                     Divider().opacity(0.25)
-                    statItem("Words", value: "\(store.stats.wordCount)")
+                    statItem("Words", value: store.stats.wordCount.formatted(.number))
                     Divider().opacity(0.25)
-                    statItem("Characters", value: "\(store.stats.characterCount)")
+                    statItem("Characters", value: store.stats.characterCount.formatted(.number))
                     Divider().opacity(0.25)
                     statItem("Reading Time", value: hrs > 0 ? "\(hrs)h \(mins)m" : "\(mins)m")
                 }
@@ -210,16 +267,30 @@ private struct IOSSpaceStatsView: View {
     }
 
     private func statCard<C: View>(@ViewBuilder content: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 14) { content() }
+        VStack(alignment: .leading, spacing: 12) { content() }
             .padding(18)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.primary.opacity(0.07)))
     }
 
-    private func statItem(_ label: String, value: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(label).font(.system(size: 13)).foregroundStyle(.secondary)
-            Text(value).font(.system(size: 20, weight: .semibold)).contentTransition(.numericText())
+    private func statItem(_ label: String, value: String, dotColor: Color? = nil) -> some View {
+        LabeledContent {
+            Text(value)
+                .font(.system(size: 16, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(.primary)
+                .contentTransition(.numericText())
+        } label: {
+            HStack(spacing: 8) {
+                if let dotColor {
+                    Circle()
+                        .fill(dotColor)
+                        .frame(width: 8, height: 8)
+                }
+                Text(label)
+                    .font(.system(size: 14.5))
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 }
@@ -796,18 +867,31 @@ private struct IOSSearchSettingsView: View {
                 .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.primary.opacity(0.07)))
 
                 VStack(alignment: .leading, spacing: 12) {
-                    Toggle("Auto-Deepen When Current View Is Sparse", isOn: Binding(
+                    Toggle(isOn: Binding(
                         get: { store.settings.searchAutoDeepen },
                         set: { val in
                             IOSHaptics.shared.toggle()
                             store.updateSettings { $0.searchAutoDeepen = val }
                         }
-                    ))
+                    )) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Auto-Deepen When Current View Is Sparse")
+                                .font(.system(size: 15, weight: .medium))
+                            Text("Expands search to your full workspace when the current view has few matches.")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
 
                     Divider().opacity(0.25)
 
-                    Text("Query Cache Limit")
-                        .font(.system(size: 15, weight: .semibold))
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Query Cache Limit")
+                            .font(.system(size: 15, weight: .semibold))
+                        Text("Number of recent search results kept in memory for instant repeat lookups.")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(.secondary)
+                    }
                     Picker("Cache Limit", selection: Binding(
                         get: { store.settings.searchCacheLimit },
                         set: { limit in store.updateSettings { $0.searchCacheLimit = limit } }

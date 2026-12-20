@@ -1281,8 +1281,10 @@ private struct IOSRouteDestinationView: View {
             IOSConnectionsView(store: store)
                 .navigationTransition(.zoom(sourceID: "row-connections", in: zoomNS))
         case .sharedWithMe:
-            IOSSharedPlaceholderView(store: store, resolvedAccent: bridge.resolvedAccent)
-                .navigationTransition(.zoom(sourceID: "row-shared", in: zoomNS))
+            IOSSharedPlaceholderView(store: store, resolvedAccent: bridge.resolvedAccent) {
+                path = [.allDocs(folderId: nil, title: "All Docs", isTrash: false)]
+            }
+            .navigationTransition(.zoom(sourceID: "row-shared", in: zoomNS))
         }
     }
 }
@@ -1709,6 +1711,7 @@ private struct IOSSharedPlaceholderView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Bindable var store: WorkspaceStore
     var resolvedAccent: Color? = nil
+    var onBrowseAllDocs: (() -> Void)? = nil
 
     private var effectiveAccent: Color {
         resolvedAccent ?? Color(hex: store.settings.accentColor.resolvedHex(isDark: colorScheme == .dark))
@@ -1722,8 +1725,12 @@ private struct IOSSharedPlaceholderView: View {
                     title: "Nothing shared yet.",
                     subtitleHeadline: "Collaborations appear here.",
                     message: "Documents shared with your space will show up here automatically.",
+                    actionTitle: onBrowseAllDocs != nil ? "Browse All Docs" : nil,
                     isPaused: store.settings.reduceAnimations
-                )
+                ) {
+                    IOSHaptics.shared.tap()
+                    onBrowseAllDocs?()
+                }
                 .padding(.vertical, 24)
                 .listRowBackground(Color.clear)
             } else {

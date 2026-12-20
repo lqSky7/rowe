@@ -5,20 +5,14 @@ struct SharedWithMeView: View {
     @Bindable var store: WorkspaceStore
 
     var body: some View {
+        let count = store.sharedDocuments.count
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                GlassCircleButton(systemImage: "chevron.left", helpText: "Back") {
-                    store.goBack()
-                }
-                Text("Shared with Me")
-                    .font(.system(size: 16, weight: .semibold))
-                Spacer()
-            }
-            .padding(.leading, store.isLeftSidebarVisible ? 20 : 58)
-            .padding(.trailing, 20)
-            .padding(.top, 14)
-            .padding(.bottom, 10)
-            .animation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations), value: store.isLeftSidebarVisible)
+            RowePageHeader(
+                title: "Shared with Me",
+                subtitle: count == 0 ? "No shared documents" : "\(count) \(count == 1 ? "document" : "documents")",
+                isSidebarVisible: store.isLeftSidebarVisible,
+                reduceMotion: store.settings.reduceAnimations
+            )
 
             if store.sharedDocuments.isEmpty {
                 VStack {
@@ -28,8 +22,11 @@ struct SharedWithMeView: View {
                         title: "Nothing shared yet.",
                         subtitleHeadline: "Collaborations appear here.",
                         message: "Documents shared with you by collaborators will show up here automatically.",
+                        actionTitle: "Browse All Docs",
                         isPaused: store.settings.reduceAnimations
-                    )
+                    ) {
+                        store.navigate(to: .allDocs)
+                    }
                     Spacer()
                 }
                 .frame(maxWidth: .infinity)

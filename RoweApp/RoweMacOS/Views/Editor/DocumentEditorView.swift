@@ -88,7 +88,7 @@ struct DocumentEditorView: View {
                         let prefersDarkCheck = store.settings.accentColor.prefersDarkForeground(isDark: paperColorScheme == .dark)
 
                         let segmentEstimatedHeights: [CGFloat] = segments.enumerated().map { segIdx, seg in
-                            var h: CGFloat = (segIdx == 0 ? 72 + 52 : 56) + (segIdx > 0 ? 26 : 0)
+                            var h: CGFloat = (segIdx == 0 ? 72 + 52 : 56) + (segIdx > 0 ? 60 : 0)
                             let textW = max(180, maxPageWidth - 116)
                             for b in seg.blocks {
                                 h += Self.estimateSegmentBlockHeight(b, textW: textW, largeImages: largeImages) + 1.5
@@ -117,11 +117,16 @@ struct DocumentEditorView: View {
                             var h = Hasher()
                             h.combine(document.id)
                             h.combine(segIdx)
+                            h.combine(segIdx == segments.count - 1)
+                            h.combine(segments.count > 1)
                             h.combine(seg.leadingBreakId)
+                            h.combine(seg.blocks.count)
                             h.combine(segIdx == 0 ? document.title : "")
                             h.combine(document.style.isWidePage)
                             h.combine(document.style.fontFamily)
                             h.combine(document.style.backdropKind)
+                            h.combine(document.style.coverImageName)
+                            h.combine(document.style.customBackdropBase64 != nil)
                             h.combine(document.style.documentColorHex)
                             h.combine(document.style.paperPattern)
                             h.combine(paperColorScheme == .dark)
@@ -133,6 +138,12 @@ struct DocumentEditorView: View {
                                 h.combine(b.id)
                                 h.combine(b.updatedAt.timeIntervalSince1970)
                                 h.combine(b.content.count)
+                                h.combine(b.kind)
+                                h.combine(b.separatorStyle)
+                                h.combine(b.textStyle)
+                                h.combine(b.listStyle)
+                                h.combine(b.indentLevel)
+                                h.combine(listNumbers[b.id] ?? 1)
                                 h.combine(b.id == activeId)
                                 h.combine(selectedIds.contains(b.id))
                                 h.combine(caretReq?.blockId == b.id ? caretReq?.id : nil)
@@ -163,10 +174,12 @@ struct DocumentEditorView: View {
                             segmentView: { segIdx in
                                 let segment = segments[segIdx]
                                 return AnyView(
-                                    VStack(spacing: 20) {
+                                    VStack(spacing: 14) {
                                         if let breakId = segment.leadingBreakId {
-                                            HStack {
-                                                Spacer()
+                                            HStack(spacing: 12) {
+                                                Rectangle()
+                                                    .fill(Color.primary.opacity(0.08))
+                                                    .frame(height: 1)
                                                 Button {
                                                     HapticsManager.shared.tap()
                                                     withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
@@ -180,14 +193,17 @@ struct DocumentEditorView: View {
                                                     }
                                                     .foregroundStyle(.secondary)
                                                     .padding(.horizontal, 10)
-                                                    .padding(.vertical, 3.5)
+                                                    .padding(.vertical, 4)
                                                 }
                                                 .buttonStyle(RowePressScaleButtonStyle())
                                                 .roweGlassCapsule(interactive: true)
-                                                .opacity(0.65)
-                                                Spacer()
+                                                .opacity(0.75)
+                                                Rectangle()
+                                                    .fill(Color.primary.opacity(0.08))
+                                                    .frame(height: 1)
                                             }
-                                            .padding(.vertical, -8)
+                                            .frame(maxWidth: maxPageWidth)
+                                            .padding(.vertical, 14)
                                         }
 
                                         VStack(alignment: .leading, spacing: 6) {
@@ -1080,9 +1096,10 @@ struct DocumentEditorView: View {
             private var measuredHeights: [Int: CGFloat] = [:]
             private var yOffsets: [CGFloat] = []
             private var totalHeight: CGFloat = 800
-            private var mountedHosts: [Int: NSHostingView<AnyView>] = [:]
+            private var mountedHosts: [Int: NSHostingController<AnyView>] = [:]
             private var mountedSignatures: [Int: Int] = [:]
-            private var hostPool: [NSHostingView<AnyView>] = []
+            private var hostPool: [NSHostingController<AnyView>] = []
+            private var pendingLayoutSync = false
 
             private let topPadding: CGFloat = 60
             private let segmentSpacing: CGFloat = 20
@@ -1138,6 +1155,41 @@ struct DocumentEditorView: View {
                 syncVisibleSegments(refreshMountedContent: false, allowScrollCompensation: false)
             }
 
+            private func cachedHeight(for idx: Int) -> CGFloat {
+                guard let parent else { return 200 }
+                if idx < parent.segmentSignatures.count, let h = measuredHeights[parent.segmentSignatures[idx]] {
+                    return h
+                }
+                return idx < parent.estimatedHeights.count ? parent.estimatedHeights[idx] : 200
+            }
+
+            private func makeWrappedSegment(idx: Int, sig: Int, parent: MacLazyPageScrollView) -> AnyView {
+                AnyView(
+                    parent.segmentView(idx)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { [weak self] newHeight in
+                            self?.reportMeasuredHeight(sig: sig, height: newHeight)
+                        }
+                )
+            }
+
+            private func reportMeasuredHeight(sig: Int, height: CGFloat) {
+                guard height.isFinite, height > 0 else { return }
+                guard mountedSignatures.values.contains(sig) else { return }
+                let clamped = max(60, ceil(height))
+                if let prev = measuredHeights[sig], abs(prev - clamped) <= 0.5 {
+                    return
+                }
+                measuredHeights[sig] = clamped
+                guard !pendingLayoutSync else { return }
+                pendingLayoutSync = true
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.pendingLayoutSync = false
+                    self.syncVisibleSegments(refreshMountedContent: false, allowScrollCompensation: true)
+                }
+            }
+
             private func recomputeOffsets(viewportW: CGFloat, viewportH: CGFloat) {
                 guard let parent else { return }
                 let count = parent.segmentCount
@@ -1146,8 +1198,7 @@ struct DocumentEditorView: View {
                 var y = topPadding
                 for i in 0..<count {
                     yOffsets.append(y)
-                    let h = measuredHeights[i] ?? (i < parent.estimatedHeights.count ? parent.estimatedHeights[i] : 200)
-                    y += h
+                    y += cachedHeight(for: i)
                     if i + 1 < count { y += segmentSpacing }
                 }
                 totalHeight = max(viewportH, y + bottomPadding)
@@ -1173,7 +1224,7 @@ struct DocumentEditorView: View {
                 let docChanged = (lastRestoredDocId != parent.documentId)
                 if docChanged {
                     for (_, host) in mountedHosts {
-                        host.removeFromSuperview()
+                        host.view.removeFromSuperview()
                         if hostPool.count < 6 { hostPool.append(host) }
                     }
                     mountedHosts.removeAll(keepingCapacity: true)
@@ -1237,15 +1288,15 @@ struct DocumentEditorView: View {
                 var needed = parent.forceMountIndices.filter { $0 >= 0 && $0 < count }
                 for i in 0..<count {
                     let top = yOffsets[i]
-                    let h = measuredHeights[i] ?? (i < parent.estimatedHeights.count ? parent.estimatedHeights[i] : 200)
+                    let h = cachedHeight(for: i)
                     if top + h >= minY && top <= maxY {
                         needed.insert(i)
                     }
                 }
 
-                // Unmount offscreen segments into pool (their exact height stays locked in measuredHeights!)
+                // Unmount offscreen segments into pool (their exact height stays locked in measuredHeights by signature!)
                 for (idx, host) in mountedHosts where !needed.contains(idx) {
-                    host.removeFromSuperview()
+                    host.view.removeFromSuperview()
                     if hostPool.count < 6 { hostPool.append(host) }
                     mountedHosts.removeValue(forKey: idx)
                     mountedSignatures.removeValue(forKey: idx)
@@ -1256,44 +1307,43 @@ struct DocumentEditorView: View {
                 var anyHeightChanged = false
 
                 for idx in needed.sorted() {
-                    let oldH = measuredHeights[idx] ?? (idx < parent.estimatedHeights.count ? parent.estimatedHeights[idx] : 200)
+                    let oldH = cachedHeight(for: idx)
                     let segSig = idx < parent.segmentSignatures.count ? parent.segmentSignatures[idx] : 0
-                    let host: NSHostingView<AnyView>
+                    let host: NSHostingController<AnyView>
                     var needsMeasure = false
 
                     if let existing = mountedHosts[idx] {
                         host = existing
                         if refreshMountedContent && mountedSignatures[idx] != segSig {
-                            host.rootView = parent.segmentView(idx)
+                            host.rootView = makeWrappedSegment(idx: idx, sig: segSig, parent: parent)
                             mountedSignatures[idx] = segSig
                             needsMeasure = true
                         }
                     } else {
                         let recycled = hostPool.popLast()
-                        let created = recycled ?? NSHostingView(rootView: AnyView(EmptyView()))
-                        created.rootView = parent.segmentView(idx)
-                        created.translatesAutoresizingMaskIntoConstraints = true
-                        created.frame = NSRect(x: 0, y: yOffsets[idx], width: viewportW, height: oldH)
-                        container.addSubview(created)
+                        let created = recycled ?? NSHostingController(rootView: AnyView(EmptyView()))
+                        created.sizingOptions = []
+                        created.rootView = makeWrappedSegment(idx: idx, sig: segSig, parent: parent)
+                        created.view.translatesAutoresizingMaskIntoConstraints = true
+                        created.view.frame = NSRect(x: 0, y: yOffsets[idx], width: viewportW, height: oldH)
+                        container.addSubview(created.view)
                         mountedHosts[idx] = created
                         mountedSignatures[idx] = segSig
                         host = created
-                        needsMeasure = (measuredHeights[idx] == nil)
+                        needsMeasure = (measuredHeights[segSig] == nil)
                     }
 
-                    if needsMeasure || abs(host.frame.width - viewportW) > 0.5 {
-                        if abs(host.frame.width - viewportW) > 0.5 {
-                            host.frame = NSRect(x: 0, y: yOffsets[idx], width: viewportW, height: max(40, host.frame.height))
-                        }
-                        let measuredH = max(60, ceil(host.fittingSize.height))
+                    if needsMeasure || abs(host.view.frame.width - viewportW) > 0.5 {
+                        let measuredSz = host.sizeThatFits(in: CGSize(width: viewportW, height: CGFloat.greatestFiniteMagnitude))
+                        let measuredH = max(60, ceil(measuredSz.height))
                         if abs(measuredH - oldH) > 0.5 {
-                            measuredHeights[idx] = measuredH
+                            measuredHeights[segSig] = measuredH
                             anyHeightChanged = true
                             if allowScrollCompensation && yOffsets[idx] < visibleRect.minY {
                                 aboveViewportDelta += (measuredH - oldH)
                             }
-                        } else if measuredHeights[idx] == nil {
-                            measuredHeights[idx] = measuredH
+                        } else if measuredHeights[segSig] == nil {
+                            measuredHeights[segSig] = measuredH
                         }
                     }
                 }
@@ -1304,12 +1354,12 @@ struct DocumentEditorView: View {
 
                 for (idx, host) in mountedHosts {
                     guard idx < yOffsets.count else { continue }
-                    let h = measuredHeights[idx] ?? (idx < parent.estimatedHeights.count ? parent.estimatedHeights[idx] : 200)
+                    let h = cachedHeight(for: idx)
                     let targetFrame = NSRect(x: 0, y: yOffsets[idx], width: viewportW, height: h)
-                    if abs(host.frame.origin.y - targetFrame.origin.y) > 0.5 ||
-                       abs(host.frame.width - targetFrame.width) > 0.5 ||
-                       abs(host.frame.height - targetFrame.height) > 0.5 {
-                        host.frame = targetFrame
+                    if abs(host.view.frame.origin.y - targetFrame.origin.y) > 0.5 ||
+                       abs(host.view.frame.width - targetFrame.width) > 0.5 ||
+                       abs(host.view.frame.height - targetFrame.height) > 0.5 {
+                        host.view.frame = targetFrame
                     }
                 }
 

@@ -554,22 +554,47 @@ struct WorkspaceSidebarView: View {
 
     private var bottomUtilityBar: some View {
         let isTrashDrop = dropHighlightTarget == "trash"
+        let isTrashSelected = store.currentDestination == .trash
+        let trashedCount = store.documents.filter(\.isTrashed).count
         let reduceMotion = store.settings.reduceAnimations
-        return HStack(spacing: 16) {
+        return HStack(spacing: 12) {
             Button {
                 HapticsManager.shared.tap()
                 store.navigate(to: .trash)
             } label: {
-                RoweKineticIcon(
-                    isTrashDrop ? "trash.fill" : "trash",
-                    size: 15.5,
-                    weight: .medium,
-                    trigger: rowTriggers["util-trash", default: 0],
-                    reduceMotion: reduceMotion
+                HStack(spacing: 5) {
+                    RoweKineticIcon(
+                        isTrashDrop ? "trash.fill" : "trash",
+                        size: 13.5,
+                        weight: .medium,
+                        trigger: rowTriggers["util-trash", default: 0],
+                        reduceMotion: reduceMotion
+                    )
+                    if trashedCount > 0 {
+                        Text("\(trashedCount.formatted(.number))")
+                            .font(.system(size: 11, weight: .medium))
+                            .monospacedDigit()
+                            .contentTransition(.numericText())
+                    }
+                }
+                .foregroundStyle(isTrashDrop ? .red : (isTrashSelected ? .primary : .secondary))
+                .padding(.horizontal, trashedCount > 0 ? 9 : 7)
+                .padding(.vertical, 5)
+                .background(
+                    Capsule()
+                        .fill(
+                            isTrashDrop
+                                ? Color.red.opacity(0.16)
+                                : (isTrashSelected ? Color.primary.opacity(0.11) : Color.primary.opacity(0.055))
+                        )
                 )
-                .foregroundStyle(isTrashDrop ? .red : (store.currentDestination == .trash ? .primary : .secondary))
-                .padding(6)
-                .background(Circle().fill(isTrashDrop ? Color.red.opacity(0.15) : Color.clear))
+                .overlay(
+                    Capsule()
+                        .strokeBorder(
+                            isTrashDrop ? Color.red.opacity(0.45) : Color.primary.opacity(0.09),
+                            lineWidth: 0.75
+                        )
+                )
             }
             .buttonStyle(.plain)
             .help("Trash (Drop documents here to move to Trash)")
@@ -597,6 +622,7 @@ struct WorkspaceSidebarView: View {
             } label: {
                 RoweKineticIcon("square.and.arrow.down", size: 13, trigger: rowTriggers["util-import", default: 0], reduceMotion: reduceMotion)
                     .foregroundStyle(.secondary)
+                    .padding(5)
             }
             .buttonStyle(.plain)
             .help("Import from Craft / Markdown")
@@ -608,6 +634,7 @@ struct WorkspaceSidebarView: View {
             } label: {
                 RoweKineticIcon("gearshape", size: 13, trigger: rowTriggers["util-settings", default: 0], reduceMotion: reduceMotion)
                     .foregroundStyle(store.currentDestination == .settings ? .primary : .secondary)
+                    .padding(5)
             }
             .buttonStyle(.plain)
             .help("Settings (⌘,)")
@@ -621,6 +648,7 @@ struct WorkspaceSidebarView: View {
             } label: {
                 RoweKineticIcon("magnifyingglass", size: 13, trigger: rowTriggers["util-search", default: 0], reduceMotion: reduceMotion)
                     .foregroundStyle(.secondary)
+                    .padding(5)
             }
             .buttonStyle(.plain)
             .help("Quick Open (⌘O)")

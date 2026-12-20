@@ -832,3 +832,64 @@ enum TaskImageEncoder {
         return jpeg.base64EncodedString()
     }
 }
+
+/// Unified root-view page header used across macOS sidebar destinations
+/// (Calendar, All Docs, Tasks, Connections, Shared with Me).
+/// Provides consistent typography, live-count subtitle slot, and traffic-light clearance.
+struct RowePageHeader<Leading: View, Trailing: View>: View {
+    let title: String
+    let subtitle: String?
+    let isSidebarVisible: Bool
+    let reduceMotion: Bool
+    @ViewBuilder let leading: () -> Leading
+    @ViewBuilder let trailing: () -> Trailing
+
+    init(
+        title: String,
+        subtitle: String? = nil,
+        isSidebarVisible: Bool,
+        reduceMotion: Bool = false,
+        @ViewBuilder leading: @escaping () -> Leading = { EmptyView() },
+        @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() }
+    ) {
+        self.title = title
+        self.subtitle = subtitle
+        self.isSidebarVisible = isSidebarVisible
+        self.reduceMotion = reduceMotion
+        self.leading = leading
+        self.trailing = trailing
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            leading()
+
+            VStack(alignment: .leading, spacing: 1.5) {
+                Text(title)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
+                        .lineLimit(1)
+                }
+            }
+
+            Spacer(minLength: 12)
+
+            HStack(spacing: 8) {
+                trailing()
+            }
+        }
+        .padding(.leading, isSidebarVisible ? 20 : 58)
+        .padding(.trailing, 20)
+        .padding(.top, 14)
+        .padding(.bottom, 10)
+        .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: isSidebarVisible)
+    }
+}

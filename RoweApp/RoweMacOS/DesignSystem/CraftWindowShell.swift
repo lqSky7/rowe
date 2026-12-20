@@ -387,26 +387,24 @@ struct CraftWindowShell: View {
     private var leftSidebarContent: some View {
         if case .document(let docId) = store.currentDestination,
            let doc = store.document(for: docId) {
-            ZStack(alignment: .bottom) {
-                Group {
-                    if sidebarPage == 0 {
-                        WorkspaceSidebarView(store: store, flightCoordinator: taskFlightCoordinator)
-                            .transition(.move(edge: .leading).combined(with: .opacity))
-                    } else {
-                        DocumentSidebarView(
-                            store: store,
-                            document: doc,
-                            selectedTab: $documentSidebarTab,
-                            onScrollToBlock: { blockId in
-                                scrollTargetBlockId = blockId
-                            }
-                        )
-                        .transition(.move(edge: .trailing).combined(with: .opacity))
-                    }
+            Group {
+                if sidebarPage == 0 {
+                    WorkspaceSidebarView(store: store, flightCoordinator: taskFlightCoordinator)
+                        .transition(.move(edge: .leading).combined(with: .opacity))
+                } else {
+                    DocumentSidebarView(
+                        store: store,
+                        document: doc,
+                        selectedTab: $documentSidebarTab,
+                        onScrollToBlock: { blockId in
+                            scrollTargetBlockId = blockId
+                        }
+                    )
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
-                .padding(.bottom, 34)
-                .animation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations), value: sidebarPage)
-
+            }
+            .animation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations), value: sidebarPage)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
                 HStack(spacing: 9) {
                     ForEach(0..<2, id: \.self) { idx in
                         Circle()
@@ -431,7 +429,9 @@ struct CraftWindowShell: View {
                         sidebarPage = (sidebarPage == 0) ? 1 : 0
                     }
                 }
+                .padding(.top, 6)
                 .padding(.bottom, 10)
+                .frame(maxWidth: .infinity)
                 .help("Two-finger swipe or click to switch between Workspace & Document Sidebar")
             }
             .background(

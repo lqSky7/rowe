@@ -121,11 +121,6 @@ struct AllDocsView: View {
         let docs = filteredDocuments
         VStack(spacing: 0) {
             topBar(docs: docs)
-                .padding(.leading, store.isLeftSidebarVisible ? 20 : 58)
-                .padding(.trailing, 20)
-                .padding(.top, 14)
-                .padding(.bottom, 10)
-                .animation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations), value: store.isLeftSidebarVisible)
 
             if docs.isEmpty {
                 emptyState
@@ -382,25 +377,22 @@ struct AllDocsView: View {
     }
 
     private func topBar(docs: [RoweDocument]) -> some View {
-        HStack(spacing: 10) {
-            if !isTrashMode {
-                GlassCircleButton(systemImage: "plus", helpText: "New Document (⌘N)") {
-                    store.createDocument(folderId: folderId)
+        let subtitleText = docs.isEmpty
+            ? (isTrashMode ? "Trash is empty" : "No documents")
+            : "\(docs.count.formatted(.number)) \(docs.count == 1 ? "document" : "documents")"
+        return RowePageHeader(
+            title: filterTitle,
+            subtitle: subtitleText,
+            isSidebarVisible: store.isLeftSidebarVisible,
+            reduceMotion: store.settings.reduceAnimations,
+            leading: {
+                if !isTrashMode {
+                    GlassCircleButton(systemImage: "plus", helpText: "New Document (⌘N)") {
+                        store.createDocument(folderId: folderId)
+                    }
                 }
             }
-
-            HStack(alignment: .firstTextBaseline, spacing: 7) {
-                Text(filterTitle)
-                    .font(.system(size: 16, weight: .semibold))
-                if !docs.isEmpty {
-                    Text("\(docs.count)")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .contentTransition(.numericText())
-                }
-            }
-
-            Spacer()
+        ) {
 
             if isTrashMode && !docs.isEmpty {
                 Button {
@@ -490,7 +482,10 @@ struct AllDocsView: View {
     // MARK: - List Layout
 
     private func listLayout(docs: [RoweDocument]) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let cardFill = colorScheme == .dark ? Color.white.opacity(0.035) : Color.black.opacity(0.022)
+        let cardStroke = Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.08)
+        let folderNamesById = Dictionary(uniqueKeysWithValues: store.folders.map { ($0.id, $0.name) })
+        return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
                 Text("Name")
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -505,29 +500,46 @@ struct AllDocsView: View {
                     .fontWeight(sortOrder == .createdDesc ? .semibold : .regular)
                     .frame(width: 110, alignment: .leading)
             }
-            .font(.system(size: 12))
+            .font(.system(size: 11.5, weight: .medium))
             .foregroundStyle(.secondary)
-            .padding(.horizontal, 28)
-            .padding(.vertical, 8)
+            .padding(.horizontal, 18)
+            .padding(.top, 6)
+            .padding(.bottom, 8)
 
-            Divider().opacity(0.35).padding(.horizontal, 20)
-
-            let folderNamesById = Dictionary(uniqueKeysWithValues: store.folders.map { ($0.id, $0.name) })
             ForEach(groupedDocuments(for: docs), id: \.0) { groupTitle, groupDocs in
-                Text(groupTitle)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 28)
-                    .padding(.top, 14)
-                    .padding(.bottom, 6)
-
-                LazyVStack(spacing: 0) {
-                    ForEach(groupDocs) { doc in
-                        documentListRow(doc, in: docs, folderName: doc.folderId.flatMap { folderNamesById[$0] })
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Text(groupTitle)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        Text("\(groupDocs.count)")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.tertiary)
+                            .monospacedDigit()
                     }
+                    .padding(.horizontal, 6)
+                    .padding(.top, 10)
+
+                    LazyVStack(spacing: 0) {
+                        ForEach(groupDocs) { doc in
+                            documentListRow(doc, in: docs, folderName: doc.folderId.flatMap { folderNamesById[$0] })
+                        }
+                    }
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(cardFill)
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(cardStroke, lineWidth: 1)
+                    )
                 }
             }
         }
+        .frame(maxWidth: 920)
+        .padding(.horizontal, 24)
+        .frame(maxWidth: .infinity, alignment: .center)
         .padding(.bottom, 32)
     }
 

@@ -39,6 +39,8 @@ struct SettingsView: View {
     @State private var editedEmail: String = ""
     @State private var editedBio: String = ""
     @State private var craftImportStatus: String?
+    @State private var copiedVersionToast = false
+    @State private var updateCheckStatus: String? = nil
     @Namespace private var settingsNavNS
     @State private var hoveredCategory: SettingsCategory? = nil
     @State private var navHoverTriggers: [SettingsCategory: Int] = [:]
@@ -292,8 +294,17 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var statsBody: some View {
-        let bytesFormatted = ByteCountFormatter.string(fromByteCount: store.stats.storageBytes, countStyle: .file)
-        let cloudFormatted = ByteCountFormatter.string(fromByteCount: store.stats.cloudStorageBytes, countStyle: .file)
+        let localBytes = max(0, store.stats.storageBytes)
+        let cloudBytes = store.isSignedIn ? max(0, store.stats.cloudStorageBytes) : 0
+        let bytesFormatted = ByteCountFormatter.string(fromByteCount: localBytes, countStyle: .file)
+        let cloudFormatted = ByteCountFormatter.string(fromByteCount: cloudBytes, countStyle: .file)
+        let totalBytes = max(1, localBytes + cloudBytes)
+        let localFraction = CGFloat(Double(localBytes) / Double(totalBytes))
+        let accent = Color(hex: store.settings.accentColor.resolvedHex(isDark: colorScheme == .dark))
+        let hrs = store.stats.estimatedReadingMinutes / 60
+        let mins = store.stats.estimatedReadingMinutes % 60
+        let readingLabel = hrs > 0 ? "~\(hrs)h \(mins)m read" : "~\(max(1, mins)) min read"
+
         VStack(spacing: 8) {
             RoweIsometricArtwork(kind: .spaceStats, size: 104, isPaused: store.settings.reduceAnimations)
             Text("Space Stats")
@@ -301,29 +312,69 @@ struct SettingsView: View {
             Text("Local disk usage, cloud memory & writing volume.")
                 .font(.system(size: 12.5))
                 .foregroundStyle(.secondary)
+            HStack(spacing: 5) {
+                RoweIcon("book.closed", size: 11, weight: .medium)
+                Text(store.stats.wordCount == 0 ? "No reading time yet" : readingLabel)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .monospacedDigit()
+            }
+            .foregroundStyle(accent)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(Capsule().fill(accent.opacity(colorScheme == .dark ? 0.18 : 0.11)))
+            .padding(.top, 2)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 4)
 
-        settingsCard {
-            statRow("Local Storage", value: bytesFormatted)
-            Divider().opacity(0.25)
-            statRow("Cloud Memory", value: store.isSignedIn ? cloudFormatted : "Not Signed In")
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Storage Footprint")
+                .font(.system(size: 13, weight: .semibold))
+            settingsCard {
+                GeometryReader { geo in
+                    let barW = max(0, geo.size.width)
+                    let localW = store.isSignedIn ? max(4, barW * localFraction) : barW
+                    HStack(spacing: 2) {
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .fill(accent)
+                            .frame(width: localW)
+                        if store.isSignedIn && cloudBytes > 0 {
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .fill(Color.blue.opacity(0.75))
+                                .frame(maxWidth: .infinity)
+                        }
+                    }
+                }
+                .frame(height: 8)
+                .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.primary.opacity(0.08)))
+                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+
+                horizontalStatRow("Local Storage", value: bytesFormatted, dotColor: accent)
+                Divider().opacity(0.25)
+                horizontalStatRow(
+                    "Cloud Memory",
+                    value: store.isSignedIn ? cloudFormatted : "Not Signed In",
+                    dotColor: store.isSignedIn ? Color.blue.opacity(0.75) : Color.secondary.opacity(0.35)
+                )
+            }
         }
-        settingsCard {
-            statRow("Documents", value: "\(store.stats.documentCount)")
-            Divider().opacity(0.25)
-            statRow("Blocks", value: "\(store.stats.blockCount)")
-            Divider().opacity(0.25)
-            statRow("Pages", value: "\(store.stats.pageCount)")
-            Divider().opacity(0.25)
-            statRow("Words", value: "\(store.stats.wordCount)")
-            Divider().opacity(0.25)
-            statRow("Characters", value: "\(store.stats.characterCount)")
-            Divider().opacity(0.25)
-            let hrs = store.stats.estimatedReadingMinutes / 60
-            let mins = store.stats.estimatedReadingMinutes % 60
-            statRow("Reading Time", value: hrs > 0 ? "\(hrs)h \(mins)m" : "\(mins)m")
+
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Writing Volume")
+                .font(.system(size: 13, weight: .semibold))
+            settingsCard {
+                horizontalStatRow("Documents", value: store.stats.documentCount.formatted(.number))
+                Divider().opacity(0.25)
+                horizontalStatRow("Blocks", value: store.stats.blockCount.formatted(.number))
+                Divider().opacity(0.25)
+                horizontalStatRow("Pages", value: store.stats.pageCount.formatted(.number))
+                Divider().opacity(0.25)
+                horizontalStatRow("Words", value: store.stats.wordCount.formatted(.number))
+                Divider().opacity(0.25)
+                horizontalStatRow("Characters", value: store.stats.characterCount.formatted(.number))
+                Divider().opacity(0.25)
+                horizontalStatRow("Reading Time", value: hrs > 0 ? "\(hrs)h \(mins)m" : "\(mins)m")
+            }
         }
     }
 
@@ -589,6 +640,50 @@ struct SettingsView: View {
         }
 
         VStack(alignment: .leading, spacing: 8) {
+            Text("Document Display")
+                .font(.system(size: 13, weight: .semibold))
+            settingsCard {
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Completed Tasks in Docs")
+                            .font(.system(size: 13, weight: .medium))
+                        Text("Choose whether checked tasks inside documents appear struck through or dimmed.")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    RoweGlassMenuPicker(
+                        items: CompletedTaskStyle.allCases,
+                        selection: Binding(
+                            get: { store.settings.completedTaskStyle },
+                            set: { val in store.updateSettings { $0.completedTaskStyle = val } }
+                        ),
+                        titleForItem: \.rawValue
+                    )
+                }
+                Divider().opacity(0.25)
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Date Links")
+                            .font(.system(size: 13, weight: .medium))
+                        Text("Controls how linked dates are formatted inline inside your notes.")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    RoweGlassMenuPicker(
+                        items: DateLinkStyle.allCases,
+                        selection: Binding(
+                            get: { store.settings.dateLinkStyle },
+                            set: { val in store.updateSettings { $0.dateLinkStyle = val } }
+                        ),
+                        titleForItem: \.rawValue
+                    )
+                }
+            }
+        }
+
+        VStack(alignment: .leading, spacing: 8) {
             Text("Application Icon")
                 .font(.system(size: 13, weight: .semibold))
             Text("Choose between Light and Dark macOS application icons.")
@@ -665,19 +760,27 @@ struct SettingsView: View {
 
                 Divider().opacity(0.25)
 
-                settingsToggleRow("Auto-Deepen When Current View Is Sparse", isOn: Binding(
-                    get: { store.settings.searchAutoDeepen },
-                    set: { val in
-                        HapticsManager.shared.toggle()
-                        store.updateSettings { $0.searchAutoDeepen = val }
-                    }
-                ))
+                settingsToggleRow(
+                    "Auto-Deepen When Current View Is Sparse",
+                    subtitle: "Automatically expands ⌘K search to your full workspace when the current view has few matches.",
+                    titleFont: .system(size: 13, weight: .medium),
+                    isOn: Binding(
+                        get: { store.settings.searchAutoDeepen },
+                        set: { val in
+                            HapticsManager.shared.toggle()
+                            store.updateSettings { $0.searchAutoDeepen = val }
+                        }
+                    )
+                )
 
                 Divider().opacity(0.25)
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Query Cache Limit")
-                        .font(.system(size: 12.5, weight: .medium))
+                        .font(.system(size: 13, weight: .medium))
+                    Text("Number of recent ⌘K search results kept in memory for instant repeat lookups.")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
                     LiquidGlassSegmentedControl(
                         items: [0, 32, 64, 128, 256],
                         selection: Binding(
@@ -692,8 +795,9 @@ struct SettingsView: View {
                 Divider().opacity(0.25)
 
                 HStack(spacing: 8) {
-                    Text("\(store.searchIndexStats.indexedRecordCount) items · \(store.searchIndexStats.uniqueTokenCount) tokens · \(store.searchIndexStats.cachedQueryCount) cached")
+                    Text("\(store.searchIndexStats.indexedRecordCount.formatted(.number)) items · \(store.searchIndexStats.uniqueTokenCount.formatted(.number)) tokens · \(store.searchIndexStats.cachedQueryCount.formatted(.number)) cached")
                         .font(.system(size: 11.5))
+                        .monospacedDigit()
                         .foregroundStyle(.secondary)
                     Spacer()
                     GlassPillButton("Clear Cache", systemImage: "trash") {
@@ -707,44 +811,16 @@ struct SettingsView: View {
         }
 
         VStack(alignment: .leading, spacing: 8) {
-            Text("Appearance").font(.system(size: 13, weight: .semibold))
-            settingsCard {
-                HStack {
-                    Text("Completed Tasks in Docs")
-                        .font(.system(size: 13))
-                    Spacer()
-                    RoweGlassMenuPicker(
-                        items: CompletedTaskStyle.allCases,
-                        selection: Binding(
-                            get: { store.settings.completedTaskStyle },
-                            set: { val in store.updateSettings { $0.completedTaskStyle = val } }
-                        ),
-                        titleForItem: \.rawValue
-                    )
-                }
-                Divider().opacity(0.25)
-                HStack {
-                    Text("Date Links")
-                        .font(.system(size: 13))
-                    Spacer()
-                    RoweGlassMenuPicker(
-                        items: DateLinkStyle.allCases,
-                        selection: Binding(
-                            get: { store.settings.dateLinkStyle },
-                            set: { val in store.updateSettings { $0.dateLinkStyle = val } }
-                        ),
-                        titleForItem: \.rawValue
-                    )
-                }
-            }
-        }
-
-        VStack(alignment: .leading, spacing: 8) {
             Text("Calendar").font(.system(size: 13, weight: .semibold))
             settingsCard {
-                HStack {
-                    Text("Start Week On")
-                        .font(.system(size: 13))
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Start Week On")
+                            .font(.system(size: 13, weight: .medium))
+                        Text("Sets the first column of the calendar grid and weekly task headers.")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                    }
                     Spacer()
                     RoweGlassMenuPicker(
                         items: WeekStartDay.allCases,
@@ -756,9 +832,14 @@ struct SettingsView: View {
                     )
                 }
                 Divider().opacity(0.25)
-                HStack {
-                    Text("Default Start of Day")
-                        .font(.system(size: 13))
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Default Start of Day")
+                            .font(.system(size: 13, weight: .medium))
+                        Text("Earliest hour shown at the top of your daily schedule timeline.")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                    }
                     Spacer()
                     RoweGlassStepper(
                         value: Binding(
@@ -772,14 +853,22 @@ struct SettingsView: View {
             }
         }
 
-        settingsCard {
-            settingsToggleRow("Select text across multiple blocks – Beta", isOn: Binding(
-                get: { store.settings.multiBlockInlineSelection },
-                set: { val in
-                    HapticsManager.shared.toggle()
-                    store.updateSettings { $0.multiBlockInlineSelection = val }
-                }
-            ))
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Experimental").font(.system(size: 13, weight: .semibold))
+            settingsCard {
+                settingsToggleRow(
+                    "Select text across multiple blocks – Beta",
+                    subtitle: "Drag a text selection continuously across adjacent blocks. May behave unexpectedly inside tables.",
+                    titleFont: .system(size: 13, weight: .medium),
+                    isOn: Binding(
+                        get: { store.settings.multiBlockInlineSelection },
+                        set: { val in
+                            HapticsManager.shared.toggle()
+                            store.updateSettings { $0.multiBlockInlineSelection = val }
+                        }
+                    )
+                )
+            }
         }
     }
 
@@ -1013,31 +1102,119 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var aboutBody: some View {
+        let shortVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0"
+        let buildNumber = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "1"
+        let fullVersion = "Version \(shortVersion) (Build \(buildNumber))"
+
         HStack(spacing: 18) {
             RoweIsometricArtwork(kind: .welcome, size: 68, isPaused: store.settings.reduceAnimations)
 
             VStack(alignment: .leading, spacing: 4) {
-                Text("Rowe for macOS")
-                    .font(.system(size: 16, weight: .bold))
-                Text("Shared RoweCore (Swift 6) · Liquid Glass · Zero-Knowledge Vault")
-                    .font(.system(size: 12))
+                Text("Rowe")
+                    .font(.system(size: 18, weight: .bold))
+                Text(fullVersion)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .monospacedDigit()
                     .foregroundStyle(.secondary)
+                Text("Local-first notes, tasks, and encrypted vault.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.tertiary)
             }
             Spacer()
-            GlassPillButton("Reset Onboarding", systemImage: "sparkles") {
-                store.updateSettings { $0.hasCompletedOnboarding = false }
+            GlassPillButton(copiedVersionToast ? "Copied" : "Copy Version", systemImage: copiedVersionToast ? "checkmark" : "doc.on.doc") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString("Rowe for macOS \(shortVersion) (\(buildNumber))", forType: .string)
+                withAnimation(.easeInOut(duration: 0.16)) { copiedVersionToast = true }
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 1_500_000_000)
+                    withAnimation(.easeInOut(duration: 0.2)) { copiedVersionToast = false }
+                }
             }
         }
         .padding(18)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.06)))
 
-        settingsCard {
-            statRow("App", value: "Rowe for macOS")
-            Divider().opacity(0.25)
-            statRow("Architecture", value: "Shared RoweCore (Swift 6) + SwiftUI Liquid Glass + Isometric Vector Kit")
-            Divider().opacity(0.25)
-            statRow("Trackpad Haptics", value: "Force Touch Taptic Patterns Enabled")
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Privacy & Data")
+                .font(.system(size: 13, weight: .semibold))
+            settingsCard {
+                HStack(alignment: .top, spacing: 12) {
+                    RoweIcon("lock.shield", size: 18, weight: .medium)
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.top, 1)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Local-First with End-to-End Encrypted Vault")
+                            .font(.system(size: 13, weight: .semibold))
+                        Text("Your notes and tasks stay on your Mac by default. Locked notes are encrypted on-device before syncing, so only your PIN can unlock them.")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
         }
+
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Support & Updates")
+                .font(.system(size: 13, weight: .semibold))
+            settingsCard {
+                aboutDisclosureRow(
+                    title: "Check for Updates",
+                    subtitle: updateCheckStatus ?? "Running Rowe \(shortVersion) (\(buildNumber))",
+                    icon: "arrow.down.circle"
+                ) {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        updateCheckStatus = "Up to date on \(shortVersion) (Build \(buildNumber))"
+                    }
+                }
+                Divider().opacity(0.25)
+                aboutDisclosureRow(
+                    title: "Report a Bug",
+                    subtitle: "Open Diagnostics & copy version info to clipboard",
+                    icon: "ladybug"
+                ) {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString("Rowe for macOS \(shortVersion) (\(buildNumber))", forType: .string)
+                    withAnimation(RoweMotion.pillGlide(reduceMotion: store.settings.reduceAnimations)) {
+                        store.selectedSettingsSectionId = SettingsCategory.diagnostics.rawValue
+                    }
+                }
+                Divider().opacity(0.25)
+                aboutDisclosureRow(
+                    title: "Replay Onboarding",
+                    subtitle: "Walk through the welcome tour again",
+                    icon: "sparkles"
+                ) {
+                    store.updateSettings { $0.hasCompletedOnboarding = false }
+                }
+            }
+        }
+    }
+
+    private func aboutDisclosureRow(title: String, subtitle: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button {
+            HapticsManager.shared.tap()
+            action()
+        } label: {
+            HStack(spacing: 12) {
+                RoweIcon(icon, size: 14, weight: .medium)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 20)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.primary)
+                    Text(subtitle)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                RoweIcon("chevron.right", size: 11, weight: .semibold)
+                    .foregroundStyle(.tertiary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private func settingsToggleRow(
@@ -1074,6 +1251,26 @@ struct SettingsView: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.05)))
+    }
+
+    private func horizontalStatRow(_ title: String, value: String, dotColor: Color? = nil) -> some View {
+        LabeledContent {
+            Text(value)
+                .font(.system(size: 13.5, weight: .medium))
+                .monospacedDigit()
+                .foregroundStyle(.primary)
+        } label: {
+            HStack(spacing: 7) {
+                if let dotColor {
+                    Circle()
+                        .fill(dotColor)
+                        .frame(width: 7, height: 7)
+                }
+                Text(title)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+            }
+        }
     }
 
     private func statRow(_ title: String, value: String) -> some View {

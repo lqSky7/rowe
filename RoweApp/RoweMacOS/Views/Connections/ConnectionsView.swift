@@ -70,12 +70,8 @@ struct ConnectionsView: View {
         ZStack {
             canvasBackground.ignoresSafeArea()
 
-            VStack(spacing: 18) {
+            VStack(spacing: 12) {
                 minimalTopBar
-                    .padding(.leading, store.isLeftSidebarVisible ? 24 : 62)
-                    .padding(.trailing, 24)
-                    .padding(.top, 16)
-                    .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: store.isLeftSidebarVisible)
 
                 if !store.isSignedIn {
                     subtleStatusLine(
@@ -195,75 +191,75 @@ struct ConnectionsView: View {
     // MARK: - Minimal Top Bar
 
     private var minimalTopBar: some View {
-        HStack(spacing: 12) {
-            circularTopButton(icon: "arrow.left", helpText: "Back") {
-                HapticsManager.shared.tap()
-                store.goBack()
-            }
-
-            Spacer()
-
-            HStack(spacing: 20) {
+        let totalCount = activeConnections.count
+        return RowePageHeader(
+            title: "Connections",
+            subtitle: totalCount == 0
+                ? "No \(selectedKind.rawValue) endpoints"
+                : "\(totalCount) \(selectedKind.rawValue) \(totalCount == 1 ? "endpoint" : "endpoints")",
+            isSidebarVisible: store.isLeftSidebarVisible,
+            reduceMotion: reduceMotion
+        ) {
+            HStack(spacing: 14) {
                 minimalKindTab(.mcp)
                 minimalKindTab(.api)
             }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 2)
+            .roweGlassCapsule(interactive: false)
 
-            Spacer()
+            if activeConnections.count > 1 {
+                circularTopButton(icon: "list.bullet", helpText: "All Connections") {
+                    HapticsManager.shared.tap()
+                    showAllPopover.toggle()
+                }
+                .popover(isPresented: $showAllPopover, arrowEdge: .bottom) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("\(selectedKind.rawValue) Connections")
+                            .font(.system(size: 13, weight: .semibold))
+                            .padding(.horizontal, 10)
+                            .padding(.top, 6)
 
-            HStack(spacing: 8) {
-                if activeConnections.count > 1 {
-                    circularTopButton(icon: "list.bullet", helpText: "All Connections") {
-                        HapticsManager.shared.tap()
-                        showAllPopover.toggle()
-                    }
-                    .popover(isPresented: $showAllPopover, arrowEdge: .bottom) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("\(selectedKind.rawValue) Connections")
-                                .font(.system(size: 13, weight: .semibold))
-                                .padding(.horizontal, 10)
-                                .padding(.top, 6)
-
-                            ForEach(Array(activeConnections.enumerated()), id: \.element.id) { idx, item in
-                                Button {
-                                    HapticsManager.shared.tap()
-                                    spotlightIndex = idx
-                                    showAllPopover = false
-                                    withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
-                                        activeEditor = .edit(item)
-                                    }
-                                } label: {
-                                    HStack(spacing: 10) {
-                                        Text("\(idx + 1)")
-                                            .font(.system(size: 11, weight: .semibold, design: .rounded))
-                                            .foregroundStyle(.secondary)
-                                            .frame(width: 22, height: 22)
-                                            .background(Circle().fill(Color.primary.opacity(0.06)))
-                                        VStack(alignment: .leading, spacing: 1) {
-                                            Text(item.name)
-                                                .font(.system(size: 13, weight: .medium))
-                                                .foregroundStyle(.primary)
-                                                .lineLimit(1)
-                                            Text(scopeSummary(for: item))
-                                                .font(.system(size: 11))
-                                                .foregroundStyle(.secondary)
-                                        }
-                                        Spacer()
-                                    }
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
-                                    .contentShape(Rectangle())
+                        ForEach(Array(activeConnections.enumerated()), id: \.element.id) { idx, item in
+                            Button {
+                                HapticsManager.shared.tap()
+                                spotlightIndex = idx
+                                showAllPopover = false
+                                withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
+                                    activeEditor = .edit(item)
                                 }
-                                .buttonStyle(.plain)
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Text("\(idx + 1)")
+                                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: 22, height: 22)
+                                        .background(Circle().fill(Color.primary.opacity(0.06)))
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(item.name)
+                                            .font(.system(size: 13, weight: .medium))
+                                            .foregroundStyle(.primary)
+                                            .lineLimit(1)
+                                        Text(scopeSummary(for: item))
+                                            .font(.system(size: 11))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .contentShape(Rectangle())
                             }
+                            .buttonStyle(.plain)
                         }
-                        .padding(8)
-                        .frame(width: 260)
                     }
+                    .padding(8)
+                    .frame(width: 260)
                 }
+            }
 
-                circularTopButton(icon: "plus", helpText: "New \(selectedKind.rawValue) Connection") {
-                    openDraft(kind: selectedKind)
-                }
+            circularTopButton(icon: "plus", helpText: "New \(selectedKind.rawValue) Connection") {
+                openDraft(kind: selectedKind)
             }
         }
     }
