@@ -417,21 +417,6 @@ public struct RoweOnboardingMascotView: View {
         let tiltDeg = Double(effectiveLook.x) * (mood == .secretive ? 9.0 : 5.5)
 
         ZStack {
-            // Soft ambient halo
-            Circle()
-                .fill(
-                    RadialGradient(
-                        colors: [
-                            Color.primary.opacity(colorScheme == .dark ? 0.18 : 0.10),
-                            Color.clear
-                        ],
-                        center: .center,
-                        startRadius: size * 0.1,
-                        endRadius: size * 0.82
-                    )
-                )
-                .frame(width: size * 1.55, height: size * 1.55)
-
             // 3 orbiting mini satellite dots
             if !reduceAnimations {
                 satelliteDot(radius: size * 0.62, angle: orbitPhase, dotSize: size * 0.13)

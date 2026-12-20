@@ -260,6 +260,10 @@ if [[ -d "$SCRIPT_DIR/RoweMacOS/Resources/Wallpapers" ]]; then
     cp -R "$SCRIPT_DIR/RoweMacOS/Resources/Wallpapers" "$APP_BUNDLE/Contents/Resources/Wallpapers"
 fi
 
+if [[ -d "$SCRIPT_DIR/RoweMacOS/Resources/OnboardingPreviews" ]]; then
+    cp -R "$SCRIPT_DIR/RoweMacOS/Resources/OnboardingPreviews" "$APP_BUNDLE/Contents/Resources/OnboardingPreviews"
+fi
+
 if [[ -d "$SCRIPT_DIR/RoweMacOS/Resources/Shaders" ]]; then
     cp -R "$SCRIPT_DIR/RoweMacOS/Resources/Shaders" "$APP_BUNDLE/Contents/Resources/Shaders"
     if xcrun -f metal >/dev/null 2>&1; then

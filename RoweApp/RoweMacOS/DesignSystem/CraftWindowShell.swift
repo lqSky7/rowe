@@ -238,7 +238,7 @@ struct CraftWindowShell: View {
                         }
                     )
                     .ignoresSafeArea()
-                    .transition(.roweConvergeUnblur)
+                    .transition(.opacity)
                 }
             }
             .coordinateSpace(name: "macWindowSpace")

@@ -50,6 +50,7 @@ private struct OnboardingSlide: Identifiable {
     let title: String
     let subtitle: String
     let artwork: RoweArtworkKind
+    var previewImageName: String? = nil
 }
 
 /// Consistent, Metal-powered GlassGlow onboarding experience shared across iOS and macOS,
@@ -117,21 +118,24 @@ public struct RoweOnboardingView: View {
             eyebrow: "STEP 1 OF 6",
             title: "Welcome to Rowe",
             subtitle: "A calm, tactile workspace for crafted documents, daily planning, and effortless speed — built native for Apple devices.",
-            artwork: .welcome
+            artwork: .welcome,
+            previewImageName: "onboarding_welcome"
         ),
         OnboardingSlide(
             id: 1,
             eyebrow: "STEP 2 OF 6",
             title: "Documents That Feel Alive",
-            subtitle: "Pair custom wallpapers, editorial typography, multi-card page breaks, and washi or doodle separators in seconds.",
-            artwork: .documents
+            subtitle: "Pair custom wallpapers, editorial typography, nested pages & cards, and washi or doodle separators in seconds.",
+            artwork: .documents,
+            previewImageName: "onboarding_documents"
         ),
         OnboardingSlide(
             id: 2,
             eyebrow: "STEP 3 OF 6",
             title: "Zero-Knowledge Locked Notes",
             subtitle: "Lock private notes with a 4- or 6-digit PIN. Encrypted on-device with AES-256-GCM so nobody — not even the database — can read them.",
-            artwork: .vaultLock
+            artwork: .vaultLock,
+            previewImageName: "onboarding_vault"
         ),
         OnboardingSlide(
             id: 3,
@@ -162,21 +166,24 @@ public struct RoweOnboardingView: View {
             eyebrow: "STEP 1 OF 5",
             title: "Welcome to Rowe",
             subtitle: "A calm, tactile workspace for crafted documents, daily planning, and effortless speed — built native for Apple devices.",
-            artwork: .welcome
+            artwork: .welcome,
+            previewImageName: "onboarding_welcome"
         ),
         OnboardingSlide(
             id: 1,
             eyebrow: "STEP 2 OF 5",
             title: "Documents That Feel Alive",
-            subtitle: "Pair custom wallpapers, editorial typography, multi-card page breaks, and washi or doodle separators in seconds.",
-            artwork: .documents
+            subtitle: "Pair custom wallpapers, editorial typography, nested pages & cards, and washi or doodle separators in seconds.",
+            artwork: .documents,
+            previewImageName: "onboarding_documents"
         ),
         OnboardingSlide(
             id: 2,
             eyebrow: "STEP 3 OF 5",
             title: "Zero-Knowledge Locked Notes",
             subtitle: "Lock private notes with a 4- or 6-digit PIN. Encrypted on-device with AES-256-GCM so nobody — not even the database — can read them.",
-            artwork: .vaultLock
+            artwork: .vaultLock,
+            previewImageName: "onboarding_vault"
         ),
         OnboardingSlide(
             id: 3,
@@ -240,34 +247,12 @@ public struct RoweOnboardingView: View {
         }
     }
 
-    private var ambientTintColor: Color {
-        if colorScheme == .dark {
-            switch step {
-            case 0: return Color(white: 0.90).opacity(0.10)
-            case 1: return Color(red: 0.94, green: 0.80, blue: 0.72).opacity(0.10)
-            case 2: return Color(red: 0.72, green: 0.80, blue: 0.96).opacity(0.11)
-            case 3: return Color(red: 0.70, green: 0.88, blue: 0.80).opacity(0.10)
-            case 4: return Color(red: 0.78, green: 0.74, blue: 0.96).opacity(0.11)
-            default: return Color(white: 0.88).opacity(0.09)
-            }
-        } else {
-            switch step {
-            case 0: return Color.primary.opacity(0.05)
-            case 1: return Color(red: 0.96, green: 0.72, blue: 0.58).opacity(0.14)
-            case 2: return Color(red: 0.58, green: 0.72, blue: 0.96).opacity(0.13)
-            case 3: return Color(red: 0.56, green: 0.82, blue: 0.70).opacity(0.14)
-            case 4: return Color(red: 0.70, green: 0.64, blue: 0.94).opacity(0.13)
-            default: return Color.primary.opacity(0.05)
-            }
-        }
-    }
-
     private var slideTransition: AnyTransition {
         let insertionEdge: Edge = isMovingForward ? .trailing : .leading
         let removalEdge: Edge = isMovingForward ? .leading : .trailing
         return .asymmetric(
-            insertion: .move(edge: insertionEdge).combined(with: .opacity).combined(with: .scale(scale: 0.97)),
-            removal: .move(edge: removalEdge).combined(with: .opacity).combined(with: .scale(scale: 0.97))
+            insertion: .move(edge: insertionEdge).combined(with: .opacity),
+            removal: .move(edge: removalEdge).combined(with: .opacity)
         )
     }
 
@@ -275,16 +260,6 @@ public struct RoweOnboardingView: View {
         ZStack {
             nativeSurfaceBackground
                 .ignoresSafeArea()
-
-            // Soft atmospheric radial glow behind the center stage
-            RadialGradient(
-                colors: [ambientTintColor, Color.clear],
-                center: UnitPoint(x: 0.5, y: 0.36),
-                startRadius: 20,
-                endRadius: 460
-            )
-            .ignoresSafeArea()
-            .animation(.easeInOut(duration: 0.55), value: step)
 
             VStack(spacing: 0) {
                 HStack(spacing: 12) {
@@ -340,31 +315,28 @@ public struct RoweOnboardingView: View {
                 .padding(.horizontal, 28)
                 .padding(.top, 22)
 
-                Spacer(minLength: 8)
+                if !isCraftImportStep {
+                    Spacer(minLength: 8)
+                }
 
                 Group {
                     if isAuthStep {
                         integratedAuthSlide
                     } else if isCraftImportStep {
                         #if os(macOS)
-                        VStack(spacing: 8) {
-                            RoweOnboardingMascotView(
-                                mood: currentMascotMood,
-                                cursorNormalized: cursorNormalized,
-                                size: 62,
-                                reduceAnimations: store.settings.reduceAnimations
-                            )
-                            MacCraftImportOnboardingStep(
-                                store: store,
-                                onImportStateChanged: { isBusy, isDone in
-                                    craftImportBusy = isBusy
-                                    craftImportDone = isDone
-                                },
-                                onContinue: {
-                                    goToStep(step + 1)
-                                }
-                            )
-                        }
+                        MacCraftImportOnboardingStep(
+                            store: store,
+                            cursorNormalized: cursorNormalized,
+                            onImportStateChanged: { isBusy, isDone in
+                                craftImportBusy = isBusy
+                                craftImportDone = isDone
+                            },
+                            onContinue: {
+                                goToStep(step + 1)
+                            }
+                        )
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .padding(.top, 12)
                         #endif
                     } else if isPermissionsStep {
                         permissionsSlideContent
@@ -375,14 +347,16 @@ public struct RoweOnboardingView: View {
                 .id("slide-\(step)")
                 .transition(slideTransition)
 
-                Spacer(minLength: 10)
+                if !isCraftImportStep {
+                    Spacer(minLength: 10)
+                }
 
-                if !isAuthStep {
+                if !isAuthStep && !isCraftImportStep {
                     Button {
                         goToStep(step + 1)
                     } label: {
                         HStack(spacing: 8) {
-                            Text(isCraftImportStep && craftImportDone ? "Continue" : "Continue")
+                            Text("Continue")
                                 .font(.system(size: 15.5, weight: .semibold))
                             RoweIcon("arrow.right", size: 14, weight: .semibold)
                         }
@@ -399,8 +373,6 @@ public struct RoweOnboardingView: View {
             }
             .animation(.spring(response: 0.42, dampingFraction: 0.84), value: step)
             .opacity(appeared ? 1 : 0)
-            .scaleEffect(appeared ? 1 : 0.96)
-            .blur(radius: appeared ? 0 : 8)
             .onAppear {
                 if displayName.isEmpty && store.space.authorName != "Owner" {
                     displayName = store.space.authorName
@@ -517,32 +489,67 @@ public struct RoweOnboardingView: View {
     }
     #endif
 
+    @ViewBuilder
+    private func onboardingPreviewImage(named name: String) -> some View {
+        #if os(macOS)
+        if let url = Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "OnboardingPreviews"),
+           let img = NSImage(contentsOf: url) {
+            Image(nsImage: img)
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                )
+                .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.35 : 0.14), radius: 22, y: 10)
+        }
+        #else
+        Image(name)
+            .resizable()
+            .aspectRatio(contentMode: .fit)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+            )
+            .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.30 : 0.12), radius: 14, y: 6)
+        #endif
+    }
+
     private var introSlideContent: some View {
-        VStack(spacing: 22) {
-            ZStack {
+        VStack(spacing: 18) {
+            if let imageName = currentSlide.previewImageName {
+                onboardingPreviewImage(named: imageName)
+                    #if os(macOS)
+                    .frame(maxWidth: 680, maxHeight: 400)
+                    #else
+                    .padding(.horizontal, 16)
+                    #endif
+            }
+
+            HStack(spacing: 14) {
                 RoweOnboardingMascotView(
                     mood: currentMascotMood,
                     cursorNormalized: cursorNormalized,
-                    size: step == 0 ? 104 : 88,
+                    size: 46,
                     reduceAnimations: store.settings.reduceAnimations
                 )
-            }
-            .frame(height: 155)
+                .frame(width: 68, height: 60)
 
-            VStack(spacing: 12) {
-                Text(currentSlide.title)
-                    .font(.system(size: 30, weight: .bold, design: .rounded))
-                    .foregroundStyle(.primary)
-                    .multilineTextAlignment(.center)
-                    .contentTransition(.numericText())
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(currentSlide.title)
+                        .font(.system(size: 26, weight: .bold, design: .rounded))
+                        .foregroundStyle(.primary)
+                        .contentTransition(.numericText())
 
-                Text(currentSlide.subtitle)
-                    .font(.system(size: 15, weight: .regular))
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .lineSpacing(3.5)
-                    .frame(maxWidth: 400)
-                    .contentTransition(.numericText())
+                    Text(currentSlide.subtitle)
+                        .font(.system(size: 14, weight: .regular))
+                        .foregroundStyle(.secondary)
+                        .lineSpacing(2.5)
+                        .frame(maxWidth: 460, alignment: .leading)
+                        .contentTransition(.numericText())
+                }
             }
             .padding(.horizontal, 28)
         }

@@ -145,9 +145,10 @@ public enum MarkdownBlockParser {
                 let parsed = parseInline(raw)
                 blocks.append(Block(documentId: documentId, content: parsed.text, runs: parsed.runs, decoration: .focus))
             }
-            // 7. Todos (including Craft [~] and ~~strikethrough~~ canceled variants)
-            else if trimmed.hasPrefix("- [ ] ") || trimmed.hasPrefix("* [ ] ") {
-                let rawBody = String(trimmed.dropFirst(6))
+            // 7. Todos (including Craft [~], Unicode checkboxes, and ~~strikethrough~~ canceled variants)
+            else if trimmed.hasPrefix("- [ ] ") || trimmed.hasPrefix("* [ ] ") || trimmed.hasPrefix("[ ] ") || trimmed.hasPrefix("☐ ") || trimmed.hasPrefix("○ [ ] ") {
+                let prefixLen = trimmed.hasPrefix("○ [ ] ") ? 6 : (trimmed.hasPrefix("☐ ") ? 2 : (trimmed.hasPrefix("[ ] ") ? 4 : 6))
+                let rawBody = String(trimmed.dropFirst(prefixLen))
                 let trimmedBody = rawBody.trimmingCharacters(in: .whitespaces)
                 if trimmedBody.hasPrefix("~~") && trimmedBody.hasSuffix("~~") && trimmedBody.count > 4 {
                     let inner = String(trimmedBody.dropFirst(2).dropLast(2))
@@ -172,8 +173,9 @@ public enum MarkdownBlockParser {
                         task: TaskMetadata(state: .pending)
                     ))
                 }
-            } else if trimmed.hasPrefix("- [x] ") || trimmed.hasPrefix("- [X] ") || trimmed.hasPrefix("* [x] ") || trimmed.hasPrefix("* [X] ") {
-                let rawBody = String(trimmed.dropFirst(6))
+            } else if trimmed.hasPrefix("- [x] ") || trimmed.hasPrefix("- [X] ") || trimmed.hasPrefix("* [x] ") || trimmed.hasPrefix("* [X] ") || trimmed.hasPrefix("[x] ") || trimmed.hasPrefix("[X] ") || trimmed.hasPrefix("☑ ") || trimmed.hasPrefix("✓ ") || trimmed.hasPrefix("✔ ") {
+                let prefixLen = (trimmed.hasPrefix("☑ ") || trimmed.hasPrefix("✓ ") || trimmed.hasPrefix("✔ ")) ? 2 : ((trimmed.hasPrefix("[x] ") || trimmed.hasPrefix("[X] ")) ? 4 : 6)
+                let rawBody = String(trimmed.dropFirst(prefixLen))
                 let trimmedBody = rawBody.trimmingCharacters(in: .whitespaces)
                 if trimmedBody.hasPrefix("~~") && trimmedBody.hasSuffix("~~") && trimmedBody.count > 4 {
                     let inner = String(trimmedBody.dropFirst(2).dropLast(2))
@@ -198,8 +200,9 @@ public enum MarkdownBlockParser {
                         task: TaskMetadata(state: .completed, checkedDate: Date())
                     ))
                 }
-            } else if trimmed.hasPrefix("- [-] ") || trimmed.hasPrefix("* [-] ") || trimmed.hasPrefix("- [~] ") || trimmed.hasPrefix("* [~] ") {
-                let parsed = parseInline(String(trimmed.dropFirst(6)))
+            } else if trimmed.hasPrefix("- [-] ") || trimmed.hasPrefix("* [-] ") || trimmed.hasPrefix("- [~] ") || trimmed.hasPrefix("* [~] ") || trimmed.hasPrefix("[-] ") || trimmed.hasPrefix("[~] ") || trimmed.hasPrefix("☒ ") || trimmed.hasPrefix("✗ ") || trimmed.hasPrefix("✘ ") {
+                let prefixLen = (trimmed.hasPrefix("☒ ") || trimmed.hasPrefix("✗ ") || trimmed.hasPrefix("✘ ")) ? 2 : ((trimmed.hasPrefix("[-] ") || trimmed.hasPrefix("[~] ")) ? 4 : 6)
+                let parsed = parseInline(String(trimmed.dropFirst(prefixLen)))
                 let now = Date()
                 blocks.append(Block(
                     documentId: documentId,

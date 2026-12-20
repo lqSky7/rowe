@@ -2122,8 +2122,8 @@ private struct RoweIsometricDeleteConfirmArt: View {
                 let fill = colorScheme == .dark ? Color(red: 0.11, green: 0.115, blue: 0.125) : Color.white
                 let accentRed = Color.red.opacity(colorScheme == .dark ? 0.88 : 0.82)
                 let cx = size.width * 0.5
-                let cy = size.height * 0.76
-                let unit: CGFloat = min(size.width, size.height) * 0.36
+                let cy = size.height * 0.78
+                let unit: CGFloat = min(size.width, size.height) * 0.34
 
                 func proj(_ u: CGFloat, _ v: CGFloat, _ z: CGFloat = 0) -> CGPoint {
                     CGPoint(
@@ -2179,21 +2179,28 @@ private struct RoweIsometricDeleteConfirmArt: View {
                 ctx.fill(cavity, with: .color(ink.opacity(0.16)))
                 ctx.stroke(cavity, with: .color(ink), style: StrokeStyle(lineWidth: 1.5, lineJoin: .round))
 
-                // 3. Hinged isometric lid hovering/breathing open at back-left edge
-                let lidBreath = CGFloat(sin(t * 2.4)) * 0.06
-                let lidLift: CGFloat = 0.42 + lidBreath
+                // 3. Rigidly hinged isometric lid rotating around back-left edge (-bx, ±by, bh)
+                let lidLength: CGFloat = 0.56
+                let lidAngle: CGFloat = 0.72 + CGFloat(sin(t * 2.4)) * 0.10
+                let lidCos = cos(lidAngle)
+                let lidSin = sin(lidAngle)
+                let lidOuterU = -bx - lidLength * lidCos
+                let lidOuterZ = bh + lidLength * lidSin
                 var lid = Path()
-                lid.move(to: proj(-bx - 0.04, -by - 0.04, bh + 0.06))
-                lid.addLine(to: proj(-bx - 0.04, by + 0.04, bh + 0.06))
-                lid.addLine(to: proj(-bx - 0.50, by + 0.04, bh + lidLift))
-                lid.addLine(to: proj(-bx - 0.50, -by - 0.04, bh + lidLift))
+                lid.move(to: proj(-bx, -by - 0.03, bh))
+                lid.addLine(to: proj(-bx, by + 0.03, bh))
+                lid.addLine(to: proj(lidOuterU, by + 0.03, lidOuterZ))
+                lid.addLine(to: proj(lidOuterU, -by - 0.03, lidOuterZ))
                 lid.closeSubpath()
                 ctx.fill(lid, with: .color(fill))
                 ctx.stroke(lid, with: .color(ink), style: StrokeStyle(lineWidth: 1.5, lineJoin: .round))
 
+                let handleMid = lidLength * 0.55
+                let handleU = -bx - handleMid * lidCos + 0.04 * lidSin
+                let handleZ = bh + handleMid * lidSin + 0.04 * lidCos
                 var handle = Path()
-                handle.move(to: proj(-bx - 0.28, -0.10, bh + lidLift * 0.58 + 0.05))
-                handle.addLine(to: proj(-bx - 0.28, 0.10, bh + lidLift * 0.58 + 0.05))
+                handle.move(to: proj(handleU, -0.10, handleZ))
+                handle.addLine(to: proj(handleU, 0.10, handleZ))
                 ctx.stroke(handle, with: .color(ink), style: StrokeStyle(lineWidth: 2.0, lineCap: .round))
 
                 // 4. Floating isometric task slip hovering above the open cavity
@@ -2236,8 +2243,8 @@ private struct RoweIsometricDeleteConfirmArt: View {
                 // 5. Crisp hollow 4-point diamond motes gently rising
                 let d1Phase = CGFloat(sin(t * 2.0 + 0.4)) * 0.07
                 let d2Phase = CGFloat(cos(t * 1.8)) * 0.06
-                drawHollowDiamond(ctx: ctx, center: proj(0.72, -0.35, bh + 0.36 + d1Phase), radius: 5.5, color: ink)
-                drawHollowDiamond(ctx: ctx, center: proj(-0.78, 0.25, bh + 0.56 + d2Phase), radius: 4.0, color: accentRed)
+                drawHollowDiamond(ctx: ctx, center: proj(0.72, -0.35, bh + 0.36 + d1Phase), radius: unit * 0.135, color: ink)
+                drawHollowDiamond(ctx: ctx, center: proj(-0.78, 0.25, bh + 0.56 + d2Phase), radius: unit * 0.10, color: accentRed)
             }
         }
     }

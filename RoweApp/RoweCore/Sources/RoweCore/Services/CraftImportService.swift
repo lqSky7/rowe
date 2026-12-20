@@ -281,9 +281,15 @@ public actor CraftImportService {
         }
 
         let folders = buildFolderSummaries(from: previewDocs)
-        let diag: String? = (previewDocs.isEmpty && standaloneTasks.isEmpty)
-            ? "Scanned \(scannedCount) files in Craft's local container — no readable PlainTextSearch JSON or SQLite docs found. Export your Space as Markdown/TextBundle from Craft and drop it below."
-            : nil
+        let totalFoundTasks = previewDocs.reduce(0) { $0 + $1.totalTaskCount } + standaloneTasks.count
+        let diag: String?
+        if previewDocs.isEmpty && standaloneTasks.isEmpty {
+            diag = "Scanned \(scannedCount) files in Craft's local container — no readable PlainTextSearch JSON or SQLite docs found. Export your Space as Markdown/TextBundle from Craft and drop it below."
+        } else if totalFoundTasks == 0 {
+            diag = "Craft's local search cache strips task checkboxes — export your Space as Markdown/TextBundle from Craft for 100% of tasks & nested cards."
+        } else {
+            diag = nil
+        }
         return CraftImportPreview(
             sourceDescription: "Local Craft App",
             localAccessStatus: access,
@@ -347,9 +353,16 @@ public actor CraftImportService {
 
         let folders = buildFolderSummaries(from: previewDocs)
         let sourceName = urls.count == 1 ? urls[0].lastPathComponent : "\(urls.count) Craft Items"
-        let diag: String? = (previewDocs.isEmpty && standaloneTasks.isEmpty)
-            ? "Scanned \(scannedFileCount) files in \(sourceName) — no Craft Markdown, TextBundle, JSON, or SQLite data found."
-            : nil
+        let totalFoundTasks = previewDocs.reduce(0) { $0 + $1.totalTaskCount } + standaloneTasks.count
+        let hasLocalCacheDocs = previewDocs.contains(where: { $0.sourceKind == .localCache })
+        let diag: String?
+        if previewDocs.isEmpty && standaloneTasks.isEmpty {
+            diag = "Scanned \(scannedFileCount) files in \(sourceName) — no Craft Markdown, TextBundle, JSON, or SQLite data found."
+        } else if totalFoundTasks == 0 && hasLocalCacheDocs {
+            diag = "Craft's local search cache strips task checkboxes — export your Space as Markdown/TextBundle from Craft for 100% of tasks & nested cards."
+        } else {
+            diag = nil
+        }
         return CraftImportPreview(
             sourceDescription: sourceName,
             localAccessStatus: checkLocalCraftAccess(),
@@ -420,7 +433,8 @@ public actor CraftImportService {
 
         for tbURL in textBundleDirs {
             let parentName = tbURL.deletingLastPathComponent().lastPathComponent
-            let folderName = (parentName != rootURL.lastPathComponent) ? parentName : nil
+            let rawFolder = (parentName != rootURL.lastPathComponent) ? parentName : nil
+            let folderName = isInternalContainerFolderName(rawFolder) ? nil : rawFolder
             if let doc = parseTextBundle(at: tbURL, folderName: folderName, spaceId: spaceId) {
                 results.append(doc)
             }
@@ -440,7 +454,8 @@ public actor CraftImportService {
 
         for fileURL in candidateFiles {
             let parentName = fileURL.deletingLastPathComponent().lastPathComponent
-            let folderName = (parentName != rootURL.lastPathComponent) ? parentName : nil
+            let rawFolder = (parentName != rootURL.lastPathComponent) ? parentName : nil
+            let folderName = isInternalContainerFolderName(rawFolder) ? nil : rawFolder
             if let doc = parseSingleExportFile(fileURL, folderName: folderName, spaceId: spaceId) {
                 results.append(doc)
             }
@@ -537,12 +552,17 @@ public actor CraftImportService {
         let title = (json["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let tags = (json["tags"] as? [String]) ?? []
         let isDaily = (json["isDailyNote"] as? Bool) ?? false
-        let folderName = (json["folderName"] as? String) ?? (isDaily ? "Daily Notes" : nil)
+        let rawFolderName = (json["folderName"] as? String) ?? (isDaily ? "Daily Notes" : nil)
+        let folderName = isInternalContainerFolderName(rawFolderName) ? nil : rawFolderName
         let modDate = parseAnyDate(json["modificationDate"] ?? json["updatedAt"]) ?? Date()
 
-        if json["subBlocks"] != nil {
+        if json["subBlocks"] != nil || json["blocks"] != nil {
+            var normalized = json
+            if normalized["subBlocks"] == nil, let blocksArr = normalized["blocks"] {
+                normalized["subBlocks"] = blocksArr
+            }
             return parseCraftJSONTree(
-                root: json,
+                root: normalized,
                 spaceId: spaceId,
                 folderName: folderName,
                 fallbackTitle: title.isEmpty ? "Untitled Craft Doc" : title,
@@ -625,9 +645,7 @@ public actor CraftImportService {
             if lower.contains("document") || lower.contains("page") || lower.contains("block") || lower.contains("note") || lower.contains("search") || lower.contains("fts") || lower.contains("item") {
                 result.documents.append(contentsOf: extractDocsFromSQLiteTable(db: db, table: table, spaceId: spaceId))
             }
-            if lower.contains("task") || lower.contains("todo") {
-                result.tasks.append(contentsOf: extractTasksFromSQLiteTable(db: db, table: table))
-            }
+            result.tasks.append(contentsOf: extractTasksFromSQLiteTable(db: db, table: table))
         }
         return result
     }
@@ -693,7 +711,10 @@ public actor CraftImportService {
         sqlite3_finalize(pragmaStmt)
 
         let lowerCols = cols.map { $0.lowercased() }
-        guard let titleIdx = lowerCols.firstIndex(where: { $0 == "title" || $0 == "content" || $0 == "text" }) else {
+        let hasTaskIndicator = table.lowercased().contains("task") || table.lowercased().contains("todo")
+            || lowerCols.contains(where: { ["istodochecked", "taskstate", "task_state", "todo_state", "liststyle", "list_style", "completed", "canceled"].contains($0) })
+        guard hasTaskIndicator,
+              let titleIdx = lowerCols.firstIndex(where: { $0 == "title" || $0 == "content" || $0 == "text" }) else {
             return []
         }
         let idIdx = lowerCols.firstIndex(where: { $0 == "id" || $0 == "task_id" })
@@ -1122,6 +1143,21 @@ public actor CraftImportService {
             tags: rootDoc.tags,
             documents: allDocs
         )
+    }
+
+    private func isInternalContainerFolderName(_ name: String?) -> Bool {
+        guard let raw = name?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return true }
+        let internalNames: Set<String> = [
+            "application support", "caches", "preferences", "plaintextsearch", "search",
+            "webkit", "cookies", "httpstorages", "saved application state", "splashboard",
+            "syncedpreferences", "data", "library", "com.lukilabs.lukiapp",
+            "group.com.lukilabs.lukiapp.share", "logs", "tmp", "temp", "thumbnails", "assets"
+        ]
+        if internalNames.contains(raw.lowercased()) { return true }
+        if raw.range(of: #"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"#, options: .regularExpression) != nil {
+            return true
+        }
+        return false
     }
 
     private func buildFolderSummaries(from docs: [CraftPreviewDocument]) -> [CraftPreviewFolder] {
