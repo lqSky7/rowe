@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.100",
+          "buildVersion": "96",
+          "date": "2026-12-20",
+          "localizedDescription": "Fix misplaced @ViewBuilder in IOSDocumentEditorView (1.0.100 build 96)",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.100/Rowe-1.0.100.ipa",
+          "size": 47343969,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.89",
           "buildVersion": "85",
           "date": "2026-12-20",
