@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.89",
+          "buildVersion": "85",
+          "date": "2026-12-20",
+          "localizedDescription": "Rich Pinboard link previews (Twitter/X, YouTube, Bluesky, Reddit, GitHub, Mastodon, Wikipedia, oEmbed & OpenGraph), fix iOS Classes/Calendar tab bar startup flash, fix iOS pasted-URL overflow in Pin Composer and Doc Editor.",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.89/Rowe-1.0.89.ipa",
+          "size": 11875927,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.88",
           "buildVersion": "84",
           "date": "2026-12-20",
