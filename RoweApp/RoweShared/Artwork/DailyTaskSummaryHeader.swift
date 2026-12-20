@@ -139,16 +139,6 @@ public struct DailyTaskSummaryHeader: View {
             Spacer(minLength: 4)
 
             HStack(spacing: 10) {
-                if let caption = reaction.caption, !caption.isEmpty {
-                    Text(caption)
-                        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background(Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.06)))
-                        .transition(.opacity.combined(with: .scale(scale: 0.88)))
-                }
-
                 BloubMascotView(
                     state: effectiveMascotState,
                     expression: effectiveMascotExpression,
@@ -167,6 +157,30 @@ public struct DailyTaskSummaryHeader: View {
                     }
                 }
                 .accessibilityLabel("Task mascot companion")
+                .overlay(alignment: .top) {
+                    if let caption = reaction.caption, !caption.isEmpty {
+                        Text(caption)
+                            .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .fixedSize()
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(
+                                Capsule()
+                                    .fill(.ultraThinMaterial)
+                                    .overlay(
+                                        Capsule()
+                                            .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.10), lineWidth: 0.5)
+                                    )
+                                    .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.35 : 0.12), radius: 8, y: 3)
+                            )
+                            .offset(y: -30)
+                            .allowsHitTesting(false)
+                            .transition(.opacity.combined(with: .scale(scale: 0.85, anchor: .bottom)).combined(with: .offset(y: 6)))
+                    }
+                }
+                .zIndex(20)
 
                 ZStack {
                     Circle()
