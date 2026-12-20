@@ -717,18 +717,24 @@ public enum BloubLibrary {
         }
     }()
 
-    static let swoosh: [BloubArcSeed] = (0..<4).map { i in
-        BloubArcSeed(
-            a: 0.78 + Double(i) * 0.2,
-            k: 0.05 + Double(i) * 0.02,
-            tilt: -0.62 + Double(i) * 0.05,
+    static let swoosh: [BloubArcSeed] = (0..<4).map { (i: Int) -> BloubArcSeed in
+        let di = Double(i)
+        let a: Double = 0.78 + di * 0.2
+        let k: Double = 0.05 + di * 0.02
+        let tilt: Double = -0.62 + di * 0.05
+        let phase: Double = 0.06 * di
+        let hue: Double = 95.0 + di * 62.0
+        return BloubArcSeed(
+            a: a,
+            k: k,
+            tilt: tilt,
             speed: 0.3,
-            phase: 0.06 * Double(i),
+            phase: phase,
             sweep: 0.4,
-            hue: 95 + Double(i) * 62,
-            hueSpan: 100,
+            hue: hue,
+            hueSpan: 100.0,
             width: 0.05,
-            cx: 0,
+            cx: 0.0,
             cy: -0.12
         )
     }
