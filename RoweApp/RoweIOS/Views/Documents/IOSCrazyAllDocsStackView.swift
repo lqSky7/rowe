@@ -673,7 +673,7 @@ private struct CrazyStackCardContent: View, Equatable {
     let accentColor: Color
     let isDark: Bool
 
-    static func == (lhs: CrazyStackCardContent, rhs: CrazyStackCardContent) -> Bool {
+    nonisolated static func == (lhs: CrazyStackCardContent, rhs: CrazyStackCardContent) -> Bool {
         lhs.doc.id == rhs.doc.id
             && lhs.doc.updatedAt == rhs.doc.updatedAt
             && lhs.doc.blocks.count == rhs.doc.blocks.count
