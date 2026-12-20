@@ -28,6 +28,15 @@ public struct DailyTaskSummaryHeader: View {
         completedCount + remainingCount
     }
 
+    private var formattedTotalCount: String {
+        if totalCount >= 10_000 {
+            return String(format: "%.0fk", Double(totalCount) / 1000.0)
+        } else if totalCount >= 1_000 {
+            return String(format: "%.1fk", Double(totalCount) / 1000.0)
+        }
+        return "\(totalCount)"
+    }
+
     private var progress: CGFloat {
         guard totalCount > 0 else { return 0 }
         return min(1, max(0, CGFloat(completedCount) / CGFloat(totalCount)))
@@ -96,9 +105,12 @@ public struct DailyTaskSummaryHeader: View {
                     )
                     .rotationEffect(.degrees(-90))
 
-                Text("\(totalCount)")
+                Text(formattedTotalCount)
                     .font(.system(size: round(ringSize * 0.37), weight: .semibold, design: .rounded))
                     .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.65)
+                    .padding(.horizontal, 4)
                     .contentTransition(.numericText())
             }
             .frame(width: ringSize, height: ringSize)

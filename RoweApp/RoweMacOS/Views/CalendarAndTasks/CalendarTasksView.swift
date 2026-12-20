@@ -9,6 +9,7 @@ struct CalendarTasksView: View {
     @State private var showCompleted = false
     @State private var showPreviousDays = false
     @State private var expandedCompletedDays: Set<Date> = []
+    @State private var expandedDayLimits: [Date: Int] = [:]
     @State private var lingeringTaskIds: Set<String> = []
     @State private var lingerTimers: [String: Task<Void, Never>] = [:]
     @State private var lingeringHabitKeys: Set<String> = []
@@ -271,12 +272,31 @@ struct CalendarTasksView: View {
                         }
                     }
 
-                    ForEach(regularPendingTasks) { item in
-                        let isDownsynced = downsyncWaveCoordinator?.highlightedTaskIds.contains(item.block.id) == true
-                        let isHiddenForReveal = downsyncWaveCoordinator?.shouldHidePendingReveal(item.block.id) == true
-                        calendarTaskRow(item, day: day, isPinnedRow: false, isDownsynced: isDownsynced, isHiddenForReveal: isHiddenForReveal)
-                            .id("pending-\(item.block.id)")
-                            .transition((isDownsynced || isHiddenForReveal) ? .opacity : .roweUnblur)
+                    let pendingLimit = expandedDayLimits[day] ?? 120
+                    let visibleRegularPending = Array(regularPendingTasks.prefix(pendingLimit))
+                    let remainingPending = max(0, regularPendingTasks.count - visibleRegularPending.count)
+                    LazyVStack(alignment: .leading, spacing: 6) {
+                        ForEach(visibleRegularPending) { item in
+                            let isDownsynced = downsyncWaveCoordinator?.highlightedTaskIds.contains(item.block.id) == true
+                            let isHiddenForReveal = downsyncWaveCoordinator?.shouldHidePendingReveal(item.block.id) == true
+                            calendarTaskRow(item, day: day, isPinnedRow: false, isDownsynced: isDownsynced, isHiddenForReveal: isHiddenForReveal)
+                                .id("pending-\(item.block.id)")
+                                .transition((isDownsynced || isHiddenForReveal) ? .opacity : .roweUnblur)
+                        }
+                        if remainingPending > 0 {
+                            Button {
+                                expandedDayLimits[day] = pendingLimit + 120
+                            } label: {
+                                Text("Show more (\(remainingPending) remaining)")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .background(Capsule().fill(Color.primary.opacity(0.06)))
+                                    .contentShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
 
                     if showCompleted && totalFinishedCount > 0 {
@@ -329,10 +349,29 @@ struct CalendarTasksView: View {
                                 .transition(.roweUnblur)
                             }
 
-                            ForEach(finishedTasks) { item in
-                                calendarTaskRow(item, day: day)
-                                    .id("done-\(item.block.id)")
-                                    .transition(.roweUnblur)
+                            let finishedLimit = expandedDayLimits[day] ?? 120
+                            let visibleFinished = Array(finishedTasks.prefix(finishedLimit))
+                            let remainingFinished = max(0, finishedTasks.count - visibleFinished.count)
+                            LazyVStack(alignment: .leading, spacing: 6) {
+                                ForEach(visibleFinished) { item in
+                                    calendarTaskRow(item, day: day)
+                                        .id("done-\(item.block.id)")
+                                        .transition(.roweUnblur)
+                                }
+                                if remainingFinished > 0 {
+                                    Button {
+                                        expandedDayLimits[day] = finishedLimit + 120
+                                    } label: {
+                                        Text("Show more completed (\(remainingFinished) remaining)")
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .foregroundStyle(.secondary)
+                                            .padding(.horizontal, 12)
+                                            .padding(.vertical, 6)
+                                            .background(Capsule().fill(Color.primary.opacity(0.06)))
+                                            .contentShape(Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
                             }
                         }
                     }

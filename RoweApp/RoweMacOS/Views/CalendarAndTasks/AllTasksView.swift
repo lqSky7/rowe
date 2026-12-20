@@ -6,6 +6,7 @@ struct AllTasksView: View {
     @Bindable var store: WorkspaceStore
     var flightCoordinator: MacTaskFlightCoordinator? = nil
     @State private var scope: TaskScopeFilter = .active
+    @State private var visibleTaskLimit: Int = 150
     @State private var quickTaskText: String = ""
     @State private var editingTask: ResolvedTaskItem?
     @State private var lingeringTaskIds: Set<String> = []
@@ -199,8 +200,10 @@ struct AllTasksView: View {
                                             .padding(.horizontal, 4)
                                     }
 
-                                    VStack(alignment: .leading, spacing: 0) {
-                                        ForEach(Array(filteredTasks.enumerated()), id: \.element.id) { index, item in
+                                    let visibleTasks = Array(filteredTasks.prefix(visibleTaskLimit))
+                                    let remainingTaskCount = max(0, filteredTasks.count - visibleTasks.count)
+                                    LazyVStack(alignment: .leading, spacing: 0) {
+                                        ForEach(Array(visibleTasks.enumerated()), id: \.element.id) { index, item in
                                             let state = item.block.task?.state ?? .pending
                                             let isTeams = item.block.task?.isTeamsTask ?? false
                                             let isEffectivelyPinned = item.block.task?.isEffectivelyPinned(on: todayDate) ?? false
@@ -209,7 +212,7 @@ struct AllTasksView: View {
                                             let deadlineLabel = item.block.task?.deadlineCountdownLabel(from: todayDate)
                                             let hideCheckboxForFlight = flightCoordinator?.shouldHideCheckbox(item.block.id) == true
                                             let holdContentForUnfurl = flightCoordinator?.shouldHoldRowForUnfurl(item.block.id) == true
-                                            let isLast = index == filteredTasks.count - 1
+                                            let isLast = index == visibleTasks.count - 1
 
                                             HStack(spacing: 10) {
                                                 TaskCheckboxControl(
@@ -351,6 +354,19 @@ struct AllTasksView: View {
                                                 }
                                             }
                                         }
+                                        if remainingTaskCount > 0 {
+                                            Button {
+                                                visibleTaskLimit += 150
+                                            } label: {
+                                                Text("Show more (\(remainingTaskCount) remaining)")
+                                                    .font(.system(size: 12.5, weight: .semibold))
+                                                    .foregroundStyle(.secondary)
+                                                    .frame(maxWidth: .infinity)
+                                                    .padding(.vertical, 10)
+                                                    .contentShape(Rectangle())
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
                                     }
                                     .padding(.vertical, 4)
                                     .background(
@@ -371,6 +387,9 @@ struct AllTasksView: View {
                     }
                 }
             }
+        }
+        .onChange(of: scope) { _, _ in
+            visibleTaskLimit = 150
         }
     }
 

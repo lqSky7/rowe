@@ -3912,6 +3912,9 @@ public final class WorkspaceStore {
                 return true
             }
 
+            var batchNewDocs: [RoweDocument] = []
+            batchNewDocs.reserveCapacity(candidateDocs.count)
+
             for previewDoc in candidateDocs {
                 if existingExtDocIds.contains(previewDoc.externalSourceId) {
                     skippedDuplicates += 1
@@ -3945,7 +3948,7 @@ public final class WorkspaceStore {
                     if rDoc.blocks.isEmpty {
                         rDoc.blocks = [Block(documentId: rDoc.id, content: "")]
                     }
-                    documents.insert(rDoc, at: 0)
+                    batchNewDocs.append(rDoc)
                     dirtyDocIds.insert(rDoc.id)
                     if index == 0 {
                         importedDocsCount += 1
@@ -3954,52 +3957,141 @@ public final class WorkspaceStore {
                     }
                 }
             }
+
+            if !batchNewDocs.isEmpty {
+                documents.insert(contentsOf: batchNewDocs.reversed(), at: 0)
+            }
         }
 
-        // Import standalone tasks (or all tasks when preset == .allTasks) into Tasks Inbox / Day docs
+        // Build O(1) index map for task day/inbox placement
+        var docIndexById: [String: Int] = [:]
+        docIndexById.reserveCapacity(documents.count + 64)
+        for (i, d) in documents.enumerated() {
+            docIndexById[d.id] = i
+        }
+
+        func ensureCraftInboxDocumentIndex() -> Int {
+            let inboxId = "tasks-inbox-\(space.id)"
+            if let idx = docIndexById[inboxId] {
+                return idx
+            }
+            let now = Date()
+            let inboxDoc = RoweDocument(
+                id: inboxId,
+                spaceId: space.id,
+                folderId: nil,
+                title: "Tasks Inbox",
+                blocks: [],
+                isTaskDayDocument: true,
+                taskDayDateKey: "inbox",
+                authorName: "Craft Import",
+                createdAt: now,
+                updatedAt: now,
+                lastViewedAt: now
+            )
+            documents.append(inboxDoc)
+            let newIdx = documents.count - 1
+            docIndexById[inboxId] = newIdx
+            return newIdx
+        }
+
+        // Import standalone tasks (or all tasks when preset == .allTasks) into their REAL dates or dedicated Inbox
         let tasksToImport: [CraftPreviewTask] = (options.preset == .allTasks)
             ? preview.allTasks
             : preview.standaloneTasks
+        let importNow = Date()
+        let cal = Calendar.current
 
         for task in tasksToImport {
             guard shouldIncludeTask(task.state) else { continue }
             guard existingTaskExtIds.insert(task.externalId).inserted else { continue }
 
-            let targetDay = task.scheduleDate ?? task.checkedDate ?? task.canceledDate
-            let targetDocId = ensureTaskDayDocument(for: targetDay ?? Date()).id
-
-            if let docIdx = documentIndex(for: targetDocId) {
-                let meta = TaskMetadata(
-                    state: task.state,
-                    scheduleDate: task.scheduleDate,
-                    deadlineDate: task.deadlineDate,
-                    checkedDate: task.checkedDate,
-                    notes: task.notes,
-                    isInbox: task.isInbox || targetDay == nil,
-                    source: .craft,
-                    externalId: task.externalId,
-                    canceledDate: task.canceledDate,
-                    originDocumentTitle: task.originDocumentTitle
-                )
-                let blk = Block(
-                    documentId: targetDocId,
-                    kind: .text,
-                    content: task.content,
-                    listStyle: .todo,
-                    task: meta,
-                    updatedAt: Date()
-                )
-                documents[docIdx].blocks.append(blk)
-                documents[docIdx].updatedAt = max(Date(), documents[docIdx].updatedAt.addingTimeInterval(0.005))
-                dirtyDocIds.insert(targetDocId)
-                countTask(task.state)
+            let targetDay: Date?
+            let placedInInbox: Bool
+            if let sched = task.scheduleDate {
+                targetDay = sched
+                placedInInbox = false
+            } else if task.state != .pending, let histDate = task.checkedDate ?? task.canceledDate ?? task.deadlineDate {
+                targetDay = histDate
+                placedInInbox = false
+            } else if let due = task.deadlineDate {
+                targetDay = due
+                placedInInbox = false
+            } else {
+                targetDay = nil
+                placedInInbox = true
             }
+
+            let targetIdx: Int
+            let targetDocId: String
+            if let day = targetDay {
+                let normalized = cal.startOfDay(for: day)
+                let dayKey = Self.taskDayDateKey(for: normalized)
+                let dayDocId = "\(RoweDocument.taskDayDocumentIdPrefix)\(dayKey)"
+                if let existingIdx = docIndexById[dayDocId] {
+                    if documents[existingIdx].isTrashed {
+                        documents[existingIdx].isTrashed = false
+                    }
+                    documents[existingIdx].isTaskDayDocument = true
+                    documents[existingIdx].taskDayDateKey = dayKey
+                    targetIdx = existingIdx
+                    targetDocId = dayDocId
+                } else {
+                    let createdDoc = RoweDocument(
+                        id: dayDocId,
+                        spaceId: space.id,
+                        folderId: nil,
+                        title: Self.taskDayDocumentTitle(for: normalized),
+                        blocks: [],
+                        isTaskDayDocument: true,
+                        taskDayDateKey: dayKey,
+                        authorName: space.authorName
+                    )
+                    documents.append(createdDoc)
+                    targetIdx = documents.count - 1
+                    docIndexById[dayDocId] = targetIdx
+                    targetDocId = dayDocId
+                }
+            } else {
+                targetIdx = ensureCraftInboxDocumentIndex()
+                targetDocId = documents[targetIdx].id
+            }
+
+            let meta = TaskMetadata(
+                state: task.state,
+                scheduleDate: task.scheduleDate,
+                deadlineDate: task.deadlineDate,
+                checkedDate: task.checkedDate,
+                notes: task.notes,
+                isInbox: placedInInbox,
+                source: .craft,
+                externalId: task.externalId,
+                canceledDate: task.canceledDate,
+                originDocumentTitle: task.originDocumentTitle
+            )
+            let blk = Block(
+                documentId: targetDocId,
+                kind: .text,
+                content: task.content,
+                listStyle: .todo,
+                task: meta,
+                updatedAt: importNow
+            )
+            documents[targetIdx].blocks.append(blk)
+            documents[targetIdx].updatedAt = max(importNow, documents[targetIdx].updatedAt.addingTimeInterval(0.001))
+            dirtyDocIds.insert(targetDocId)
+            countTask(task.state)
         }
 
-        for id in dirtyDocIds {
-            if let doc = document(for: id) {
-                persistAndReindex(doc)
+        // Batch-mark all dirty docs ONCE and trigger a single coalesced persist + sync
+        if !dirtyDocIds.isEmpty {
+            for id in dirtyDocIds {
+                dirtyDocumentIds.insert(id)
+                dirtyDocumentVersions[id] = (dirtyDocumentVersions[id] ?? 0) &+ 1
+                pendingReindexDocIds.insert(id)
             }
+            schedulePersistence(debounceMs: 250)
+            scheduleDebouncedCloudSync(delayOverride: 0.5)
         }
 
         if importedFoldersCount > 0 {

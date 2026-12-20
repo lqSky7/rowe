@@ -773,6 +773,27 @@ public actor CraftImportService {
         return docs
     }
 
+    private func readSQLiteDate(stmt: OpaquePointer, index: Int?) -> Date? {
+        guard let index else { return nil }
+        let col = Int32(index)
+        let colType = sqlite3_column_type(stmt, col)
+        switch colType {
+        case SQLITE_INTEGER:
+            return parseAnyDate(Double(sqlite3_column_int64(stmt, col)))
+        case SQLITE_FLOAT:
+            return parseAnyDate(sqlite3_column_double(stmt, col))
+        case SQLITE_TEXT:
+            guard let cStr = sqlite3_column_text(stmt, col) else { return nil }
+            let raw = String(cString: cStr)
+            if let numeric = Double(raw.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                return parseAnyDate(numeric)
+            }
+            return parseAnyDate(raw)
+        default:
+            return nil
+        }
+    }
+
     private func extractTasksFromSQLiteTable(db: OpaquePointer, table: String) -> [CraftPreviewTask] {
         var cols: [String] = []
         var pragmaStmt: OpaquePointer?
@@ -794,9 +815,15 @@ public actor CraftImportService {
         }
         let idIdx = lowerCols.firstIndex(where: { $0 == "id" || $0 == "task_id" })
         let stateIdx = lowerCols.firstIndex(where: { $0 == "state" || $0 == "status" || $0 == "istodochecked" })
+        let schedIdx = lowerCols.firstIndex(where: { ["scheduledate", "scheduled_date", "schedule_date", "targetdate", "startdate", "date", "day"].contains($0) })
+        let dueIdx = lowerCols.firstIndex(where: { ["deadlinedate", "deadline_date", "duedate", "due_date"].contains($0) })
+        let completedIdx = lowerCols.firstIndex(where: { ["completedat", "completed_at", "checkeddate", "checked_date", "doneat", "done_at"].contains($0) })
+        let canceledIdx = lowerCols.firstIndex(where: { ["canceledat", "canceled_at", "cancelledat", "cancelled_at"].contains($0) })
+        let modIdx = lowerCols.firstIndex(where: { ["updatedat", "updated_at", "modificationdate", "modifiedat", "createdat", "created_at"].contains($0) })
+        let originIdx = lowerCols.firstIndex(where: { ["documenttitle", "doctitle", "parenttitle", "origintitle"].contains($0) })
 
         var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, "SELECT * FROM \"\(table)\" LIMIT 5000", -1, &stmt, nil) == SQLITE_OK else {
+        guard sqlite3_prepare_v2(db, "SELECT * FROM \"\(table)\" LIMIT 25000", -1, &stmt, nil) == SQLITE_OK, let stmt else {
             return []
         }
         defer { sqlite3_finalize(stmt) }
@@ -808,19 +835,31 @@ public actor CraftImportService {
             let rowId = idIdx.flatMap { idx in sqlite3_column_text(stmt, Int32(idx)).map { String(cString: $0) } } ?? UUID().uuidString
             let rawState = stateIdx.flatMap { idx in sqlite3_column_text(stmt, Int32(idx)).map { String(cString: $0) } } ?? "0"
             let state = mapTaskState(rawState)
+            let scheduleDate = readSQLiteDate(stmt: stmt, index: schedIdx)
+            let deadlineDate = readSQLiteDate(stmt: stmt, index: dueIdx)
+            let parsedCompleted = readSQLiteDate(stmt: stmt, index: completedIdx)
+            let parsedCanceled = readSQLiteDate(stmt: stmt, index: canceledIdx)
+            let fallbackModDate = readSQLiteDate(stmt: stmt, index: modIdx)
+            let originTitle = originIdx.flatMap { idx in sqlite3_column_text(stmt, Int32(idx)).map { String(cString: $0) } }
+            let effectiveOrigin = (originTitle?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) ? originTitle : "Craft Tasks"
+
+            let checkedDate: Date? = (state == .completed) ? (parsedCompleted ?? fallbackModDate) : parsedCompleted
+            let canceledDate: Date? = (state == .canceled) ? (parsedCanceled ?? fallbackModDate) : parsedCanceled
+            let isInbox = (scheduleDate == nil && deadlineDate == nil)
+
             tasks.append(CraftPreviewTask(
                 id: rowId,
                 externalId: "craft:sqlite-task:\(rowId)",
                 content: content,
                 state: state,
-                scheduleDate: nil,
-                deadlineDate: nil,
-                checkedDate: state == .pending ? nil : Date(),
-                canceledDate: state == .canceled ? Date() : nil,
-                isInbox: true,
+                scheduleDate: scheduleDate,
+                deadlineDate: deadlineDate,
+                checkedDate: checkedDate,
+                canceledDate: canceledDate,
+                isInbox: isInbox,
                 notes: "",
                 originDocumentId: nil,
-                originDocumentTitle: "Craft Tasks"
+                originDocumentTitle: effectiveOrigin
             ))
         }
         return tasks
@@ -1287,8 +1326,19 @@ public actor CraftImportService {
     }
 
     private func parseAnyDate(_ value: Any?) -> Date? {
+        if let intVal = value as? Int {
+            return parseAnyDate(Double(intVal))
+        }
         if let ts = value as? TimeInterval {
-            return ts > 1_000_000_000_000 ? Date(timeIntervalSince1970: ts / 1000.0) : Date(timeIntervalSince1970: ts)
+            guard ts > 1_000_000 else { return nil }
+            if ts > 1_000_000_000_000 {
+                return Date(timeIntervalSince1970: ts / 1000.0)
+            }
+            // Apple CoreData / Cocoa reference date (2001-01-01): values roughly between 2010 and 2031
+            if ts >= 300_000_000 && ts <= 950_000_000 {
+                return Date(timeIntervalSinceReferenceDate: ts)
+            }
+            return Date(timeIntervalSince1970: ts)
         }
         guard let str = value as? String, !str.isEmpty else { return nil }
         let iso = ISO8601DateFormatter()
