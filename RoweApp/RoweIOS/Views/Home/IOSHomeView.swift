@@ -311,6 +311,10 @@ struct IOSHomeView: View {
             : pinchToOverviewProgress
 
         ZStack {
+            Color.black
+                .opacity(Double(min(1.0, overviewAmount * 1.15)))
+                .ignoresSafeArea()
+
             // Level 0: Home Sections Spatial Accordion Stack (All Docs, each Folder, Connections, Shared, Deleted)
             if overviewAmount > 0.01 {
                 IOSCrazyHomeSectionsStackView(
@@ -321,7 +325,9 @@ struct IOSHomeView: View {
                     initialFocusedSectionId: crazyScope.sectionId,
                     onPinchOutProgress: { item, progress in
                         guard item.isInPlaceDocScope else { return }
-                        applyScope(for: item)
+                        if progress > 0 && crazyScope.sectionId != item.id {
+                            applyScope(for: item)
+                        }
                         pinchFromOverviewProgress = progress
                     },
                     onSelectSection: { item in
@@ -339,27 +345,30 @@ struct IOSHomeView: View {
                         folderPendingDelete = folder
                     }
                 )
-                .scaleEffect(1.0 + (1.0 - overviewAmount) * 0.22)
-                .opacity(Double(min(1.0, overviewAmount * 1.25)))
-                .blur(radius: (1.0 - overviewAmount) * 4.5)
+                .scaleEffect(1.0 + (1.0 - overviewAmount) * 0.14)
+                .opacity(Double(min(1.0, overviewAmount * 1.35)))
                 .allowsHitTesting(crazyZoomLevel == .overview && pinchFromOverviewProgress < 0.08)
             }
 
             // Level 1: Scoped Document Stack (default All Docs, or selected Folder / Recently Deleted)
             if overviewAmount < 0.99 {
                 crazyDocsLayer(docs: docs, isSearching: isSearching)
+                    .clipShape(
+                        CrazyAccordionClipShape(
+                            horizontalInset: overviewAmount * CrazyAccordionPinchPhysics.maxNarrowInset,
+                            cornerRadius: overviewAmount * 36.0
+                        )
+                    )
                     .scaleEffect(
-                        x: max(0.76, 1.0 - overviewAmount * 0.18),
-                        y: max(0.70, 1.0 - overviewAmount * 0.26)
+                        x: 1.0 - overviewAmount * 0.08,
+                        y: max(0.62, 1.0 - overviewAmount * 0.34),
+                        anchor: .center
                     )
                     .opacity(Double(max(0.0, 1.0 - overviewAmount * 1.18)))
-                    .blur(radius: overviewAmount * 4.0)
                     .allowsHitTesting(crazyZoomLevel == .docs && pinchToOverviewProgress < 0.08)
             }
         }
-        .animation(.interactiveSpring(response: 0.24, dampingFraction: 0.86), value: pinchToOverviewProgress)
-        .animation(.interactiveSpring(response: 0.24, dampingFraction: 0.86), value: pinchFromOverviewProgress)
-        .animation(.spring(response: 0.40, dampingFraction: 0.84), value: crazyZoomLevel)
+        .animation(CrazyAccordionPinchPhysics.bloomSpring, value: crazyZoomLevel)
     }
 
     @ViewBuilder
@@ -423,14 +432,21 @@ struct IOSHomeView: View {
                 }
             }
             .simultaneousGesture(
-                MagnifyGesture(minimumScaleDelta: 0.02)
+                MagnifyGesture(minimumScaleDelta: 0.012)
                     .onChanged { value in
-                        guard value.magnification < 0.97 else { return }
-                        pinchToOverviewProgress = min(max((1.0 - value.magnification) / 0.34, 0), 1.0)
+                        guard value.magnification < 0.992 else { return }
+                        var tx = Transaction()
+                        tx.disablesAnimations = true
+                        withTransaction(tx) {
+                            pinchToOverviewProgress = CrazyAccordionPinchPhysics.pinchInProgress(for: value.magnification)
+                        }
                     }
                     .onEnded { value in
                         let commit = value.magnification <= 0.80 || pinchToOverviewProgress >= 0.42
-                        withAnimation(.spring(response: 0.40, dampingFraction: 0.84)) {
+                        if commit {
+                            CrazyStackTransitionCoordinator.shared.requestBloomOnAppear()
+                        }
+                        withAnimation(CrazyAccordionPinchPhysics.bloomSpring) {
                             pinchToOverviewProgress = 0
                             if commit { crazyZoomLevel = .overview }
                         }
@@ -455,7 +471,10 @@ struct IOSHomeView: View {
                     pinchToOverviewProgress = progress
                 },
                 onPinchInEnded: { shouldZoomOut in
-                    withAnimation(.spring(response: 0.40, dampingFraction: 0.84)) {
+                    if shouldZoomOut {
+                        CrazyStackTransitionCoordinator.shared.requestBloomOnAppear()
+                    }
+                    withAnimation(CrazyAccordionPinchPhysics.bloomSpring) {
                         pinchToOverviewProgress = 0
                         if shouldZoomOut {
                             crazyZoomLevel = .overview

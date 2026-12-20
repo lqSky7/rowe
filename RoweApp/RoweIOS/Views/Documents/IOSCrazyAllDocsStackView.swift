@@ -38,6 +38,74 @@ private final class CrazyStackImageCache {
     }
 }
 
+/// Coordinates the horizontal accordion bloom when returning from a pinched document
+/// or switching between Crazy Home Doc Stack <-> Home Sections Overview.
+@MainActor
+final class CrazyStackTransitionCoordinator {
+    static let shared = CrazyStackTransitionCoordinator()
+    private var pendingBloom: Bool = false
+
+    func requestBloomOnAppear() {
+        pendingBloom = true
+    }
+
+    func consumeBloomOnAppear() -> Bool {
+        guard pendingBloom else { return false }
+        pendingBloom = false
+        return true
+    }
+}
+
+/// Shared pure-math physics constants matching the spatial accordion reference animation.
+enum CrazyAccordionPinchPhysics {
+    /// Converts raw magnification (< 1.0 for pinch-in, > 1.0 for pinch-out) into a smooth 0...1 progress
+    /// with a tiny dead zone (no jump at 0.97 / 1.02) and gentle glass tension easing.
+    static func pinchInProgress(for magnification: CGFloat) -> CGFloat {
+        let delta = max(0, (1.0 - magnification) - 0.008)
+        let norm = min(delta / 0.42, 1.0)
+        return 1.0 - pow(1.0 - norm, 1.25)
+    }
+
+    static func pinchOutProgress(for magnification: CGFloat) -> CGFloat {
+        let delta = max(0, (magnification - 1.0) - 0.008)
+        let norm = min(delta / 0.42, 1.0)
+        return 1.0 - pow(1.0 - norm, 1.25)
+    }
+
+    /// Maximum horizontal curtain inset when the stack is squeezed into its narrow center column.
+    static let maxNarrowInset: CGFloat = 76
+    static let bloomSpring: Animation = .spring(response: 0.38, dampingFraction: 0.82)
+    static let settleSpring: Animation = .spring(response: 0.34, dampingFraction: 0.84)
+}
+
+/// Pure GPU horizontal curtain-clip shape that narrows cards symmetrically without squishing typography or photos.
+struct CrazyAccordionClipShape: InsettableShape {
+    var horizontalInset: CGFloat
+    var cornerRadius: CGFloat
+    var insetAmount: CGFloat = 0
+
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { .init(horizontalInset, cornerRadius) }
+        set {
+            horizontalInset = newValue.first
+            cornerRadius = newValue.second
+        }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let clampedX = min(max(0, horizontalInset), max(0, rect.width * 0.42))
+        let clampedRect = rect.insetBy(dx: clampedX + insetAmount, dy: insetAmount)
+        let r = max(0, min(cornerRadius - insetAmount, min(clampedRect.width, clampedRect.height) / 2))
+        return RoundedRectangle(cornerRadius: r, style: .continuous).path(in: clampedRect)
+    }
+
+    func inset(by amount: CGFloat) -> CrazyAccordionClipShape {
+        var copy = self
+        copy.insetAmount += amount
+        return copy
+    }
+}
+
 private enum CrazyCardTier: Equatable {
     case hero
     case medium
@@ -82,6 +150,7 @@ struct IOSCrazyAllDocsStackView: View {
     @State private var isPinchingToOverview: Bool = false
     @State private var pinchToOverviewLastProgress: CGFloat = 0
     @State private var didTriggerOverviewHaptic: Bool = false
+    @State private var accordionSpread: CGFloat = 1.0
     @GestureState private var isOverviewPinchGestureActive: Bool = false
 
     private var isDark: Bool { colorScheme == .dark }
@@ -166,18 +235,26 @@ struct IOSCrazyAllDocsStackView: View {
                 .onChanged { value in
                     guard onPinchInProgress != nil, !isSelecting, isLaunchingDocId == nil, pinchingDocId == nil else { return }
                     let mag = value.magnification
-                    guard mag < 0.97 else {
+                    guard mag < 0.992 else {
                         if isPinchingToOverview {
-                            pinchToOverviewLastProgress = 0
-                            onPinchInProgress?(0)
+                            var tx = Transaction()
+                            tx.disablesAnimations = true
+                            withTransaction(tx) {
+                                pinchToOverviewLastProgress = 0
+                                onPinchInProgress?(0)
+                            }
                         }
                         return
                     }
-                    isPinchingToOverview = true
-                    let p = min(max((1.0 - mag) / 0.34, 0), 1.0)
-                    pinchToOverviewLastProgress = p
-                    onPinchInProgress?(p)
-                    if p >= 0.45 && !didTriggerOverviewHaptic {
+                    let p = CrazyAccordionPinchPhysics.pinchInProgress(for: mag)
+                    var tx = Transaction()
+                    tx.disablesAnimations = true
+                    withTransaction(tx) {
+                        isPinchingToOverview = true
+                        pinchToOverviewLastProgress = p
+                        onPinchInProgress?(p)
+                    }
+                    if p >= 0.44 && !didTriggerOverviewHaptic {
                         didTriggerOverviewHaptic = true
                         IOSHaptics.shared.snap()
                     }
@@ -206,6 +283,18 @@ struct IOSCrazyAllDocsStackView: View {
         .onAppear {
             if focusedDocId == nil {
                 focusedDocId = docs.count >= 3 ? docs[1].id : docs.first?.id
+            }
+            if !reduceMotion && CrazyStackTransitionCoordinator.shared.consumeBloomOnAppear() {
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    accordionSpread = 0.0
+                }
+                withAnimation(CrazyAccordionPinchPhysics.bloomSpring) {
+                    accordionSpread = 1.0
+                }
+            } else {
+                accordionSpread = 1.0
             }
         }
         .onChange(of: docs.map(\.id)) { _, ids in
@@ -290,13 +379,24 @@ struct IOSCrazyAllDocsStackView: View {
     ) -> some View {
         let zoom = activeZoomProgress
         let isOtherDuringZoom = activeZoomDocId != nil && !isZoomTarget
-        let targetHeight = baseHeight(for: tier) + (isZoomTarget ? zoom * 165 : 0)
+        let cardHeight = baseHeight(for: tier)
+        let cardRadius: CGFloat = tier == .pill ? 26 : 30
         let auraHex = ambientHex(for: doc)
         let isSelected = selectedIds.contains(doc.id)
+        let spreadInset = (1.0 - min(1.0, max(0.0, accordionSpread))) * CrazyAccordionPinchPhysics.maxNarrowInset
+        let otherInset = isOtherDuringZoom ? zoom * 56.0 : 0
+        let totalInset = min(110, spreadInset + otherInset)
+        let gapCompress = max(0.0, 1.0 - accordionSpread)
+        let focalIndex = docs.firstIndex(where: { $0.id == activeFocalDocId }) ?? 0
+        let bloomOffsetY = CGFloat(index - focalIndex) * (-5.0 * gapCompress)
+        let activeShape = CrazyAccordionClipShape(
+            horizontalInset: isZoomTarget ? 0 : totalInset,
+            cornerRadius: isZoomTarget ? max(22, cardRadius - zoom * 8) : cardRadius
+        )
 
         CrazyStackCardContent(
             doc: doc,
-            tier: isZoomTarget && zoom > 0.18 ? .hero : tier,
+            tier: tier,
             auraHex: auraHex,
             zoomProgress: isZoomTarget ? zoom : 0,
             isSelected: isSelected,
@@ -304,19 +404,34 @@ struct IOSCrazyAllDocsStackView: View {
             accentColor: resolvedAccent,
             isDark: isDark
         )
+        .equatable()
         .frame(maxWidth: .infinity)
-        .frame(height: targetHeight)
-        .clipShape(RoundedRectangle(cornerRadius: tier == .pill && !isZoomTarget ? 26 : 30, style: .continuous))
-        // 3D depth accordion reaction during pinch-out / launch zoom:
-        // Surrounding cards narrow horizontally (receding in Z-depth), shift outward, and dim smoothly.
+        .frame(height: cardHeight)
+        .clipShape(activeShape)
+        .overlay(
+            activeShape
+                .strokeBorder(
+                    isSelected
+                        ? AnyShapeStyle(resolvedAccent.opacity(0.85))
+                        : AnyShapeStyle(LinearGradient(
+                            colors: [
+                                Color.white.opacity(isDark ? (tier == .hero ? 0.22 : 0.13) : 0.65),
+                                Color.white.opacity(isDark ? 0.04 : 0.18)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )),
+                    lineWidth: isSelected ? 2 : 0.85
+                )
+        )
+        // Pure GPU compositor transforms (zero LazyVStack relayout, zero live Gaussian blur):
         .scaleEffect(
-            x: isOtherDuringZoom ? max(0.76, 1.0 - zoom * 0.22) : (isZoomTarget ? 1.0 + zoom * 0.045 : 1.0),
-            y: isOtherDuringZoom ? max(0.90, 1.0 - zoom * 0.08) : 1.0,
+            x: isZoomTarget ? (1.0 + zoom * 0.08) : 1.0,
+            y: isZoomTarget ? (1.0 + zoom * 0.42) : (isOtherDuringZoom ? max(0.90, 1.0 - zoom * 0.08) : 1.0),
             anchor: .center
         )
-        .offset(y: isOtherDuringZoom ? zoomDirection * zoom * 95 : 0)
-        .opacity(isOtherDuringZoom ? max(0.18, 1.0 - zoom * 0.72) : 1.0)
-        .blur(radius: isOtherDuringZoom ? zoom * 2.2 : 0)
+        .offset(y: bloomOffsetY + (isOtherDuringZoom ? zoomDirection * zoom * 68 : 0))
+        .opacity(isOtherDuringZoom ? max(0.16, 1.0 - zoom * 0.78) : 1.0)
         .zIndex(isZoomTarget ? 100 : Double(50 - min(index, 49)))
         .visualEffect { content, proxy in
             let frame = proxy.frame(in: .named("crazyDocsScroll"))
@@ -338,9 +453,12 @@ struct IOSCrazyAllDocsStackView: View {
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.frame(in: .named("crazyDocsScroll")).minY
         } action: { minY in
-            // Track when a top card crosses beneath the Dynamic Island band to render split fragments
+            guard activeZoomDocId == nil, !isPinchingToOverview, accordionSpread >= 0.99 else { return }
             if minY < 14 && minY > -54 {
                 let p = min(max((14 - minY) / 42, 0), 1)
+                if let current = dynamicIslandSplit, current.title == doc.displayTitle, abs(current.progress - p) < 0.06 {
+                    return
+                }
                 dynamicIslandSplit = (doc.displayTitle, p, auraHex)
             } else if dynamicIslandSplit?.title == doc.displayTitle && (minY >= 14 || minY <= -54) {
                 dynamicIslandSplit = nil
@@ -371,19 +489,23 @@ struct IOSCrazyAllDocsStackView: View {
             }
         }
         .simultaneousGesture(
-            MagnifyGesture(minimumScaleDelta: 0.02)
+            MagnifyGesture(minimumScaleDelta: 0.012)
                 .onChanged { value in
                     guard !isSelecting, isLaunchingDocId == nil, !isPinchingToOverview else { return }
                     let mag = value.magnification
-                    guard mag > 1.02 else { return }
-                    if pinchingDocId != doc.id {
-                        pinchingDocId = doc.id
-                        focusedDocId = doc.id
-                        IOSHaptics.shared.tap()
+                    guard mag > 1.008 else { return }
+                    let progress = CrazyAccordionPinchPhysics.pinchOutProgress(for: mag)
+                    var tx = Transaction()
+                    tx.disablesAnimations = true
+                    withTransaction(tx) {
+                        if pinchingDocId != doc.id {
+                            pinchingDocId = doc.id
+                            focusedDocId = doc.id
+                            IOSHaptics.shared.tap()
+                        }
+                        pinchProgress = progress
                     }
-                    let progress = min(max((mag - 1.0) / 0.46, 0), 1.0)
-                    pinchProgress = progress
-                    if progress >= 0.62 && lastFocusHapticId != doc.id {
+                    if progress >= 0.56 && lastFocusHapticId != doc.id {
                         lastFocusHapticId = doc.id
                         IOSHaptics.shared.snap()
                     }
@@ -395,7 +517,7 @@ struct IOSCrazyAllDocsStackView: View {
                     if shouldOpen {
                         launchDocumentWithAccordionZoom(doc)
                     } else {
-                        withAnimation(.spring(response: 0.36, dampingFraction: 0.82)) {
+                        withAnimation(CrazyAccordionPinchPhysics.settleSpring) {
                             pinchingDocId = nil
                             pinchProgress = 0
                         }
@@ -457,8 +579,7 @@ struct IOSCrazyAllDocsStackView: View {
             }
         }
         .animation(.spring(response: 0.40, dampingFraction: 0.84), value: focusedDocId)
-        .animation(.interactiveSpring(response: 0.24, dampingFraction: 0.86), value: pinchProgress)
-        .animation(.spring(response: 0.32, dampingFraction: 0.84), value: isLaunchingDocId)
+        .animation(.spring(response: 0.30, dampingFraction: 0.86), value: isLaunchingDocId)
     }
 
     private func launchDocumentWithAccordionZoom(_ doc: RoweDocument) {
@@ -542,7 +663,7 @@ struct IOSCrazyAllDocsStackView: View {
 
 // MARK: - Individual Smoked-Glass Accordion Card
 
-private struct CrazyStackCardContent: View {
+private struct CrazyStackCardContent: View, Equatable {
     let doc: RoweDocument
     let tier: CrazyCardTier
     let auraHex: String
@@ -551,6 +672,21 @@ private struct CrazyStackCardContent: View {
     let isSelecting: Bool
     let accentColor: Color
     let isDark: Bool
+
+    static func == (lhs: CrazyStackCardContent, rhs: CrazyStackCardContent) -> Bool {
+        lhs.doc.id == rhs.doc.id
+            && lhs.doc.updatedAt == rhs.doc.updatedAt
+            && lhs.doc.blocks.count == rhs.doc.blocks.count
+            && lhs.doc.title == rhs.doc.title
+            && lhs.doc.isStarred == rhs.doc.isStarred
+            && lhs.doc.isLocked == rhs.doc.isLocked
+            && lhs.tier == rhs.tier
+            && lhs.auraHex == rhs.auraHex
+            && lhs.zoomProgress == rhs.zoomProgress
+            && lhs.isSelected == rhs.isSelected
+            && lhs.isSelecting == rhs.isSelecting
+            && lhs.isDark == rhs.isDark
+    }
 
     private var activeBlocks: [Block] {
         doc.blocks.filter { $0.deletedAt == nil }
@@ -610,22 +746,6 @@ private struct CrazyStackCardContent: View {
                 }
             }
         }
-        .overlay(
-            RoundedRectangle(cornerRadius: tier == .pill ? 26 : 30, style: .continuous)
-                .strokeBorder(
-                    isSelected
-                        ? AnyShapeStyle(accentColor.opacity(0.85))
-                        : AnyShapeStyle(LinearGradient(
-                            colors: [
-                                Color.white.opacity(isDark ? (tier == .hero ? 0.22 : 0.13) : 0.65),
-                                Color.white.opacity(isDark ? 0.04 : 0.18)
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )),
-                    lineWidth: isSelected ? 2 : 0.85
-                )
-        )
     }
 
     private var cardBackground: some View {
@@ -1002,6 +1122,7 @@ struct IOSCrazyHomeSectionsStackView: View {
     @State private var launchingSectionId: String? = nil
     @State private var dynamicIslandSplit: (title: String, progress: CGFloat, tintHex: String)? = nil
     @State private var lastFocusHapticId: String? = nil
+    @State private var accordionSpread: CGFloat = 1.0
     @GestureState private var isPinchGestureActive: Bool = false
 
     private var isDark: Bool { colorScheme == .dark }
@@ -1087,6 +1208,18 @@ struct IOSCrazyHomeSectionsStackView: View {
         }
         .onAppear {
             focusedSectionId = initialFocusedSectionId ?? CrazyHomeSectionItem.allDocs.id
+            if !reduceMotion && CrazyStackTransitionCoordinator.shared.consumeBloomOnAppear() {
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    accordionSpread = 0.0
+                }
+                withAnimation(CrazyAccordionPinchPhysics.bloomSpring) {
+                    accordionSpread = 1.0
+                }
+            } else {
+                accordionSpread = 1.0
+            }
         }
         .onChange(of: initialFocusedSectionId) { _, newId in
             if let newId { focusedSectionId = newId }
@@ -1217,14 +1350,25 @@ struct IOSCrazyHomeSectionsStackView: View {
     ) -> some View {
         let zoom = activeZoomProgress
         let isOtherDuringZoom = activeZoomId != nil && !isZoomTarget
-        let targetHeight = baseHeight(for: tier) + (isZoomTarget ? zoom * 165 : 0)
+        let cardHeight = baseHeight(for: tier)
+        let cardRadius: CGFloat = tier == .pill ? 26 : 30
         let auraHex = ambientHex(for: item)
         let previewDocs = Array(docsForSection(item).prefix(3))
         let count = countForSection(item)
+        let spreadInset = (1.0 - min(1.0, max(0.0, accordionSpread))) * CrazyAccordionPinchPhysics.maxNarrowInset
+        let otherInset = isOtherDuringZoom ? zoom * 56.0 : 0
+        let totalInset = min(110, spreadInset + otherInset)
+        let gapCompress = max(0.0, 1.0 - accordionSpread)
+        let focalIndex = sections.firstIndex(where: { $0.id == activeFocalId }) ?? 0
+        let bloomOffsetY = CGFloat(index - focalIndex) * (-5.0 * gapCompress)
+        let activeShape = CrazyAccordionClipShape(
+            horizontalInset: isZoomTarget ? 0 : totalInset,
+            cornerRadius: isZoomTarget ? max(22, cardRadius - zoom * 8) : cardRadius
+        )
 
         CrazyHomeSectionCardContent(
             item: item,
-            tier: isZoomTarget && zoom > 0.18 ? .hero : tier,
+            tier: tier,
             auraHex: auraHex,
             count: count,
             previewDocs: previewDocs,
@@ -1234,16 +1378,29 @@ struct IOSCrazyHomeSectionsStackView: View {
             isDark: isDark
         )
         .frame(maxWidth: .infinity)
-        .frame(height: targetHeight)
-        .clipShape(RoundedRectangle(cornerRadius: tier == .pill && !isZoomTarget ? 26 : 30, style: .continuous))
+        .frame(height: cardHeight)
+        .clipShape(activeShape)
+        .overlay(
+            activeShape
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(isDark ? (tier == .hero ? 0.22 : 0.13) : 0.65),
+                            Color.white.opacity(isDark ? 0.04 : 0.18)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.85
+                )
+        )
         .scaleEffect(
-            x: isOtherDuringZoom ? max(0.76, 1.0 - zoom * 0.22) : (isZoomTarget ? 1.0 + zoom * 0.045 : 1.0),
-            y: isOtherDuringZoom ? max(0.90, 1.0 - zoom * 0.08) : 1.0,
+            x: isZoomTarget ? (1.0 + zoom * 0.08) : 1.0,
+            y: isZoomTarget ? (1.0 + zoom * 0.42) : (isOtherDuringZoom ? max(0.90, 1.0 - zoom * 0.08) : 1.0),
             anchor: .center
         )
-        .offset(y: isOtherDuringZoom ? zoomDirection * zoom * 95 : 0)
-        .opacity(isOtherDuringZoom ? max(0.18, 1.0 - zoom * 0.72) : 1.0)
-        .blur(radius: isOtherDuringZoom ? zoom * 2.2 : 0)
+        .offset(y: bloomOffsetY + (isOtherDuringZoom ? zoomDirection * zoom * 68 : 0))
+        .opacity(isOtherDuringZoom ? max(0.16, 1.0 - zoom * 0.78) : 1.0)
         .zIndex(isZoomTarget ? 100 : Double(50 - min(index, 49)))
         .visualEffect { content, proxy in
             let frame = proxy.frame(in: .named("crazySectionsScroll"))
@@ -1261,8 +1418,12 @@ struct IOSCrazyHomeSectionsStackView: View {
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.frame(in: .named("crazySectionsScroll")).minY
         } action: { minY in
+            guard activeZoomId == nil, accordionSpread >= 0.99 else { return }
             if minY < 14 && minY > -54 {
                 let p = min(max((14 - minY) / 42, 0), 1)
+                if let current = dynamicIslandSplit, current.title == item.title, abs(current.progress - p) < 0.06 {
+                    return
+                }
                 dynamicIslandSplit = (item.title, p, auraHex)
             } else if dynamicIslandSplit?.title == item.title && (minY >= 14 || minY <= -54) {
                 dynamicIslandSplit = nil
@@ -1281,25 +1442,29 @@ struct IOSCrazyHomeSectionsStackView: View {
             }
         }
         .simultaneousGesture(
-            MagnifyGesture(minimumScaleDelta: 0.02)
+            MagnifyGesture(minimumScaleDelta: 0.012)
                 .updating($isPinchGestureActive) { _, state, _ in
                     state = true
                 }
                 .onChanged { value in
                     guard launchingSectionId == nil else { return }
                     let mag = value.magnification
-                    guard mag > 1.02 else { return }
-                    if pinchingSectionId != item.id {
-                        pinchingSectionId = item.id
-                        focusedSectionId = item.id
-                        IOSHaptics.shared.tap()
+                    guard mag > 1.008 else { return }
+                    let progress = CrazyAccordionPinchPhysics.pinchOutProgress(for: mag)
+                    var tx = Transaction()
+                    tx.disablesAnimations = true
+                    withTransaction(tx) {
+                        if pinchingSectionId != item.id {
+                            pinchingSectionId = item.id
+                            focusedSectionId = item.id
+                            IOSHaptics.shared.tap()
+                        }
+                        pinchProgress = progress
+                        if item.isInPlaceDocScope {
+                            onPinchOutProgress?(item, progress)
+                        }
                     }
-                    let progress = min(max((mag - 1.0) / 0.42, 0), 1.0)
-                    pinchProgress = progress
-                    if item.isInPlaceDocScope {
-                        onPinchOutProgress?(item, progress * 0.65)
-                    }
-                    if progress >= 0.58 && lastFocusHapticId != item.id {
+                    if progress >= 0.54 && lastFocusHapticId != item.id {
                         lastFocusHapticId = item.id
                         IOSHaptics.shared.snap()
                     }
@@ -1312,9 +1477,11 @@ struct IOSCrazyHomeSectionsStackView: View {
                         launchSectionWithAccordionZoom(item)
                     } else {
                         if item.isInPlaceDocScope {
-                            onPinchOutProgress?(item, 0)
+                            withAnimation(CrazyAccordionPinchPhysics.settleSpring) {
+                                onPinchOutProgress?(item, 0)
+                            }
                         }
-                        withAnimation(.spring(response: 0.36, dampingFraction: 0.82)) {
+                        withAnimation(CrazyAccordionPinchPhysics.settleSpring) {
                             pinchingSectionId = nil
                             pinchProgress = 0
                         }
@@ -1339,8 +1506,7 @@ struct IOSCrazyHomeSectionsStackView: View {
             }
         }
         .animation(.spring(response: 0.40, dampingFraction: 0.84), value: focusedSectionId)
-        .animation(.interactiveSpring(response: 0.24, dampingFraction: 0.86), value: pinchProgress)
-        .animation(.spring(response: 0.32, dampingFraction: 0.84), value: launchingSectionId)
+        .animation(.spring(response: 0.30, dampingFraction: 0.86), value: launchingSectionId)
     }
 
     private func launchSectionWithAccordionZoom(_ item: CrazyHomeSectionItem) {
@@ -1427,20 +1593,6 @@ private struct CrazyHomeSectionCardContent: View {
                 heroLayout
             }
         }
-        .overlay(
-            RoundedRectangle(cornerRadius: tier == .pill ? 26 : 30, style: .continuous)
-                .strokeBorder(
-                    LinearGradient(
-                        colors: [
-                            Color.white.opacity(isDark ? (tier == .hero ? 0.22 : 0.13) : 0.65),
-                            Color.white.opacity(isDark ? 0.04 : 0.18)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    lineWidth: 0.85
-                )
-        )
     }
 
     private var cardBackground: some View {

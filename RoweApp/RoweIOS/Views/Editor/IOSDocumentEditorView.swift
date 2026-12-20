@@ -52,7 +52,7 @@ struct IOSDocumentEditorView: View {
     @State private var showVoiceRecorder = false
     @State private var previewImageBase64: String? = nil
     @State private var previewImageBlockId: String? = nil
-    @State private var pinchDismissScale: CGFloat = 1.0
+    @State private var pinchDismissProgress: CGFloat = 0.0
     @State private var didTriggerPinchDismissHaptic: Bool = false
     @Namespace private var imageSharedNS
     @FocusState private var isTitleFocused: Bool
@@ -114,12 +114,16 @@ struct IOSDocumentEditorView: View {
     }
 
     var body: some View {
-        let isPinchingOutOfDoc = pinchDismissScale < 0.995
+        let p = pinchDismissProgress
+        let isPinchingOutOfDoc = p > 0.004
+        let docScaleX = 1.0 - p * 0.42
+        let docScaleY = 1.0 - p * 0.52
+        let docRadius = p * 38.0
 
         ZStack {
             if isPinchingOutOfDoc {
                 Color.black
-                    .opacity(min(0.85, Double(1.0 - pinchDismissScale) * 3.0))
+                    .opacity(Double(min(0.96, p * 1.15)))
                     .ignoresSafeArea()
             }
 
@@ -135,39 +139,49 @@ struct IOSDocumentEditorView: View {
                         .transition(.opacity.combined(with: .scale(scale: 0.985)))
                 }
             }
-            .scaleEffect(pinchDismissScale)
-            .shadow(color: .black.opacity(isPinchingOutOfDoc ? 0.45 : 0), radius: 28, y: 12)
+            .clipShape(RoundedRectangle(cornerRadius: docRadius, style: .continuous))
+            .scaleEffect(x: docScaleX, y: docScaleY, anchor: .center)
+            .shadow(color: .black.opacity(isPinchingOutOfDoc ? 0.52 : 0), radius: 28, y: 12)
         }
         .simultaneousGesture(
-            MagnifyGesture(minimumScaleDelta: 0.02)
+            MagnifyGesture(minimumScaleDelta: 0.012)
                 .onChanged { value in
                     guard store.settings.crazyAllDocsView || store.settings.crazyClassView else { return }
                     let mag = value.magnification
-                    guard mag < 0.97 else {
-                        if pinchDismissScale != 1.0 {
-                            pinchDismissScale = 1.0
+                    guard mag < 0.992 else {
+                        if pinchDismissProgress != 0 {
+                            var tx = Transaction()
+                            tx.disablesAnimations = true
+                            withTransaction(tx) {
+                                pinchDismissProgress = 0
+                            }
                         }
                         return
                     }
-                    let clamped = max(0.66, min(1.0, mag))
-                    pinchDismissScale = clamped
-                    if clamped <= 0.80 && !didTriggerPinchDismissHaptic {
+                    let next = CrazyAccordionPinchPhysics.pinchInProgress(for: mag)
+                    var tx = Transaction()
+                    tx.disablesAnimations = true
+                    withTransaction(tx) {
+                        pinchDismissProgress = next
+                    }
+                    if next >= 0.44 && !didTriggerPinchDismissHaptic {
                         didTriggerPinchDismissHaptic = true
                         IOSHaptics.shared.snap()
                     }
                 }
                 .onEnded { value in
                     guard store.settings.crazyAllDocsView || store.settings.crazyClassView else { return }
-                    let shouldDismiss = value.magnification <= 0.82 || pinchDismissScale <= 0.80
+                    let shouldDismiss = value.magnification <= 0.80 || pinchDismissProgress >= 0.44
                     didTriggerPinchDismissHaptic = false
                     if shouldDismiss {
-                        withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
-                            pinchDismissScale = 0.62
+                        CrazyStackTransitionCoordinator.shared.requestBloomOnAppear()
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            pinchDismissProgress = 1.0
                         }
                         dismiss()
                     } else {
-                        withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
-                            pinchDismissScale = 1.0
+                        withAnimation(CrazyAccordionPinchPhysics.settleSpring) {
+                            pinchDismissProgress = 0.0
                         }
                     }
                 }
