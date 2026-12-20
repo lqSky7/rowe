@@ -112,6 +112,23 @@ public struct CraftImportPreview: Sendable {
     public let folders: [CraftPreviewFolder]
     public let documents: [CraftPreviewDocument]
     public let standaloneTasks: [CraftPreviewTask]
+    public let diagnosticMessage: String?
+
+    public init(
+        sourceDescription: String,
+        localAccessStatus: CraftLocalAccessStatus,
+        folders: [CraftPreviewFolder],
+        documents: [CraftPreviewDocument],
+        standaloneTasks: [CraftPreviewTask],
+        diagnosticMessage: String? = nil
+    ) {
+        self.sourceDescription = sourceDescription
+        self.localAccessStatus = localAccessStatus
+        self.folders = folders
+        self.documents = documents
+        self.standaloneTasks = standaloneTasks
+        self.diagnosticMessage = diagnosticMessage
+    }
 
     public var totalDocumentCount: Int { documents.count }
     public var totalNestedPageCount: Int { documents.reduce(0) { $0 + $1.subpageCount } }
@@ -180,17 +197,25 @@ public actor CraftImportService {
         #if os(macOS)
         let fm = FileManager.default
         let home = fm.homeDirectoryForCurrentUser
-        let containerAppSupport = home
-            .appendingPathComponent("Library/Containers/com.lukilabs.lukiapp/Data/Library/Application Support", isDirectory: true)
-        let containerRoot = home
-            .appendingPathComponent("Library/Containers/com.lukilabs.lukiapp", isDirectory: true)
+        let dataRoot = home.appendingPathComponent("Library/Containers/com.lukilabs.lukiapp/Data", isDirectory: true)
+        let containerRoot = home.appendingPathComponent("Library/Containers/com.lukilabs.lukiapp", isDirectory: true)
+        let groupContainer = home.appendingPathComponent("Library/Group Containers/group.com.lukilabs.lukiapp.share", isDirectory: true)
         let craftAppExists = fm.fileExists(atPath: "/Applications/Craft.app") || fm.fileExists(atPath: containerRoot.path)
 
         guard craftAppExists else {
             return .notInstalled
         }
-        if fm.isReadableFile(atPath: containerAppSupport.path) {
-            return .available(path: containerAppSupport.path)
+
+        let probePaths = [
+            dataRoot.appendingPathComponent("Library/Application Support", isDirectory: true).path,
+            dataRoot.appendingPathComponent("Library/Caches", isDirectory: true).path,
+            dataRoot.appendingPathComponent("Documents", isDirectory: true).path,
+            groupContainer.path
+        ]
+        for path in probePaths {
+            if (try? fm.contentsOfDirectory(atPath: path)) != nil {
+                return .available(path: dataRoot.path)
+            }
         }
         return .needsFullDiskAccess
         #else
@@ -201,34 +226,43 @@ public actor CraftImportService {
     public func scanLocalCraft(spaceId: String) async -> CraftImportPreview {
         let access = checkLocalCraftAccess()
         #if os(macOS)
-        guard case .available(let appSupportPath) = access else {
+        guard case .available(let dataRootPath) = access else {
+            let msg: String? = (access == .needsFullDiskAccess)
+                ? "macOS denied access to Craft's container. Click \"Grant Craft Folder Access…\" below, or toggle Rowe off & on in Full Disk Access."
+                : nil
             return CraftImportPreview(
                 sourceDescription: "Local Craft App",
                 localAccessStatus: access,
                 folders: [],
                 documents: [],
-                standaloneTasks: []
+                standaloneTasks: [],
+                diagnosticMessage: msg
             )
         }
 
         let fm = FileManager.default
         let home = fm.homeDirectoryForCurrentUser
-        var searchRoots: [URL] = [URL(fileURLWithPath: appSupportPath, isDirectory: true)]
-        let groupContainer = home.appendingPathComponent("Library/Group Containers/group.com.lukilabs.lukiapp.share", isDirectory: true)
-        if fm.isReadableFile(atPath: groupContainer.path) {
-            searchRoots.append(groupContainer)
-        }
+        let dataRoot = URL(fileURLWithPath: dataRootPath, isDirectory: true)
+        let candidates: [URL] = [
+            dataRoot.appendingPathComponent("Library/Application Support", isDirectory: true),
+            dataRoot.appendingPathComponent("Library/Caches", isDirectory: true),
+            dataRoot.appendingPathComponent("Documents", isDirectory: true),
+            home.appendingPathComponent("Library/Group Containers/group.com.lukilabs.lukiapp.share", isDirectory: true)
+        ]
 
         var previewDocs: [CraftPreviewDocument] = []
         var seenExtIds: Set<String> = []
         var standaloneTasks: [CraftPreviewTask] = []
         var seenTaskIds: Set<String> = []
+        var scannedCount = 0
 
-        for root in searchRoots {
-            // 1. PlainTextSearch JSONs + any document_*.json caches
+        for root in candidates {
+            guard (try? fm.contentsOfDirectory(atPath: root.path)) != nil else { continue }
             for fileURL in enumerateFiles(under: root) {
+                scannedCount += 1
                 let ext = fileURL.pathExtension.lowercased()
-                if ext == "json" && fileURL.lastPathComponent.hasPrefix("document_") {
+                let isInPlainTextSearch = fileURL.path.contains("/PlainTextSearch/")
+                if ext == "json" && (fileURL.lastPathComponent.hasPrefix("document_") || isInPlainTextSearch) {
                     if let parsed = parsePlainTextSearchJSON(at: fileURL, spaceId: spaceId) {
                         if seenExtIds.insert(parsed.externalSourceId).inserted {
                             previewDocs.append(parsed)
@@ -247,12 +281,16 @@ public actor CraftImportService {
         }
 
         let folders = buildFolderSummaries(from: previewDocs)
+        let diag: String? = (previewDocs.isEmpty && standaloneTasks.isEmpty)
+            ? "Scanned \(scannedCount) files in Craft's local container — no readable PlainTextSearch JSON or SQLite docs found. Export your Space as Markdown/TextBundle from Craft and drop it below."
+            : nil
         return CraftImportPreview(
             sourceDescription: "Local Craft App",
             localAccessStatus: access,
             folders: folders,
             documents: previewDocs.sorted { $0.updatedAt > $1.updatedAt },
-            standaloneTasks: standaloneTasks
+            standaloneTasks: standaloneTasks,
+            diagnosticMessage: diag
         )
         #else
         return CraftImportPreview(
@@ -293,68 +331,90 @@ public actor CraftImportService {
 
         var previewDocs: [CraftPreviewDocument] = []
         var seenExtIds: Set<String> = []
+        var standaloneTasks: [CraftPreviewTask] = []
+        var seenTaskIds: Set<String> = []
+        var scannedFileCount = 0
 
         for root in expandedRoots {
-            let collected = scanExportRoot(root, spaceId: spaceId)
-            for doc in collected where seenExtIds.insert(doc.externalSourceId).inserted {
+            let collected = scanExportRoot(root, spaceId: spaceId, scannedFileCount: &scannedFileCount)
+            for doc in collected.documents where seenExtIds.insert(doc.externalSourceId).inserted {
                 previewDocs.append(doc)
+            }
+            for task in collected.tasks where seenTaskIds.insert(task.externalId).inserted {
+                standaloneTasks.append(task)
             }
         }
 
         let folders = buildFolderSummaries(from: previewDocs)
+        let sourceName = urls.count == 1 ? urls[0].lastPathComponent : "\(urls.count) Craft Items"
+        let diag: String? = (previewDocs.isEmpty && standaloneTasks.isEmpty)
+            ? "Scanned \(scannedFileCount) files in \(sourceName) — no Craft Markdown, TextBundle, JSON, or SQLite data found."
+            : nil
         return CraftImportPreview(
-            sourceDescription: urls.count == 1 ? urls[0].lastPathComponent : "\(urls.count) Craft Items",
+            sourceDescription: sourceName,
             localAccessStatus: checkLocalCraftAccess(),
             folders: folders,
             documents: previewDocs.sorted { $0.updatedAt > $1.updatedAt },
-            standaloneTasks: []
+            standaloneTasks: standaloneTasks,
+            diagnosticMessage: diag
         )
     }
 
     // MARK: - Export Root Walker
 
-    private func scanExportRoot(_ rootURL: URL, spaceId: String) -> [CraftPreviewDocument] {
-        let fm = FileManager.default
+    private func scanExportRoot(
+        _ rootURL: URL,
+        spaceId: String,
+        scannedFileCount: inout Int
+    ) -> (documents: [CraftPreviewDocument], tasks: [CraftPreviewTask]) {
         var results: [CraftPreviewDocument] = []
+        var tasks: [CraftPreviewTask] = []
 
         let isDir = (try? rootURL.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
         if !isDir {
+            scannedFileCount += 1
+            let ext = rootURL.pathExtension.lowercased()
+            if ext == "sqlite" || ext == "sqlite3" || ext == "db" {
+                let sqliteRes = readCraftSQLiteSafely(at: rootURL, spaceId: spaceId)
+                return (sqliteRes.documents, sqliteRes.tasks)
+            }
             if let doc = parseSingleExportFile(rootURL, folderName: nil, spaceId: spaceId) {
                 results.append(doc)
             }
-            return results
+            return (results, tasks)
         }
 
         if rootURL.pathExtension.lowercased() == "textbundle" {
+            scannedFileCount += 1
             if let doc = parseTextBundle(at: rootURL, folderName: nil, spaceId: spaceId) {
                 results.append(doc)
             }
-            return results
+            return (results, tasks)
         }
 
         var textBundleDirs: Set<URL> = []
         var candidateFiles: [URL] = []
+        var sqliteFiles: [URL] = []
+        var plainTextSearchJSONs: [URL] = []
 
-        if let enumerator = fm.enumerator(
-            at: rootURL,
-            includingPropertiesForKeys: [.isDirectoryKey, .isRegularFileKey],
-            options: [.skipsHiddenFiles]
-        ) {
-            for case let url as URL in enumerator {
-                if textBundleDirs.contains(where: { url.path.hasPrefix($0.path + "/") }) {
-                    continue
-                }
-                if url.pathExtension.lowercased() == "textbundle" {
-                    textBundleDirs.insert(url)
-                    enumerator.skipDescendants()
-                    continue
-                }
-                let isRegular = (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) ?? false
-                guard isRegular else { continue }
-                let ext = url.pathExtension.lowercased()
-                if ["md", "markdown", "txt", "json"].contains(ext) {
-                    candidateFiles.append(url)
-                }
+        for url in enumerateFiles(under: rootURL) {
+            if textBundleDirs.contains(where: { url.path.hasPrefix($0.path + "/") }) {
+                continue
+            }
+            if url.pathExtension.lowercased() == "textbundle" {
+                textBundleDirs.insert(url)
+                continue
+            }
+            let isRegular = (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) ?? false
+            guard isRegular else { continue }
+            scannedFileCount += 1
+            let ext = url.pathExtension.lowercased()
+            if ext == "sqlite" || ext == "sqlite3" || ext == "db" {
+                sqliteFiles.append(url)
+            } else if ext == "json" && (url.path.contains("/PlainTextSearch/") || url.lastPathComponent.hasPrefix("document_")) {
+                plainTextSearchJSONs.append(url)
+            } else if ["md", "markdown", "txt", "json"].contains(ext) {
+                candidateFiles.append(url)
             }
         }
 
@@ -366,6 +426,18 @@ public actor CraftImportService {
             }
         }
 
+        for ptsURL in plainTextSearchJSONs {
+            if let doc = parsePlainTextSearchJSON(at: ptsURL, spaceId: spaceId) {
+                results.append(doc)
+            }
+        }
+
+        for dbURL in sqliteFiles {
+            let sqliteRes = readCraftSQLiteSafely(at: dbURL, spaceId: spaceId)
+            results.append(contentsOf: sqliteRes.documents)
+            tasks.append(contentsOf: sqliteRes.tasks)
+        }
+
         for fileURL in candidateFiles {
             let parentName = fileURL.deletingLastPathComponent().lastPathComponent
             let folderName = (parentName != rootURL.lastPathComponent) ? parentName : nil
@@ -374,7 +446,7 @@ public actor CraftImportService {
             }
         }
 
-        return results
+        return (results, tasks)
     }
 
     private func parseSingleExportFile(_ fileURL: URL, folderName: String?, spaceId: String) -> CraftPreviewDocument? {
@@ -550,7 +622,7 @@ public actor CraftImportService {
         var result = SQLiteScanResult()
         for table in tables {
             let lower = table.lowercased()
-            if lower.contains("document") || lower.contains("page") {
+            if lower.contains("document") || lower.contains("page") || lower.contains("block") || lower.contains("note") || lower.contains("search") || lower.contains("fts") || lower.contains("item") {
                 result.documents.append(contentsOf: extractDocsFromSQLiteTable(db: db, table: table, spaceId: spaceId))
             }
             if lower.contains("task") || lower.contains("todo") {
@@ -995,10 +1067,13 @@ public actor CraftImportService {
 
     private nonisolated func enumerateFiles(under root: URL) -> [URL] {
         var urls: [URL] = []
-        if let enumerator = FileManager.default.enumerator(
+        let fm = FileManager.default
+        let errorHandler: (URL, Error) -> Bool = { _, _ in true }
+        if let enumerator = fm.enumerator(
             at: root,
-            includingPropertiesForKeys: [.isRegularFileKey, .contentModificationDateKey],
-            options: [.skipsHiddenFiles]
+            includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey, .contentModificationDateKey],
+            options: [.skipsHiddenFiles],
+            errorHandler: errorHandler
         ) {
             for case let url as URL in enumerator {
                 urls.append(url)

@@ -130,4 +130,40 @@ struct CraftImportAndNestedDocsTests {
         #expect(repeatResult.importedDocuments == 0)
         #expect(repeatResult.skippedDuplicates == 2)
     }
+
+    @Test("CraftImportService scans simulated PlainTextSearch container folder and sets diagnosticMessage when empty")
+    @MainActor
+    func craftContainerScanAndDiagnostic() async throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent("craft-container-sim-\(UUID().uuidString)", isDirectory: true)
+        let ptsDir = tempRoot.appendingPathComponent("Library/Application Support/PlainTextSearch/space-1", isDirectory: true)
+        try fm.createDirectory(at: ptsDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        let ptsDoc: [String: Any] = [
+            "id": "pts-123",
+            "title": "From Local Cache",
+            "markdown": "- [ ] Verify scan\n- [x] Done item",
+            "tags": ["craft"],
+            "isDailyNote": false
+        ]
+        let data = try JSONSerialization.data(withJSONObject: ptsDoc)
+        try data.write(to: ptsDir.appendingPathComponent("doc-cache.json"))
+
+        let store = makeTempStore()
+        let service = CraftImportService()
+        let preview = await service.scan(urls: [tempRoot], spaceId: store.space.id)
+        #expect(preview.totalDocumentCount == 1)
+        #expect(preview.documents.first?.title == "From Local Cache")
+        #expect(preview.totalPendingTasks == 1)
+        #expect(preview.totalCompletedTasks == 1)
+        #expect(preview.diagnosticMessage == nil)
+
+        let emptyDir = fm.temporaryDirectory.appendingPathComponent("craft-empty-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: emptyDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: emptyDir) }
+        let emptyPreview = await service.scan(urls: [emptyDir], spaceId: store.space.id)
+        #expect(emptyPreview.totalDocumentCount == 0)
+        #expect(emptyPreview.diagnosticMessage != nil)
+    }
 }

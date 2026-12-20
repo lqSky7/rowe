@@ -528,7 +528,6 @@ struct CalendarTasksView: View {
                         item.block.content,
                         isStruck: isDone && store.settings.completedTaskStyle == .strikethrough,
                         font: .system(size: 13.5, weight: showPinnedHighlight ? .semibold : .medium),
-                        strikeColor: state == .canceled ? Color.red.opacity(0.82) : .secondary,
                         lineLimit: 2,
                         reduceMotion: reduceMotion
                     )

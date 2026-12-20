@@ -337,7 +337,7 @@ struct BlockRowView: View, Equatable {
                 .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
                 .background(
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.045))
+                        .fill(Color.primary.opacity(0.06))
                         .overlay(
                             RoundedRectangle(cornerRadius: 14, style: .continuous)
                                 .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75)
@@ -366,7 +366,7 @@ struct BlockRowView: View, Equatable {
                 .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
                 .background(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.05 : 0.03))
+                        .fill(Color.primary.opacity(0.04))
                 )
                 .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             }

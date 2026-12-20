@@ -65,6 +65,7 @@ public struct RoweOnboardingView: View {
     }
 
     @State private var step: Int = 0
+    @State private var isMovingForward: Bool = true
     @State private var appeared = false
     @State private var isRegisterMode = false
     @State private var displayName: String = ""
@@ -72,6 +73,12 @@ public struct RoweOnboardingView: View {
     @State private var password: String = ""
     @State private var notificationsGranted = false
     @State private var screenTimeGranted = false
+    @State private var cursorNormalized: CGPoint = .zero
+    @State private var craftImportBusy = false
+    @State private var craftImportDone = false
+    #if os(macOS)
+    @State private var mouseMonitor: Any? = nil
+    #endif
     #if os(iOS)
     @State private var completionCtaFrame: CGRect = .zero
     @State private var showCompletionWave = false
@@ -129,8 +136,8 @@ public struct RoweOnboardingView: View {
         OnboardingSlide(
             id: 3,
             eyebrow: "STEP 4 OF 6",
-            title: "Adaptive Focus & Permissions",
-            subtitle: "Rowe learns your scroll rhythm and offers a quick task before long sessions — never blocking apps, and keeping everything private on-device.",
+            title: "Permissions",
+            subtitle: "Grant Full Disk Access so Rowe can read your local Craft workspace and keep everything private on your Mac.",
             artwork: .focusPermissions
         ),
         OnboardingSlide(
@@ -215,18 +222,75 @@ public struct RoweOnboardingView: View {
         #endif
     }
 
+    private var currentMascotMood: RoweMascotMood {
+        if isAuthStep && focusedField == .password { return .shyPassword }
+        if isCraftImportStep {
+            if craftImportDone { return .celebrating }
+            if craftImportBusy { return .excited }
+            return .helper
+        }
+        if isPermissionsStep {
+            return (screenTimeGranted && notificationsGranted) ? .celebrating : .hopeful
+        }
+        switch step {
+        case 0: return .excited
+        case 1: return .curious
+        case 2: return .secretive
+        default: return .curious
+        }
+    }
+
+    private var ambientTintColor: Color {
+        if colorScheme == .dark {
+            switch step {
+            case 0: return Color(white: 0.90).opacity(0.10)
+            case 1: return Color(red: 0.94, green: 0.80, blue: 0.72).opacity(0.10)
+            case 2: return Color(red: 0.72, green: 0.80, blue: 0.96).opacity(0.11)
+            case 3: return Color(red: 0.70, green: 0.88, blue: 0.80).opacity(0.10)
+            case 4: return Color(red: 0.78, green: 0.74, blue: 0.96).opacity(0.11)
+            default: return Color(white: 0.88).opacity(0.09)
+            }
+        } else {
+            switch step {
+            case 0: return Color.primary.opacity(0.05)
+            case 1: return Color(red: 0.96, green: 0.72, blue: 0.58).opacity(0.14)
+            case 2: return Color(red: 0.58, green: 0.72, blue: 0.96).opacity(0.13)
+            case 3: return Color(red: 0.56, green: 0.82, blue: 0.70).opacity(0.14)
+            case 4: return Color(red: 0.70, green: 0.64, blue: 0.94).opacity(0.13)
+            default: return Color.primary.opacity(0.05)
+            }
+        }
+    }
+
+    private var slideTransition: AnyTransition {
+        let insertionEdge: Edge = isMovingForward ? .trailing : .leading
+        let removalEdge: Edge = isMovingForward ? .leading : .trailing
+        return .asymmetric(
+            insertion: .move(edge: insertionEdge).combined(with: .opacity).combined(with: .scale(scale: 0.97)),
+            removal: .move(edge: removalEdge).combined(with: .opacity).combined(with: .scale(scale: 0.97))
+        )
+    }
+
     public var body: some View {
         ZStack {
             nativeSurfaceBackground
                 .ignoresSafeArea()
 
+            // Soft atmospheric radial glow behind the center stage
+            RadialGradient(
+                colors: [ambientTintColor, Color.clear],
+                center: UnitPoint(x: 0.5, y: 0.36),
+                startRadius: 20,
+                endRadius: 460
+            )
+            .ignoresSafeArea()
+            .animation(.easeInOut(duration: 0.55), value: step)
+
             VStack(spacing: 0) {
-                HStack {
+                HStack(spacing: 12) {
                     if step > 0 {
                         Button {
-                            withAnimation(.spring(response: 0.36, dampingFraction: 0.82)) {
-                                step -= 1
-                            }
+                            goToStep(step - 1)
                         } label: {
                             HStack(spacing: 4) {
                                 RoweIcon("chevron.left", size: 11, weight: .semibold)
@@ -234,17 +298,31 @@ public struct RoweOnboardingView: View {
                                     .font(.system(size: 12.5, weight: .medium))
                             }
                             .foregroundStyle(.secondary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Capsule().fill(Color.primary.opacity(0.055)))
+                            .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
+                    } else {
+                        Spacer().frame(width: 60)
                     }
 
                     Spacer()
 
-                    Text(currentSlide.eyebrow)
-                        .font(.system(size: 11, weight: .semibold, design: .rounded))
-                        .tracking(1.2)
-                        .foregroundStyle(.secondary)
-                        .contentTransition(.numericText())
+                    // Sleek segmented progress indicator
+                    HStack(spacing: 5) {
+                        ForEach(slides) { s in
+                            Capsule()
+                                .fill(s.id <= step ? Color.primary : Color.primary.opacity(0.14))
+                                .frame(width: s.id == step ? 28 : 12, height: 4.5)
+                                .contentShape(Rectangle().inset(by: -6))
+                                .onTapGesture {
+                                    goToStep(s.id)
+                                }
+                        }
+                    }
+                    .animation(.spring(response: 0.36, dampingFraction: 0.8), value: step)
 
                     Spacer()
 
@@ -254,57 +332,57 @@ public struct RoweOnboardingView: View {
                     .buttonStyle(.plain)
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(.secondary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(Color.primary.opacity(0.055)))
+                    .contentShape(Capsule())
                 }
                 .padding(.horizontal, 28)
                 .padding(.top, 22)
 
                 Spacer(minLength: 8)
 
-                if isAuthStep {
-                    integratedAuthSlide
-                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
-                } else if isCraftImportStep {
-                    #if os(macOS)
-                    MacCraftImportOnboardingStep(store: store) {
-                        withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) {
-                            step += 1
+                Group {
+                    if isAuthStep {
+                        integratedAuthSlide
+                    } else if isCraftImportStep {
+                        #if os(macOS)
+                        VStack(spacing: 8) {
+                            RoweOnboardingMascotView(
+                                mood: currentMascotMood,
+                                cursorNormalized: cursorNormalized,
+                                size: 62,
+                                reduceAnimations: store.settings.reduceAnimations
+                            )
+                            MacCraftImportOnboardingStep(
+                                store: store,
+                                onImportStateChanged: { isBusy, isDone in
+                                    craftImportBusy = isBusy
+                                    craftImportDone = isDone
+                                },
+                                onContinue: {
+                                    goToStep(step + 1)
+                                }
+                            )
                         }
+                        #endif
+                    } else if isPermissionsStep {
+                        permissionsSlideContent
+                    } else {
+                        introSlideContent
                     }
-                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
-                    #endif
-                } else if isPermissionsStep {
-                    permissionsSlideContent
-                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
-                } else {
-                    introSlideContent
-                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
                 }
+                .id("slide-\(step)")
+                .transition(slideTransition)
 
                 Spacer(minLength: 10)
 
-                HStack(spacing: 8) {
-                    ForEach(slides) { s in
-                        Capsule()
-                            .fill(step == s.id ? Color.primary : Color.primary.opacity(0.22))
-                            .frame(width: step == s.id ? 24 : 7, height: 7)
-                            .onTapGesture {
-                                withAnimation(.spring(response: 0.34, dampingFraction: 0.8)) {
-                                    step = s.id
-                                }
-                            }
-                    }
-                }
-                .animation(.spring(response: 0.34, dampingFraction: 0.8), value: step)
-                .padding(.bottom, 20)
-
                 if !isAuthStep {
                     Button {
-                        withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) {
-                            step += 1
-                        }
+                        goToStep(step + 1)
                     } label: {
                         HStack(spacing: 8) {
-                            Text("Continue")
+                            Text(isCraftImportStep && craftImportDone ? "Continue" : "Continue")
                                 .font(.system(size: 15.5, weight: .semibold))
                             RoweIcon("arrow.right", size: 14, weight: .semibold)
                         }
@@ -330,9 +408,17 @@ public struct RoweOnboardingView: View {
                 if email.isEmpty { email = store.space.email }
                 store.authErrorMessage = nil
                 refreshPermissions()
+                #if os(macOS)
+                installMouseMonitor()
+                #endif
                 withAnimation(.spring(response: 0.52, dampingFraction: 0.84)) {
                     appeared = true
                 }
+            }
+            .onDisappear {
+                #if os(macOS)
+                removeMouseMonitor()
+                #endif
             }
             #if os(macOS)
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -396,18 +482,56 @@ public struct RoweOnboardingView: View {
         #endif
     }
 
+    private func goToStep(_ next: Int) {
+        let clamped = max(0, min(slides.count - 1, next))
+        guard clamped != step else { return }
+        isMovingForward = clamped > step
+        withAnimation(.spring(response: 0.42, dampingFraction: 0.84)) {
+            step = clamped
+        }
+    }
+
+    #if os(macOS)
+    private func installMouseMonitor() {
+        guard mouseMonitor == nil else { return }
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { event in
+            if let window = event.window ?? NSApp.keyWindow {
+                let pt = event.locationInWindow
+                let w = max(1, window.frame.width)
+                let h = max(1, window.frame.height)
+                let nx = (pt.x / w) * 2.0 - 1.0
+                let ny = -((pt.y / h) * 2.0 - 1.0)
+                Task { @MainActor in
+                    cursorNormalized = CGPoint(x: nx, y: ny)
+                }
+            }
+            return event
+        }
+    }
+
+    private func removeMouseMonitor() {
+        if let monitor = mouseMonitor {
+            NSEvent.removeMonitor(monitor)
+            mouseMonitor = nil
+        }
+    }
+    #endif
+
     private var introSlideContent: some View {
         VStack(spacing: 22) {
             ZStack {
-                RoweGlassGlowArtworkView(kind: currentSlide.artwork, size: 132, speed: 0.74, glow: 1.18)
-                    .id("art-\(step)")
-                    .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                RoweOnboardingMascotView(
+                    mood: currentMascotMood,
+                    cursorNormalized: cursorNormalized,
+                    size: step == 0 ? 104 : 88,
+                    reduceAnimations: store.settings.reduceAnimations
+                )
             }
-            .frame(height: 175)
+            .frame(height: 155)
 
             VStack(spacing: 12) {
                 Text(currentSlide.title)
-                    .font(.system(size: 28, weight: .bold, design: .rounded))
+                    .font(.system(size: 30, weight: .bold, design: .rounded))
                     .foregroundStyle(.primary)
                     .multilineTextAlignment(.center)
                     .contentTransition(.numericText())
@@ -416,8 +540,8 @@ public struct RoweOnboardingView: View {
                     .font(.system(size: 15, weight: .regular))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
-                    .lineSpacing(3)
-                    .frame(maxWidth: 380)
+                    .lineSpacing(3.5)
+                    .frame(maxWidth: 400)
                     .contentTransition(.numericText())
             }
             .padding(.horizontal, 28)
@@ -425,15 +549,29 @@ public struct RoweOnboardingView: View {
     }
 
     private var permissionsSlideContent: some View {
-        VStack(spacing: 22) {
-            ZStack {
-                RoweGlassGlowArtworkView(kind: .focusPermissions, size: 132, speed: 0.74, glow: 1.18)
-                    .id("art-\(step)")
-                    .transition(.opacity.combined(with: .scale(scale: 0.92)))
-            }
-            .frame(height: 175)
+        VStack(spacing: 20) {
+            RoweOnboardingMascotView(
+                mood: currentMascotMood,
+                cursorNormalized: cursorNormalized,
+                size: 80,
+                reduceAnimations: store.settings.reduceAnimations
+            )
+            .frame(height: 112)
 
-            VStack(spacing: 12) {
+            VStack(spacing: 10) {
+                #if os(macOS)
+                Text("Permissions")
+                    .font(.system(size: 28, weight: .bold, design: .rounded))
+                    .foregroundStyle(.primary)
+                    .multilineTextAlignment(.center)
+
+                Text("Grant Full Disk Access so Rowe can read your local Craft workspace — everything stays private on your Mac.")
+                    .font(.system(size: 14.5, weight: .regular))
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .lineSpacing(3)
+                    .frame(maxWidth: 410)
+                #else
                 Text("Adaptive Focus")
                     .font(.system(size: 28, weight: .bold, design: .rounded))
                     .foregroundStyle(.primary)
@@ -445,10 +583,36 @@ public struct RoweOnboardingView: View {
                     .multilineTextAlignment(.center)
                     .lineSpacing(3)
                     .frame(maxWidth: 380)
+                #endif
             }
             .padding(.horizontal, 28)
 
             VStack(spacing: 10) {
+                #if os(macOS)
+                permissionCard(
+                    title: screenTimeGranted ? "Full Disk Access On" : "Full Disk Access",
+                    subtitle: screenTimeGranted
+                        ? "Ready to scan local Craft data and focus insights."
+                        : "Required to read Craft's local data. Toggle Rowe off & on in System Settings → Privacy & Security → Full Disk Access.",
+                    icon: screenTimeGranted ? "checkmark.shield.fill" : "internaldrive",
+                    isGranted: screenTimeGranted,
+                    actionTitle: screenTimeGranted ? "Granted" : "Open Settings"
+                ) {
+                    requestScreenTime()
+                }
+
+                permissionCard(
+                    title: notificationsGranted ? "Notifications On" : "Notifications",
+                    subtitle: notificationsGranted
+                        ? "Reminders and sync updates are enabled."
+                        : "Optional gentle reminders for scheduled tasks.",
+                    icon: notificationsGranted ? "bell.badge.fill" : "bell",
+                    isGranted: notificationsGranted,
+                    actionTitle: notificationsGranted ? "Enabled" : "Allow"
+                ) {
+                    requestNotifications()
+                }
+                #else
                 HStack(spacing: 10) {
                     minimalPermissionPill(
                         title: screenTimeGranted ? "Screen Time On" : "Allow Screen Time",
@@ -466,19 +630,69 @@ public struct RoweOnboardingView: View {
                         requestNotifications()
                     }
                 }
-
-                #if os(macOS)
-                if !screenTimeGranted {
-                    Text("Toggle Rowe on under Privacy & Security → Full Disk Access (click + if not listed).")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.tertiary)
-                        .multilineTextAlignment(.center)
-                }
                 #endif
             }
+            .frame(maxWidth: 440)
+            .padding(.horizontal, 24)
             .padding(.top, 4)
         }
         .onAppear { refreshPermissions() }
+    }
+
+    private func permissionCard(
+        title: String,
+        subtitle: String,
+        icon: String,
+        isGranted: Bool,
+        actionTitle: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        HStack(spacing: 14) {
+            ZStack {
+                Circle()
+                    .fill(Color.primary.opacity(isGranted ? 0.14 : 0.08))
+                    .frame(width: 38, height: 38)
+                RoweIcon(icon, size: 15, weight: .semibold)
+                    .foregroundStyle(isGranted ? Color.accentColor : Color.primary)
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(.primary)
+                Text(subtitle)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .lineSpacing(2)
+            }
+
+            Spacer(minLength: 8)
+
+            Button(action: action) {
+                Text(actionTitle)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(isGranted ? Color.secondary : (colorScheme == .dark ? Color.black : Color.white))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(
+                        Capsule()
+                            .fill(isGranted ? Color.primary.opacity(0.08) : Color.primary)
+                    )
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(isGranted)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(
+            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                .fill(Color.primary.opacity(0.05))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 15, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(isGranted ? 0.14 : 0.09), lineWidth: 0.75)
+                )
+        )
     }
 
     private func minimalPermissionPill(
@@ -556,8 +770,14 @@ public struct RoweOnboardingView: View {
     }
 
     private var integratedAuthSlide: some View {
-        VStack(spacing: 18) {
-            RoweGlassGlowArtworkView(kind: .syncOrbit, size: 84, speed: 0.72, glow: 1.08)
+        VStack(spacing: 16) {
+            RoweOnboardingMascotView(
+                mood: currentMascotMood,
+                cursorNormalized: cursorNormalized,
+                size: 70,
+                reduceAnimations: store.settings.reduceAnimations
+            )
+            .frame(height: 92)
 
             VStack(spacing: 6) {
                 Text(isRegisterMode ? "Create your Rowe account" : "Sign in to Rowe")

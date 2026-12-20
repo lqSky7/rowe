@@ -333,3 +333,306 @@ public struct RoweEmptyStateArtwork: View {
         RoweIsometricArtwork(kind: isometricKind, size: size)
     }
 }
+
+// MARK: - Playful Cursor-Following Onboarding Mascot ("Rowe Dots")
+
+public enum RoweMascotMood: Equatable, Sendable {
+    case curious
+    case excited
+    case secretive
+    case hopeful
+    case helper
+    case celebrating
+    case shyPassword
+}
+
+/// Cute ChatGPT-dots inspired monochrome Liquid Glass companion that smoothly follows the user's cursor,
+/// blinks naturally, tilts with parallax, reacts to clicks/taps, and hides its eyes on password fields.
+public struct RoweOnboardingMascotView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    public var mood: RoweMascotMood
+    public var cursorNormalized: CGPoint
+    public var size: CGFloat
+    public var reduceAnimations: Bool
+
+    @State private var isBlinking = false
+    @State private var isHovered = false
+    @State private var bounceScale: CGFloat = 1.0
+    @State private var winkToggle = false
+    @State private var idleLook: CGPoint = .zero
+    @State private var orbitPhase: Double = 0
+    @State private var sparklePulse = false
+
+    public init(
+        mood: RoweMascotMood = .curious,
+        cursorNormalized: CGPoint = .zero,
+        size: CGFloat = 86,
+        reduceAnimations: Bool = false
+    ) {
+        self.mood = mood
+        self.cursorNormalized = cursorNormalized
+        self.size = size
+        self.reduceAnimations = reduceAnimations
+    }
+
+    private var effectiveLook: CGPoint {
+        #if os(macOS)
+        let x = max(-1, min(1, cursorNormalized.x))
+        let y = max(-1, min(1, cursorNormalized.y))
+        return CGPoint(x: x, y: y)
+        #else
+        return idleLook
+        #endif
+    }
+
+    private var orbFill: LinearGradient {
+        if colorScheme == .dark {
+            return LinearGradient(
+                colors: [Color(white: 0.98), Color(white: 0.80)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        } else {
+            return LinearGradient(
+                colors: [Color(white: 0.19), Color(white: 0.08)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        }
+    }
+
+    private var eyeColor: Color {
+        colorScheme == .dark ? Color(white: 0.10) : Color(white: 0.98)
+    }
+
+    private var satelliteColor: Color {
+        colorScheme == .dark ? Color.white.opacity(0.72) : Color.primary.opacity(0.62)
+    }
+
+    public var body: some View {
+        let eyeOffsetX = effectiveLook.x * size * 0.095
+        let eyeOffsetY = effectiveLook.y * size * 0.075
+        let bodyShiftX = effectiveLook.x * size * 0.032
+        let bodyShiftY = effectiveLook.y * size * 0.024
+        let tiltDeg = Double(effectiveLook.x) * (mood == .secretive ? 9.0 : 5.5)
+
+        ZStack {
+            // Soft ambient halo
+            Circle()
+                .fill(
+                    RadialGradient(
+                        colors: [
+                            Color.primary.opacity(colorScheme == .dark ? 0.18 : 0.10),
+                            Color.clear
+                        ],
+                        center: .center,
+                        startRadius: size * 0.1,
+                        endRadius: size * 0.82
+                    )
+                )
+                .frame(width: size * 1.55, height: size * 1.55)
+
+            // 3 orbiting mini satellite dots
+            if !reduceAnimations {
+                satelliteDot(radius: size * 0.62, angle: orbitPhase, dotSize: size * 0.13)
+                satelliteDot(radius: size * 0.70, angle: orbitPhase * 0.75 + 2.2, dotSize: size * 0.085)
+                satelliteDot(radius: size * 0.56, angle: -orbitPhase * 0.6 + 4.3, dotSize: size * 0.105)
+            } else {
+                satelliteDot(radius: size * 0.62, angle: 0.6, dotSize: size * 0.12)
+                satelliteDot(radius: size * 0.66, angle: 2.8, dotSize: size * 0.085)
+            }
+
+            // Celebration sparkle dots
+            if mood == .celebrating || sparklePulse {
+                ForEach(0..<4, id: \.self) { idx in
+                    let angle = Double(idx) * (.pi / 2.0) + .pi / 4.0
+                    let r = size * (sparklePulse ? 0.78 : 0.68)
+                    Circle()
+                        .fill(Color.primary.opacity(0.65))
+                        .frame(width: size * 0.07, height: size * 0.07)
+                        .offset(
+                            x: CGFloat(cos(angle)) * r,
+                            y: CGFloat(sin(angle)) * r - (sparklePulse ? 6 : 0)
+                        )
+                        .transition(.scale.combined(with: .opacity))
+                }
+            }
+
+            // Main organic dot/orb body
+            ZStack {
+                Circle()
+                    .fill(orbFill)
+                    .frame(width: size, height: size)
+                    .overlay(
+                        Circle()
+                            .strokeBorder(
+                                LinearGradient(
+                                    colors: [
+                                        Color.white.opacity(colorScheme == .dark ? 0.65 : 0.35),
+                                        Color.clear
+                                    ],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                ),
+                                lineWidth: max(1.0, size * 0.025)
+                            )
+                    )
+                    .shadow(
+                        color: Color.black.opacity(colorScheme == .dark ? 0.38 : 0.18),
+                        radius: size * 0.18,
+                        y: size * 0.09
+                    )
+
+                // Cute blush dots when hiding eyes on password field
+                if mood == .shyPassword {
+                    HStack(spacing: size * 0.42) {
+                        Circle()
+                            .fill(Color(red: 1.0, green: 0.56, blue: 0.62).opacity(0.55))
+                            .frame(width: size * 0.13, height: size * 0.10)
+                        Circle()
+                            .fill(Color(red: 1.0, green: 0.56, blue: 0.62).opacity(0.55))
+                            .frame(width: size * 0.13, height: size * 0.10)
+                    }
+                    .offset(y: size * 0.12)
+                    .transition(.opacity.combined(with: .scale(scale: 0.7)))
+                }
+
+                // Expressive eyes
+                HStack(spacing: size * 0.19) {
+                    eyeView(isLeft: true)
+                    eyeView(isLeft: false)
+                }
+                .offset(x: eyeOffsetX, y: eyeOffsetY - size * 0.02)
+                .animation(.spring(response: 0.24, dampingFraction: 0.74), value: eyeOffsetX)
+                .animation(.spring(response: 0.24, dampingFraction: 0.74), value: eyeOffsetY)
+            }
+            .offset(
+                x: bodyShiftX,
+                y: bodyShiftY + (mood == .celebrating ? -size * 0.04 : 0)
+            )
+            .rotationEffect(.degrees(tiltDeg))
+            .scaleEffect(bounceScale * (isHovered ? 1.06 : 1.0))
+            .animation(.spring(response: 0.30, dampingFraction: 0.66), value: bounceScale)
+            .animation(.spring(response: 0.28, dampingFraction: 0.72), value: isHovered)
+            .animation(.spring(response: 0.28, dampingFraction: 0.76), value: mood)
+            .animation(.spring(response: 0.28, dampingFraction: 0.76), value: tiltDeg)
+        }
+        .frame(width: size * 1.4, height: size * 1.25)
+        .contentShape(Circle())
+        #if os(macOS)
+        .onHover { hovering in
+            isHovered = hovering
+        }
+        #endif
+        .onTapGesture {
+            triggerPlayfulTap()
+        }
+        .onAppear {
+            if !reduceAnimations {
+                withAnimation(.linear(duration: 9.0).repeatForever(autoreverses: false)) {
+                    orbitPhase = .pi * 2.0
+                }
+            }
+        }
+        .task(id: reduceAnimations) {
+            guard !reduceAnimations else { return }
+            while !Task.isCancelled {
+                let wait = Double.random(in: 3.1...4.9)
+                try? await Task.sleep(for: .seconds(wait))
+                guard !Task.isCancelled else { break }
+                if mood != .shyPassword && mood != .celebrating {
+                    withAnimation(.easeInOut(duration: 0.09)) { isBlinking = true }
+                    try? await Task.sleep(for: .milliseconds(120))
+                    withAnimation(.spring(response: 0.18, dampingFraction: 0.75)) { isBlinking = false }
+                }
+                #if !os(macOS)
+                withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) {
+                    idleLook = CGPoint(x: Double.random(in: -0.7...0.7), y: Double.random(in: -0.4...0.4))
+                }
+                #endif
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func satelliteDot(radius: CGFloat, angle: Double, dotSize: CGFloat) -> some View {
+        Circle()
+            .fill(satelliteColor)
+            .frame(width: dotSize, height: dotSize)
+            .offset(
+                x: CGFloat(cos(angle)) * radius,
+                y: CGFloat(sin(angle)) * radius * 0.78
+            )
+    }
+
+    @ViewBuilder
+    private func eyeView(isLeft: Bool) -> some View {
+        let eyeW = size * 0.135
+        let eyeH = size * 0.185
+
+        if mood == .shyPassword {
+            // Closed downward curved arc (not peeking!)
+            Capsule()
+                .fill(eyeColor)
+                .frame(width: eyeW * 1.15, height: max(2.5, size * 0.04))
+                .offset(y: size * 0.02)
+        } else if mood == .celebrating {
+            // Happy upward crescent
+            ArcEyeShape()
+                .stroke(eyeColor, style: StrokeStyle(lineWidth: max(2.6, size * 0.045), lineCap: .round))
+                .frame(width: eyeW * 1.25, height: eyeH * 0.55)
+        } else if (mood == .secretive || winkToggle) && !isLeft {
+            // Playful wink
+            Capsule()
+                .fill(eyeColor)
+                .frame(width: eyeW * 1.1, height: max(2.5, size * 0.04))
+        } else {
+            // Expressive glossy dot eye
+            Capsule()
+                .fill(eyeColor)
+                .frame(
+                    width: eyeW,
+                    height: isBlinking ? max(2.5, size * 0.03) : (mood == .excited ? eyeH * 1.12 : eyeH)
+                )
+                .overlay(alignment: .topTrailing) {
+                    if !isBlinking {
+                        Circle()
+                            .fill(colorScheme == .dark ? Color.white.opacity(0.65) : Color.black.opacity(0.28))
+                            .frame(width: eyeW * 0.34, height: eyeW * 0.34)
+                            .offset(x: -eyeW * 0.16, y: eyeH * 0.18)
+                    }
+                }
+        }
+    }
+
+    private func triggerPlayfulTap() {
+        withAnimation(.spring(response: 0.18, dampingFraction: 0.45)) {
+            bounceScale = 0.86
+            winkToggle = true
+            sparklePulse = true
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.52)) {
+                bounceScale = 1.0
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.52) {
+            withAnimation(.easeOut(duration: 0.25)) {
+                winkToggle = false
+                sparklePulse = false
+            }
+        }
+    }
+}
+
+private struct ArcEyeShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: rect.minX, y: rect.maxY))
+        p.addQuadCurve(
+            to: CGPoint(x: rect.maxX, y: rect.maxY),
+            control: CGPoint(x: rect.midX, y: rect.minY - rect.height * 0.35)
+        )
+        return p
+    }
+}

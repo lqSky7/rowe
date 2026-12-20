@@ -4,33 +4,33 @@ import SwiftUI
 //
 // Craft-grade 30° isometric monochrome line-art engine shared across iOS and macOS:
 // - Pure black-and-white ink (adapts cleanly to Light and Dark mode, zero color fills/gradients/shaders)
-// - Uniform rounded strokes with opaque surface fills so upper layers cleanly occlude lower ones
+// - Uniform rounded strokes with opaque surface fills on BOTH iOS and macOS so upper layers cleanly occlude lower ones
+// - Exact de Casteljau midpoint side walls in drawSlab (zero vertical-wall overhang / "ears")
 // - Signature solid-ink lower-left bevel/base slab giving tactile 3D weight
-// - Floating micro-accents (hollow diamonds, isometric capsule pills, radial burst ticks)
-// - Smooth, calm looping micro-motion driven by TimelineView (respects Reduce Motion)
+// - Seamless harmonic looping micro-motion driven by TimelineView (respects Reduce Motion)
 
 public enum RoweIsometricKind: String, CaseIterable, Hashable, Sendable {
     case documents          // Stacked isometric sheets + floating dashed '+' sheet settling onto stack
     case tasksClear         // Isometric checklist slab + animated checkmark stamp & radial burst
     case sharedSpace        // Isometric envelope + popping '...' speech bubble & burst ticks
-    case trashEmpty         // Isometric bin + gently tilting lid & rising hollow sparkle diamonds
-    case searchEmpty        // Isometric page + sweeping isometric magnifying lens
-    case foldersEmpty       // Isometric tabbed folder + peeking dashed document sheet
-    case connections        // Isometric central hub + orbiting nodes & traveling signal diamond
-    case mcpNode            // Isometric MCP silicon die + pins on solid base
-    case apiNode            // Isometric REST chevrons tile on solid base
-    case vaultLock          // Isometric padlock + shackle click-shut & lock burst ticks
-    case syncOrbit          // Paired isometric Mac & iPhone slabs + pulsing sync arc
-    case focusPatterns      // Concentric isometric radar ellipses + orbiting beacon diamond
-    case outlineEmpty       // Isometric page + tiered indented outline bars descending into place
-    case attachmentsEmpty   // Isometric media frame + floating paperclip & diamond accent
-    case imageUnavailable   // Isometric photo frame with gentle floating horizon
-    case documentMissing    // Isometric folded sheet with floating '?' diamond
-    case welcome            // Isometric floating stage with Rowe ribbon mark
-    case loading            // 3 stacked isometric diamond plates lifting in a continuous wave
-    case globalSearch       // Isometric layered index stack + sweeping search lens & signal beam
-    case spaceStats         // Isometric ascending 3-bar analytics pillars on bevelled slab
-    case pinboardEmpty      // Isometric beveled pinboard slab + 2 pinned cards + hovering diamond pushpin
+    case trashEmpty         // Isometric bin with hollow inner rim + gently lifting lid & rising sparkle diamonds
+    case searchEmpty        // Isometric page + sweeping diagonal-handle isometric magnifying lens
+    case foldersEmpty       // Isometric tabbed folder + peeking dashed document sheet tucked inside pocket
+    case connections        // Isometric central hub + balanced 3-node satellites & pulsing signal dot
+    case mcpNode            // Isometric MCP silicon die + 3 pins per side on solid base
+    case apiNode            // Isometric REST </> badge tile on solid base (screen-aligned crisp glyphs)
+    case vaultLock          // Isometric padlock + parallel-path U-shackle click-shut & front keyhole
+    case syncOrbit          // Horizontally paired Mac & iPhone slabs + fading sync diamond arc
+    case focusPatterns      // Concentric isometric radar ellipses + tall beacon & counter-orbit
+    case outlineEmpty       // Isometric page + bulleted tiered outline bars in a staggered wave
+    case attachmentsEmpty   // Isometric dashed drop-zone tray + hovering isometric paperclip
+    case imageUnavailable   // Isometric picture frame + broken mountain/sun diagonal slash
+    case documentMissing    // Portrait dashed document with dog-ear + floating '?' badge
+    case welcome            // Isometric pedestal + floating Rowe ribbon mark & clear accent diamonds
+    case loading            // 3 stacked isometric diamond plates lifting in a seamless wave
+    case globalSearch       // Isometric layered index stack + harmonic sweeping lens & scan beam
+    case spaceStats         // Isometric ascending 3-bar analytics pillars with synced burst & trendline dots
+    case pinboardEmpty      // Isometric beveled pinboard slab + 2 pinned cards + synced diamond pushpin
 }
 
 // MARK: - Isometric Projection & Drawing Primitives
@@ -70,8 +70,17 @@ private struct IsoProjector {
         return p
     }
 
+    /// Exact de Casteljau midpoint for a quadratic Bézier curve (A, C, B) at t = 0.5.
+    /// Splits the left/right rounded corner curves right at their X-extrema so vertical walls drop cleanly with zero overhang.
+    private func quadSplit(_ a: CGPoint, _ c: CGPoint, _ b: CGPoint) -> (c1: CGPoint, mid: CGPoint, c2: CGPoint) {
+        let c1 = CGPoint(x: (a.x + c.x) * 0.5, y: (a.y + c.y) * 0.5)
+        let c2 = CGPoint(x: (c.x + b.x) * 0.5, y: (c.y + b.y) * 0.5)
+        let mid = CGPoint(x: (c1.x + c2.x) * 0.5, y: (c1.y + c2.y) * 0.5)
+        return (c1, mid, c2)
+    }
+
     /// Draws an extruded isometric slab with an opaque occluding surface fill, crisp outline,
-    /// and optional signature thick solid-ink lower-left base bevel.
+    /// tangent side walls (no rounded-corner "ears"), and optional signature solid-ink lower-left bevel.
     func drawSlab(
         in ctx: inout GraphicsContext,
         u0: CGFloat, v0: CGFloat, u1: CGFloat, v1: CGFloat,
@@ -84,35 +93,53 @@ private struct IsoProjector {
     ) {
         let cr = min(r, abs(u1 - u0) * 0.42, abs(v1 - v0) * 0.42)
 
-        // Combined outer side wall (lower-left edge + lower-right edge)
+        // Leftmost rounded corner (u0, v1) split at t = 0.5
+        let ltA = pt(u0, v1 - cr, zTop), ltC = pt(u0, v1, zTop), ltB = pt(u0 + cr, v1, zTop)
+        let lt = quadSplit(ltA, ltC, ltB)
+        let lbA = pt(u0, v1 - cr, zBottom), lbC = pt(u0, v1, zBottom), lbB = pt(u0 + cr, v1, zBottom)
+        let lb = quadSplit(lbA, lbC, lbB)
+
+        // Front rounded corner (u1, v1)
+        let ftA = pt(u1 - cr, v1, zTop), ftC = pt(u1, v1, zTop), ftB = pt(u1, v1 - cr, zTop)
+        let fbA = pt(u1 - cr, v1, zBottom), fbC = pt(u1, v1, zBottom), fbB = pt(u1, v1 - cr, zBottom)
+
+        // Rightmost rounded corner (u1, v0) split at t = 0.5
+        let rtA = pt(u1, v0 + cr, zTop), rtC = pt(u1, v0, zTop), rtB = pt(u1 - cr, v0, zTop)
+        let rt = quadSplit(rtA, rtC, rtB)
+        let rbA = pt(u1, v0 + cr, zBottom), rbC = pt(u1, v0, zBottom), rbB = pt(u1 - cr, v0, zBottom)
+        let rb = quadSplit(rbA, rbC, rbB)
+
+        // Combined outer skirt from left tangent midpoint -> front -> right tangent midpoint
         var skirt = Path()
-        skirt.move(to: pt(u0, v1 - cr, zTop))
-        skirt.addQuadCurve(to: pt(u0 + cr, v1, zTop), control: pt(u0, v1, zTop))
-        skirt.addLine(to: pt(u1 - cr, v1, zTop))
-        skirt.addQuadCurve(to: pt(u1, v1 - cr, zTop), control: pt(u1, v1, zTop))
-        skirt.addLine(to: pt(u1, v0 + cr, zTop))
-        skirt.addLine(to: pt(u1, v0 + cr, zBottom))
-        skirt.addLine(to: pt(u1, v1 - cr, zBottom))
-        skirt.addQuadCurve(to: pt(u1 - cr, v1, zBottom), control: pt(u1, v1, zBottom))
-        skirt.addLine(to: pt(u0 + cr, v1, zBottom))
-        skirt.addQuadCurve(to: pt(u0, v1 - cr, zBottom), control: pt(u0, v1, zBottom))
+        skirt.move(to: lt.mid)
+        skirt.addQuadCurve(to: ltB, control: lt.c2)
+        skirt.addLine(to: ftA)
+        skirt.addQuadCurve(to: ftB, control: ftC)
+        skirt.addLine(to: rtA)
+        skirt.addQuadCurve(to: rt.mid, control: rt.c1)
+        skirt.addLine(to: rb.mid)
+        skirt.addQuadCurve(to: rbA, control: rb.c1)
+        skirt.addLine(to: fbB)
+        skirt.addQuadCurve(to: fbA, control: fbC)
+        skirt.addLine(to: lbB)
+        skirt.addQuadCurve(to: lb.mid, control: lb.c2)
         skirt.closeSubpath()
 
         ctx.fill(skirt, with: .color(surface))
         ctx.stroke(skirt, with: .color(ink), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
 
-        // Signature solid-ink lower-left bevel (matches the bold black base shadow in the reference videos)
+        // Signature solid-ink lower-left bevel (matches bold black base shadow)
         if solidLowerLeftBase {
             var leftFace = Path()
-            leftFace.move(to: pt(u0, v0 + cr, zTop))
-            leftFace.addLine(to: pt(u0, v1 - cr, zTop))
-            leftFace.addQuadCurve(to: pt(u0 + cr, v1, zTop), control: pt(u0, v1, zTop))
-            leftFace.addLine(to: pt(u0 + cr, v1, zBottom))
-            leftFace.addQuadCurve(to: pt(u0, v1 - cr, zBottom), control: pt(u0, v1, zBottom))
-            leftFace.addLine(to: pt(u0, v0 + cr, zBottom))
+            leftFace.move(to: lt.mid)
+            leftFace.addQuadCurve(to: ltB, control: lt.c2)
+            leftFace.addLine(to: ftA)
+            leftFace.addLine(to: fbA)
+            leftFace.addLine(to: lbB)
+            leftFace.addQuadCurve(to: lb.mid, control: lb.c2)
             leftFace.closeSubpath()
             ctx.fill(leftFace, with: .color(ink))
-            ctx.stroke(leftFace, with: .color(ink), style: StrokeStyle(lineWidth: lineWidth * 0.9, lineCap: .round, lineJoin: .round))
+            ctx.stroke(leftFace, with: .color(ink), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
         }
 
         // Top face (opaque occluding fill + crisp stroke)
@@ -121,7 +148,8 @@ private struct IsoProjector {
         ctx.stroke(top, with: .color(ink), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
     }
 
-    /// Draws an isometric cylinder (coin / disc / drum) with optional solid-ink lower-left rim.
+    /// Draws an isometric cylinder (coin / disc / drum) with clean open top wall (no bleeding chord)
+    /// and front-half lower base lip.
     func drawCylinder(
         in ctx: inout GraphicsContext,
         cu: CGFloat, cv: CGFloat,
@@ -138,37 +166,53 @@ private struct IsoProjector {
         let ry = radius * Self.sin30 * 1.4142 * scale
 
         let topRect = CGRect(x: topCenter.x - rx, y: topCenter.y - ry, width: rx * 2, height: ry * 2)
-        let botRect = CGRect(x: botCenter.x - rx, y: botCenter.y - ry, width: rx * 2, height: ry * 2)
 
-        // Body cylinder shell
-        var wall = Path()
-        wall.move(to: CGPoint(x: topCenter.x - rx, y: topCenter.y))
-        wall.addLine(to: CGPoint(x: botCenter.x - rx, y: botCenter.y))
-        wall.addCurve(
+        // Cylinder wall fill (closed internally for fill only)
+        var wallFill = Path()
+        wallFill.move(to: CGPoint(x: topCenter.x - rx, y: topCenter.y))
+        wallFill.addLine(to: CGPoint(x: botCenter.x - rx, y: botCenter.y))
+        wallFill.addCurve(
             to: CGPoint(x: botCenter.x + rx, y: botCenter.y),
             control1: CGPoint(x: botCenter.x - rx, y: botCenter.y + ry * 1.33),
             control2: CGPoint(x: botCenter.x + rx, y: botCenter.y + ry * 1.33)
         )
-        wall.addLine(to: CGPoint(x: topCenter.x + rx, y: topCenter.y))
-        wall.closeSubpath()
+        wallFill.addLine(to: CGPoint(x: topCenter.x + rx, y: topCenter.y))
+        wallFill.closeSubpath()
+        ctx.fill(wallFill, with: .color(solidBase ? ink : surface))
 
-        ctx.fill(wall, with: .color(solidBase ? ink : surface))
-        ctx.stroke(wall, with: .color(ink), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
+        // Open outer contour (sides + bottom arc ONLY — never strokes the hidden top horizontal chord)
+        var wallStroke = Path()
+        wallStroke.move(to: CGPoint(x: topCenter.x - rx, y: topCenter.y))
+        wallStroke.addLine(to: CGPoint(x: botCenter.x - rx, y: botCenter.y))
+        wallStroke.addCurve(
+            to: CGPoint(x: botCenter.x + rx, y: botCenter.y),
+            control1: CGPoint(x: botCenter.x - rx, y: botCenter.y + ry * 1.33),
+            control2: CGPoint(x: botCenter.x + rx, y: botCenter.y + ry * 1.33)
+        )
+        wallStroke.addLine(to: CGPoint(x: topCenter.x + rx, y: topCenter.y))
+        ctx.stroke(wallStroke, with: .color(ink), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
 
-        // Top ellipse
+        // Top ellipse (opaque occluding fill + crisp stroke)
         let topEllipse = Path(ellipseIn: topRect)
         ctx.fill(topEllipse, with: .color(surface))
         ctx.stroke(topEllipse, with: .color(ink), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
 
-        // Subtle bottom-left thick bevel highlight when solidBase is true
+        // Front-lower accent lip only (no muddled back ellipse arc)
         if solidBase {
-            var baseLip = Path()
-            baseLip.addEllipse(in: botRect.offsetBy(dx: -lineWidth * 0.35, dy: lineWidth * 0.55))
-            ctx.stroke(baseLip, with: .color(ink), style: StrokeStyle(lineWidth: lineWidth * 0.85, lineCap: .round))
+            let offsetY = lineWidth * 0.50
+            let offsetX = -lineWidth * 0.25
+            var lip = Path()
+            lip.move(to: CGPoint(x: botCenter.x - rx + offsetX, y: botCenter.y + offsetY))
+            lip.addCurve(
+                to: CGPoint(x: botCenter.x + rx + offsetX, y: botCenter.y + offsetY),
+                control1: CGPoint(x: botCenter.x - rx + offsetX, y: botCenter.y + ry * 1.33 + offsetY),
+                control2: CGPoint(x: botCenter.x + rx + offsetX, y: botCenter.y + ry * 1.33 + offsetY)
+            )
+            ctx.stroke(lip, with: .color(ink), style: StrokeStyle(lineWidth: lineWidth * 0.85, lineCap: .round))
         }
     }
 
-    /// Small hollow 4-point diamond accent (matches reference videos).
+    /// Small hollow 4-point diamond accent.
     func drawHollowDiamond(
         in ctx: inout GraphicsContext,
         at point: CGPoint,
@@ -189,7 +233,7 @@ private struct IsoProjector {
         ctx.stroke(d, with: .color(ink.opacity(opacity)), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
     }
 
-    /// Small angled isometric rounded capsule pill accent (bottom-right of Projects / Payments videos).
+    /// Small angled isometric rounded capsule pill accent.
     func drawIsoPill(
         in ctx: inout GraphicsContext,
         u: CGFloat, v: CGFloat, z: CGFloat,
@@ -207,13 +251,11 @@ private struct IsoProjector {
         var line = Path()
         line.move(to: a)
         line.addLine(to: b)
-        // Outer ink capsule
         ctx.stroke(line, with: .color(ink.opacity(opacity)), style: StrokeStyle(lineWidth: thickness * scale + lineWidth * 1.4, lineCap: .round))
-        // Inner surface hollow pill
         ctx.stroke(line, with: .color(surface.opacity(opacity)), style: StrokeStyle(lineWidth: max(1.0, thickness * scale - lineWidth * 0.6), lineCap: .round))
     }
 
-    /// Crisp radial motion burst ticks (matches Inbox video).
+    /// Crisp radial motion burst ticks.
     func drawBurstTicks(
         in ctx: inout GraphicsContext,
         origin: CGPoint,
@@ -224,7 +266,7 @@ private struct IsoProjector {
         ink: Color,
         lineWidth: CGFloat
     ) {
-        guard progress > 0.02 else { return }
+        guard progress > 0.02, progress < 0.98 else { return }
         let alpha = sin(Double(progress) * .pi)
         guard alpha > 0.02 else { return }
         let travel = innerR + (outerR - innerR) * progress
@@ -243,8 +285,13 @@ private struct IsoProjector {
 
 // MARK: - Smooth Easing Helpers
 
+private func posMod(_ x: Double, _ m: Double) -> Double {
+    let r = x.truncatingRemainder(dividingBy: m)
+    return r < 0 ? r + m : r
+}
+
 private func smoothCycle(_ t: Double, period: Double) -> Double {
-    let phase = (t.truncatingRemainder(dividingBy: period)) / period
+    let phase = posMod(t, period) / period
     return 0.5 - 0.5 * cos(phase * 2.0 * .pi)
 }
 
@@ -255,7 +302,7 @@ private func easeInOutCubic(_ x: Double) -> Double {
 
 /// Looping envelope: 0 -> 1 (rise), hold at 1, 1 -> 0 (fall), hold at 0.
 private func holdEnvelope(_ phase: Double, riseEnd: Double, holdEnd: Double, fallEnd: Double) -> Double {
-    let p = phase.truncatingRemainder(dividingBy: 1.0)
+    let p = posMod(phase, 1.0)
     if p < riseEnd {
         return easeInOutCubic(p / max(0.001, riseEnd))
     } else if p < holdEnd {
@@ -291,12 +338,10 @@ public struct RoweIsometricArtwork: View {
         colorScheme == .dark ? Color(white: 0.95) : Color(white: 0.08)
     }
 
+    /// Always opaque adaptive surface fill on BOTH iOS and macOS so lower slabs,
+    /// pins, wall chords, and ruled lines are cleanly occluded.
     private var surfaceFill: Color {
-        #if os(macOS)
-        return .clear
-        #else
-        return colorScheme == .dark ? Color(red: 0.09, green: 0.092, blue: 0.10) : Color.white
-        #endif
+        colorScheme == .dark ? Color(red: 0.11, green: 0.112, blue: 0.122) : Color.white
     }
 
     private var shouldPause: Bool {
@@ -309,10 +354,10 @@ public struct RoweIsometricArtwork: View {
             Canvas { ctx, sz in
                 let dim = min(sz.width, sz.height)
                 let scale = dim / 100.0
-                let lineW = max(1.15, min(2.2, dim * 0.0175))
-                let thinW = max(0.95, lineW * 0.78)
+                let lineW = max(1.1, min(2.15, dim * 0.0175))
+                let thinW = max(0.9, lineW * 0.78)
                 let iso = IsoProjector(
-                    origin: CGPoint(x: sz.width * 0.5, y: sz.height * 0.54),
+                    origin: CGPoint(x: sz.width * 0.5, y: sz.height * 0.52),
                     scale: scale
                 )
                 let ink = inkColor
@@ -368,191 +413,192 @@ public struct RoweIsometricArtwork: View {
         .accessibilityHidden(true)
     }
 
-    // MARK: - 1. Documents ("No projects yet" stacked isometric sheets + descending dashed '+' layer)
+    // MARK: - 1. Documents (Stacked isometric sheets + smoothly descending dashed '+' layer)
 
     private func drawDocumentsScene(
         in ctx: inout GraphicsContext, iso: IsoProjector, t: Double,
         ink: Color, surface: Color, lw: CGFloat, thinW: CGFloat
     ) {
-        let phase = (t.truncatingRemainder(dividingBy: 3.4)) / 3.4
-        // 0 = expanded floating stack, 1 = settled compact stack
+        let phase = posMod(t, 3.4) / 3.4
         let settle = holdEnvelope(phase, riseEnd: 0.34, holdEnd: 0.56, fallEnd: 0.88)
         let spread = CGFloat(1.0 - settle)
 
-        // Base solid-ink shadow slab + 3 stacked isometric sheets
-        iso.drawSlab(in: &ctx, u0: -22, v0: -18, u1: 22, v1: 18, zBottom: -12, zTop: -6.5, r: 4.5, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: true)
-        iso.drawSlab(in: &ctx, u0: -22, v0: -18, u1: 22, v1: 18, zBottom: -5.5 + spread * 3.5, zTop: -1.0 + spread * 3.5, r: 4.5, ink: ink, surface: surface, lineWidth: lw)
-        iso.drawSlab(in: &ctx, u0: -22, v0: -18, u1: 22, v1: 18, zBottom: 0.0 + spread * 8.0, zTop: 4.5 + spread * 8.0, r: 4.5, ink: ink, surface: surface, lineWidth: lw)
+        iso.drawSlab(in: &ctx, u0: -22, v0: -18, u1: 22, v1: 18, zBottom: -14, zTop: -8.5, r: 4.5, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: true)
+        iso.drawSlab(in: &ctx, u0: -22, v0: -18, u1: 22, v1: 18, zBottom: -7.5 + spread * 3.0, zTop: -3.0 + spread * 3.0, r: 4.5, ink: ink, surface: surface, lineWidth: lw)
+        iso.drawSlab(in: &ctx, u0: -22, v0: -18, u1: 22, v1: 18, zBottom: -2.0 + spread * 7.0, zTop: 2.5 + spread * 7.0, r: 4.5, ink: ink, surface: surface, lineWidth: lw)
 
-        // Subtle ruled editorial lines on the top solid sheet
-        let topZ = 4.5 + spread * 8.0
+        let topZ = 2.5 + spread * 7.0
         var ruled = Path()
         ruled.move(to: iso.pt(-12, -8, topZ)); ruled.addLine(to: iso.pt(6, -8, topZ))
         ruled.move(to: iso.pt(-12, 0, topZ)); ruled.addLine(to: iso.pt(11, 0, topZ))
         ruled.move(to: iso.pt(-12, 8, topZ)); ruled.addLine(to: iso.pt(2, 8, topZ))
         ctx.stroke(ruled, with: .color(ink.opacity(0.28 + 0.22 * settle)), style: StrokeStyle(lineWidth: thinW, lineCap: .round))
 
-        // Floating dashed top sheet with centered '+' that descends onto the stack
-        let dashZ = 4.5 + spread * 21.0
-        let dashPlate = iso.roundedPlate(u0: -22, v0: -18, u1: 22, v1: 18, z: dashZ, r: 4.5)
-        if spread > 0.04 {
-            ctx.fill(dashPlate, with: .color(surface.opacity(Double(spread) * 0.65)))
+        // Floating dashed sheet capped at +14.5 (prevents vertical snap and excessive height swing)
+        let dashZ = topZ + spread * 14.5
+        if spread > 0.01 {
+            let dashPlate = iso.roundedPlate(u0: -22, v0: -18, u1: 22, v1: 18, z: dashZ, r: 4.5)
+            ctx.fill(dashPlate, with: .color(surface.opacity(Double(spread) * 0.72)))
             ctx.stroke(
                 dashPlate,
-                with: .color(ink.opacity(0.35 + 0.55 * Double(spread))),
+                with: .color(ink.opacity(0.30 + 0.60 * Double(spread))),
                 style: StrokeStyle(lineWidth: thinW * 1.05, lineCap: .round, lineJoin: .round, dash: [3.2 * iso.scale, 3.0 * iso.scale])
             )
         }
 
-        // Crisp isometric '+' in center of top/dashed layer
-        let plusZ = spread > 0.08 ? dashZ : topZ
+        // Continuous Z interpolation — zero jump at spread == 0.08
         var plus = Path()
-        plus.move(to: iso.pt(-6, 0, plusZ)); plus.addLine(to: iso.pt(6, 0, plusZ))
-        plus.move(to: iso.pt(0, -6, plusZ)); plus.addLine(to: iso.pt(0, 6, plusZ))
+        plus.move(to: iso.pt(-6, 0, dashZ)); plus.addLine(to: iso.pt(6, 0, dashZ))
+        plus.move(to: iso.pt(0, -6, dashZ)); plus.addLine(to: iso.pt(0, 6, dashZ))
         ctx.stroke(plus, with: .color(ink), style: StrokeStyle(lineWidth: lw, lineCap: .round))
 
-        // Signature micro isometric pills & floating diamond
-        iso.drawIsoPill(in: &ctx, u: 16, v: 26, z: -10 + spread * 2, length: 9, alongV: false, thickness: 2.8, ink: ink, surface: surface, lineWidth: thinW)
-        iso.drawIsoPill(in: &ctx, u: -28, v: 20, z: -6 - spread * 1.5, length: 6, alongV: true, thickness: 2.4, ink: ink, surface: surface, lineWidth: thinW, opacity: 0.78)
-        iso.drawHollowDiamond(in: &ctx, at: iso.pt(26, -16, 14 + spread * 4), radius: 2.8 * iso.scale, ink: ink, surface: surface, lineWidth: thinW)
+        // Centered accent pills & diamond safely inside margins
+        iso.drawIsoPill(in: &ctx, u: 14, v: 24, z: -12 + spread * 1.5, length: 8, alongV: false, thickness: 2.6, ink: ink, surface: surface, lineWidth: thinW)
+        iso.drawIsoPill(in: &ctx, u: -24, v: 18, z: -8 - spread * 1.2, length: 6, alongV: true, thickness: 2.4, ink: ink, surface: surface, lineWidth: thinW, opacity: 0.78)
+        iso.drawHollowDiamond(in: &ctx, at: iso.pt(24, -15, 11 + spread * 3.5), radius: 2.7 * iso.scale, ink: ink, surface: surface, lineWidth: thinW)
     }
 
-    // MARK: - 2. Tasks Clear (Isometric checklist slab + floating check badge & burst ticks)
+    // MARK: - 2. Tasks Clear (Isometric checklist slab + front-right check seal & burst ticks)
 
     private func drawTasksClearScene(
         in ctx: inout GraphicsContext, iso: IsoProjector, t: Double,
         ink: Color, surface: Color, lw: CGFloat, thinW: CGFloat
     ) {
-        let phase = (t.truncatingRemainder(dividingBy: 3.2)) / 3.2
+        let phase = posMod(t, 3.2) / 3.2
         let lift = CGFloat(holdEnvelope(phase, riseEnd: 0.30, holdEnd: 0.58, fallEnd: 0.86))
         let burst = phase > 0.25 && phase < 0.62 ? CGFloat((phase - 0.25) / 0.37) : 0
 
-        // Main checklist isometric board on solid-ink base
-        iso.drawSlab(in: &ctx, u0: -20, v0: -22, u1: 20, v1: 22, zBottom: -10, zTop: -3, r: 4.5, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: true)
+        iso.drawSlab(in: &ctx, u0: -20, v0: -22, u1: 20, v1: 22, zBottom: -8, zTop: -1, r: 4.5, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: true)
 
-        // Three mini checkboxes + lines on the board
         for i in 0..<3 {
             let vPos: CGFloat = -11 + CGFloat(i) * 10.5
-            let box = iso.roundedPlate(u0: -13, v0: vPos - 2.6, u1: -7.5, v1: vPos + 2.6, z: -3, r: 1.2)
+            let box = iso.roundedPlate(u0: -13, v0: vPos - 2.6, u1: -7.5, v1: vPos + 2.6, z: -1, r: 1.2)
             ctx.stroke(box, with: .color(ink), style: StrokeStyle(lineWidth: thinW, lineJoin: .round))
             var line = Path()
-            line.move(to: iso.pt(-3, vPos, -3))
-            line.addLine(to: iso.pt(i == 1 ? 10 : 14, vPos, -3))
-            ctx.stroke(line, with: .color(ink.opacity(0.65)), style: StrokeStyle(lineWidth: thinW, lineCap: .round))
+            line.move(to: iso.pt(-3, vPos, -1))
+            line.addLine(to: iso.pt(i == 1 ? 8 : 11, vPos, -1))
+            ctx.stroke(line, with: .color(ink.opacity(0.62)), style: StrokeStyle(lineWidth: thinW, lineCap: .round))
         }
 
-        // Floating isometric circular check seal that stamps & lifts
-        let badgeZ: CGFloat = 5 + lift * 9
-        iso.drawCylinder(in: &ctx, cu: 4, cv: 4, radius: 11.5, zBottom: badgeZ - 4.0, zTop: badgeZ, ink: ink, surface: surface, lineWidth: lw, solidBase: true)
+        // Seal nudged slightly forward-right so checklist rows stay legible
+        let badgeZ: CGFloat = 6 + lift * 8
+        iso.drawCylinder(in: &ctx, cu: 6, cv: 5, radius: 10.5, zBottom: badgeZ - 4.0, zTop: badgeZ, ink: ink, surface: surface, lineWidth: lw, solidBase: true)
 
-        // Animated checkmark inside seal
         var check = Path()
-        check.move(to: iso.pt(-1.5, 4.5, badgeZ))
-        check.addLine(to: iso.pt(3.5, 8.5, badgeZ))
-        check.addLine(to: iso.pt(10.0, -1.5, badgeZ))
+        check.move(to: iso.pt(1.0, 5.5, badgeZ))
+        check.addLine(to: iso.pt(5.0, 9.0, badgeZ))
+        check.addLine(to: iso.pt(11.0, 0.5, badgeZ))
         ctx.stroke(check, with: .color(ink), style: StrokeStyle(lineWidth: lw * 1.15, lineCap: .round, lineJoin: .round))
 
-        // Radial burst ticks + hollow diamonds
-        let badgeCenter = iso.pt(4, 4, badgeZ)
-        iso.drawBurstTicks(in: &ctx, origin: badgeCenter, anglesDeg: [-135, -90, -45], innerR: 13 * iso.scale, outerR: 22 * iso.scale, progress: burst, ink: ink, lineWidth: thinW)
-        iso.drawHollowDiamond(in: &ctx, at: iso.pt(-24, -14, 10 + lift * 4), radius: 2.7 * iso.scale, ink: ink, surface: surface, lineWidth: thinW)
-        iso.drawIsoPill(in: &ctx, u: 18, v: 24, z: -8, length: 8, alongV: false, thickness: 2.6, ink: ink, surface: surface, lineWidth: thinW)
+        let badgeCenter = iso.pt(6, 5, badgeZ)
+        iso.drawBurstTicks(in: &ctx, origin: badgeCenter, anglesDeg: [-135, -90, -45], innerR: 13 * iso.scale, outerR: 21 * iso.scale, progress: burst, ink: ink, lineWidth: thinW)
+        iso.drawHollowDiamond(in: &ctx, at: iso.pt(-23, -14, 11 + lift * 3.5), radius: 2.6 * iso.scale, ink: ink, surface: surface, lineWidth: thinW)
+        iso.drawIsoPill(in: &ctx, u: 16, v: 24, z: -6, length: 8, alongV: false, thickness: 2.5, ink: ink, surface: surface, lineWidth: thinW)
     }
 
-    // MARK: - 3. Shared Space / Inbox ("Inbox is quiet" envelope + popping '...' speech bubble)
+    // MARK: - 3. Shared Space / Inbox (Envelope + smoothly fading speech bubble with tail)
 
     private func drawSharedInboxScene(
         in ctx: inout GraphicsContext, iso: IsoProjector, t: Double,
         ink: Color, surface: Color, lw: CGFloat, thinW: CGFloat
     ) {
-        let phase = (t.truncatingRemainder(dividingBy: 3.4)) / 3.4
+        let phase = posMod(t, 3.4) / 3.4
         let pop = CGFloat(holdEnvelope(phase, riseEnd: 0.26, holdEnd: 0.56, fallEnd: 0.82))
-        let burst = phase > 0.18 && phase < 0.52 ? CGFloat((phase - 0.18) / 0.34) : 0
+        let burst = phase > 0.22 && phase < 0.58 ? CGFloat((phase - 0.22) / 0.36) : 0
 
-        // Isometric envelope slab with signature bold solid-ink lower-left base
-        iso.drawSlab(in: &ctx, u0: -23, v0: -16, u1: 23, v1: 16, zBottom: -10, zTop: -3.5, r: 3.5, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: true)
+        iso.drawSlab(in: &ctx, u0: -23, v0: -16, u1: 23, v1: 16, zBottom: -8, zTop: -1.5, r: 3.5, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: true)
 
-        // Envelope V-flap creases on top face
         var flap = Path()
-        flap.move(to: iso.pt(-21, -14, -3.5))
-        flap.addLine(to: iso.pt(0, 3, -3.5))
-        flap.addLine(to: iso.pt(21, -14, -3.5))
+        flap.move(to: iso.pt(-21, -14, -1.5))
+        flap.addLine(to: iso.pt(0, 3, -1.5))
+        flap.addLine(to: iso.pt(21, -14, -1.5))
         ctx.stroke(flap, with: .color(ink), style: StrokeStyle(lineWidth: lw * 0.95, lineCap: .round, lineJoin: .round))
 
         var lowerFold = Path()
-        lowerFold.move(to: iso.pt(-20, 14, -3.5))
-        lowerFold.addLine(to: iso.pt(-6, -1.5, -3.5))
-        lowerFold.move(to: iso.pt(20, 14, -3.5))
-        lowerFold.addLine(to: iso.pt(6, -1.5, -3.5))
+        lowerFold.move(to: iso.pt(-20, 14, -1.5))
+        lowerFold.addLine(to: iso.pt(-6, -1.5, -1.5))
+        lowerFold.move(to: iso.pt(20, 14, -1.5))
+        lowerFold.addLine(to: iso.pt(6, -1.5, -1.5))
         ctx.stroke(lowerFold, with: .color(ink.opacity(0.35)), style: StrokeStyle(lineWidth: thinW, lineCap: .round))
 
-        // Popping speech bubble with '...' dots
-        if pop > 0.04 {
-            let bubbleCenter = iso.pt(-2, -6, 16 + pop * 10)
-            let bw = 28 * iso.scale * (0.72 + 0.28 * pop)
-            let bh = 15 * iso.scale * (0.72 + 0.28 * pop)
+        // Speech bubble with smooth alpha fade (no hard snap at pop == 0.04) and tail pointing to envelope
+        let bubbleCenter = iso.pt(-2, -6, 17 + pop * 8)
+        let alpha = min(1.0, Double(pop) / 0.28)
+        if alpha > 0.01 {
+            let s = 0.58 + 0.42 * pop
+            let bw = 28 * iso.scale * s
+            let bh = 15 * iso.scale * s
             let rect = CGRect(x: bubbleCenter.x - bw * 0.5, y: bubbleCenter.y - bh * 0.5, width: bw, height: bh)
             let bubblePath = Path(roundedRect: rect, cornerRadius: bh * 0.48)
-            ctx.fill(bubblePath, with: .color(surface.opacity(Double(pop))))
-            ctx.stroke(bubblePath, with: .color(ink.opacity(Double(pop))), style: StrokeStyle(lineWidth: lw * 0.95))
 
-            // 3 typing dots inside speech bubble
-            let dotR = 1.35 * iso.scale
+            // Tail triangle connecting bubble to envelope apex
+            var tail = Path()
+            tail.move(to: CGPoint(x: bubbleCenter.x - 3 * iso.scale * s, y: rect.maxY - 1.5 * iso.scale))
+            tail.addLine(to: CGPoint(x: bubbleCenter.x, y: rect.maxY + 4.5 * iso.scale * s))
+            tail.addLine(to: CGPoint(x: bubbleCenter.x + 3.5 * iso.scale * s, y: rect.maxY - 1.5 * iso.scale))
+            tail.closeSubpath()
+
+            ctx.fill(tail, with: .color(surface.opacity(alpha)))
+            ctx.stroke(tail, with: .color(ink.opacity(alpha)), style: StrokeStyle(lineWidth: lw * 0.9, lineJoin: .round))
+            ctx.fill(bubblePath, with: .color(surface.opacity(alpha)))
+            ctx.stroke(bubblePath, with: .color(ink.opacity(alpha)), style: StrokeStyle(lineWidth: lw * 0.95))
+
+            let dotR = 1.35 * iso.scale * s
             for i in -1...1 {
-                let dotBounce = sin(t * 5.2 - Double(i) * 0.7) * 1.1 * iso.scale
-                let dotPt = CGPoint(x: bubbleCenter.x + CGFloat(i) * 5.5 * iso.scale, y: bubbleCenter.y + dotBounce)
-                ctx.fill(Path(ellipseIn: CGRect(x: dotPt.x - dotR, y: dotPt.y - dotR, width: dotR * 2, height: dotR * 2)), with: .color(ink.opacity(Double(pop))))
+                let dotBounce = sin(t * 5.2 - Double(i) * 0.7) * 1.1 * iso.scale * s
+                let dotPt = CGPoint(x: bubbleCenter.x + CGFloat(i) * 5.5 * iso.scale * s, y: bubbleCenter.y + dotBounce)
+                ctx.fill(Path(ellipseIn: CGRect(x: dotPt.x - dotR, y: dotPt.y - dotR, width: dotR * 2, height: dotR * 2)), with: .color(ink.opacity(alpha)))
             }
         }
 
-        // Radial burst lines + hollow diamonds
-        let origin = iso.pt(4, -6, 8)
-        iso.drawBurstTicks(in: &ctx, origin: origin, anglesDeg: [-150, -110, -40, -15], innerR: 12 * iso.scale, outerR: 22 * iso.scale, progress: burst, ink: ink, lineWidth: thinW)
-        iso.drawHollowDiamond(in: &ctx, at: iso.pt(-24, -12, 8 + pop * 3), radius: 2.6 * iso.scale, ink: ink, surface: surface, lineWidth: thinW)
-        iso.drawHollowDiamond(in: &ctx, at: iso.pt(26, -10, 6 + pop * 4), radius: 2.2 * iso.scale, ink: ink, surface: surface, lineWidth: thinW)
+        // Radial burst centered on bubble so ticks never pierce inside it
+        iso.drawBurstTicks(in: &ctx, origin: bubbleCenter, anglesDeg: [-160, -135, -45, -20], innerR: 16 * iso.scale, outerR: 24 * iso.scale, progress: burst, ink: ink, lineWidth: thinW)
+        iso.drawHollowDiamond(in: &ctx, at: iso.pt(-24, -12, 9 + pop * 3), radius: 2.5 * iso.scale, ink: ink, surface: surface, lineWidth: thinW)
+        iso.drawHollowDiamond(in: &ctx, at: iso.pt(25, -10, 7 + pop * 3.5), radius: 2.2 * iso.scale, ink: ink, surface: surface, lineWidth: thinW)
     }
 
-    // MARK: - 4. Trash Empty (Isometric tapered bin + gently lifting lid & rising hollow diamonds)
+    // MARK: - 4. Trash Empty (Bin with recessed hollow cavity + lifting lid & fading sparkle diamonds)
 
     private func drawTrashEmptyScene(
         in ctx: inout GraphicsContext, iso: IsoProjector, t: Double,
         ink: Color, surface: Color, lw: CGFloat, thinW: CGFloat
     ) {
-        let phase = (t.truncatingRemainder(dividingBy: 3.4)) / 3.4
+        let phase = posMod(t, 3.4) / 3.4
         let openAmt = CGFloat(holdEnvelope(phase, riseEnd: 0.30, holdEnd: 0.56, fallEnd: 0.84))
 
-        // Base shadow pad
-        iso.drawSlab(in: &ctx, u0: -17, v0: -17, u1: 17, v1: 17, zBottom: -18, zTop: -14.5, r: 4, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: true)
+        // Shifted +4 in Z so composition sits dead-center vertically
+        iso.drawSlab(in: &ctx, u0: -17, v0: -17, u1: 17, v1: 17, zBottom: -14, zTop: -10.5, r: 4, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: true)
+        iso.drawSlab(in: &ctx, u0: -15, v0: -15, u1: 15, v1: 15, zBottom: -10.5, zTop: 11, r: 3.0, ink: ink, surface: surface, lineWidth: lw)
 
-        // Bin body (extruded isometric box)
-        iso.drawSlab(in: &ctx, u0: -15, v0: -15, u1: 15, v1: 15, zBottom: -14.5, zTop: 7, r: 3.0, ink: ink, surface: surface, lineWidth: lw)
+        // Recessed inner cavity rim so lifting lid reveals a genuine empty bin interior
+        let cavity = iso.roundedPlate(u0: -11.5, v0: -11.5, u1: 11.5, v1: 11.5, z: 11, r: 2.0)
+        ctx.fill(cavity, with: .color(ink.opacity(0.14)))
+        ctx.stroke(cavity, with: .color(ink.opacity(0.65)), style: StrokeStyle(lineWidth: thinW, lineJoin: .round))
 
-        // Vertical rib flutes on lower-right and lower-left faces
         var ribs = Path()
         for offset: CGFloat in [-6, 0, 6] {
-            ribs.move(to: iso.pt(offset, 15, 3))
-            ribs.addLine(to: iso.pt(offset, 15, -11))
-            ribs.move(to: iso.pt(15, offset, 3))
-            ribs.addLine(to: iso.pt(15, offset, -11))
+            ribs.move(to: iso.pt(offset, 15, 7))
+            ribs.addLine(to: iso.pt(offset, 15, -7))
+            ribs.move(to: iso.pt(15, offset, 7))
+            ribs.addLine(to: iso.pt(15, offset, -7))
         }
         ctx.stroke(ribs, with: .color(ink.opacity(0.45)), style: StrokeStyle(lineWidth: thinW, lineCap: .round))
 
-        // Rising hollow sparkle diamonds peeking out when lid lifts
-        if openAmt > 0.08 {
-            iso.drawHollowDiamond(in: &ctx, at: iso.pt(-3, -3, 10 + openAmt * 13), radius: 2.8 * iso.scale, ink: ink, surface: surface, lineWidth: thinW, opacity: Double(openAmt))
-            iso.drawHollowDiamond(in: &ctx, at: iso.pt(7, -6, 8 + openAmt * 9), radius: 2.1 * iso.scale, ink: ink, surface: surface, lineWidth: thinW, opacity: Double(openAmt) * 0.85)
+        // Smoothly faded & scaled rising sparkle diamonds (no hard gate pop-in)
+        let dAlpha = min(1.0, Double(openAmt) / 0.25)
+        if dAlpha > 0.01 {
+            iso.drawHollowDiamond(in: &ctx, at: iso.pt(-3, -3, 13 + openAmt * 12), radius: (1.5 + 1.3 * openAmt) * iso.scale, ink: ink, surface: surface, lineWidth: thinW, opacity: dAlpha)
+            iso.drawHollowDiamond(in: &ctx, at: iso.pt(7, -6, 11 + openAmt * 8.5), radius: (1.2 + 0.9 * openAmt) * iso.scale, ink: ink, surface: surface, lineWidth: thinW, opacity: dAlpha * 0.85)
         }
 
-        // Lid slab that floats up cleanly
-        let lidZ: CGFloat = 8 + openAmt * 11
+        let lidZ: CGFloat = 12 + openAmt * 10
         iso.drawSlab(in: &ctx, u0: -17.5, v0: -17.5, u1: 17.5, v1: 17.5, zBottom: lidZ, zTop: lidZ + 3.5, r: 3.5, ink: ink, surface: surface, lineWidth: lw)
-        // Handle bar on lid
         iso.drawSlab(in: &ctx, u0: -6, v0: -3, u1: 6, v1: 3, zBottom: lidZ + 3.5, zTop: lidZ + 6.5, r: 1.5, ink: ink, surface: surface, lineWidth: thinW)
 
-        iso.drawIsoPill(in: &ctx, u: 16, v: 22, z: -15, length: 7, alongV: false, thickness: 2.5, ink: ink, surface: surface, lineWidth: thinW)
+        iso.drawIsoPill(in: &ctx, u: 16, v: 22, z: -11, length: 7, alongV: false, thickness: 2.5, ink: ink, surface: surface, lineWidth: thinW)
     }
 
-    // MARK: - 5. Search Empty (Isometric page + sweeping isometric magnifying glass)
+    // MARK: - 5. Search Empty (Isometric page + sweeping magnifying lens with diagonal seated handle)
 
     private func drawSearchEmptyScene(
         in ctx: inout GraphicsContext, iso: IsoProjector, t: Double,
@@ -563,37 +609,39 @@ public struct RoweIsometricArtwork: View {
         let lensV = CGFloat(sin(angle * 2.0)) * 5.0
         let lensZ: CGFloat = 11.0 + CGFloat(sin(angle)) * 2.0
 
-        // Document base slab
-        iso.drawSlab(in: &ctx, u0: -22, v0: -17, u1: 22, v1: 17, zBottom: -12, zTop: -6, r: 4, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: true)
+        iso.drawSlab(in: &ctx, u0: -22, v0: -17, u1: 22, v1: 17, zBottom: -10, zTop: -4, r: 4, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: true)
 
-        // Faint ruled lines on page
         var lines = Path()
-        lines.move(to: iso.pt(-13, -7, -6)); lines.addLine(to: iso.pt(12, -7, -6))
-        lines.move(to: iso.pt(-13, 0, -6)); lines.addLine(to: iso.pt(14, 0, -6))
-        lines.move(to: iso.pt(-13, 7, -6)); lines.addLine(to: iso.pt(6, 7, -6))
+        lines.move(to: iso.pt(-13, -7, -4)); lines.addLine(to: iso.pt(12, -7, -4))
+        lines.move(to: iso.pt(-13, 0, -4)); lines.addLine(to: iso.pt(14, 0, -4))
+        lines.move(to: iso.pt(-13, 7, -4)); lines.addLine(to: iso.pt(6, 7, -4))
         ctx.stroke(lines, with: .color(ink.opacity(0.32)), style: StrokeStyle(lineWidth: thinW, lineCap: .round))
 
-        // Magnifying glass handle (thick isometric pill)
-        let handleStart = iso.pt(lensU + 8, lensV + 8, lensZ - 1.5)
-        let handleEnd = iso.pt(lensU + 20, lensV + 20, lensZ - 5.5)
+        // Handle angled diagonally down-right (+u dominant) and drawn BEFORE lens so rim cleanly overlaps seam
         var handle = Path()
-        handle.move(to: handleStart)
-        handle.addLine(to: handleEnd)
-        ctx.stroke(handle, with: .color(ink), style: StrokeStyle(lineWidth: lw * 2.4, lineCap: .round))
-        ctx.stroke(handle, with: .color(surface), style: StrokeStyle(lineWidth: lw * 0.8, lineCap: .round))
+        handle.move(to: iso.pt(lensU + 9.0, lensV + 1.0, lensZ - 1.5))
+        handle.addLine(to: iso.pt(lensU + 21.0, lensV + 2.5, lensZ - 4.5))
+        ctx.stroke(handle, with: .color(ink), style: StrokeStyle(lineWidth: lw * 2.3, lineCap: .round))
+        ctx.stroke(handle, with: .color(surface), style: StrokeStyle(lineWidth: max(0.85, lw * 0.75), lineCap: .round))
 
-        // Isometric magnifying lens cylinder
         iso.drawCylinder(in: &ctx, cu: lensU, cv: lensV, radius: 11.5, zBottom: lensZ - 3.2, zTop: lensZ, ink: ink, surface: surface, lineWidth: lw, solidBase: false)
-        // Inner glass reflection arc
+
+        // Elliptical glint matching isometric lens proportions
         let center = iso.pt(lensU, lensV, lensZ)
+        let grx = 11.5 * IsoProjector.cos30 * 1.4142 * iso.scale * 0.62
+        let gry = 11.5 * IsoProjector.sin30 * 1.4142 * iso.scale * 0.62
         var glint = Path()
-        glint.addArc(center: center, radius: 7.2 * iso.scale, startAngle: .degrees(200), endAngle: .degrees(260), clockwise: false)
+        for step in 0...12 {
+            let a = (195.0 + Double(step) * (55.0 / 12.0)) * .pi / 180.0
+            let p = CGPoint(x: center.x + CGFloat(cos(a)) * grx, y: center.y + CGFloat(sin(a)) * gry)
+            if step == 0 { glint.move(to: p) } else { glint.addLine(to: p) }
+        }
         ctx.stroke(glint, with: .color(ink.opacity(0.45)), style: StrokeStyle(lineWidth: thinW, lineCap: .round))
 
-        iso.drawHollowDiamond(in: &ctx, at: iso.pt(-24, -14, 10), radius: 2.5 * iso.scale, ink: ink, surface: surface, lineWidth: thinW)
+        iso.drawHollowDiamond(in: &ctx, at: iso.pt(-24, -14, 11), radius: 2.5 * iso.scale, ink: ink, surface: surface, lineWidth: thinW)
     }
 
-    // MARK: - 6. Folders Empty (Isometric tabbed folder + peeking dashed sheet)
+    // MARK: - 6. Folders Empty (Flush-tab folder + dashed sheet tucked inside pocket)
 
     private func drawFoldersEmptyScene(
         in ctx: inout GraphicsContext, iso: IsoProjector, t: Double,
@@ -601,178 +649,228 @@ public struct RoweIsometricArtwork: View {
     ) {
         let lift = CGFloat(smoothCycle(t, period: 3.0))
 
-        // Back folder plate + tab
-        iso.drawSlab(in: &ctx, u0: -22, v0: -18, u1: 22, v1: 16, zBottom: -12, zTop: -6, r: 4, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: true)
-        iso.drawSlab(in: &ctx, u0: -22, v0: -24, u1: -4, v1: -14, zBottom: -10, zTop: -6, r: 3, ink: ink, surface: surface, lineWidth: lw)
+        // Shifted +5 in Z; flush tab avoids overlapping seam
+        iso.drawSlab(in: &ctx, u0: -22, v0: -24, u1: -4, v1: -18, zBottom: -5, zTop: -1, r: 2.5, ink: ink, surface: surface, lineWidth: lw)
+        iso.drawSlab(in: &ctx, u0: -22, v0: -18, u1: 22, v1: 16, zBottom: -7, zTop: -1, r: 4, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: true)
 
-        // Peeking dashed document sheet inside folder
-        let sheetZ: CGFloat = 1 + lift * 12
+        // Peeking dashed sheet drawn BETWEEN back folder and front flap so it tucks inside the pocket
+        let sheetZ: CGFloat = -0.5 + lift * 12.5
         let sheet = iso.roundedPlate(u0: -16, v0: -13, u1: 16, v1: 11, z: sheetZ, r: 3.5)
-        ctx.fill(sheet, with: .color(surface.opacity(0.85)))
-        ctx.stroke(sheet, with: .color(ink.opacity(0.75)), style: StrokeStyle(lineWidth: thinW, dash: [3.2 * iso.scale, 2.8 * iso.scale]))
+        ctx.fill(sheet, with: .color(surface.opacity(0.92)))
+        ctx.stroke(sheet, with: .color(ink.opacity(0.78)), style: StrokeStyle(lineWidth: thinW, dash: [3.2 * iso.scale, 2.8 * iso.scale]))
 
-        // Front flap
-        iso.drawSlab(in: &ctx, u0: -22, v0: -10, u1: 22, v1: 16, zBottom: -5.5, zTop: -1.5, r: 4, ink: ink, surface: surface, lineWidth: lw)
+        iso.drawSlab(in: &ctx, u0: -22, v0: -10, u1: 22, v1: 16, zBottom: -0.5, zTop: 3.5, r: 4, ink: ink, surface: surface, lineWidth: lw)
 
-        iso.drawHollowDiamond(in: &ctx, at: iso.pt(24, -16, 12 + lift * 3), radius: 2.5 * iso.scale, ink: ink, surface: surface, lineWidth: thinW)
-        iso.drawIsoPill(in: &ctx, u: 14, v: 24, z: -10, length: 8, alongV: false, thickness: 2.5, ink: ink, surface: surface, lineWidth: thinW)
+        iso.drawHollowDiamond(in: &ctx, at: iso.pt(21, -16, 15 + lift * 3), radius: 2.5 * iso.scale, ink: ink, surface: surface, lineWidth: thinW)
+        iso.drawIsoPill(in: &ctx, u: 14, v: 24, z: -5, length: 8, alongV: false, thickness: 2.5, ink: ink, surface: surface, lineWidth: thinW)
     }
 
-    // MARK: - 7. Connections Hub (Clean spacious isometric hub + 3 satellite nodes + signal pulse)
+    // MARK: - 7. Connections Hub (Balanced 3-node satellites + bridges attached to bobbing hub)
 
     private func drawConnectionsScene(
         in ctx: inout GraphicsContext, iso: IsoProjector, t: Double,
         ink: Color, surface: Color, lw: CGFloat, thinW: CGFloat
     ) {
-        let pulse = CGFloat((t.truncatingRemainder(dividingBy: 2.6)) / 2.6)
+        let pulse = CGFloat(posMod(t, 2.6) / 2.6)
         let bob = CGFloat(smoothCycle(t, period: 3.4))
+        let topZ = 3 + bob * 3.0
 
-        let hubCenter = iso.pt(0, 0, 2)
-        let satA = iso.pt(-28, -2, -2)
-        let satB = iso.pt(28, 2, -2)
+        let hubTop = iso.pt(0, 0, topZ)
+        let satA = iso.pt(-28, 4, -2)
+        let satB = iso.pt(28, -4, -2)
         let satC = iso.pt(0, -28, -2)
 
         var bridges = Path()
-        bridges.move(to: satA); bridges.addLine(to: hubCenter)
-        bridges.move(to: satB); bridges.addLine(to: hubCenter)
-        bridges.move(to: satC); bridges.addLine(to: hubCenter)
-        ctx.stroke(bridges, with: .color(ink.opacity(0.38)), style: StrokeStyle(lineWidth: thinW, lineCap: .round, dash: [3.2 * iso.scale, 3.0 * iso.scale]))
+        bridges.move(to: satA); bridges.addLine(to: hubTop)
+        bridges.move(to: satB); bridges.addLine(to: hubTop)
+        bridges.move(to: satC); bridges.addLine(to: hubTop)
+        ctx.stroke(bridges, with: .color(ink.opacity(0.40)), style: StrokeStyle(lineWidth: thinW, lineCap: .round, dash: [3.2 * iso.scale, 3.0 * iso.scale]))
 
         iso.drawHollowDiamond(in: &ctx, at: satA, radius: 5.5 * iso.scale, ink: ink, surface: surface, lineWidth: lw * 0.95)
         iso.drawHollowDiamond(in: &ctx, at: satB, radius: 5.5 * iso.scale, ink: ink, surface: surface, lineWidth: lw * 0.95)
         iso.drawHollowDiamond(in: &ctx, at: satC, radius: 5.0 * iso.scale, ink: ink, surface: surface, lineWidth: lw * 0.95)
 
-        let basePlate = iso.roundedPlate(u0: -14, v0: -14, u1: 14, v1: 14, z: -6, r: 3.5)
+        let basePlate = iso.roundedPlate(u0: -15, v0: -15, u1: 15, v1: 15, z: -7, r: 3.5)
         ctx.stroke(basePlate, with: .color(ink.opacity(0.32)), style: StrokeStyle(lineWidth: thinW, lineJoin: .round))
 
-        let topZ = 2 + bob * 3.0
-        iso.drawSlab(in: &ctx, u0: -14, v0: -14, u1: 14, v1: 14, zBottom: topZ - 4.5, zTop: topZ, r: 3.5, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: false)
-        iso.drawHollowDiamond(in: &ctx, at: iso.pt(0, 0, topZ), radius: 4.5 * iso.scale, ink: ink, surface: surface, lineWidth: lw * 0.95)
+        iso.drawSlab(in: &ctx, u0: -15, v0: -15, u1: 15, v1: 15, zBottom: topZ - 5.0, zTop: topZ, r: 3.5, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: true)
+        iso.drawHollowDiamond(in: &ctx, at: hubTop, radius: 4.5 * iso.scale, ink: ink, surface: surface, lineWidth: lw * 0.95)
 
-        let sx = satA.x + (hubCenter.x - satA.x) * pulse
-        let sy = satA.y + (hubCenter.y - satA.y) * pulse
-        let r = 2.3 * iso.scale
-        ctx.fill(Path(ellipseIn: CGRect(x: sx - r, y: sy - r, width: r * 2, height: r * 2)), with: .color(ink))
+        // Smoothly faded traveling signal pulse dot
+        let sx = satA.x + (hubTop.x - satA.x) * pulse
+        let sy = satA.y + (hubTop.y - satA.y) * pulse
+        let dotAlpha = sin(Double(pulse) * .pi)
+        let r = 2.4 * iso.scale
+        ctx.fill(Path(ellipseIn: CGRect(x: sx - r, y: sy - r, width: r * 2, height: r * 2)), with: .color(ink.opacity(dotAlpha)))
     }
 
-    // MARK: - 8. MCP & API Compact Isometric Badges (Centered & Generously Scaled)
+    // MARK: - 8a. MCP Node (Rigid-bobbing silicon die with 3 pins per side & pin-1 dot)
 
     private func drawMCPNodeScene(
         in ctx: inout GraphicsContext, iso: IsoProjector, t: Double,
         ink: Color, surface: Color, lw: CGFloat, thinW: CGFloat
     ) {
-        let centeredIso = IsoProjector(origin: CGPoint(x: iso.origin.x, y: iso.origin.y - 2 * iso.scale), scale: iso.scale * 1.28)
+        let centeredIso = IsoProjector(origin: CGPoint(x: iso.origin.x, y: iso.origin.y - 1.5 * iso.scale), scale: iso.scale * 1.24)
         let bob = CGFloat(smoothCycle(t, period: 3.0))
-        var pins = Path()
-        for off: CGFloat in [-8, 8] {
-            pins.move(to: centeredIso.pt(off, -25, -2)); pins.addLine(to: centeredIso.pt(off, 25, -2))
-            pins.move(to: centeredIso.pt(-25, off, -2)); pins.addLine(to: centeredIso.pt(25, off, -2))
-        }
-        ctx.stroke(pins, with: .color(ink.opacity(0.65)), style: StrokeStyle(lineWidth: thinW * 1.15, lineCap: .round))
+        let zB = -5.5 + bob * 2.2
+        let zT = 2.0 + bob * 2.2
 
-        centeredIso.drawSlab(in: &ctx, u0: -18, v0: -18, u1: 18, v1: 18, zBottom: -6, zTop: 2 + bob * 2.2, r: 4, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: false)
-        let inner = centeredIso.roundedPlate(u0: -7.5, v0: -7.5, u1: 7.5, v1: 7.5, z: 2 + bob * 2.2, r: 1.8)
+        var pins = Path()
+        for off: CGFloat in [-10, 0, 10] {
+            pins.move(to: centeredIso.pt(off, -25, zB + 2)); pins.addLine(to: centeredIso.pt(off, -18, zB + 2))
+            pins.move(to: centeredIso.pt(off, 18, zB + 2)); pins.addLine(to: centeredIso.pt(off, 25, zB + 2))
+            pins.move(to: centeredIso.pt(-25, off, zB + 2)); pins.addLine(to: centeredIso.pt(-18, off, zB + 2))
+            pins.move(to: centeredIso.pt(18, off, zB + 2)); pins.addLine(to: centeredIso.pt(25, off, zB + 2))
+        }
+        ctx.stroke(pins, with: .color(ink.opacity(0.68)), style: StrokeStyle(lineWidth: thinW * 1.15, lineCap: .round))
+
+        centeredIso.drawSlab(in: &ctx, u0: -18, v0: -18, u1: 18, v1: 18, zBottom: zB, zTop: zT, r: 4, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: true)
+        let inner = centeredIso.roundedPlate(u0: -7.5, v0: -7.5, u1: 7.5, v1: 7.5, z: zT, r: 1.8)
         ctx.fill(inner, with: .color(ink))
+
+        let p1 = centeredIso.pt(-12.5, -12.5, zT)
+        let dr = 1.45 * iso.scale
+        ctx.fill(Path(ellipseIn: CGRect(x: p1.x - dr, y: p1.y - dr, width: dr * 2, height: dr * 2)), with: .color(ink.opacity(0.75)))
     }
+
+    // MARK: - 8b. API Node (Screen-space crisp '</>' centered on bobbing slab)
 
     private func drawAPINodeScene(
         in ctx: inout GraphicsContext, iso: IsoProjector, t: Double,
         ink: Color, surface: Color, lw: CGFloat, thinW: CGFloat
     ) {
-        let centeredIso = IsoProjector(origin: CGPoint(x: iso.origin.x, y: iso.origin.y - 2 * iso.scale), scale: iso.scale * 1.28)
+        let centeredIso = IsoProjector(origin: CGPoint(x: iso.origin.x, y: iso.origin.y - 1.5 * iso.scale), scale: iso.scale * 1.24)
         let bob = CGFloat(smoothCycle(t, period: 3.0))
-        centeredIso.drawSlab(in: &ctx, u0: -21, v0: -18, u1: 21, v1: 18, zBottom: -6, zTop: 2 + bob * 2.2, r: 4.2, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: false)
-        let z = 2 + bob * 2.2
-        var glyphs = Path()
-        glyphs.move(to: centeredIso.pt(-5.5, -7, z)); glyphs.addLine(to: centeredIso.pt(-12.5, 0, z)); glyphs.addLine(to: centeredIso.pt(-5.5, 7, z))
-        glyphs.move(to: centeredIso.pt(5.5, -7, z)); glyphs.addLine(to: centeredIso.pt(12.5, 0, z)); glyphs.addLine(to: centeredIso.pt(5.5, 7, z))
-        glyphs.move(to: centeredIso.pt(-1.8, 7, z)); glyphs.addLine(to: centeredIso.pt(1.8, -7, z))
-        ctx.stroke(glyphs, with: .color(ink), style: StrokeStyle(lineWidth: lw * 1.15, lineCap: .round, lineJoin: .round))
+        let zB = -5.5 + bob * 2.2
+        let zT = 2.0 + bob * 2.2
+
+        centeredIso.drawSlab(in: &ctx, u0: -18, v0: -18, u1: 18, v1: 18, zBottom: zB, zTop: zT, r: 4, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: true)
+
+        // Screen-space aligned '</>' so it reads unmistakably crisp at 42–54pt (no isometric chevron distortion)
+        let c = centeredIso.pt(0, 0, zT)
+        let s = iso.scale * 1.05
+        let pulse = posMod(t, 2.4) / 2.4
+        let gStyle = StrokeStyle(lineWidth: lw * 1.2, lineCap: .round, lineJoin: .round)
+
+        var leftChev = Path()
+        leftChev.move(to: CGPoint(x: c.x - 6.5 * s, y: c.y - 5.2 * s))
+        leftChev.addLine(to: CGPoint(x: c.x - 11.8 * s, y: c.y))
+        leftChev.addLine(to: CGPoint(x: c.x - 6.5 * s, y: c.y + 5.2 * s))
+        ctx.stroke(leftChev, with: .color(ink.opacity(0.68 + 0.32 * sin(pulse * 2 * .pi))), style: gStyle)
+
+        var slash = Path()
+        slash.move(to: CGPoint(x: c.x - 2.2 * s, y: c.y + 6.0 * s))
+        slash.addLine(to: CGPoint(x: c.x + 2.2 * s, y: c.y - 6.0 * s))
+        ctx.stroke(slash, with: .color(ink), style: gStyle)
+
+        var rightChev = Path()
+        rightChev.move(to: CGPoint(x: c.x + 6.5 * s, y: c.y - 5.2 * s))
+        rightChev.addLine(to: CGPoint(x: c.x + 11.8 * s, y: c.y))
+        rightChev.addLine(to: CGPoint(x: c.x + 6.5 * s, y: c.y + 5.2 * s))
+        ctx.stroke(rightChev, with: .color(ink.opacity(0.68 + 0.32 * sin((pulse - 0.25) * 2 * .pi))), style: gStyle)
     }
 
-    // MARK: - 9. Vault Lock (Isometric padlock + shackle click-shut & burst ticks)
+    // MARK: - 9. Vault Lock (Parallel-path U-shackle, front-face keyhole & apex burst ticks)
 
     private func drawVaultLockScene(
         in ctx: inout GraphicsContext, iso: IsoProjector, t: Double,
         ink: Color, surface: Color, lw: CGFloat, thinW: CGFloat
     ) {
-        let phase = (t.truncatingRemainder(dividingBy: 3.4)) / 3.4
+        let phase = posMod(t, 3.4) / 3.4
         let lift = CGFloat(holdEnvelope(phase, riseEnd: 0.25, holdEnd: 0.45, fallEnd: 0.65))
         let lockBurst = phase > 0.64 && phase < 0.88 ? CGFloat((phase - 0.64) / 0.24) : 0
 
-        // Isometric padlock body on solid-ink base
-        iso.drawSlab(in: &ctx, u0: -17, v0: -14, u1: 17, v1: 14, zBottom: -14, zTop: 2, r: 4, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: true)
+        iso.drawSlab(in: &ctx, u0: -17, v0: -14, u1: 17, v1: 14, zBottom: -12, zTop: 4, r: 4, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: true)
 
-        // U-shackle rising from top of lock body
+        // Latch socket visible when unlocked
+        if lift > 0.08 {
+            let sock = iso.pt(7, -3, 4)
+            let sr = 2.0 * iso.scale
+            ctx.fill(Path(ellipseIn: CGRect(x: sock.x - sr, y: sock.y - sr * 0.6, width: sr * 2, height: sr * 1.2)), with: .color(ink.opacity(Double(lift) * 0.6)))
+        }
+
+        // Parallel U-shackle paths (no double-stroke surface bleed)
         let shackleLift = lift * 5.5
-        let leftBase = iso.pt(-7, -3, 2)
-        let leftTop = iso.pt(-7, -3, 13 + shackleLift)
-        let rightTop = iso.pt(7, -3, 13 + shackleLift)
-        let apex = iso.pt(0, -3, 21 + shackleLift)
+        let baseL = iso.pt(-7, -3, 4)
+        let topL = iso.pt(-7, -3, 14 + shackleLift)
+        let topR = iso.pt(7, -3, 14 + shackleLift)
+        let apex = iso.pt(0, -3, 22 + shackleLift)
+        let baseR = iso.pt(7, -3, 4 + shackleLift * 0.72)
 
         var shackle = Path()
-        shackle.move(to: leftBase)
-        shackle.addLine(to: leftTop)
-        shackle.addQuadCurve(to: rightTop, control: apex)
-        shackle.addLine(to: iso.pt(7, -3, 2 + shackleLift * 0.7))
-        ctx.stroke(shackle, with: .color(ink), style: StrokeStyle(lineWidth: lw * 2.1, lineCap: .round, lineJoin: .round))
-        ctx.stroke(shackle, with: .color(surface), style: StrokeStyle(lineWidth: max(0.9, lw * 0.65), lineCap: .round, lineJoin: .round))
+        shackle.move(to: baseL)
+        shackle.addLine(to: topL)
+        shackle.addQuadCurve(to: topR, control: apex)
+        shackle.addLine(to: baseR)
+        ctx.stroke(shackle, with: .color(ink), style: StrokeStyle(lineWidth: lw * 2.15, lineCap: .round, lineJoin: .round))
+        ctx.stroke(shackle, with: .color(surface), style: StrokeStyle(lineWidth: max(0.9, lw * 0.72), lineCap: .round, lineJoin: .round))
 
-        // Crisp keyhole on top face
-        let khCenter = iso.pt(0, 1, 2)
-        let kr = 2.6 * iso.scale
+        // Keyhole cleanly centered on the front lower-right vertical face (u = 17, v = 0)
+        let khCenter = iso.pt(17, 0, -2.5)
+        let kr = 2.4 * iso.scale
         ctx.fill(Path(ellipseIn: CGRect(x: khCenter.x - kr, y: khCenter.y - kr, width: kr * 2, height: kr * 2)), with: .color(ink))
         var stem = Path()
         stem.move(to: khCenter)
-        stem.addLine(to: iso.pt(0, 7, 2))
+        stem.addLine(to: iso.pt(17, 0, -7.0))
         ctx.stroke(stem, with: .color(ink), style: StrokeStyle(lineWidth: lw * 1.1, lineCap: .round))
 
-        iso.drawBurstTicks(in: &ctx, origin: iso.pt(0, -3, 10), anglesDeg: [-140, -90, -40], innerR: 15 * iso.scale, outerR: 23 * iso.scale, progress: lockBurst, ink: ink, lineWidth: thinW)
-        iso.drawHollowDiamond(in: &ctx, at: iso.pt(23, -10, 8), radius: 2.5 * iso.scale, ink: ink, surface: surface, lineWidth: thinW)
+        // Burst centered cleanly above the shackle apex
+        iso.drawBurstTicks(in: &ctx, origin: iso.pt(0, -3, 21), anglesDeg: [-140, -90, -40], innerR: 7 * iso.scale, outerR: 13.5 * iso.scale, progress: lockBurst, ink: ink, lineWidth: thinW)
+        iso.drawHollowDiamond(in: &ctx, at: iso.pt(23, -10, 10), radius: 2.5 * iso.scale, ink: ink, surface: surface, lineWidth: thinW)
     }
 
-    // MARK: - 10. Sync Orbit (Paired isometric Mac + iPhone slabs + pulsing sync arc)
+    // MARK: - 10. Sync Orbit (Horizontally separated Mac + iPhone + fading transfer diamond)
 
     private func drawSyncOrbitScene(
         in ctx: inout GraphicsContext, iso: IsoProjector, t: Double,
         ink: Color, surface: Color, lw: CGFloat, thinW: CGFloat
     ) {
         let bob = CGFloat(smoothCycle(t, period: 3.0))
-        let travel = CGFloat((t.truncatingRemainder(dividingBy: 2.2)) / 2.2)
+        let travel = CGFloat(posMod(t, 2.2) / 2.2)
 
-        // Mac slab (left-back)
-        iso.drawSlab(in: &ctx, u0: -25, v0: -18, u1: -2, v1: 2, zBottom: -10, zTop: -4.5 + bob * 2.5, r: 3.5, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: true)
-        // iPhone slab (right-front)
-        iso.drawSlab(in: &ctx, u0: 6, v0: 4, u1: 22, v1: 22, zBottom: -10, zTop: -4.5 + (1 - bob) * 2.5, r: 3.5, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: true)
+        // Spread horizontally along (u - v) axis so ΔX >= 34 units
+        // Mac slab (left)
+        let macZ = -2.0 + bob * 1.4
+        iso.drawSlab(in: &ctx, u0: -25, v0: 4, u1: -5, v1: 20, zBottom: macZ - 4.0, zTop: macZ, r: 3.0, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: true)
+        var macLine = Path()
+        macLine.move(to: iso.pt(-21, 12, macZ)); macLine.addLine(to: iso.pt(-9, 12, macZ))
+        ctx.stroke(macLine, with: .color(ink.opacity(0.42)), style: StrokeStyle(lineWidth: thinW, lineCap: .round))
 
-        // Curved isometric sync bridge arc overhead
-        let pA = iso.pt(-10, -8, 1 + bob * 2.5)
-        let pB = iso.pt(14, 13, 1 + (1 - bob) * 2.5)
-        let ctrl = CGPoint(x: (pA.x + pB.x) * 0.5 + 4 * iso.scale, y: min(pA.y, pB.y) - 18 * iso.scale)
+        // iPhone slab (right, slim portrait)
+        let phoneZ = -2.0 + (1.0 - bob) * 1.4
+        iso.drawSlab(in: &ctx, u0: 10, v0: -20, u1: 22, v1: -2, zBottom: phoneZ - 4.0, zTop: phoneZ, r: 3.0, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: true)
+        var notch = Path()
+        notch.move(to: iso.pt(14, -17, phoneZ)); notch.addLine(to: iso.pt(18, -17, phoneZ))
+        ctx.stroke(notch, with: .color(ink.opacity(0.55)), style: StrokeStyle(lineWidth: thinW, lineCap: .round))
+
+        // Wide overhead sync bridge arc
+        let pA = iso.pt(-15, 10, macZ + 2.0)
+        let pB = iso.pt(16, -11, phoneZ + 2.0)
+        let ctrl = CGPoint(x: (pA.x + pB.x) * 0.5, y: min(pA.y, pB.y) - 22 * iso.scale)
 
         var arc = Path()
         arc.move(to: pA)
         arc.addQuadCurve(to: pB, control: ctrl)
-        ctx.stroke(arc, with: .color(ink.opacity(0.6)), style: StrokeStyle(lineWidth: thinW, lineCap: .round, dash: [3.2 * iso.scale, 2.8 * iso.scale]))
+        ctx.stroke(arc, with: .color(ink.opacity(0.58)), style: StrokeStyle(lineWidth: thinW, lineCap: .round, dash: [3.2 * iso.scale, 2.8 * iso.scale]))
 
-        // Traveling hollow diamond along quadratic bezier
+        // Traveling hollow diamond smoothly fades in/out at endpoints (no teleport pop)
         let u = 1.0 - travel
         let px = u * u * pA.x + 2 * u * travel * ctrl.x + travel * travel * pB.x
         let py = u * u * pA.y + 2 * u * travel * ctrl.y + travel * travel * pB.y
-        iso.drawHollowDiamond(in: &ctx, at: CGPoint(x: px, y: py), radius: 3.1 * iso.scale, ink: ink, surface: surface, lineWidth: lw * 0.9)
+        let dAlpha = sin(Double(travel) * .pi)
+        iso.drawHollowDiamond(in: &ctx, at: CGPoint(x: px, y: py), radius: 3.1 * iso.scale, ink: ink, surface: surface, lineWidth: lw * 0.9, opacity: dAlpha)
     }
 
-    // MARK: - 11. Focus Patterns (Concentric isometric radar rings + orbiting beacon)
+    // MARK: - 11. Focus Patterns (Centered concentric radar + tall beacon & counter-orbit)
 
     private func drawFocusPatternsScene(
         in ctx: inout GraphicsContext, iso: IsoProjector, t: Double,
         ink: Color, surface: Color, lw: CGFloat, thinW: CGFloat
     ) {
         let orbit = t * 1.35
-        let ripple = CGFloat((t.truncatingRemainder(dividingBy: 2.8)) / 2.8)
-        let center = iso.pt(0, 0, -4)
+        let ripple = CGFloat(posMod(t, 2.8) / 2.8)
+        let center = iso.pt(0, 0, 1)
 
-        // Concentric isometric ellipses
         for (idx, r) in [28.0, 20.0, 12.0].enumerated() {
             let rx = CGFloat(r) * IsoProjector.cos30 * 1.32 * iso.scale
             let ry = CGFloat(r) * IsoProjector.sin30 * 1.32 * iso.scale
@@ -780,132 +878,210 @@ public struct RoweIsometricArtwork: View {
             let style = idx == 0
                 ? StrokeStyle(lineWidth: thinW, dash: [3.2 * iso.scale, 3.0 * iso.scale])
                 : StrokeStyle(lineWidth: lw * 0.9)
-            ctx.stroke(Path(ellipseIn: rect), with: .color(ink.opacity(idx == 0 ? 0.45 : 0.8)), style: style)
+            ctx.stroke(Path(ellipseIn: rect), with: .color(ink.opacity(idx == 0 ? 0.45 : 0.80)), style: style)
         }
 
-        // Expanding ripple ellipse
-        let ripR = 12.0 + ripple * 20.0
+        let ripR = 12.0 + ripple * 19.0
         let ripRx = ripR * IsoProjector.cos30 * 1.32 * iso.scale
         let ripRy = ripR * IsoProjector.sin30 * 1.32 * iso.scale
+        let ripAlpha = pow(max(0.0, 1.0 - Double(ripple)), 1.5) * 0.50
         ctx.stroke(
             Path(ellipseIn: CGRect(x: center.x - ripRx, y: center.y - ripRy, width: ripRx * 2, height: ripRy * 2)),
-            with: .color(ink.opacity(Double(1.0 - ripple) * 0.45)),
+            with: .color(ink.opacity(ripAlpha)),
             style: StrokeStyle(lineWidth: thinW)
         )
 
-        // Central isometric focus disc
-        iso.drawCylinder(in: &ctx, cu: 0, cv: 0, radius: 7.5, zBottom: -7, zTop: -2, ink: ink, surface: surface, lineWidth: lw, solidBase: true)
+        // Taller central beacon cylinder for stronger silhouette height
+        iso.drawCylinder(in: &ctx, cu: 0, cv: 0, radius: 8.2, zBottom: -4, zTop: 6.5, ink: ink, surface: surface, lineWidth: lw, solidBase: true)
 
-        // Orbiting hollow diamond beacon
+        // Primary orbiting diamond
         let bx = center.x + CGFloat(cos(orbit)) * 20 * IsoProjector.cos30 * 1.32 * iso.scale
         let by = center.y + CGFloat(sin(orbit)) * 20 * IsoProjector.sin30 * 1.32 * iso.scale
         iso.drawHollowDiamond(in: &ctx, at: CGPoint(x: bx, y: by), radius: 3.0 * iso.scale, ink: ink, surface: surface, lineWidth: lw * 0.9)
+
+        // Secondary subtle counter-orbiting dot on outer ring
+        let bx2 = center.x + CGFloat(cos(-orbit * 0.65)) * 28 * IsoProjector.cos30 * 1.32 * iso.scale
+        let by2 = center.y + CGFloat(sin(-orbit * 0.65)) * 28 * IsoProjector.sin30 * 1.32 * iso.scale
+        let dr = 1.9 * iso.scale
+        ctx.fill(Path(ellipseIn: CGRect(x: bx2 - dr, y: by2 - dr, width: dr * 2, height: dr * 2)), with: .color(ink.opacity(0.60)))
     }
 
-    // MARK: - 12. Outline Empty (Isometric page + descending tiered outline bars)
+    // MARK: - 12. Outline Empty (Centered bulleted outline hierarchy with staggered wave)
 
     private func drawOutlineEmptyScene(
         in ctx: inout GraphicsContext, iso: IsoProjector, t: Double,
         ink: Color, surface: Color, lw: CGFloat, thinW: CGFloat
     ) {
-        let lift = CGFloat(smoothCycle(t, period: 3.0))
-        iso.drawSlab(in: &ctx, u0: -20, v0: -20, u1: 20, v1: 20, zBottom: -12, zTop: -5, r: 4, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: true)
+        iso.drawSlab(in: &ctx, u0: -20, v0: -20, u1: 20, v1: 20, zBottom: -3, zTop: 4, r: 4, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: true)
 
-        // Tiered outline bars (H1, H2, H3)
-        let bars: [(u0: CGFloat, u1: CGFloat, v: CGFloat, z: CGFloat)] = [
-            (-12, 12, -10, -5 + lift * 6),
-            (-6, 12, -1, -5 + lift * 3),
-            (0, 12, 8, -5)
+        let bars: [(uBullet: CGFloat, u0: CGFloat, u1: CGFloat, v: CGFloat, lag: Double)] = [
+            (-14, -9.5, 13, -10, 0.0),
+            (-8, -3.5, 13, -1, 0.45),
+            (-2, 2.5, 13, 8, 0.90)
         ]
         for (idx, b) in bars.enumerated() {
+            let wave = CGFloat(smoothCycle(t - b.lag, period: 3.0))
+            let z = 4.0 + wave * 3.8
+            let bp = iso.pt(b.uBullet, b.v, z)
+            let br = (idx == 0 ? 1.8 : 1.45) * iso.scale
+            ctx.fill(Path(ellipseIn: CGRect(x: bp.x - br, y: bp.y - br, width: br * 2, height: br * 2)), with: .color(ink.opacity(idx == 0 ? 1.0 : 0.7)))
+
             var line = Path()
-            line.move(to: iso.pt(b.u0, b.v, b.z))
-            line.addLine(to: iso.pt(b.u1, b.v, b.z))
-            ctx.stroke(line, with: .color(ink.opacity(idx == 0 ? 1.0 : 0.65)), style: StrokeStyle(lineWidth: idx == 0 ? lw * 1.35 : lw, lineCap: .round))
+            line.move(to: iso.pt(b.u0, b.v, z))
+            line.addLine(to: iso.pt(b.u1, b.v, z))
+            ctx.stroke(line, with: .color(ink.opacity(idx == 0 ? 1.0 : 0.65)), style: StrokeStyle(lineWidth: idx == 0 ? lw * 1.3 : lw, lineCap: .round))
         }
-        iso.drawHollowDiamond(in: &ctx, at: iso.pt(23, -15, 8 + lift * 3), radius: 2.5 * iso.scale, ink: ink, surface: surface, lineWidth: thinW)
     }
 
-    // MARK: - 13. Attachments Empty (Isometric media frame + floating clip)
+    // MARK: - 13. Attachments Empty (Dashed drop-zone tray + hovering isometric paperclip)
 
     private func drawAttachmentsEmptyScene(
         in ctx: inout GraphicsContext, iso: IsoProjector, t: Double,
         ink: Color, surface: Color, lw: CGFloat, thinW: CGFloat
     ) {
         let bob = CGFloat(smoothCycle(t, period: 3.2))
-        iso.drawSlab(in: &ctx, u0: -20, v0: -16, u1: 20, v1: 16, zBottom: -11, zTop: -5, r: 4, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: true)
-        // Mountain polyline inside media frame
-        var art = Path()
-        art.move(to: iso.pt(-13, 8, -5))
-        art.addLine(to: iso.pt(-4, -4, -5))
-        art.addLine(to: iso.pt(3, 3, -5))
-        art.addLine(to: iso.pt(9, -6, -5))
-        art.addLine(to: iso.pt(14, 8, -5))
-        ctx.stroke(art, with: .color(ink.opacity(0.65)), style: StrokeStyle(lineWidth: thinW, lineCap: .round, lineJoin: .round))
 
-        // Floating attachment tag slab
-        iso.drawSlab(in: &ctx, u0: -10, v0: -8, u1: 10, v1: 8, zBottom: 4 + bob * 5, zTop: 7 + bob * 5, r: 2.5, ink: ink, surface: surface, lineWidth: lw)
-        iso.drawHollowDiamond(in: &ctx, at: iso.pt(-22, -14, 10 + bob * 3), radius: 2.4 * iso.scale, ink: ink, surface: surface, lineWidth: thinW)
+        // Base attachment tray with dashed drop-zone inset
+        iso.drawSlab(in: &ctx, u0: -20, v0: -16, u1: 20, v1: 16, zBottom: -6, zTop: 0, r: 4, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: true)
+        let zone = iso.roundedPlate(u0: -14, v0: -10, u1: 14, v1: 10, z: 0, r: 2.5)
+        ctx.stroke(zone, with: .color(ink.opacity(0.38)), style: StrokeStyle(lineWidth: thinW, dash: [3.0 * iso.scale, 2.8 * iso.scale]))
+
+        // Crisp screen-aligned paperclip hovering cleanly above the tray
+        let pc = iso.pt(0, 0, 12 + bob * 5.0)
+        let s = iso.scale * 1.05
+        var clip = Path()
+        clip.move(to: CGPoint(x: pc.x - 4.5 * s, y: pc.y + 8 * s))
+        clip.addLine(to: CGPoint(x: pc.x + 5.0 * s, y: pc.y - 1.5 * s))
+        clip.addCurve(
+            to: CGPoint(x: pc.x - 2.0 * s, y: pc.y - 8.5 * s),
+            control1: CGPoint(x: pc.x + 8.5 * s, y: pc.y - 5.0 * s),
+            control2: CGPoint(x: pc.x + 1.5 * s, y: pc.y - 12.0 * s)
+        )
+        clip.addLine(to: CGPoint(x: pc.x - 10.5 * s, y: pc.y))
+        clip.addCurve(
+            to: CGPoint(x: pc.x - 5.0 * s, y: pc.y + 5.5 * s),
+            control1: CGPoint(x: pc.x - 13.5 * s, y: pc.y + 3.0 * s),
+            control2: CGPoint(x: pc.x - 8.0 * s, y: pc.y + 8.5 * s)
+        )
+        clip.addLine(to: CGPoint(x: pc.x + 2.5 * s, y: pc.y - 2.0 * s))
+        ctx.stroke(clip, with: .color(ink), style: StrokeStyle(lineWidth: lw * 1.15, lineCap: .round, lineJoin: .round))
+
+        iso.drawHollowDiamond(in: &ctx, at: iso.pt(-23, -13, 14 + bob * 2.5), radius: 2.3 * iso.scale, ink: ink, surface: surface, lineWidth: thinW)
     }
 
-    // MARK: - 14. Image Unavailable & Document Missing
+    // MARK: - 14a. Image Unavailable (Inset picture frame + mountain/sun split by diagonal slash)
 
     private func drawImageUnavailableScene(
         in ctx: inout GraphicsContext, iso: IsoProjector, t: Double,
         ink: Color, surface: Color, lw: CGFloat, thinW: CGFloat
     ) {
         let bob = CGFloat(smoothCycle(t, period: 3.2))
-        iso.drawSlab(in: &ctx, u0: -21, v0: -16, u1: 21, v1: 16, zBottom: -10, zTop: -3 + bob * 2.5, r: 4, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: true)
-        let z = -3 + bob * 2.5
-        var cross = Path()
-        cross.move(to: iso.pt(-10, -8, z)); cross.addLine(to: iso.pt(10, 8, z))
-        cross.move(to: iso.pt(10, -8, z)); cross.addLine(to: iso.pt(-10, 8, z))
-        ctx.stroke(cross, with: .color(ink.opacity(0.5)), style: StrokeStyle(lineWidth: thinW, lineCap: .round))
-        iso.drawHollowDiamond(in: &ctx, at: iso.pt(24, -14, 10), radius: 2.4 * iso.scale, ink: ink, surface: surface, lineWidth: thinW)
+        let zT = 3 + bob * 2.0
+        iso.drawSlab(in: &ctx, u0: -21, v0: -16, u1: 21, v1: 16, zBottom: -4, zTop: zT, r: 4, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: true)
+
+        // Inset photo border
+        let inner = iso.roundedPlate(u0: -15, v0: -10.5, u1: 15, v1: 10.5, z: zT, r: 2.0)
+        ctx.stroke(inner, with: .color(ink.opacity(0.32)), style: StrokeStyle(lineWidth: thinW))
+
+        // Mountain silhouette + sun circle inside frame
+        var art = Path()
+        art.move(to: iso.pt(-12, 7.5, zT))
+        art.addLine(to: iso.pt(-4.5, -3.0, zT))
+        art.addLine(to: iso.pt(2.0, 3.0, zT))
+        art.addLine(to: iso.pt(7.5, -3.5, zT))
+        art.addLine(to: iso.pt(12.5, 7.5, zT))
+        ctx.stroke(art, with: .color(ink.opacity(0.55)), style: StrokeStyle(lineWidth: thinW, lineCap: .round, lineJoin: .round))
+
+        let sun = iso.pt(7.5, -6.5, zT)
+        let sr = 1.9 * iso.scale
+        ctx.stroke(Path(ellipseIn: CGRect(x: sun.x - sr, y: sun.y - sr, width: sr * 2, height: sr * 2)), with: .color(ink.opacity(0.55)), style: StrokeStyle(lineWidth: thinW))
+
+        // Crisp diagonal slash with halo gap so it reads unmistakably as "image unavailable"
+        var slash = Path()
+        slash.move(to: iso.pt(-13, 10, zT))
+        slash.addLine(to: iso.pt(13, -10, zT))
+        ctx.stroke(slash, with: .color(surface), style: StrokeStyle(lineWidth: lw * 2.5, lineCap: .round))
+        ctx.stroke(slash, with: .color(ink), style: StrokeStyle(lineWidth: lw * 1.1, lineCap: .round))
     }
+
+    // MARK: - 14b. Document Missing (Portrait dashed dog-ear outline + real hovering '?' glyph)
 
     private func drawDocumentMissingScene(
         in ctx: inout GraphicsContext, iso: IsoProjector, t: Double,
         ink: Color, surface: Color, lw: CGFloat, thinW: CGFloat
     ) {
         let bob = CGFloat(smoothCycle(t, period: 3.0))
-        // Dashed missing document outline on base
-        let outline = iso.roundedPlate(u0: -20, v0: -18, u1: 20, v1: 18, z: -6, r: 4)
-        ctx.stroke(outline, with: .color(ink.opacity(0.55)), style: StrokeStyle(lineWidth: lw, dash: [3.5 * iso.scale, 3.0 * iso.scale]))
-        // Floating isometric '?' badge
-        iso.drawCylinder(in: &ctx, cu: 0, cv: 0, radius: 9.5, zBottom: 4 + bob * 5, zTop: 8 + bob * 5, ink: ink, surface: surface, lineWidth: lw, solidBase: true)
-        iso.drawHollowDiamond(in: &ctx, at: iso.pt(0, 0, 8 + bob * 5), radius: 3.2 * iso.scale, ink: ink, surface: surface, lineWidth: thinW)
+        let sway = CGFloat(sin(t * 1.8)) * 1.5 * iso.scale
+
+        // Portrait dashed document silhouette with dog-ear corner
+        let z: CGFloat = -1
+        var doc = Path()
+        doc.move(to: iso.pt(-15, -19, z))
+        doc.addLine(to: iso.pt(7, -19, z))
+        doc.addLine(to: iso.pt(15, -11, z))
+        doc.addLine(to: iso.pt(15, 19, z))
+        doc.addLine(to: iso.pt(-15, 19, z))
+        doc.closeSubpath()
+        ctx.stroke(doc, with: .color(ink.opacity(0.55)), style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round, dash: [3.6 * iso.scale, 3.0 * iso.scale]))
+
+        // Dog-ear crease
+        var fold = Path()
+        fold.move(to: iso.pt(7, -19, z))
+        fold.addLine(to: iso.pt(7, -11, z))
+        fold.addLine(to: iso.pt(15, -11, z))
+        ctx.stroke(fold, with: .color(ink.opacity(0.45)), style: StrokeStyle(lineWidth: thinW, lineCap: .round, lineJoin: .round))
+
+        // Hovering circular badge with actual bold '?' glyph
+        let qCenter = CGPoint(x: iso.pt(0, 0, 10 + bob * 4.0).x + sway, y: iso.pt(0, 0, 10 + bob * 4.0).y)
+        let s = iso.scale * 1.0
+        var q = Path()
+        q.move(to: CGPoint(x: qCenter.x - 4.0 * s, y: qCenter.y - 4.8 * s))
+        q.addCurve(
+            to: CGPoint(x: qCenter.x + 4.4 * s, y: qCenter.y - 4.8 * s),
+            control1: CGPoint(x: qCenter.x - 3.6 * s, y: qCenter.y - 9.8 * s),
+            control2: CGPoint(x: qCenter.x + 4.2 * s, y: qCenter.y - 9.8 * s)
+        )
+        q.addCurve(
+            to: CGPoint(x: qCenter.x, y: qCenter.y + 1.5 * s),
+            control1: CGPoint(x: qCenter.x + 4.5 * s, y: qCenter.y - 1.2 * s),
+            control2: CGPoint(x: qCenter.x, y: qCenter.y - 1.0 * s)
+        )
+        ctx.stroke(q, with: .color(ink), style: StrokeStyle(lineWidth: lw * 1.35, lineCap: .round, lineJoin: .round))
+
+        let dr = 1.65 * s
+        ctx.fill(Path(ellipseIn: CGRect(x: qCenter.x - dr, y: qCenter.y + 4.6 * s - dr, width: dr * 2, height: dr * 2)), with: .color(ink))
     }
 
-    // MARK: - 15. Welcome Stage (Pure Monochrome Rowe Ribbon floating over isometric pedestal)
+    // MARK: - 15. Welcome Stage (Elevated pedestal + crisp Rowe ribbon + clear accent diamonds)
 
     private func drawWelcomeStageScene(
         in ctx: inout GraphicsContext, iso: IsoProjector, size: CGSize, t: Double,
         ink: Color, surface: Color, lw: CGFloat, thinW: CGFloat
     ) {
         let bob = CGFloat(smoothCycle(t, period: 3.6))
+        let dLag = CGFloat(smoothCycle(t - 0.55, period: 3.6))
 
-        // Subtle isometric pedestal slab below
-        iso.drawSlab(in: &ctx, u0: -24, v0: -16, u1: 24, v1: 16, zBottom: -22, zTop: -17, r: 4.5, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: true)
+        // Raised pedestal slab so bottom pill clears safe margin comfortably
+        iso.drawSlab(in: &ctx, u0: -24, v0: -16, u1: 24, v1: 16, zBottom: -18.5, zTop: -13.5, r: 4.5, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: true)
 
-        // Pure monochrome Rowe Ribbon mark floating cleanly above the pedestal
-        let ribbonW = size.width * 0.72
+        let ribbonW = size.width * 0.64
         let ribbonH = ribbonW * 0.74
         let ribbonRect = CGRect(
             x: (size.width - ribbonW) * 0.5,
-            y: size.height * 0.14 - bob * 4.5 * iso.scale,
+            y: size.height * 0.16 - bob * 4.0 * iso.scale,
             width: ribbonW,
             height: ribbonH
         )
         let ribbonPath = RoweRibbonMark().path(in: ribbonRect)
         ctx.stroke(ribbonPath, with: .color(ink), style: StrokeStyle(lineWidth: max(2.2, lw * 1.45), lineCap: .round, lineJoin: .round))
 
-        iso.drawHollowDiamond(in: &ctx, at: iso.pt(-26, -14, 14 + bob * 3), radius: 2.7 * iso.scale, ink: ink, surface: surface, lineWidth: thinW)
-        iso.drawHollowDiamond(in: &ctx, at: iso.pt(26, -12, 10 + (1 - bob) * 3), radius: 2.2 * iso.scale, ink: ink, surface: surface, lineWidth: thinW)
-        iso.drawIsoPill(in: &ctx, u: 16, v: 22, z: -20, length: 8, alongV: false, thickness: 2.6, ink: ink, surface: surface, lineWidth: thinW)
+        // Diamonds pushed cleanly outside the ribbon silhouette
+        iso.drawHollowDiamond(in: &ctx, at: iso.pt(-33, -15, 16 + dLag * 3), radius: 2.7 * iso.scale, ink: ink, surface: surface, lineWidth: thinW)
+        iso.drawHollowDiamond(in: &ctx, at: iso.pt(33, -9, 10 + (1 - dLag) * 3), radius: 2.2 * iso.scale, ink: ink, surface: surface, lineWidth: thinW)
+        iso.drawIsoPill(in: &ctx, u: 12, v: 20, z: -16.5, length: 8, alongV: false, thickness: 2.5, ink: ink, surface: surface, lineWidth: thinW)
     }
 
-    // MARK: - 16. Loading (3 stacked isometric plates lifting in a smooth wave)
+    // MARK: - 16. Loading (3 scaled stacked plates with positive modulo & wide inter-slab gap)
 
     private func drawLoadingScene(
         in ctx: inout GraphicsContext, iso: IsoProjector, t: Double,
@@ -913,17 +1089,16 @@ public struct RoweIsometricArtwork: View {
     ) {
         let period = 1.65
         for idx in 0..<3 {
-            let phase = ((t / period) - Double(idx) * 0.18).truncatingRemainder(dividingBy: 1.0)
-            let p = phase < 0 ? phase + 1.0 : phase
+            let p = posMod((t / period) - Double(idx) * 0.18, 1.0)
             let wave = CGFloat(0.5 - 0.5 * cos(p * 2.0 * .pi))
-            let baseZ = CGFloat(idx) * 8.5 - 11.0
-            let zLift = wave * 7.0
+            let baseZ = CGFloat(idx) * 10.5 - 13.0
+            let zLift = wave * 7.5
             iso.drawSlab(
                 in: &ctx,
-                u0: -17, v0: -17, u1: 17, v1: 17,
+                u0: -20, v0: -20, u1: 20, v1: 20,
                 zBottom: baseZ + zLift,
                 zTop: baseZ + zLift + 4.2,
-                r: 3.5,
+                r: 4.0,
                 ink: ink,
                 surface: surface,
                 lineWidth: lw,
@@ -932,136 +1107,132 @@ public struct RoweIsometricArtwork: View {
         }
     }
 
-    // MARK: - 17. Global Search & Index (Layered isometric index plates + orbiting magnifying lens & scan pulse)
+    // MARK: - 17. Global Search (Seamless integer-harmonic Lissajous lens scan)
 
     private func drawGlobalSearchScene(
         in ctx: inout GraphicsContext, iso: IsoProjector, t: Double,
         ink: Color, surface: Color, lw: CGFloat, thinW: CGFloat
     ) {
-        let phase = (t.truncatingRemainder(dividingBy: 3.6)) / 3.6
-        let scan = CGFloat(smoothCycle(t, period: 3.6))
+        let period = 3.6
+        let phase = posMod(t, period) / period
+        let scan = CGFloat(smoothCycle(t, period: period))
         let burst = phase > 0.35 && phase < 0.70 ? CGFloat((phase - 0.35) / 0.35) : 0
 
-        // Stacked isometric index slabs (3 tiers representing workspace index depth)
-        iso.drawSlab(in: &ctx, u0: -22, v0: -18, u1: 22, v1: 18, zBottom: -16, zTop: -11, r: 4.0, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: true)
-        iso.drawSlab(in: &ctx, u0: -20, v0: -16, u1: 20, v1: 16, zBottom: -9.5, zTop: -5.5, r: 3.8, ink: ink, surface: surface, lineWidth: lw)
-        iso.drawSlab(in: &ctx, u0: -18, v0: -14, u1: 18, v1: 14, zBottom: -4.0, zTop: 0.0, r: 3.5, ink: ink, surface: surface, lineWidth: lw)
+        iso.drawSlab(in: &ctx, u0: -22, v0: -18, u1: 22, v1: 18, zBottom: -14, zTop: -9, r: 4.0, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: true)
+        iso.drawSlab(in: &ctx, u0: -20, v0: -16, u1: 20, v1: 16, zBottom: -7.5, zTop: -3.5, r: 3.8, ink: ink, surface: surface, lineWidth: lw)
+        iso.drawSlab(in: &ctx, u0: -18, v0: -14, u1: 18, v1: 14, zBottom: -2.0, zTop: 2.0, r: 3.5, ink: ink, surface: surface, lineWidth: lw)
 
-        // Indexed text rows on top plate
         var rows = Path()
-        rows.move(to: iso.pt(-11, -6, 0)); rows.addLine(to: iso.pt(8, -6, 0))
-        rows.move(to: iso.pt(-11, 0, 0)); rows.addLine(to: iso.pt(12, 0, 0))
-        rows.move(to: iso.pt(-11, 6, 0)); rows.addLine(to: iso.pt(4, 6, 0))
+        rows.move(to: iso.pt(-11, -6, 2)); rows.addLine(to: iso.pt(8, -6, 2))
+        rows.move(to: iso.pt(-11, 0, 2)); rows.addLine(to: iso.pt(12, 0, 2))
+        rows.move(to: iso.pt(-11, 6, 2)); rows.addLine(to: iso.pt(4, 6, 2))
         ctx.stroke(rows, with: .color(ink.opacity(0.38)), style: StrokeStyle(lineWidth: thinW, lineCap: .round))
 
-        // Sweeping isometric magnifying lens hovering above index stack
-        let lensU: CGFloat = -7.0 + scan * 14.0
-        let lensV: CGFloat = -4.0 + CGFloat(sin(t * 2.2)) * 4.0
-        let lensZ: CGFloat = 13.5 + CGFloat(cos(t * 1.8)) * 2.0
+        // Locked integer harmonics of period = 3.6 so loop is 100% seamless
+        let theta = phase * 2.0 * .pi
+        let lensU: CGFloat = -6.5 + scan * 13.0
+        let lensV: CGFloat = -3.5 + CGFloat(sin(theta * 2.0)) * 3.5
+        let lensZ: CGFloat = 14.5 + CGFloat(cos(theta)) * 2.0
 
-        // Vertical dashed scan beam from lens down to index plate
         var beam = Path()
         beam.move(to: iso.pt(lensU, lensV, lensZ - 3.5))
-        beam.addLine(to: iso.pt(lensU, lensV, 0.5))
+        beam.addLine(to: iso.pt(lensU, lensV, 2.5))
         ctx.stroke(beam, with: .color(ink.opacity(0.36)), style: StrokeStyle(lineWidth: thinW, lineCap: .round, dash: [2.4 * iso.scale, 2.4 * iso.scale]))
 
-        // Magnifying handle
+        // Diagonal seated handle drawn before lens
         var handle = Path()
-        handle.move(to: iso.pt(lensU + 7.5, lensV + 7.5, lensZ - 1.2))
-        handle.addLine(to: iso.pt(lensU + 19.0, lensV + 19.0, lensZ - 5.2))
-        ctx.stroke(handle, with: .color(ink), style: StrokeStyle(lineWidth: lw * 2.3, lineCap: .round))
-        ctx.stroke(handle, with: .color(surface), style: StrokeStyle(lineWidth: lw * 0.75, lineCap: .round))
+        handle.move(to: iso.pt(lensU + 8.5, lensV + 1.0, lensZ - 1.5))
+        handle.addLine(to: iso.pt(lensU + 19.5, lensV + 2.5, lensZ - 4.5))
+        ctx.stroke(handle, with: .color(ink), style: StrokeStyle(lineWidth: lw * 2.2, lineCap: .round))
+        ctx.stroke(handle, with: .color(surface), style: StrokeStyle(lineWidth: max(0.8, lw * 0.72), lineCap: .round))
 
-        // Lens disc
-        iso.drawCylinder(in: &ctx, cu: lensU, cv: lensV, radius: 11.0, zBottom: lensZ - 3.2, zTop: lensZ, ink: ink, surface: surface, lineWidth: lw, solidBase: true)
+        iso.drawCylinder(in: &ctx, cu: lensU, cv: lensV, radius: 10.5, zBottom: lensZ - 3.2, zTop: lensZ, ink: ink, surface: surface, lineWidth: lw, solidBase: true)
         let lc = iso.pt(lensU, lensV, lensZ)
-        var glint = Path()
-        glint.addArc(center: lc, radius: 6.5 * iso.scale, startAngle: .degrees(205), endAngle: .degrees(265), clockwise: false)
-        ctx.stroke(glint, with: .color(ink.opacity(0.5)), style: StrokeStyle(lineWidth: thinW, lineCap: .round))
+        iso.drawBurstTicks(in: &ctx, origin: lc, anglesDeg: [-140, -90, -40], innerR: 12 * iso.scale, outerR: 19 * iso.scale, progress: burst, ink: ink, lineWidth: thinW)
 
-        iso.drawBurstTicks(in: &ctx, origin: lc, anglesDeg: [-140, -90, -40], innerR: 12 * iso.scale, outerR: 20 * iso.scale, progress: burst, ink: ink, lineWidth: thinW)
-        iso.drawHollowDiamond(in: &ctx, at: iso.pt(-24, -14, 12 + scan * 4), radius: 2.8 * iso.scale, ink: ink, surface: surface, lineWidth: thinW)
-        iso.drawIsoPill(in: &ctx, u: 16, v: 24, z: -13, length: 8, alongV: false, thickness: 2.6, ink: ink, surface: surface, lineWidth: thinW)
+        // Side diamond pushed clear of -140° burst tick
+        iso.drawHollowDiamond(in: &ctx, at: iso.pt(-28, -10, 12 + scan * 3.5), radius: 2.6 * iso.scale, ink: ink, surface: surface, lineWidth: thinW)
+        iso.drawIsoPill(in: &ctx, u: 16, v: 24, z: -11, length: 8, alongV: false, thickness: 2.5, ink: ink, surface: surface, lineWidth: thinW)
     }
 
-    // MARK: - 18. Space Stats (Isometric 3-bar ascending metric pillars + orbiting metric diamond)
+    // MARK: - 18. Space Stats (Unified 3.4s period + cohesive pillars & trendline node dots)
 
     private func drawSpaceStatsScene(
         in ctx: inout GraphicsContext, iso: IsoProjector, t: Double,
         ink: Color, surface: Color, lw: CGFloat, thinW: CGFloat
     ) {
-        let phase = (t.truncatingRemainder(dividingBy: 3.4)) / 3.4
-        let wave0 = CGFloat(smoothCycle(t, period: 3.0))
-        let wave1 = CGFloat(smoothCycle(t + 0.55, period: 3.0))
-        let wave2 = CGFloat(smoothCycle(t + 1.10, period: 3.0))
-        let burst = phase > 0.25 && phase < 0.60 ? CGFloat((phase - 0.25) / 0.35) : 0
+        let period = 3.4
+        let phase = posMod(t, period) / period
+        let wave0 = CGFloat(smoothCycle(t, period: period))
+        let wave1 = CGFloat(smoothCycle(t + 0.55, period: period))
+        let wave2 = CGFloat(smoothCycle(t + 1.10, period: period))
+        // Sync burst right as pillar 2 peaks
+        let burst = phase > 0.16 && phase < 0.52 ? CGFloat((phase - 0.16) / 0.36) : 0
 
-        // Base platform slab with signature solid-ink lower-left bevel
-        iso.drawSlab(in: &ctx, u0: -24, v0: -18, u1: 24, v1: 18, zBottom: -16, zTop: -10, r: 4.5, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: true)
+        iso.drawSlab(in: &ctx, u0: -24, v0: -18, u1: 24, v1: 18, zBottom: -14, zTop: -8, r: 4.5, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: true)
 
-        // Subtle isometric grid lines on base
         var grid = Path()
-        grid.move(to: iso.pt(-18, 10, -10)); grid.addLine(to: iso.pt(18, 10, -10))
-        grid.move(to: iso.pt(-18, -10, -10)); grid.addLine(to: iso.pt(18, -10, -10))
+        grid.move(to: iso.pt(-18, 10, -8)); grid.addLine(to: iso.pt(18, 10, -8))
+        grid.move(to: iso.pt(-18, -10, -8)); grid.addLine(to: iso.pt(18, -10, -8))
         ctx.stroke(grid, with: .color(ink.opacity(0.22)), style: StrokeStyle(lineWidth: thinW, lineCap: .round))
 
-        // Three ascending isometric pillars (Local, Cloud, Content)
         let h0: CGFloat = 10 + wave0 * 4.5
         let h1: CGFloat = 18 + wave1 * 5.0
         let h2: CGFloat = 26 + wave2 * 5.5
 
-        iso.drawSlab(in: &ctx, u0: -18, v0: -6, u1: -8, v1: 6, zBottom: -10, zTop: -10 + h0, r: 2.2, ink: ink, surface: surface, lineWidth: lw)
-        iso.drawSlab(in: &ctx, u0: -5, v0: -6, u1: 5, v1: 6, zBottom: -10, zTop: -10 + h1, r: 2.2, ink: ink, surface: surface, lineWidth: lw)
-        iso.drawSlab(in: &ctx, u0: 8, v0: -6, u1: 18, v1: 6, zBottom: -10, zTop: -10 + h2, r: 2.2, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: true)
+        iso.drawSlab(in: &ctx, u0: -18, v0: -6, u1: -8, v1: 6, zBottom: -8, zTop: -8 + h0, r: 2.2, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: true)
+        iso.drawSlab(in: &ctx, u0: -5, v0: -6, u1: 5, v1: 6, zBottom: -8, zTop: -8 + h1, r: 2.2, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: true)
+        iso.drawSlab(in: &ctx, u0: 8, v0: -6, u1: 18, v1: 6, zBottom: -8, zTop: -8 + h2, r: 2.2, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: true)
 
-        // Dashed rising trend line connecting pillar tops
+        let p0 = iso.pt(-13, 0, -5.5 + h0)
+        let p1 = iso.pt(0, 0, -5.5 + h1)
+        let p2 = iso.pt(13, 0, -5.5 + h2)
+
         var trend = Path()
-        trend.move(to: iso.pt(-13, 0, -6 + h0))
-        trend.addLine(to: iso.pt(0, 0, -6 + h1))
-        trend.addLine(to: iso.pt(13, 0, -6 + h2))
+        trend.move(to: p0); trend.addLine(to: p1); trend.addLine(to: p2)
         ctx.stroke(trend, with: .color(ink.opacity(0.55)), style: StrokeStyle(lineWidth: thinW, lineCap: .round, dash: [2.8 * iso.scale, 2.6 * iso.scale]))
 
-        // Floating peak diamond + burst ticks
-        let peakPt = iso.pt(13, 0, -2 + h2)
-        iso.drawHollowDiamond(in: &ctx, at: peakPt, radius: 3.2 * iso.scale, ink: ink, surface: surface, lineWidth: lw * 0.9)
-        iso.drawBurstTicks(in: &ctx, origin: peakPt, anglesDeg: [-135, -90, -45], innerR: 6 * iso.scale, outerR: 13 * iso.scale, progress: burst, ink: ink, lineWidth: thinW)
-        iso.drawHollowDiamond(in: &ctx, at: iso.pt(-24, -12, 8 + wave0 * 3), radius: 2.4 * iso.scale, ink: ink, surface: surface, lineWidth: thinW)
-        iso.drawIsoPill(in: &ctx, u: 16, v: 24, z: -13, length: 8, alongV: false, thickness: 2.6, ink: ink, surface: surface, lineWidth: thinW)
+        let dr = 1.6 * iso.scale
+        for pt in [p0, p1] {
+            ctx.fill(Path(ellipseIn: CGRect(x: pt.x - dr, y: pt.y - dr, width: dr * 2, height: dr * 2)), with: .color(ink))
+        }
+
+        iso.drawHollowDiamond(in: &ctx, at: p2, radius: 3.2 * iso.scale, ink: ink, surface: surface, lineWidth: lw * 0.9)
+        iso.drawBurstTicks(in: &ctx, origin: p2, anglesDeg: [-135, -90, -45], innerR: 6 * iso.scale, outerR: 13 * iso.scale, progress: burst, ink: ink, lineWidth: thinW)
+        iso.drawHollowDiamond(in: &ctx, at: iso.pt(-24, -12, 10 + wave0 * 3), radius: 2.4 * iso.scale, ink: ink, surface: surface, lineWidth: thinW)
+        iso.drawIsoPill(in: &ctx, u: 16, v: 24, z: -11, length: 8, alongV: false, thickness: 2.5, ink: ink, surface: surface, lineWidth: thinW)
     }
 
-    // MARK: - 19. Pinboard Empty (Isometric beveled board slab + 2 pinned monochrome cards + hovering diamond pushpin)
+    // MARK: - 19. Pinboard Empty (Synced 3.4s hover & burst)
 
     private func drawPinboardEmptyScene(
         in ctx: inout GraphicsContext, iso: IsoProjector, t: Double,
         ink: Color, surface: Color, lw: CGFloat, thinW: CGFloat
     ) {
-        let phase = (t.truncatingRemainder(dividingBy: 3.4)) / 3.4
-        let hover = CGFloat(smoothCycle(t, period: 3.2))
-        let burst = phase > 0.28 && phase < 0.60 ? CGFloat((phase - 0.28) / 0.32) : 0
+        let period = 3.4
+        let phase = posMod(t, period) / period
+        let hover = CGFloat(smoothCycle(t, period: period))
+        let burst = phase > 0.34 && phase < 0.68 ? CGFloat((phase - 0.34) / 0.34) : 0
 
-        // Beveled isometric pinboard slab
-        iso.drawSlab(in: &ctx, u0: -26, v0: -20, u1: 26, v1: 20, zBottom: -14, zTop: -8, r: 4.8, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: true)
+        iso.drawSlab(in: &ctx, u0: -26, v0: -20, u1: 26, v1: 20, zBottom: -12, zTop: -6, r: 4.8, ink: ink, surface: surface, lineWidth: lw, solidLowerLeftBase: true)
 
-        // Left pinned card (photo frame motif)
-        iso.drawSlab(in: &ctx, u0: -20, v0: -14, u1: -2, v1: 12, zBottom: -7.5, zTop: -3.5, r: 2.8, ink: ink, surface: surface, lineWidth: lw)
+        iso.drawSlab(in: &ctx, u0: -20, v0: -14, u1: -2, v1: 12, zBottom: -5.5, zTop: -1.5, r: 2.8, ink: ink, surface: surface, lineWidth: lw)
         var mountain = Path()
-        mountain.move(to: iso.pt(-17, 6, -3.5))
-        mountain.addLine(to: iso.pt(-12, -3, -3.5))
-        mountain.addLine(to: iso.pt(-8, 2, -3.5))
-        mountain.addLine(to: iso.pt(-5, -4, -3.5))
+        mountain.move(to: iso.pt(-17, 6, -1.5))
+        mountain.addLine(to: iso.pt(-12, -3, -1.5))
+        mountain.addLine(to: iso.pt(-8, 2, -1.5))
+        mountain.addLine(to: iso.pt(-5, -4, -1.5))
         ctx.stroke(mountain, with: .color(ink.opacity(0.6)), style: StrokeStyle(lineWidth: thinW, lineCap: .round, lineJoin: .round))
 
-        // Right pinned card (editorial note motif)
-        iso.drawSlab(in: &ctx, u0: 3, v0: -12, u1: 20, v1: 14, zBottom: -7.5, zTop: -3.5 + hover * 2.5, r: 2.8, ink: ink, surface: surface, lineWidth: lw)
-        let cardZ = -3.5 + hover * 2.5
+        let cardZ = -1.5 + hover * 2.5
+        iso.drawSlab(in: &ctx, u0: 3, v0: -12, u1: 20, v1: 14, zBottom: -5.5, zTop: cardZ, r: 2.8, ink: ink, surface: surface, lineWidth: lw)
         var lines = Path()
         lines.move(to: iso.pt(7, -5, cardZ)); lines.addLine(to: iso.pt(16, -5, cardZ))
         lines.move(to: iso.pt(7, 1, cardZ)); lines.addLine(to: iso.pt(15, 1, cardZ))
         lines.move(to: iso.pt(7, 7, cardZ)); lines.addLine(to: iso.pt(13, 7, cardZ))
         ctx.stroke(lines, with: .color(ink.opacity(0.55)), style: StrokeStyle(lineWidth: thinW, lineCap: .round))
 
-        // Hovering isometric diamond pushpin above board
-        let pinZ: CGFloat = 10 + hover * 7.0
+        let pinZ: CGFloat = 12 + hover * 6.5
         var stem = Path()
         stem.move(to: iso.pt(11, -1, pinZ - 2.5))
         stem.addLine(to: iso.pt(11, -1, cardZ + 1.2))
@@ -1069,12 +1240,12 @@ public struct RoweIsometricArtwork: View {
 
         let pinPt = iso.pt(11, -1, pinZ)
         iso.drawHollowDiamond(in: &ctx, at: pinPt, radius: 4.5 * iso.scale, ink: ink, surface: surface, lineWidth: lw)
-        iso.drawBurstTicks(in: &ctx, origin: pinPt, anglesDeg: [-140, -90, -40], innerR: 7 * iso.scale, outerR: 14 * iso.scale, progress: burst, ink: ink, lineWidth: thinW)
-        iso.drawIsoPill(in: &ctx, u: 16, v: 25, z: -12, length: 8, alongV: false, thickness: 2.5, ink: ink, surface: surface, lineWidth: thinW)
+        iso.drawBurstTicks(in: &ctx, origin: pinPt, anglesDeg: [-140, -90, -40], innerR: 7 * iso.scale, outerR: 13.5 * iso.scale, progress: burst, ink: ink, lineWidth: thinW)
+        iso.drawIsoPill(in: &ctx, u: 16, v: 25, z: -10, length: 8, alongV: false, thickness: 2.5, ink: ink, surface: surface, lineWidth: thinW)
     }
 }
 
-// MARK: - Compact Isometric Loading Indicator (Replaces ProgressView)
+// MARK: - Compact Isometric Loading Indicator (Zero Clipping at 18pt + Opaque macOS Surface)
 
 public struct RoweIsometricLoader: View {
     public var size: CGFloat
@@ -1094,25 +1265,20 @@ public struct RoweIsometricLoader: View {
             Canvas { ctx, sz in
                 let dim = min(sz.width, sz.height)
                 let scale = dim / 100.0
-                let lw = max(1.15, dim * 0.075)
+                let lw = dim <= 22 ? max(0.95, dim * 0.06) : max(1.15, dim * 0.07)
                 let iso = IsoProjector(
-                    origin: CGPoint(x: sz.width * 0.5, y: sz.height * 0.54),
+                    origin: CGPoint(x: sz.width * 0.5, y: sz.height * 0.51),
                     scale: scale
                 )
                 let ink = tint ?? (colorScheme == .dark ? Color.white : Color.black)
-                #if os(macOS)
-                let surface = Color.clear
-                #else
-                let surface = colorScheme == .dark ? Color(white: 0.10) : Color.white
-                #endif
+                let surface = colorScheme == .dark ? Color(red: 0.11, green: 0.112, blue: 0.122) : Color.white
                 let period = 1.45
 
                 for idx in 0..<3 {
-                    let raw = ((t / period) - Double(idx) * 0.20).truncatingRemainder(dividingBy: 1.0)
-                    let p = raw < 0 ? raw + 1.0 : raw
-                    let lift = CGFloat(0.5 - 0.5 * cos(p * 2.0 * .pi)) * 11.0
-                    let z = CGFloat(idx) * 14.0 - 17.0 + lift
-                    let plate = iso.roundedPlate(u0: -26, v0: -26, u1: 26, v1: 26, z: z, r: 5)
+                    let p = posMod((t / period) - Double(idx) * 0.20, 1.0)
+                    let lift = CGFloat(0.5 - 0.5 * cos(p * 2.0 * .pi)) * 8.0
+                    let z = CGFloat(idx) * 12.0 - 14.0 + lift
+                    let plate = iso.roundedPlate(u0: -22, v0: -22, u1: 22, v1: 22, z: z, r: 4.5)
                     ctx.fill(plate, with: .color(idx == 0 ? ink : surface))
                     ctx.stroke(plate, with: .color(ink), style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round))
                 }
@@ -1123,17 +1289,13 @@ public struct RoweIsometricLoader: View {
     }
 }
 
-// MARK: - Editorial Empty State Component (Matching Reference Video Layout)
+// MARK: - Editorial Empty State Component
 
 public enum RoweEmptyStateDensity: Sendable {
     case full
     case compact
 }
 
-/// Editorial empty-state layout modeled directly after the monochrome isometric reference videos:
-/// - Two-tone headline (primary bold line + muted secondary line)
-/// - Animated pure black-and-white isometric vector illustration
-/// - Short muted description + clean monochrome pill CTA (`Action ->`)
 public struct RoweIsometricEmptyStateView: View {
     public let kind: RoweIsometricKind
     public let title: String

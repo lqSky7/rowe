@@ -236,7 +236,6 @@ struct AllTasksView: View {
                                                             item.block.content,
                                                             isStruck: state != .pending && store.settings.completedTaskStyle == .strikethrough,
                                                             font: .system(size: 14, weight: showPinnedHighlight ? .semibold : .regular),
-                                                            strikeColor: state == .canceled ? Color.red.opacity(0.82) : .secondary,
                                                             lineLimit: 1,
                                                             reduceMotion: store.settings.reduceAnimations
                                                         )
