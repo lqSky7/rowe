@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.86",
+          "buildVersion": "82",
+          "date": "2026-12-20",
+          "localizedDescription": "Morphing Liquid Glass doc bottom bar & 4-column insert grid matching native iOS 26 interactive glass transitions (iOS 1.0.86)",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.86/Rowe-1.0.86.ipa",
+          "size": 11545817,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.85",
           "buildVersion": "81",
           "date": "2026-12-19",
