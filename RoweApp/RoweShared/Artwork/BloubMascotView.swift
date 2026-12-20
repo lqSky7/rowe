@@ -29,10 +29,24 @@ public final class RoweMascotReactionBus {
     private var settingsResetTask: Task<Void, Never>?
     private var tasksResetTask: Task<Void, Never>?
     private var sidebarResetTask: Task<Void, Never>?
-    private var completionCycleIndex: Int = 0
-    private var tapCycleIndex: Int = 0
 
     private init() {}
+
+    private func pickRandom(
+        from pool: [(BloubStateId, BloubExpressionId)],
+        avoiding current: BloubReactionPayload
+    ) -> (BloubStateId, BloubExpressionId) {
+        let filtered = pool.filter { $0.0 != current.state || $0.1 != current.expression }
+        return (filtered.isEmpty ? pool : filtered).randomElement() ?? (.idle, .neutral)
+    }
+
+    private func pickRandomCaptioned(
+        from pool: [(BloubStateId, BloubExpressionId, String)],
+        avoiding current: BloubReactionPayload
+    ) -> (BloubStateId, BloubExpressionId, String) {
+        let filtered = pool.filter { $0.0 != current.state || $0.1 != current.expression }
+        return (filtered.isEmpty ? pool : filtered).randomElement() ?? (.burst, .happy, "Nice!")
+    }
 
     // MARK: - Settings Reactions
 
@@ -58,130 +72,174 @@ public final class RoweMascotReactionBus {
 
     public func reactSettingCategorySelected(_ categoryTitle: String) {
         let lower = categoryTitle.lowercased()
+        let pool: [(BloubStateId, BloubExpressionId)]
+        let caption: String
+        let duration: Double
         if lower.contains("appearance") || lower.contains("theme") {
-            triggerSettings(state: .swirl, expression: .curious, caption: "Styling mode", duration: 1.8, mirrorToSidebar: false)
+            pool = [(.swirl, .curious), (.play, .excited), (.orbit, .proud), (.wide, .happy)]
+            caption = "Styling mode"
+            duration = 1.8
         } else if lower.contains("general") || lower.contains("workspace") {
-            triggerSettings(state: .hexagon, expression: .attentive, caption: "Workspace", duration: 1.8, mirrorToSidebar: false)
+            pool = [(.hexagon, .attentive), (.wide, .curious), (.egg, .neutral), (.wink, .attentive)]
+            caption = "Workspace"
+            duration = 1.8
         } else if lower.contains("notification") {
-            triggerSettings(state: .notify, expression: .surprised, caption: "Alerts & pings", duration: 2.0, mirrorToSidebar: false)
+            pool = [(.notify, .surprised), (.notify, .attentive), (.alert, .curious), (.wide, .surprised)]
+            caption = "Alerts & pings"
+            duration = 2.0
         } else if lower.contains("search") {
-            triggerSettings(state: .thinking, expression: .curious, caption: "Deep search", duration: 2.0, mirrorToSidebar: false)
+            pool = [(.thinking, .curious), (.wide, .attentive), (.hexagon, .curious), (.orbit, .attentive)]
+            caption = "Deep search"
+            duration = 2.0
         } else if lower.contains("sync") || lower.contains("cloud") {
-            triggerSettings(state: .orbit, expression: .excited, caption: "Cloud sync", duration: 2.2, mirrorToSidebar: false)
+            pool = [(.orbit, .excited), (.comet, .proud), (.swirl, .happy), (.play, .excited)]
+            caption = "Cloud sync"
+            duration = 2.2
         } else if lower.contains("import") || lower.contains("export") || lower.contains("backup") {
-            triggerSettings(state: .egg, expression: .curious, caption: "Data & backups", duration: 1.9, mirrorToSidebar: false)
+            pool = [(.egg, .curious), (.hexagon, .attentive), (.thinking, .attentive), (.swirl, .curious)]
+            caption = "Data & backups"
+            duration = 1.9
         } else if lower.contains("account") || lower.contains("profile") {
-            triggerSettings(state: .wink, expression: .happy, caption: "Account", duration: 1.8, mirrorToSidebar: false)
+            pool = [(.wink, .happy), (.play, .proud), (.wide, .happy), (.burst, .excited)]
+            caption = "Account"
+            duration = 1.8
         } else if lower.contains("shortcut") || lower.contains("keyboard") {
-            triggerSettings(state: .play, expression: .proud, caption: "Shortcuts", duration: 1.8, mirrorToSidebar: false)
+            pool = [(.play, .proud), (.comet, .excited), (.burst, .happy), (.wink, .proud)]
+            caption = "Shortcuts"
+            duration = 1.8
         } else {
-            triggerSettings(state: .wide, expression: .attentive, caption: categoryTitle, duration: 1.6, mirrorToSidebar: false)
+            pool = [(.wide, .attentive), (.wink, .curious), (.swirl, .attentive), (.hexagon, .curious)]
+            caption = categoryTitle
+            duration = 1.6
         }
+        let pick = pickRandom(from: pool, avoiding: settingsReaction)
+        triggerSettings(state: pick.0, expression: pick.1, caption: caption, duration: duration, mirrorToSidebar: false)
     }
 
     public func reactSettingToggle(_ name: String, isOn: Bool) {
         let lower = name.lowercased()
+        let pool: [(BloubStateId, BloubExpressionId)]
+        let caption: String
         if lower.contains("reduce") && lower.contains("animation") {
-            triggerSettings(
-                state: isOn ? .sleep : .comet,
-                expression: isOn ? .sleepy : .excited,
-                caption: isOn ? "Calm motion" : "Full motion!"
-            )
+            pool = isOn
+                ? [(.sleep, .sleepy), (.idle, .shy), (.egg, .neutral)]
+                : [(.comet, .excited), (.burst, .happy), (.play, .laughing)]
+            caption = isOn ? "Calm motion" : "Full motion!"
         } else if lower.contains("sound") || lower.contains("haptic") {
-            triggerSettings(
-                state: isOn ? .notify : .idle,
-                expression: isOn ? .happy : .unimpressed,
-                caption: isOn ? "\(name) on" : "\(name) muted"
-            )
+            pool = isOn
+                ? [(.notify, .happy), (.burst, .excited), (.play, .laughing)]
+                : [(.idle, .unimpressed), (.wink, .shy), (.sleep, .sleepy)]
+            caption = isOn ? "\(name) on" : "\(name) muted"
         } else if lower.contains("crazy") || lower.contains("liquid") {
-            triggerSettings(
-                state: isOn ? .burst : .wink,
-                expression: isOn ? .laughing : .shy,
-                caption: isOn ? "Extra playful!" : "Kept subtle"
-            )
+            pool = isOn
+                ? [(.burst, .laughing), (.comet, .excited), (.swirl, .laughing), (.orbit, .excited)]
+                : [(.wink, .shy), (.idle, .neutral), (.egg, .unimpressed)]
+            caption = isOn ? "Extra playful!" : "Kept subtle"
         } else if lower.contains("notification") || lower.contains("email") || lower.contains("reminder") {
-            triggerSettings(
-                state: isOn ? .notify : .sleep,
-                expression: isOn ? .attentive : .sleepy,
-                caption: isOn ? "Alerts active" : "Quiet hours"
-            )
+            pool = isOn
+                ? [(.notify, .attentive), (.notify, .surprised), (.wide, .excited)]
+                : [(.sleep, .sleepy), (.wink, .shy), (.idle, .unimpressed)]
+            caption = isOn ? "Alerts active" : "Quiet hours"
         } else if lower.contains("diagnostic") || lower.contains("debug") {
-            triggerSettings(
-                state: isOn ? .exclaim : .idle,
-                expression: isOn ? .wary : .neutral,
-                caption: isOn ? "Diagnostics on" : "Diagnostics off"
-            )
+            pool = isOn
+                ? [(.exclaim, .wary), (.thinking, .curious), (.alert, .attentive)]
+                : [(.idle, .neutral), (.wink, .happy), (.egg, .neutral)]
+            caption = isOn ? "Diagnostics on" : "Diagnostics off"
         } else if lower.contains("hide") {
-            triggerSettings(
-                state: isOn ? .wink : .wide,
-                expression: isOn ? .shy : .surprised,
-                caption: isOn ? "Tucked away" : "Back in view"
-            )
+            pool = isOn
+                ? [(.wink, .shy), (.sleep, .shy), (.egg, .wary)]
+                : [(.wide, .surprised), (.play, .happy), (.burst, .excited)]
+            caption = isOn ? "Tucked away" : "Back in view"
         } else if lower.contains("sidebar") && lower.contains("mascot") {
-            triggerSettings(
-                state: isOn ? .play : .idle,
-                expression: isOn ? .happy : .sad,
-                caption: isOn ? "Hanging out in sidebar!" : "I'll wait here"
-            )
+            pool = isOn
+                ? [(.play, .happy), (.burst, .excited), (.wink, .laughing)]
+                : [(.idle, .sad), (.sleep, .sad), (.egg, .shy)]
+            caption = isOn ? "Hanging out in sidebar!" : "I'll wait here"
         } else if lower.contains("search") {
-            triggerSettings(
-                state: isOn ? .thinking : .idle,
-                expression: isOn ? .curious : .unimpressed,
-                caption: isOn ? "Auto-deepen on" : "Manual depth"
-            )
+            pool = isOn
+                ? [(.thinking, .curious), (.orbit, .attentive), (.hexagon, .curious)]
+                : [(.idle, .unimpressed), (.wink, .neutral), (.egg, .unimpressed)]
+            caption = isOn ? "Auto-deepen on" : "Manual depth"
         } else {
-            triggerSettings(
-                state: isOn ? .swirl : .wink,
-                expression: isOn ? .happy : .neutral,
-                caption: isOn ? "\(name) enabled" : "\(name) off"
-            )
+            pool = isOn
+                ? [(.swirl, .happy), (.play, .excited), (.wink, .proud), (.burst, .happy)]
+                : [(.wink, .neutral), (.egg, .shy), (.idle, .unimpressed)]
+            caption = isOn ? "\(name) enabled" : "\(name) off"
         }
+        let pick = pickRandom(from: pool, avoiding: settingsReaction)
+        triggerSettings(state: pick.0, expression: pick.1, caption: caption)
     }
 
     public func reactSettingPicker(_ name: String, value: String) {
         let lower = name.lowercased()
         let valLower = value.lowercased()
+        let pool: [(BloubStateId, BloubExpressionId)]
+        let caption: String
         if lower.contains("appearance") {
             if valLower.contains("dark") {
-                triggerSettings(state: .sleep, expression: .sleepy, caption: "Dark mode")
+                pool = [(.sleep, .sleepy), (.wink, .shy), (.orbit, .attentive)]
+                caption = "Dark mode"
             } else if valLower.contains("light") {
-                triggerSettings(state: .wide, expression: .excited, caption: "Bright & clear")
+                pool = [(.wide, .excited), (.burst, .happy), (.comet, .proud)]
+                caption = "Bright & clear"
             } else {
-                triggerSettings(state: .swirl, expression: .attentive, caption: "Matches system")
+                pool = [(.swirl, .attentive), (.hexagon, .curious), (.play, .happy)]
+                caption = "Matches system"
             }
         } else if lower.contains("accent") || lower.contains("color") {
-            triggerSettings(state: .orbit, expression: .proud, caption: value)
+            pool = [(.orbit, .proud), (.burst, .excited), (.swirl, .happy), (.play, .laughing)]
+            caption = value
         } else if lower.contains("icon") {
-            triggerSettings(state: .hexagon, expression: .curious, caption: value)
+            pool = [(.hexagon, .curious), (.swirl, .excited), (.wink, .proud), (.play, .happy)]
+            caption = value
         } else if lower.contains("scale") {
-            triggerSettings(state: .wide, expression: .surprised, caption: "Scale \(value)")
+            pool = [(.wide, .surprised), (.burst, .curious), (.egg, .surprised)]
+            caption = "Scale \(value)"
         } else if lower.contains("shape") {
-            triggerSettings(state: .swirl, expression: .proud, caption: value)
+            pool = [(.swirl, .proud), (.play, .happy), (.burst, .excited), (.wink, .laughing)]
+            caption = value
         } else if lower.contains("style") {
-            triggerSettings(state: .play, expression: .excited, caption: value)
+            pool = [(.play, .excited), (.orbit, .proud), (.swirl, .happy)]
+            caption = value
         } else if lower.contains("transition") {
-            triggerSettings(state: .comet, expression: .excited, caption: "\(value) transition")
+            pool = [(.comet, .excited), (.swirl, .curious), (.burst, .happy)]
+            caption = "\(value) transition"
         } else if lower.contains("search") || lower.contains("depth") {
-            triggerSettings(state: .thinking, expression: .curious, caption: value)
+            pool = [(.thinking, .curious), (.hexagon, .attentive), (.orbit, .curious)]
+            caption = value
         } else if lower.contains("week") || lower.contains("hour") || lower.contains("date") {
-            triggerSettings(state: .egg, expression: .attentive, caption: value)
+            pool = [(.egg, .attentive), (.hexagon, .curious), (.wink, .happy)]
+            caption = value
         } else {
-            triggerSettings(state: .wink, expression: .happy, caption: value)
+            pool = [(.wink, .happy), (.swirl, .curious), (.play, .proud)]
+            caption = value
         }
+        let pick = pickRandom(from: pool, avoiding: settingsReaction)
+        triggerSettings(state: pick.0, expression: pick.1, caption: caption)
     }
 
     public func reactSettingAction(_ action: String, isDestructive: Bool = false) {
+        let lower = action.lowercased()
+        let pool: [(BloubStateId, BloubExpressionId)]
+        let duration: Double
         if isDestructive {
-            triggerSettings(state: .alert, expression: .scared, caption: action, duration: 2.8)
-        } else if action.lowercased().contains("sync") {
-            triggerSettings(state: .orbit, expression: .excited, caption: action, duration: 3.0)
-        } else if action.lowercased().contains("error") || action.lowercased().contains("fail") {
-            triggerSettings(state: .exclaim, expression: .angry, caption: action, duration: 2.8)
-        } else if action.lowercased().contains("onboard") || action.lowercased().contains("welcome") {
-            triggerSettings(state: .comet, expression: .excited, caption: action, duration: 2.4)
+            pool = [(.alert, .scared), (.exclaim, .wary), (.alert, .sad)]
+            duration = 2.8
+        } else if lower.contains("sync") {
+            pool = [(.orbit, .excited), (.comet, .proud), (.swirl, .happy)]
+            duration = 3.0
+        } else if lower.contains("error") || lower.contains("fail") {
+            pool = [(.exclaim, .angry), (.alert, .confused), (.exclaim, .wary)]
+            duration = 2.8
+        } else if lower.contains("onboard") || lower.contains("welcome") {
+            pool = [(.comet, .excited), (.burst, .happy), (.play, .laughing)]
+            duration = 2.4
         } else {
-            triggerSettings(state: .burst, expression: .proud, caption: action, duration: 2.4)
+            pool = [(.burst, .proud), (.play, .happy), (.wink, .excited)]
+            duration = 2.4
         }
+        let pick = pickRandom(from: pool, avoiding: settingsReaction)
+        triggerSettings(state: pick.0, expression: pick.1, caption: action, duration: duration)
     }
 
     // MARK: - Tasks Header Reactions
@@ -207,53 +265,93 @@ public final class RoweMascotReactionBus {
     }
 
     public func reactTaskAdded() {
-        triggerTasks(state: .wide, expression: .excited, caption: "New task!", duration: 2.2)
+        let pick = pickRandom(from: [
+            (.wide, .excited),
+            (.notify, .attentive),
+            (.play, .happy),
+            (.comet, .curious),
+        ], avoiding: tasksReaction)
+        triggerTasks(state: pick.0, expression: pick.1, caption: "New task!", duration: 2.2)
     }
 
     public func reactTaskCompleted(remaining: Int, total: Int) {
         if remaining == 0 && total > 0 {
-            triggerTasks(state: .orbit, expression: .proud, caption: "All clear!", duration: 3.4)
+            let pick = pickRandomCaptioned(from: [
+                (.orbit, .proud, "All clear!"),
+                (.burst, .laughing, "All done!"),
+                (.comet, .excited, "Zero left!"),
+            ], avoiding: tasksReaction)
+            triggerTasks(state: pick.0, expression: pick.1, caption: pick.2, duration: 3.4)
             return
         }
-        let celebrations: [(BloubStateId, BloubExpressionId, String)] = [
+        let choice = pickRandomCaptioned(from: [
             (.burst, .happy, "Nice!"),
             (.wink, .laughing, "Done!"),
             (.swirl, .excited, "Keep going!"),
             (.comet, .proud, "Crushed it!"),
             (.play, .happy, "Checked off!"),
-        ]
-        let choice = celebrations[completionCycleIndex % celebrations.count]
-        completionCycleIndex += 1
+            (.orbit, .excited, "Smooth!"),
+        ], avoiding: tasksReaction)
         triggerTasks(state: choice.0, expression: choice.1, caption: choice.2, duration: 2.4)
     }
 
     public func reactTaskUncompleted() {
-        triggerTasks(state: .thinking, expression: .confused, caption: "Back on the list", duration: 2.0)
+        let pick = pickRandom(from: [
+            (.thinking, .confused),
+            (.egg, .wary),
+            (.wide, .curious),
+        ], avoiding: tasksReaction)
+        triggerTasks(state: pick.0, expression: pick.1, caption: "Back on the list", duration: 2.0)
     }
 
     public func reactTaskCanceled() {
-        triggerTasks(state: .alert, expression: .unimpressed, caption: "Crossed out", duration: 2.2)
+        let pick = pickRandom(from: [
+            (.alert, .unimpressed),
+            (.wink, .shy),
+            (.idle, .unimpressed),
+        ], avoiding: tasksReaction)
+        triggerTasks(state: pick.0, expression: pick.1, caption: "Crossed out", duration: 2.2)
     }
 
     public func reactTaskDeleted() {
-        triggerTasks(state: .exclaim, expression: .sad, caption: "Deleted", duration: 2.2)
+        let pick = pickRandom(from: [
+            (.exclaim, .sad),
+            (.alert, .scared),
+            (.egg, .sad),
+        ], avoiding: tasksReaction)
+        triggerTasks(state: pick.0, expression: pick.1, caption: "Deleted", duration: 2.2)
     }
 
     public func reactTaskPinned(isPinned: Bool) {
+        let pool: [(BloubStateId, BloubExpressionId)] = isPinned
+            ? [(.notify, .attentive), (.wide, .proud), (.hexagon, .excited)]
+            : [(.wink, .shy), (.egg, .neutral), (.idle, .unimpressed)]
+        let pick = pickRandom(from: pool, avoiding: tasksReaction)
         triggerTasks(
-            state: isPinned ? .notify : .wink,
-            expression: isPinned ? .attentive : .shy,
+            state: pick.0,
+            expression: pick.1,
             caption: isPinned ? "Pinned!" : "Unpinned",
             duration: 2.0
         )
     }
 
     public func reactTaskRescheduled() {
-        triggerTasks(state: .hexagon, expression: .curious, caption: "Rescheduled", duration: 2.2)
+        let pick = pickRandom(from: [
+            (.hexagon, .curious),
+            (.swirl, .attentive),
+            (.thinking, .attentive),
+        ], avoiding: tasksReaction)
+        triggerTasks(state: pick.0, expression: pick.1, caption: "Rescheduled", duration: 2.2)
     }
 
     public func reactHabitCompleted() {
-        triggerTasks(state: .play, expression: .proud, caption: "Habit streak!", duration: 2.4)
+        let pick = pickRandom(from: [
+            (.play, .proud),
+            (.burst, .excited),
+            (.comet, .happy),
+            (.orbit, .laughing),
+        ], avoiding: tasksReaction)
+        triggerTasks(state: pick.0, expression: pick.1, caption: "Habit streak!", duration: 2.4)
     }
 
     // MARK: - Sidebar Reactions
@@ -273,7 +371,7 @@ public final class RoweMascotReactionBus {
     }
 
     public func reactSidebarTap() -> (BloubStateId, BloubExpressionId) {
-        let cycle: [(BloubStateId, BloubExpressionId)] = [
+        let pool: [(BloubStateId, BloubExpressionId)] = [
             (.wink, .happy),
             (.swirl, .excited),
             (.play, .laughing),
@@ -287,8 +385,7 @@ public final class RoweMascotReactionBus {
             (.wide, .excited),
             (.sleep, .sleepy),
         ]
-        let pick = cycle[tapCycleIndex % cycle.count]
-        tapCycleIndex += 1
+        let pick = pickRandom(from: pool, avoiding: sidebarReaction)
         triggerSidebar(state: pick.0, expression: pick.1, duration: 2.4)
         return pick
     }
@@ -369,16 +466,7 @@ public struct BloubMascotView: View {
     }
 
     public static func resolvedColor(for choice: BloubColorId, accent: Color, isDark: Bool) -> Color {
-        if choice == .accent {
-            return accent
-        }
-        if choice == .ink && isDark {
-            return Color(red: 0.90, green: 0.91, blue: 0.94)
-        }
-        if let hex = choice.hex {
-            return Self.colorFromHex(hex)
-        }
-        return accent
+        accent
     }
 
     private static func colorFromHex(_ hex: String) -> Color {
@@ -773,16 +861,13 @@ public struct BloubMascotView: View {
     }
 }
 
-// MARK: - Shared Mascot Customization & Animation Playground Card (macOS & iOS Settings)
+// MARK: - Shared Mascot Customization Card (macOS & iOS Settings)
 
 public struct BloubMascotCustomizationCard: View {
     @Binding public var settings: AppSettings
     public var accentColor: Color
     public var isDark: Bool
     public var showSidebarToggle: Bool
-
-    @State private var previewState: BloubStateId = .idle
-    @State private var previewExpression: BloubExpressionId = .neutral
 
     public init(
         settings: Binding<AppSettings>,
@@ -796,35 +881,34 @@ public struct BloubMascotCustomizationCard: View {
         self.showSidebarToggle = showSidebarToggle
     }
 
-    private var resolvedColor: Color {
-        BloubMascotView.resolvedColor(for: settings.mascotColor, accent: accentColor, isDark: isDark)
-    }
-
     public var body: some View {
+        let reaction = RoweMascotReactionBus.shared.settingsReaction
         VStack(alignment: .leading, spacing: 14) {
-            // Top Header: Live Mascot + Style & Transition Controls
+            // Top Header: Live Mascot + Style Control
             HStack(spacing: 14) {
                 BloubMascotView(
-                    state: previewState,
-                    expression: previewExpression,
+                    state: reaction.state,
+                    expression: reaction.expression,
                     shape: settings.mascotShape,
                     style: settings.mascotStyle,
                     plushTransition: settings.mascotPlushTransition,
-                    color: resolvedColor,
+                    color: accentColor,
                     size: 74,
                     reducedMotion: settings.reduceAnimations,
                     interactive: true
                 ) {
-                    let states = BloubStateId.allCases
-                    if let idx = states.firstIndex(of: previewState) {
-                        let next = states[(idx + 1) % states.count]
-                        previewState = next
-                        RoweMascotReactionBus.shared.triggerSettings(state: next, expression: previewExpression, caption: next.label)
-                    }
+                    let pick = RoweMascotReactionBus.shared.reactSidebarTap()
+                    RoweMascotReactionBus.shared.triggerSettings(
+                        state: pick.0,
+                        expression: pick.1,
+                        caption: pick.0.label,
+                        duration: 2.2,
+                        mirrorToSidebar: false
+                    )
                 }
                 .background(
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(resolvedColor.opacity(isDark ? 0.14 : 0.10))
+                        .fill(accentColor.opacity(isDark ? 0.14 : 0.10))
                 )
 
                 VStack(alignment: .leading, spacing: 8) {
@@ -855,38 +939,10 @@ public struct BloubMascotCustomizationCard: View {
                         .background(Capsule().fill(Color.primary.opacity(0.06)))
                     }
 
-                    Text("Reacts live across onboarding, settings, tasks, and sidebar.")
+                    Text("Matches your accent color and reacts live to your activity.")
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-
-                    // Plush transition pills
-                    if settings.mascotStyle == .plush {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 5) {
-                                Text("Transition")
-                                    .font(.system(size: 10.5, weight: .medium))
-                                    .foregroundStyle(.secondary)
-                                ForEach(BloubPlushTransition.allCases) { mode in
-                                    Button {
-                                        settings.mascotPlushTransitionRaw = mode.rawValue
-                                        previewState = (previewState == .swirl ? .play : .swirl)
-                                        RoweMascotReactionBus.shared.reactSettingPicker("Transition", value: mode.label)
-                                    } label: {
-                                        Text(mode.label)
-                                            .font(.system(size: 10.5, weight: settings.mascotPlushTransition == mode ? .semibold : .regular))
-                                            .foregroundStyle(settings.mascotPlushTransition == mode ? .primary : .secondary)
-                                            .padding(.horizontal, 7)
-                                            .padding(.vertical, 3)
-                                            .background(
-                                                Capsule().fill(settings.mascotPlushTransition == mode ? accentColor.opacity(0.20) : Color.primary.opacity(0.05))
-                                            )
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                        }
-                    }
                 }
             }
 
@@ -916,7 +972,6 @@ public struct BloubMascotCustomizationCard: View {
                             let selected = settings.mascotShape == shapeOption
                             Button {
                                 settings.mascotShapeRaw = shapeOption.rawValue
-                                previewState = .idle
                                 RoweMascotReactionBus.shared.reactSettingPicker("Shape", value: shapeOption.label)
                             } label: {
                                 VStack(spacing: 3) {
@@ -925,7 +980,7 @@ public struct BloubMascotCustomizationCard: View {
                                         expression: .neutral,
                                         shape: shapeOption,
                                         style: settings.mascotStyle,
-                                        color: resolvedColor,
+                                        color: accentColor,
                                         size: 32,
                                         frozenAt: 1.0,
                                         interactive: false
@@ -944,118 +999,6 @@ public struct BloubMascotCustomizationCard: View {
                                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                                         .stroke(selected ? accentColor.opacity(0.65) : Color.clear, lineWidth: 1.2)
                                 )
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
-            }
-
-            // Color swatches (Accent + 12 Bloub palette colors)
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Color")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(BloubColorId.allCases) { colorOption in
-                            let selected = settings.mascotColor == colorOption
-                            let swatch = BloubMascotView.resolvedColor(for: colorOption, accent: accentColor, isDark: isDark)
-                            Button {
-                                settings.mascotColorRaw = colorOption.rawValue
-                                RoweMascotReactionBus.shared.reactSettingPicker("Color", value: colorOption.label)
-                            } label: {
-                                Circle()
-                                    .fill(swatch)
-                                    .frame(width: 22, height: 22)
-                                    .overlay(
-                                        Circle()
-                                            .strokeBorder(Color.primary.opacity(colorOption == .cream || colorOption == .ink ? 0.25 : 0.1), lineWidth: 1)
-                                    )
-                                    .padding(3)
-                                    .overlay(
-                                        Circle()
-                                            .stroke(selected ? accentColor : Color.clear, lineWidth: 1.8)
-                                    )
-                            }
-                            .buttonStyle(.plain)
-                            .help(colorOption.label)
-                        }
-                    }
-                    .padding(.vertical, 2)
-                }
-            }
-
-            // All 15 States interactive preview strip
-            VStack(alignment: .leading, spacing: 6) {
-                Text("States")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(BloubStateId.allCases) { st in
-                            let selected = previewState == st
-                            Button {
-                                previewState = st
-                                RoweMascotReactionBus.shared.triggerSettings(state: st, expression: previewExpression, caption: st.label, duration: max(st.duration, 2.2))
-                            } label: {
-                                VStack(spacing: 3) {
-                                    BloubMascotView(
-                                        state: st,
-                                        expression: previewExpression,
-                                        shape: settings.mascotShape,
-                                        style: settings.mascotStyle,
-                                        color: resolvedColor,
-                                        size: 32,
-                                        frozenAt: st.previewPoseTime,
-                                        interactive: false
-                                    )
-                                    Text(st.label)
-                                        .font(.system(size: 9.5, weight: selected ? .semibold : .regular))
-                                        .foregroundStyle(selected ? .primary : .secondary)
-                                        .lineLimit(1)
-                                }
-                                .frame(width: 54, height: 52)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .fill(selected ? accentColor.opacity(0.18) : Color.primary.opacity(0.04))
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .stroke(selected ? accentColor.opacity(0.65) : Color.clear, lineWidth: 1.2)
-                                )
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
-            }
-
-            // All 16 Expressions interactive strip
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Expressions")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 5) {
-                        ForEach(BloubExpressionId.allCases) { expr in
-                            let selected = previewExpression == expr
-                            Button {
-                                previewState = .idle
-                                previewExpression = expr
-                                RoweMascotReactionBus.shared.triggerSettings(state: .idle, expression: expr, caption: expr.label, duration: 2.6)
-                            } label: {
-                                Text(expr.label)
-                                    .font(.system(size: 11, weight: selected ? .semibold : .regular))
-                                    .foregroundStyle(selected ? .primary : .secondary)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
-                                    .background(
-                                        Capsule().fill(selected ? accentColor.opacity(0.20) : Color.primary.opacity(0.05))
-                                    )
-                                    .overlay(
-                                        Capsule().stroke(selected ? accentColor.opacity(0.55) : Color.clear, lineWidth: 1)
-                                    )
                             }
                             .buttonStyle(.plain)
                         }

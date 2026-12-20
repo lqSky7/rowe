@@ -454,8 +454,6 @@ private struct IOSAppearanceSettingsView: View {
                         ),
                         accentColor: Color(hex: store.settings.accentColor.resolvedHex(isDark: colorScheme == .dark))
                     )
-                    .padding(12)
-                    .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.primary.opacity(0.07)))
                 }
 
                 VStack(alignment: .leading, spacing: 10) {

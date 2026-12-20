@@ -422,8 +422,6 @@ struct SettingsView: View {
                 ),
                 accentColor: Color(hex: store.settings.accentColor.resolvedHex(isDark: colorScheme == .dark))
             )
-            .padding(12)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.05)))
         }
 
         VStack(alignment: .leading, spacing: 8) {
