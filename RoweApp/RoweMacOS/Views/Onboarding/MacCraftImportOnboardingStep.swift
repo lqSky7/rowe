@@ -7,6 +7,7 @@ public struct MacCraftImportOnboardingStep: View {
     @Environment(\.colorScheme) private var colorScheme
     @Bindable var store: WorkspaceStore
     var cursorNormalized: CGPoint = .zero
+    var cursorState: OnboardingCursorState? = nil
     var onImportStateChanged: ((_ isBusy: Bool, _ isDone: Bool) -> Void)?
     var onContinue: () -> Void
 
@@ -16,52 +17,139 @@ public struct MacCraftImportOnboardingStep: View {
     @State private var importResult: CraftImportResult?
     @State private var options = CraftImportOptions()
     @State private var searchText = ""
-    @State private var selectedPreviewDocId: String? = nil
-    @State private var selectedFolderFilter: String = "__all__"
+    @State private var cachedFilteredDocs: [CraftPreviewDocument] = []
     @State private var isDropTargeted = false
-    @State private var visibleCardLimit: Int = 40
-    @State private var galleryWidth: CGFloat = 980
-    @State private var hoveredDocId: String? = nil
+    @State private var visibleCardLimit: Int = 60
 
     private let importer = CraftImportService()
 
     public init(
         store: WorkspaceStore,
         cursorNormalized: CGPoint = .zero,
+        cursorState: OnboardingCursorState? = nil,
         onImportStateChanged: ((_ isBusy: Bool, _ isDone: Bool) -> Void)? = nil,
         onContinue: @escaping () -> Void
     ) {
         self.store = store
         self.cursorNormalized = cursorNormalized
+        self.cursorState = cursorState
         self.onImportStateChanged = onImportStateChanged
         self.onContinue = onContinue
-    }
-
-    private var filteredDocs: [CraftPreviewDocument] {
-        guard let preview else { return [] }
-        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        return preview.documents.filter { doc in
-            if selectedFolderFilter != "__all__" && doc.folderName != selectedFolderFilter {
-                return false
-            }
-            if q.isEmpty { return true }
-            return doc.title.localizedCaseInsensitiveContains(q)
-                || (doc.folderName?.localizedCaseInsensitiveContains(q) ?? false)
-                || doc.previewSnippet.localizedCaseInsensitiveContains(q)
-        }
-    }
-
-    private var highlightedDoc: CraftPreviewDocument? {
-        if let id = selectedPreviewDocId, let found = filteredDocs.first(where: { $0.id == id }) {
-            return found
-        }
-        return filteredDocs.first
     }
 
     private var mascotMood: RoweMascotMood {
         if importResult != nil { return .celebrating }
         if isScanning || isImporting { return .excited }
         return .helper
+    }
+
+    private func recomputeFilteredDocs() {
+        guard let preview else {
+            cachedFilteredDocs = []
+            return
+        }
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if q.isEmpty {
+            cachedFilteredDocs = preview.documents
+        } else {
+            cachedFilteredDocs = preview.documents.filter { doc in
+                doc.title.localizedCaseInsensitiveContains(q)
+                    || (doc.folderName?.localizedCaseInsensitiveContains(q) ?? false)
+                    || doc.previewSnippet.localizedCaseInsensitiveContains(q)
+            }
+        }
+    }
+
+    private struct LiveImportSummary {
+        let docs: Int
+        let totalDocs: Int
+        let tasks: Int
+        let pending: Int
+        let completed: Int
+        let canceled: Int
+        let folders: Int
+
+        var text: String {
+            var parts: [String] = []
+            if docs > 0 {
+                parts.append(docs == totalDocs ? "\(docs) docs" : "\(docs) of \(totalDocs) docs")
+            }
+            if tasks > 0 {
+                var breakdown: [String] = []
+                if pending > 0 { breakdown.append("\(pending) open") }
+                if completed > 0 { breakdown.append("\(completed) tickmarked") }
+                if canceled > 0 { breakdown.append("\(canceled) crossed") }
+                if breakdown.isEmpty {
+                    parts.append("\(tasks) tasks")
+                } else {
+                    parts.append("\(tasks) tasks (\(breakdown.joined(separator: " · ")))")
+                }
+            }
+            if folders > 0 {
+                parts.append("\(folders) \(folders == 1 ? "folder" : "folders")")
+            }
+            if parts.isEmpty {
+                return "Nothing selected to import"
+            }
+            return "Will import: " + parts.joined(separator: " · ")
+        }
+    }
+
+    private func computeSummary(for preview: CraftImportPreview) -> LiveImportSummary {
+        let pending = preview.totalPendingTasks
+        let completed = options.includeCompletedTasks ? preview.totalCompletedTasks : 0
+        let canceled = options.includeCanceledTasks ? preview.totalCanceledTasks : 0
+        let totalTasks = pending + completed + canceled
+
+        switch options.preset {
+        case .everything:
+            return LiveImportSummary(
+                docs: preview.totalDocumentCount,
+                totalDocs: preview.totalDocumentCount,
+                tasks: totalTasks,
+                pending: pending,
+                completed: completed,
+                canceled: canceled,
+                folders: options.preserveFolders ? preview.folders.count : 0
+            )
+        case .allDocs:
+            return LiveImportSummary(
+                docs: preview.totalDocumentCount,
+                totalDocs: preview.totalDocumentCount,
+                tasks: 0,
+                pending: 0,
+                completed: 0,
+                canceled: 0,
+                folders: options.preserveFolders ? preview.folders.count : 0
+            )
+        case .allTasks:
+            return LiveImportSummary(
+                docs: 0,
+                totalDocs: preview.totalDocumentCount,
+                tasks: totalTasks,
+                pending: pending,
+                completed: completed,
+                canceled: canceled,
+                folders: 0
+            )
+        case .selective:
+            let selectedDocs = preview.documents.filter { options.selectedDocumentIds.contains($0.id) }
+            let selPending = selectedDocs.reduce(0) { $0 + $1.pendingTaskCount }
+            let selCompleted = options.includeCompletedTasks ? selectedDocs.reduce(0) { $0 + $1.completedTaskCount } : 0
+            let selCanceled = options.includeCanceledTasks ? selectedDocs.reduce(0) { $0 + $1.canceledTaskCount } : 0
+            let selFolderCount = options.preserveFolders
+                ? Set(selectedDocs.compactMap(\.folderName)).count
+                : 0
+            return LiveImportSummary(
+                docs: selectedDocs.count,
+                totalDocs: preview.totalDocumentCount,
+                tasks: selPending + selCompleted + selCanceled,
+                pending: selPending,
+                completed: selCompleted,
+                canceled: selCanceled,
+                folders: selFolderCount
+            )
+        }
     }
 
     public var body: some View {
@@ -76,6 +164,7 @@ public struct MacCraftImportOnboardingStep: View {
                     RoweOnboardingMascotView(
                         mood: .excited,
                         cursorNormalized: cursorNormalized,
+                        cursorState: cursorState,
                         size: 72,
                         reduceAnimations: store.settings.reduceAnimations
                     )
@@ -87,7 +176,7 @@ public struct MacCraftImportOnboardingStep: View {
                 }
                 Spacer()
             } else if let preview, (!preview.documents.isEmpty || !preview.standaloneTasks.isEmpty) {
-                masonryGalleryBody(preview)
+                galleryBody(preview)
             } else {
                 Spacer()
                 dualCardEntryBody
@@ -102,35 +191,20 @@ public struct MacCraftImportOnboardingStep: View {
                 scanLocalCraft()
             }
         }
-    }
-
-    // MARK: - In-Onboarding Scrollable Masonry Preview Gallery
-
-    private var columnCount: Int {
-        max(2, min(5, Int(galleryWidth / 225)))
-    }
-
-    private var cardSurfaceColor: Color {
-        colorScheme == .dark ? Color(white: 0.12) : Color.white
-    }
-
-    private func toggleDocumentSelection(_ docId: String, in preview: CraftImportPreview) {
-        if options.preset != .selective {
-            options.selectedDocumentIds = Set(preview.documents.map(\.id))
-            options.selectedDocumentIds.remove(docId)
-            options.preset = .selective
-        } else if options.selectedDocumentIds.contains(docId) {
-            options.selectedDocumentIds.remove(docId)
-        } else {
-            options.selectedDocumentIds.insert(docId)
+        .onChange(of: searchText) { _, _ in
+            visibleCardLimit = 60
+            recomputeFilteredDocs()
         }
     }
 
+    // MARK: - In-Onboarding Lazy Preview Gallery
+
     @ViewBuilder
-    private func masonryGalleryBody(_ preview: CraftImportPreview) -> some View {
-        let docs = filteredDocs
+    private func galleryBody(_ preview: CraftImportPreview) -> some View {
+        let docs = cachedFilteredDocs
         let displayedDocs = Array(docs.prefix(visibleCardLimit))
         let remainingCount = max(0, docs.count - displayedDocs.count)
+        let summary = computeSummary(for: preview)
 
         VStack(spacing: 12) {
             // Compact Centered Onboarding Header
@@ -139,6 +213,7 @@ public struct MacCraftImportOnboardingStep: View {
                     RoweOnboardingMascotView(
                         mood: mascotMood,
                         cursorNormalized: cursorNormalized,
+                        cursorState: cursorState,
                         size: 46,
                         reduceAnimations: store.settings.reduceAnimations
                     )
@@ -149,14 +224,14 @@ public struct MacCraftImportOnboardingStep: View {
                             .font(.system(size: 26, weight: .bold, design: .rounded))
                             .foregroundStyle(.primary)
 
-                        HStack(spacing: 8) {
+                        HStack(spacing: 6) {
                             Text("\(preview.totalDocumentCount) docs")
                             if preview.totalNestedPageCount > 0 {
                                 Text("· \(preview.totalNestedPageCount) nested")
                             }
                             Text("· \(preview.allTasks.count) tasks")
                             if !preview.folders.isEmpty {
-                                Text("· \(preview.folders.count) folders")
+                                Text("· \(preview.folders.count) \(preview.folders.count == 1 ? "folder" : "folders")")
                             }
                         }
                         .font(.system(size: 12.5, weight: .medium))
@@ -261,10 +336,10 @@ public struct MacCraftImportOnboardingStep: View {
                     )
                 }
             }
-            .frame(maxWidth: 760)
+            .frame(maxWidth: 920)
             .padding(.horizontal, 28)
 
-            // Scrollable Masonry Document Preview Grid (or Tasks Preview)
+            // Lazy 120Hz Grid (or Tasks Preview)
             Group {
                 if options.preset == .allTasks {
                     allTasksPreviewPane(preview)
@@ -273,7 +348,7 @@ public struct MacCraftImportOnboardingStep: View {
                             RoundedRectangle(cornerRadius: 16, style: .continuous)
                                 .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
                         )
-                        .frame(maxWidth: 760)
+                        .frame(maxWidth: 820)
                         .padding(.horizontal, 28)
                 } else if displayedDocs.isEmpty {
                     VStack(spacing: 8) {
@@ -286,16 +361,27 @@ public struct MacCraftImportOnboardingStep: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     ScrollView {
-                        VStack(spacing: 16) {
-                            PinboardMasonryLayout(columns: columnCount, spacing: 14) {
+                        VStack(spacing: 14) {
+                            LazyVGrid(
+                                columns: [GridItem(.adaptive(minimum: 220, maximum: 280), spacing: 14, alignment: .top)],
+                                spacing: 14
+                            ) {
                                 ForEach(displayedDocs) { doc in
-                                    craftDocumentPreviewCard(doc, in: preview)
+                                    let isIncluded = isDocumentIncluded(doc.id)
+                                    CraftImportDocCardView(
+                                        previewDoc: doc,
+                                        isIncluded: isIncluded,
+                                        colorScheme: colorScheme,
+                                        onToggle: {
+                                            toggleDocumentSelection(doc.id, in: preview)
+                                        }
+                                    )
                                 }
                             }
 
                             if remainingCount > 0 {
                                 Button {
-                                    visibleCardLimit += 40
+                                    visibleCardLimit += 60
                                 } label: {
                                     Text("Show more (\(remainingCount) remaining)")
                                         .font(.system(size: 12.5, weight: .semibold))
@@ -318,20 +404,19 @@ public struct MacCraftImportOnboardingStep: View {
                         .padding(.bottom, 12)
                     }
                     .frame(maxWidth: 1120)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { newWidth in
-                        if newWidth > 100 {
-                            galleryWidth = newWidth
-                        }
-                    }
-                    .onChange(of: searchText) { _, _ in
-                        visibleCardLimit = 40
-                    }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            // Bottom Onboarding CTA Bar (matches Steps 1–4)
+            // Bottom Onboarding CTA Bar with unmistakable live import summary
             VStack(spacing: 8) {
+                Text(summary.text)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(Color.primary.opacity(0.055)))
+
                 Button {
                     runImport(preview: preview)
                 } label: {
@@ -363,284 +448,34 @@ public struct MacCraftImportOnboardingStep: View {
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(.secondary)
             }
-            .padding(.bottom, 22)
+            .padding(.bottom, 20)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    @ViewBuilder
-    private func craftDocumentPreviewCard(_ previewDoc: CraftPreviewDocument, in preview: CraftImportPreview) -> some View {
-        let isSelective = options.preset == .selective
-        let isSelected = !isSelective || options.selectedDocumentIds.contains(previewDoc.id)
-        let isHovered = hoveredDocId == previewDoc.id
-        let rootDoc = previewDoc.documents.first
-        let previewBlocks = (rootDoc?.blocks ?? []).filter { blk in
-            switch blk.kind {
-            case .image, .table, .line: return true
-            default:
-                return blk.isSubdocumentBlock
-                    || blk.isTask
-                    || !blk.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            }
-        }
-        let limitedBlocks = Array(previewBlocks.prefix(9))
-        let hasMoreContent = previewBlocks.count > 9
-        let firstImageBlock = previewBlocks.first(where: { $0.kind == .image && $0.imageBase64 != nil })
-
-        VStack(alignment: .leading, spacing: 0) {
-            // Optional inline hero image banner if the doc starts with an image
-            if let imgBlk = firstImageBlock,
-               let b64 = imgBlk.imageBase64,
-               let data = Data(base64Encoded: b64),
-               let nsImg = NSImage(data: data) {
-                Image(nsImage: nsImg)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-                    .frame(height: 92)
-                    .frame(maxWidth: .infinity)
-                    .clipped()
-            }
-
-            VStack(alignment: .leading, spacing: 7) {
-                // Title
-                Text(rootDoc?.displayTitle ?? previewDoc.title)
-                    .font(.system(size: 15.5, weight: .bold, design: .rounded))
-                    .foregroundStyle(.primary)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.trailing, 24)
-
-                // Rich mini blocks
-                if limitedBlocks.isEmpty {
-                    Text(previewDoc.previewSnippet.isEmpty ? "Empty document" : previewDoc.previewSnippet)
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(4)
-                } else {
-                    VStack(alignment: .leading, spacing: 4.5) {
-                        ForEach(limitedBlocks.filter { $0.id != firstImageBlock?.id }) { blk in
-                            miniCardBlockView(blk, allDocs: previewDoc.documents)
-                        }
-                    }
-                    .frame(maxHeight: 280, alignment: .top)
-                    .clipped()
-                    .mask(
-                        VStack(spacing: 0) {
-                            Color.black
-                            if hasMoreContent {
-                                LinearGradient(
-                                    colors: [.black, .clear],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
-                                .frame(height: 22)
-                            }
-                        }
-                    )
-                }
-
-                // Compact footer metadata badges
-                if previewDoc.folderName != nil || previewDoc.subpageCount > 0 || previewDoc.totalTaskCount > 0 {
-                    HStack(spacing: 6) {
-                        if let folder = previewDoc.folderName {
-                            HStack(spacing: 3) {
-                                RoweIcon("folder", size: 9)
-                                Text(folder)
-                                    .lineLimit(1)
-                            }
-                        }
-                        if previewDoc.subpageCount > 0 {
-                            HStack(spacing: 3) {
-                                RoweIcon("doc.on.doc", size: 9)
-                                Text("\(previewDoc.subpageCount)")
-                            }
-                        }
-                        if previewDoc.totalTaskCount > 0 {
-                            HStack(spacing: 3) {
-                                RoweIcon("checkmark.circle", size: 9)
-                                Text("\(previewDoc.totalTaskCount)")
-                            }
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.tertiary)
-                    .padding(.top, 2)
-                }
-            }
-            .padding(14)
-        }
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-        .background(cardSurfaceColor)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(
-                    (isSelective && isSelected)
-                        ? Color.accentColor
-                        : (isHovered ? Color.primary.opacity(0.24) : Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.09)),
-                    lineWidth: (isSelective && isSelected) ? 2.0 : 0.75
-                )
-        )
-        .overlay(alignment: .topTrailing) {
-            if isSelective || isHovered {
-                ZStack {
-                    Circle()
-                        .fill(isSelected && isSelective ? Color.accentColor : Color.black.opacity(colorScheme == .dark ? 0.55 : 0.32))
-                        .frame(width: 22, height: 22)
-                    if isSelected && isSelective {
-                        RoweIcon("checkmark", size: 10.5, weight: .bold)
-                            .foregroundStyle(.white)
-                    } else {
-                        Circle()
-                            .strokeBorder(Color.white.opacity(0.85), lineWidth: 1.4)
-                            .frame(width: 20, height: 20)
-                    }
-                }
-                .padding(10)
-            }
-        }
-        .opacity((isSelective && !isSelected) ? 0.52 : 1.0)
-        .shadow(
-            color: Color.black.opacity(colorScheme == .dark ? 0.28 : 0.07),
-            radius: isHovered ? 10 : 5,
-            y: isHovered ? 4 : 2
-        )
-        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .onHover { hovering in
-            hoveredDocId = hovering ? previewDoc.id : (hoveredDocId == previewDoc.id ? nil : hoveredDocId)
-        }
-        .onTapGesture {
-            toggleDocumentSelection(previewDoc.id, in: preview)
+    private func isDocumentIncluded(_ docId: String) -> Bool {
+        switch options.preset {
+        case .everything, .allDocs:
+            return true
+        case .allTasks:
+            return false
+        case .selective:
+            return options.selectedDocumentIds.contains(docId)
         }
     }
 
-    @ViewBuilder
-    private func miniCardBlockView(_ block: Block, allDocs: [RoweDocument]) -> some View {
-        switch block.kind {
-        case .line:
-            Rectangle()
-                .fill(Color.primary.opacity(0.10))
-                .frame(height: 0.75)
-                .padding(.vertical, 2)
-
-        case .code:
-            Text(block.content)
-                .font(.system(size: 8.5, design: .monospaced))
-                .foregroundStyle(colorScheme == .dark ? Color(white: 0.86) : Color(white: 0.22))
-                .lineLimit(5)
-                .padding(7)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(colorScheme == .dark ? Color(white: 0.06) : Color.primary.opacity(0.055))
-                )
-
-        case .table:
-            if let table = block.tableData {
-                VStack(spacing: 0) {
-                    ForEach(Array(table.cells.prefix(4).enumerated()), id: \.offset) { rIdx, row in
-                        HStack(spacing: 4) {
-                            ForEach(Array(row.prefix(3).enumerated()), id: \.offset) { _, cell in
-                                Text(cell.rawContent)
-                                    .font(.system(size: 8, weight: rIdx == 0 ? .semibold : .regular))
-                                    .foregroundStyle(rIdx == 0 ? .primary : .secondary)
-                                    .lineLimit(1)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                        }
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2.5)
-                        .background(rIdx == 0 ? Color.primary.opacity(0.07) : Color.clear)
-                    }
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.6)
-                )
-            }
-
-        case .image:
-            if let b64 = block.imageBase64,
-               let data = Data(base64Encoded: b64),
-               let nsImg = NSImage(data: data) {
-                Image(nsImage: nsImg)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-                    .frame(height: 54)
-                    .frame(maxWidth: .infinity)
-                    .clipped()
-                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-            } else {
-                HStack(spacing: 4) {
-                    RoweIcon("photo", size: 9)
-                    Text(block.content.isEmpty ? "Image" : block.content)
-                        .lineLimit(1)
-                }
-                .font(.system(size: 9))
-                .foregroundStyle(.tertiary)
-            }
-
-        default:
-            if block.isSubdocumentBlock {
-                let childTitle = allDocs.first(where: { $0.id == block.subdocumentId })?.displayTitle ?? block.content
-                HStack(spacing: 5) {
-                    RoweIcon(block.textStyle == .pageCard ? "rectangle.on.rectangle" : "doc.plaintext", size: 9.5, weight: .semibold)
-                        .foregroundStyle(block.textStyle == .pageCard ? Color.accentColor : Color.secondary)
-                    Text(childTitle.isEmpty ? "Untitled Page" : childTitle)
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 7)
-                .padding(.vertical, 5)
-                .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(Color.primary.opacity(0.055))
-                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
-                )
-            } else if block.isTask {
-                let state = block.task?.state ?? .pending
-                HStack(alignment: .top, spacing: 5) {
-                    RoweIcon(
-                        state == .completed ? "checkmark.square.fill" : (state == .canceled ? "xmark.square" : "square"),
-                        size: 9.5,
-                        weight: .medium
-                    )
-                    .foregroundStyle(state == .completed ? Color.accentColor : (state == .canceled ? Color.red.opacity(0.8) : Color.secondary))
-                    .padding(.top, 1.5)
-
-                    Text(block.content)
-                        .font(.system(size: 9.8))
-                        .strikethrough(state != .pending, color: state == .canceled ? Color.red.opacity(0.75) : .secondary)
-                        .foregroundStyle(state == .pending ? .primary : .secondary)
-                        .lineLimit(2)
-                }
-            } else if block.decoration == .block || block.decoration == .focus {
-                HStack(spacing: 0) {
-                    Rectangle()
-                        .fill(Color.primary.opacity(0.30))
-                        .frame(width: 2)
-                    Text(block.content)
-                        .font(.system(size: 9.8))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(3)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 5)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.primary.opacity(0.045))
-                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-            } else {
-                let isHeading = block.textStyle == .title || block.textStyle == .subtitle || block.textStyle == .heading || block.textStyle == .strong
-                Text(block.listStyle == .bullet ? "• \(block.content)" : block.content)
-                    .font(.system(size: isHeading ? 11 : 10, weight: isHeading ? .bold : .regular))
-                    .foregroundStyle(isHeading ? .primary : .secondary)
-                    .lineSpacing(1.4)
-                    .lineLimit(isHeading ? 2 : 3)
-            }
+    private func toggleDocumentSelection(_ docId: String, in preview: CraftImportPreview) {
+        if options.preset == .allTasks {
+            options.selectedDocumentIds = [docId]
+            options.preset = .selective
+        } else if options.preset != .selective {
+            options.selectedDocumentIds = Set(preview.documents.map(\.id))
+            options.selectedDocumentIds.remove(docId)
+            options.preset = .selective
+        } else if options.selectedDocumentIds.contains(docId) {
+            options.selectedDocumentIds.remove(docId)
+        } else {
+            options.selectedDocumentIds.insert(docId)
         }
     }
 
@@ -648,183 +483,12 @@ public struct MacCraftImportOnboardingStep: View {
         switch options.preset {
         case .everything: return "Import Everything"
         case .allDocs: return "Import \(preview.totalDocumentCount) Docs"
-        case .allTasks: return "Import \(preview.allTasks.count) Tasks"
+        case .allTasks:
+            let count = preview.totalPendingTasks
+                + (options.includeCompletedTasks ? preview.totalCompletedTasks : 0)
+                + (options.includeCanceledTasks ? preview.totalCanceledTasks : 0)
+            return "Import \(count) Tasks"
         case .selective: return "Import \(options.selectedDocumentIds.count) Selected"
-        }
-    }
-
-    // MARK: - Rich Document Preview Pane
-
-    @ViewBuilder
-    private func documentPreviewPane(_ previewDoc: CraftPreviewDocument) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                if let rootDoc = previewDoc.documents.first {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 8) {
-                            if let f = previewDoc.folderName {
-                                Label(f, systemImage: "folder")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(.secondary)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3)
-                                    .background(Capsule().fill(Color.primary.opacity(0.06)))
-                            }
-                            Text(previewDoc.sourceKind.rawValue)
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(.tertiary)
-                            if previewDoc.subpageCount > 0 {
-                                Label("\(previewDoc.subpageCount) nested", systemImage: "doc.on.doc")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(.secondary)
-                            }
-                            if previewDoc.totalTaskCount > 0 {
-                                Label("\(previewDoc.pendingTaskCount) open · \(previewDoc.completedTaskCount) done · \(previewDoc.canceledTaskCount) crossed", systemImage: "checkmark.circle")
-                                    .font(.system(size: 11, weight: .medium))
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-
-                        Text(rootDoc.displayTitle)
-                            .font(.system(size: 28, weight: .bold, design: .rounded))
-                            .foregroundStyle(.primary)
-
-                        if !rootDoc.tags.isEmpty {
-                            HStack(spacing: 6) {
-                                ForEach(rootDoc.tags, id: \.self) { tag in
-                                    Text("#\(tag)")
-                                        .font(.system(size: 11, weight: .medium))
-                                        .foregroundStyle(.secondary)
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 2)
-                                        .background(Capsule().fill(Color.primary.opacity(0.05)))
-                                }
-                            }
-                        }
-                    }
-
-                    Divider().opacity(0.45)
-
-                    LazyVStack(alignment: .leading, spacing: 9) {
-                        ForEach(rootDoc.blocks) { block in
-                            previewBlockRow(block, allDocs: previewDoc.documents)
-                        }
-                    }
-                }
-            }
-            .padding(.horizontal, 40)
-            .padding(.vertical, 28)
-            .frame(maxWidth: 760, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .center)
-        }
-        .background(Color.primary.opacity(0.02))
-    }
-
-    @ViewBuilder
-    private func previewBlockRow(_ block: Block, allDocs: [RoweDocument]) -> some View {
-        switch block.kind {
-        case .line:
-            Divider().padding(.vertical, 4)
-        case .code:
-            Text(block.content)
-                .font(.system(size: 12, design: .monospaced))
-                .foregroundStyle(.primary)
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.06)))
-        case .image:
-            if let b64 = block.imageBase64,
-               let data = Data(base64Encoded: b64),
-               let img = NSImage(data: data) {
-                Image(nsImage: img)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .frame(maxHeight: 280)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            } else {
-                Label(block.content.isEmpty ? "Image" : block.content, systemImage: "photo")
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(.secondary)
-                    .padding(10)
-                    .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.045)))
-            }
-        case .table:
-            if let table = block.tableData {
-                VStack(spacing: 0) {
-                    ForEach(Array(table.cells.enumerated()), id: \.offset) { rIdx, row in
-                        HStack(spacing: 0) {
-                            ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
-                                Text(cell.rawContent)
-                                    .font(.system(size: 12, weight: rIdx == 0 ? .semibold : .regular))
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(7)
-                            }
-                        }
-                        .background(rIdx == 0 ? Color.primary.opacity(0.06) : Color.clear)
-                    }
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.75))
-            }
-        default:
-            if block.isSubdocumentBlock {
-                let childTitle = allDocs.first(where: { $0.id == block.subdocumentId })?.displayTitle ?? block.content
-                HStack(spacing: 9) {
-                    RoweIcon(block.textStyle == .pageCard ? "rectangle.on.rectangle" : "doc.plaintext", size: 13.5, weight: .semibold)
-                        .foregroundStyle(block.textStyle == .pageCard ? Color.accentColor : Color.secondary)
-                    Text(childTitle.isEmpty ? "Untitled Page" : childTitle)
-                        .font(.system(size: 14, weight: .semibold))
-                    Spacer()
-                    Text(block.textStyle == .pageCard ? "Card" : "Page")
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(.tertiary)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, block.textStyle == .pageCard ? 12 : 8)
-                .background(
-                    RoundedRectangle(cornerRadius: block.textStyle == .pageCard ? 12 : 9, style: .continuous)
-                        .fill(Color.primary.opacity(0.05))
-                        .overlay(RoundedRectangle(cornerRadius: block.textStyle == .pageCard ? 12 : 9, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75))
-                )
-            } else if block.isTask {
-                let state = block.task?.state ?? .pending
-                HStack(alignment: .top, spacing: 9) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 5)
-                            .fill(state == .completed ? Color.accentColor : (state == .canceled ? Color.red.opacity(0.82) : Color.clear))
-                            .frame(width: 16, height: 16)
-                            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(state == .pending ? Color.primary.opacity(0.32) : .clear, lineWidth: 1.25))
-                        if state == .completed {
-                            RoweIcon("checkmark", size: 9.5, weight: .bold).foregroundStyle(.white)
-                        } else if state == .canceled {
-                            RoweIcon("xmark", size: 9, weight: .bold).foregroundStyle(.white)
-                        }
-                    }
-                    .padding(.top, 2)
-                    Text(block.content)
-                        .font(.system(size: 14))
-                        .strikethrough(state != .pending, color: state == .canceled ? Color.red.opacity(0.8) : .secondary)
-                        .foregroundStyle(state == .pending ? .primary : .secondary)
-                }
-                .padding(.leading, CGFloat(block.indentLevel) * 18)
-            } else if !block.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                let fontSize: CGFloat = switch block.textStyle {
-                case .title: 22
-                case .subtitle: 18
-                case .heading: 16
-                case .caption: 12
-                default: 14
-                }
-                let weight: Font.Weight = (block.textStyle == .title || block.textStyle == .subtitle || block.textStyle == .heading || block.textStyle == .strong) ? .semibold : .regular
-                Text(block.listStyle == .bullet ? "•  \(block.content)" : block.content)
-                    .font(.system(size: fontSize, weight: weight))
-                    .foregroundStyle(block.textStyle == .caption ? .secondary : .primary)
-                    .lineSpacing(3)
-                    .padding(.leading, CGFloat(block.indentLevel) * 18)
-                    .padding(block.decoration == .block ? 10 : 0)
-                    .frame(maxWidth: block.decoration == .block ? .infinity : nil, alignment: .leading)
-                    .background(block.decoration == .block ? RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.05)) : nil)
-            }
         }
     }
 
@@ -838,8 +502,14 @@ public struct MacCraftImportOnboardingStep: View {
 
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                Text("All Craft Tasks")
-                    .font(.system(size: 26, weight: .bold, design: .rounded))
+                HStack {
+                    Text("All Craft Tasks")
+                        .font(.system(size: 22, weight: .bold, design: .rounded))
+                    Spacer()
+                    Text("Documents will not be imported in this mode")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
 
                 if preview.allTasks.isEmpty {
                     Text("No tasks detected in this source. If you scanned Craft's local search cache, export your Space as Markdown or TextBundle from Craft to include all pending, tickmarked, and crossed tasks.")
@@ -847,45 +517,50 @@ public struct MacCraftImportOnboardingStep: View {
                         .foregroundStyle(.secondary)
                         .lineSpacing(3)
                 } else {
-                    taskGroupSection("Pending (\(pending.count))", tasks: pending)
+                    taskGroupSection("Pending (\(pending.count))", tasks: Array(pending.prefix(120)), totalCount: pending.count)
                     if options.includeCompletedTasks {
-                        taskGroupSection("Tickmarked / Completed (\(completed.count))", tasks: completed)
+                        taskGroupSection("Tickmarked / Completed (\(completed.count))", tasks: Array(completed.prefix(120)), totalCount: completed.count)
                     }
                     if options.includeCanceledTasks {
-                        taskGroupSection("Crossed / Canceled (\(canceled.count))", tasks: canceled)
+                        taskGroupSection("Crossed / Canceled (\(canceled.count))", tasks: Array(canceled.prefix(120)), totalCount: canceled.count)
                     }
                 }
             }
-            .padding(.horizontal, 40)
-            .padding(.vertical, 28)
-            .frame(maxWidth: 760, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .center)
+            .padding(.horizontal, 28)
+            .padding(.vertical, 22)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(Color.primary.opacity(0.02))
     }
 
     @ViewBuilder
-    private func taskGroupSection(_ title: String, tasks: [CraftPreviewTask]) -> some View {
+    private func taskGroupSection(_ title: String, tasks: [CraftPreviewTask], totalCount: Int) -> some View {
         if !tasks.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 6) {
                 Text(title)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(.secondary)
                 ForEach(tasks) { t in
                     HStack(spacing: 10) {
-                        RoweIcon(t.state == .completed ? "checkmark.circle.fill" : (t.state == .canceled ? "xmark.circle.fill" : "circle"), size: 15)
+                        RoweIcon(t.state == .completed ? "checkmark.circle.fill" : (t.state == .canceled ? "xmark.circle.fill" : "circle"), size: 14)
                             .foregroundStyle(t.state == .completed ? Color.accentColor : (t.state == .canceled ? Color.red.opacity(0.85) : Color.secondary))
                         VStack(alignment: .leading, spacing: 1) {
                             Text(t.content)
-                                .font(.system(size: 13.5))
+                                .font(.system(size: 13))
                                 .strikethrough(t.state != .pending, color: t.state == .canceled ? Color.red.opacity(0.8) : .secondary)
                             if let origin = t.originDocumentTitle, !origin.isEmpty {
-                                Text(origin).font(.system(size: 11)).foregroundStyle(.tertiary)
+                                Text(origin).font(.system(size: 10.5)).foregroundStyle(.tertiary)
                             }
                         }
                         Spacer()
                     }
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 3)
+                }
+                if totalCount > tasks.count {
+                    Text("+ \(totalCount - tasks.count) more tasks will also be imported")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.tertiary)
+                        .padding(.top, 2)
                 }
             }
         }
@@ -899,6 +574,7 @@ public struct MacCraftImportOnboardingStep: View {
             RoweOnboardingMascotView(
                 mood: mascotMood,
                 cursorNormalized: cursorNormalized,
+                cursorState: cursorState,
                 size: 64,
                 reduceAnimations: store.settings.reduceAnimations
             )
@@ -913,7 +589,6 @@ public struct MacCraftImportOnboardingStep: View {
             }
 
             HStack(alignment: .top, spacing: 14) {
-                // Card 1: Local Craft App
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 8) {
                         RoweIcon("internaldrive", size: 15, weight: .semibold)
@@ -978,7 +653,6 @@ public struct MacCraftImportOnboardingStep: View {
                         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75))
                 )
 
-                // Card 2: Export / TextBundle
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 8) {
                         RoweIcon("square.and.arrow.down.on.square", size: 15, weight: .semibold)
@@ -1039,7 +713,7 @@ public struct MacCraftImportOnboardingStep: View {
 
     private func pillToggle(_ title: String, isOn: Binding<Bool>) -> some View {
         Button {
-            withAnimation(.spring(response: 0.25, dampingFraction: 0.78)) {
+            withAnimation(.spring(response: 0.22, dampingFraction: 0.8)) {
                 isOn.wrappedValue.toggle()
             }
         } label: {
@@ -1051,13 +725,13 @@ public struct MacCraftImportOnboardingStep: View {
                     .font(.system(size: 10.5, weight: .semibold))
                     .lineLimit(1)
             }
-            .foregroundStyle(isOn.wrappedValue ? .primary : .secondary)
-            .padding(.horizontal, 9)
+            .foregroundStyle(isOn.wrappedValue ? (colorScheme == .dark ? Color.black : Color.white) : .secondary)
+            .padding(.horizontal, 10)
             .padding(.vertical, 5)
             .background(
                 Capsule()
-                    .fill(Color.primary.opacity(isOn.wrappedValue ? 0.12 : 0.04))
-                    .overlay(Capsule().strokeBorder(Color.primary.opacity(isOn.wrappedValue ? 0.18 : 0.08), lineWidth: 0.75))
+                    .fill(isOn.wrappedValue ? Color.primary.opacity(0.88) : Color.primary.opacity(0.045))
+                    .overlay(Capsule().strokeBorder(Color.primary.opacity(isOn.wrappedValue ? 0.0 : 0.12), lineWidth: 0.75))
             )
             .contentShape(Capsule())
         }
@@ -1070,6 +744,7 @@ public struct MacCraftImportOnboardingStep: View {
             RoweOnboardingMascotView(
                 mood: .celebrating,
                 cursorNormalized: cursorNormalized,
+                cursorState: cursorState,
                 size: 72,
                 reduceAnimations: store.settings.reduceAnimations
             )
@@ -1105,7 +780,8 @@ public struct MacCraftImportOnboardingStep: View {
             await MainActor.run {
                 preview = scanned
                 options.selectedDocumentIds = Set(scanned.documents.map(\.id))
-                selectedPreviewDocId = scanned.documents.first?.id
+                visibleCardLimit = 60
+                recomputeFilteredDocs()
                 isScanning = false
                 onImportStateChanged?(false, false)
             }
@@ -1168,7 +844,8 @@ public struct MacCraftImportOnboardingStep: View {
             await MainActor.run {
                 preview = scanned
                 options.selectedDocumentIds = Set(scanned.documents.map(\.id))
-                selectedPreviewDocId = scanned.documents.first?.id
+                visibleCardLimit = 60
+                recomputeFilteredDocs()
                 isScanning = false
                 onImportStateChanged?(false, false)
             }
@@ -1184,6 +861,357 @@ public struct MacCraftImportOnboardingStep: View {
                 isImporting = false
                 importResult = result
                 onImportStateChanged?(false, true)
+            }
+        }
+    }
+}
+
+// MARK: - Isolated Card View (Zero Sibling Re-Renders on Hover)
+
+private struct CraftImportDocCardView: View {
+    let previewDoc: CraftPreviewDocument
+    let isIncluded: Bool
+    let colorScheme: ColorScheme
+    let onToggle: () -> Void
+
+    @State private var isHovered = false
+    @State private var showHoverPreview = false
+
+    private var cardSurfaceColor: Color {
+        colorScheme == .dark ? Color(white: 0.12) : Color.white
+    }
+
+    private var rootDoc: RoweDocument? { previewDoc.documents.first }
+
+    private var nonEmptyBlocks: [Block] {
+        (rootDoc?.blocks ?? []).filter { blk in
+            switch blk.kind {
+            case .image, .table, .line: return true
+            default:
+                return blk.isSubdocumentBlock
+                    || blk.isTask
+                    || !blk.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }
+        }
+    }
+
+    var body: some View {
+        let blocks = nonEmptyBlocks
+        let previewLines = Array(blocks.prefix(5))
+
+        VStack(alignment: .leading, spacing: 8) {
+            // Title
+            Text(rootDoc?.displayTitle ?? previewDoc.title)
+                .font(.system(size: 14.5, weight: .bold, design: .rounded))
+                .foregroundStyle(.primary)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.trailing, 26)
+
+            // Compact text/block preview (zero sync image decoding!)
+            if previewLines.isEmpty {
+                Text(previewDoc.sourceKind == .localCache ? "No body text in local cache" : "No preview text")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(2)
+            } else {
+                VStack(alignment: .leading, spacing: 3.5) {
+                    ForEach(previewLines) { blk in
+                        compactLine(blk)
+                    }
+                }
+                .frame(maxHeight: 94, alignment: .top)
+                .clipped()
+            }
+
+            Spacer(minLength: 0)
+
+            // Footer badges
+            HStack(spacing: 6) {
+                if !isIncluded {
+                    Text("Excluded")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Color.primary.opacity(0.08)))
+                }
+                if let folder = previewDoc.folderName {
+                    HStack(spacing: 3) {
+                        RoweIcon("folder", size: 9)
+                        Text(folder).lineLimit(1)
+                    }
+                }
+                if previewDoc.subpageCount > 0 {
+                    HStack(spacing: 3) {
+                        RoweIcon("doc.on.doc", size: 9)
+                        Text("\(previewDoc.subpageCount)")
+                    }
+                }
+                if previewDoc.totalTaskCount > 0 {
+                    HStack(spacing: 3) {
+                        RoweIcon("checkmark.circle", size: 9)
+                        Text("\(previewDoc.totalTaskCount)")
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .font(.system(size: 10, weight: .medium))
+            .foregroundStyle(.tertiary)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, minHeight: 148, maxHeight: 176, alignment: .topLeading)
+        .background(cardSurfaceColor)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(
+                    isHovered
+                        ? Color.primary.opacity(0.28)
+                        : (isIncluded ? Color.accentColor.opacity(0.45) : Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.08)),
+                    lineWidth: isHovered ? 1.25 : 0.9
+                )
+        )
+        .overlay(alignment: .topTrailing) {
+            ZStack {
+                if isIncluded {
+                    Circle()
+                        .fill(Color.accentColor)
+                        .frame(width: 20, height: 20)
+                    RoweIcon("checkmark", size: 9.5, weight: .bold)
+                        .foregroundStyle(.white)
+                } else {
+                    Circle()
+                        .strokeBorder(Color.secondary.opacity(0.45), lineWidth: 1.4)
+                        .frame(width: 20, height: 20)
+                }
+            }
+            .padding(11)
+        }
+        .opacity(isIncluded ? 1.0 : 0.42)
+        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .onHover { hovering in
+            isHovered = hovering
+        }
+        .task(id: isHovered) {
+            if isHovered {
+                try? await Task.sleep(for: .milliseconds(320))
+                if !Task.isCancelled && isHovered {
+                    showHoverPreview = true
+                }
+            } else {
+                try? await Task.sleep(for: .milliseconds(160))
+                if !Task.isCancelled && !isHovered {
+                    showHoverPreview = false
+                }
+            }
+        }
+        .onTapGesture {
+            onToggle()
+        }
+        .popover(isPresented: $showHoverPreview, arrowEdge: .trailing) {
+            hoverPreviewContent(blocks: blocks)
+        }
+    }
+
+    @ViewBuilder
+    private func compactLine(_ block: Block) -> some View {
+        switch block.kind {
+        case .line:
+            Rectangle().fill(Color.primary.opacity(0.10)).frame(height: 0.75)
+        case .code:
+            Text(block.content)
+                .font(.system(size: 8.5, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+        case .table:
+            HStack(spacing: 4) {
+                RoweIcon("tablecells", size: 9)
+                Text("Table").lineLimit(1)
+            }
+            .font(.system(size: 9.5))
+            .foregroundStyle(.secondary)
+        case .image:
+            HStack(spacing: 4) {
+                RoweIcon("photo", size: 9)
+                Text(block.content.isEmpty ? "Image" : block.content).lineLimit(1)
+            }
+            .font(.system(size: 9.5))
+            .foregroundStyle(.secondary)
+        default:
+            if block.isSubdocumentBlock {
+                HStack(spacing: 4) {
+                    RoweIcon("doc.plaintext", size: 9)
+                    Text(block.content.isEmpty ? "Nested Page" : block.content).lineLimit(1)
+                }
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundStyle(.secondary)
+            } else if block.isTask {
+                let state = block.task?.state ?? .pending
+                HStack(spacing: 4) {
+                    RoweIcon(state == .completed ? "checkmark.square.fill" : (state == .canceled ? "xmark.square" : "square"), size: 9)
+                        .foregroundStyle(state == .completed ? Color.accentColor : (state == .canceled ? Color.red.opacity(0.8) : .secondary))
+                    Text(block.content)
+                        .font(.system(size: 10))
+                        .strikethrough(state != .pending)
+                        .foregroundStyle(state == .pending ? .primary : .secondary)
+                        .lineLimit(1)
+                }
+            } else {
+                Text(block.content)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func hoverPreviewContent(blocks: [Block]) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(rootDoc?.displayTitle ?? previewDoc.title)
+                        .font(.system(size: 15, weight: .bold, design: .rounded))
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+
+                    HStack(spacing: 6) {
+                        if let folder = previewDoc.folderName {
+                            Text(folder)
+                        }
+                        if previewDoc.subpageCount > 0 {
+                            Text("· \(previewDoc.subpageCount) nested")
+                        }
+                        if previewDoc.totalTaskCount > 0 {
+                            Text("· \(previewDoc.pendingTaskCount) open, \(previewDoc.completedTaskCount) done, \(previewDoc.canceledTaskCount) crossed")
+                        }
+                    }
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                }
+
+                Spacer()
+
+                Button {
+                    onToggle()
+                } label: {
+                    Text(isIncluded ? "Included ✓" : "Excluded")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(isIncluded ? .white : .primary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Capsule().fill(isIncluded ? Color.accentColor : Color.primary.opacity(0.10)))
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(14)
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 0.75)
+            }
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    if blocks.isEmpty {
+                        Text(previewDoc.sourceKind == .localCache
+                             ? "Craft's local cache contains only metadata/title for this document. Export your Space as Markdown or TextBundle from Craft to import its full body and tasks."
+                             : "This document has no body text.")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(.secondary)
+                            .lineSpacing(3)
+                    } else {
+                        ForEach(blocks.prefix(60)) { blk in
+                            popoverBlockRow(blk)
+                        }
+                        if blocks.count > 60 {
+                            Text("+ \(blocks.count - 60) more blocks")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.tertiary)
+                                .padding(.top, 4)
+                        }
+                    }
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .frame(width: 380, height: 420)
+        .onHover { hovering in
+            if hovering {
+                isHovered = true
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func popoverBlockRow(_ block: Block) -> some View {
+        switch block.kind {
+        case .line:
+            Divider().padding(.vertical, 2)
+        case .code:
+            Text(block.content)
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(.primary)
+                .padding(9)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.06)))
+        case .table:
+            if let table = block.tableData {
+                VStack(spacing: 0) {
+                    ForEach(Array(table.cells.prefix(6).enumerated()), id: \.offset) { rIdx, row in
+                        HStack(spacing: 6) {
+                            ForEach(Array(row.prefix(4).enumerated()), id: \.offset) { _, cell in
+                                Text(cell.rawContent)
+                                    .font(.system(size: 10.5, weight: rIdx == 0 ? .semibold : .regular))
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .lineLimit(1)
+                            }
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 4)
+                        .background(rIdx == 0 ? Color.primary.opacity(0.06) : Color.clear)
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 7))
+                .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.7))
+            }
+        case .image:
+            HStack(spacing: 6) {
+                RoweIcon("photo", size: 12).foregroundStyle(.secondary)
+                Text(block.content.isEmpty ? "Image" : block.content)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
+        default:
+            if block.isSubdocumentBlock {
+                let childTitle = previewDoc.documents.first(where: { $0.id == block.subdocumentId })?.displayTitle ?? block.content
+                HStack(spacing: 6) {
+                    RoweIcon(block.textStyle == .pageCard ? "rectangle.on.rectangle" : "doc.plaintext", size: 11.5, weight: .semibold)
+                        .foregroundStyle(block.textStyle == .pageCard ? Color.accentColor : .secondary)
+                    Text(childTitle.isEmpty ? "Untitled Page" : childTitle)
+                        .font(.system(size: 12, weight: .semibold))
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.055)))
+            } else if block.isTask {
+                let state = block.task?.state ?? .pending
+                HStack(alignment: .top, spacing: 7) {
+                    RoweIcon(state == .completed ? "checkmark.square.fill" : (state == .canceled ? "xmark.square" : "square"), size: 12)
+                        .foregroundStyle(state == .completed ? Color.accentColor : (state == .canceled ? Color.red.opacity(0.8) : .secondary))
+                        .padding(.top, 2)
+                    Text(block.content)
+                        .font(.system(size: 12.5))
+                        .strikethrough(state != .pending, color: state == .canceled ? Color.red.opacity(0.8) : .secondary)
+                        .foregroundStyle(state == .pending ? .primary : .secondary)
+                }
+            } else {
+                let isHeading = block.textStyle == .title || block.textStyle == .subtitle || block.textStyle == .heading
+                Text(block.listStyle == .bullet ? "• \(block.content)" : block.content)
+                    .font(.system(size: isHeading ? 13.5 : 12.5, weight: isHeading ? .semibold : .regular))
+                    .foregroundStyle(block.textStyle == .caption ? .secondary : .primary)
+                    .lineSpacing(2)
             }
         }
     }

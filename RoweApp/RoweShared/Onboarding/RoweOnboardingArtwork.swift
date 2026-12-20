@@ -346,12 +346,22 @@ public enum RoweMascotMood: Equatable, Sendable {
     case shyPassword
 }
 
+/// Isolated observable cursor state so 30Hz mouse tracking only redraws the mascot,
+/// never the surrounding onboarding slides or Craft import gallery.
+@MainActor
+@Observable
+public final class OnboardingCursorState {
+    public var normalized: CGPoint = .zero
+    public init() {}
+}
+
 /// Cute ChatGPT-dots inspired monochrome Liquid Glass companion that smoothly follows the user's cursor,
 /// blinks naturally, tilts with parallax, reacts to clicks/taps, and hides its eyes on password fields.
 public struct RoweOnboardingMascotView: View {
     @Environment(\.colorScheme) private var colorScheme
     public var mood: RoweMascotMood
     public var cursorNormalized: CGPoint
+    public var cursorState: OnboardingCursorState?
     public var size: CGFloat
     public var reduceAnimations: Bool
 
@@ -366,19 +376,22 @@ public struct RoweOnboardingMascotView: View {
     public init(
         mood: RoweMascotMood = .curious,
         cursorNormalized: CGPoint = .zero,
+        cursorState: OnboardingCursorState? = nil,
         size: CGFloat = 86,
         reduceAnimations: Bool = false
     ) {
         self.mood = mood
         self.cursorNormalized = cursorNormalized
+        self.cursorState = cursorState
         self.size = size
         self.reduceAnimations = reduceAnimations
     }
 
     private var effectiveLook: CGPoint {
         #if os(macOS)
-        let x = max(-1, min(1, cursorNormalized.x))
-        let y = max(-1, min(1, cursorNormalized.y))
+        let raw = cursorState?.normalized ?? cursorNormalized
+        let x = max(-1, min(1, raw.x))
+        let y = max(-1, min(1, raw.y))
         return CGPoint(x: x, y: y)
         #else
         return idleLook

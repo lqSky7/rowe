@@ -166,4 +166,63 @@ struct CraftImportAndNestedDocsTests {
         #expect(emptyPreview.totalDocumentCount == 0)
         #expect(emptyPreview.diagnosticMessage != nil)
     }
+
+    @MainActor
+    @Test("PlainTextSearch JSON extracts text from string arrays, plainText/textContent block keys, and nested fallbacks")
+    func plainTextSearchFlexibleExtraction() async throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent("craft-pts-flex-\(UUID().uuidString)", isDirectory: true)
+        let ptsDir = tempRoot.appendingPathComponent("PlainTextSearch/space-flex", isDirectory: true)
+        try fm.createDirectory(at: ptsDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        let stringBlocksDoc: [String: Any] = [
+            "id": "pts-str-arr",
+            "title": "String Array Doc",
+            "blocks": ["First line from cache", "Second line from cache"]
+        ]
+        try JSONSerialization.data(withJSONObject: stringBlocksDoc)
+            .write(to: ptsDir.appendingPathComponent("str_arr.json"))
+
+        let altBlockKeysDoc: [String: Any] = [
+            "id": "pts-alt-keys",
+            "title": "Alt Keys Doc",
+            "blocks": [
+                ["type": "text", "plainText": "Body via plainText"],
+                ["type": "text", "textContent": "Body via textContent"]
+            ]
+        ]
+        try JSONSerialization.data(withJSONObject: altBlockKeysDoc)
+            .write(to: ptsDir.appendingPathComponent("alt_keys.json"))
+
+        let fallbackDoc: [String: Any] = [
+            "id": "pts-fallback",
+            "title": "Fallback Doc",
+            "blocks": [
+                ["id": "11111111-2222-3333-4444-555555555555", "type": "unknown"]
+            ],
+            "indexedPayload": [
+                "sections": ["Recovered paragraph from nested cache"]
+            ]
+        ]
+        try JSONSerialization.data(withJSONObject: fallbackDoc)
+            .write(to: ptsDir.appendingPathComponent("fallback.json"))
+
+        let store = makeTempStore()
+        let service = CraftImportService()
+        let preview = await service.scan(urls: [tempRoot], spaceId: store.space.id)
+
+        #expect(preview.totalDocumentCount == 3)
+        let byTitle = Dictionary(uniqueKeysWithValues: preview.documents.map { ($0.title, $0) })
+
+        let strDoc = try #require(byTitle["String Array Doc"])
+        #expect(strDoc.documents.first?.blocks.contains(where: { $0.content.contains("First line from cache") }) == true)
+
+        let altDoc = try #require(byTitle["Alt Keys Doc"])
+        #expect(altDoc.documents.first?.blocks.contains(where: { $0.content.contains("Body via plainText") }) == true)
+        #expect(altDoc.documents.first?.blocks.contains(where: { $0.content.contains("Body via textContent") }) == true)
+
+        let fbDoc = try #require(byTitle["Fallback Doc"])
+        #expect(fbDoc.documents.first?.blocks.contains(where: { $0.content.contains("Recovered paragraph from nested cache") }) == true)
+    }
 }

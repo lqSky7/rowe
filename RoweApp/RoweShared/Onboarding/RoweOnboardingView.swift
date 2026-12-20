@@ -74,11 +74,12 @@ public struct RoweOnboardingView: View {
     @State private var password: String = ""
     @State private var notificationsGranted = false
     @State private var screenTimeGranted = false
-    @State private var cursorNormalized: CGPoint = .zero
+    @State private var cursorState = OnboardingCursorState()
     @State private var craftImportBusy = false
     @State private var craftImportDone = false
     #if os(macOS)
     @State private var mouseMonitor: Any? = nil
+    @State private var lastCursorUpdateTime: TimeInterval = 0
     #endif
     #if os(iOS)
     @State private var completionCtaFrame: CGRect = .zero
@@ -326,7 +327,7 @@ public struct RoweOnboardingView: View {
                         #if os(macOS)
                         MacCraftImportOnboardingStep(
                             store: store,
-                            cursorNormalized: cursorNormalized,
+                            cursorState: cursorState,
                             onImportStateChanged: { isBusy, isDone in
                                 craftImportBusy = isBusy
                                 craftImportDone = isDone
@@ -467,14 +468,21 @@ public struct RoweOnboardingView: View {
     private func installMouseMonitor() {
         guard mouseMonitor == nil else { return }
         mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { event in
+            let now = ProcessInfo.processInfo.systemUptime
+            guard now - lastCursorUpdateTime >= 0.033 else { return event }
             if let window = event.window ?? NSApp.keyWindow {
                 let pt = event.locationInWindow
                 let w = max(1, window.frame.width)
                 let h = max(1, window.frame.height)
                 let nx = (pt.x / w) * 2.0 - 1.0
                 let ny = -((pt.y / h) * 2.0 - 1.0)
-                Task { @MainActor in
-                    cursorNormalized = CGPoint(x: nx, y: ny)
+                let prev = cursorState.normalized
+                if abs(nx - prev.x) < 0.015 && abs(ny - prev.y) < 0.015 {
+                    return event
+                }
+                lastCursorUpdateTime = now
+                MainActor.assumeIsolated {
+                    cursorState.normalized = CGPoint(x: nx, y: ny)
                 }
             }
             return event
@@ -531,7 +539,7 @@ public struct RoweOnboardingView: View {
             HStack(spacing: 14) {
                 RoweOnboardingMascotView(
                     mood: currentMascotMood,
-                    cursorNormalized: cursorNormalized,
+                    cursorState: cursorState,
                     size: 46,
                     reduceAnimations: store.settings.reduceAnimations
                 )
@@ -559,7 +567,7 @@ public struct RoweOnboardingView: View {
         VStack(spacing: 20) {
             RoweOnboardingMascotView(
                 mood: currentMascotMood,
-                cursorNormalized: cursorNormalized,
+                cursorState: cursorState,
                 size: 80,
                 reduceAnimations: store.settings.reduceAnimations
             )
@@ -780,7 +788,7 @@ public struct RoweOnboardingView: View {
         VStack(spacing: 16) {
             RoweOnboardingMascotView(
                 mood: currentMascotMood,
-                cursorNormalized: cursorNormalized,
+                cursorState: cursorState,
                 size: 70,
                 reduceAnimations: store.settings.reduceAnimations
             )

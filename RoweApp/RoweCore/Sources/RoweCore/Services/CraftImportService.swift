@@ -114,6 +114,13 @@ public struct CraftImportPreview: Sendable {
     public let standaloneTasks: [CraftPreviewTask]
     public let diagnosticMessage: String?
 
+    public let totalDocumentCount: Int
+    public let totalNestedPageCount: Int
+    public let allTasks: [CraftPreviewTask]
+    public let totalPendingTasks: Int
+    public let totalCompletedTasks: Int
+    public let totalCanceledTasks: Int
+
     public init(
         sourceDescription: String,
         localAccessStatus: CraftLocalAccessStatus,
@@ -128,14 +135,16 @@ public struct CraftImportPreview: Sendable {
         self.documents = documents
         self.standaloneTasks = standaloneTasks
         self.diagnosticMessage = diagnosticMessage
-    }
 
-    public var totalDocumentCount: Int { documents.count }
-    public var totalNestedPageCount: Int { documents.reduce(0) { $0 + $1.subpageCount } }
+        self.totalDocumentCount = documents.count
+        self.totalNestedPageCount = documents.reduce(0) { $0 + $1.subpageCount }
 
-    public var allTasks: [CraftPreviewTask] {
         var seen: Set<String> = []
         var result: [CraftPreviewTask] = []
+        var pendingCount = 0
+        var completedCount = 0
+        var canceledCount = 0
+
         for doc in documents {
             for rDoc in doc.documents {
                 for b in rDoc.blocks where b.isTask {
@@ -156,6 +165,11 @@ public struct CraftImportPreview: Sendable {
                                 originDocumentId: rDoc.id,
                                 originDocumentTitle: t.originDocumentTitle ?? rDoc.title
                             ))
+                            switch t.state {
+                            case .pending: pendingCount += 1
+                            case .completed: completedCount += 1
+                            case .canceled: canceledCount += 1
+                            }
                         }
                     }
                 }
@@ -163,13 +177,17 @@ public struct CraftImportPreview: Sendable {
         }
         for t in standaloneTasks where seen.insert(t.externalId).inserted {
             result.append(t)
+            switch t.state {
+            case .pending: pendingCount += 1
+            case .completed: completedCount += 1
+            case .canceled: canceledCount += 1
+            }
         }
-        return result
+        self.allTasks = result
+        self.totalPendingTasks = pendingCount
+        self.totalCompletedTasks = completedCount
+        self.totalCanceledTasks = canceledCount
     }
-
-    public var totalPendingTasks: Int { allTasks.filter { $0.state == .pending }.count }
-    public var totalCompletedTasks: Int { allTasks.filter { $0.state == .completed }.count }
-    public var totalCanceledTasks: Int { allTasks.filter { $0.state == .canceled }.count }
 }
 
 public struct CraftImportResult: Sendable, Hashable {
@@ -556,12 +574,12 @@ public actor CraftImportService {
         let folderName = isInternalContainerFolderName(rawFolderName) ? nil : rawFolderName
         let modDate = parseAnyDate(json["modificationDate"] ?? json["updatedAt"]) ?? Date()
 
-        if json["subBlocks"] != nil || json["blocks"] != nil {
+        if json["subBlocks"] != nil || json["blocks"] != nil || json["children"] != nil || json["items"] != nil {
             var normalized = json
-            if normalized["subBlocks"] == nil, let blocksArr = normalized["blocks"] {
-                normalized["subBlocks"] = blocksArr
+            if normalized["subBlocks"] == nil {
+                normalized["subBlocks"] = normalized["blocks"] ?? normalized["children"] ?? normalized["items"]
             }
-            return parseCraftJSONTree(
+            if let parsed = parseCraftJSONTree(
                 root: normalized,
                 spaceId: spaceId,
                 folderName: folderName,
@@ -570,13 +588,31 @@ public actor CraftImportService {
                 assetBaseURL: fileURL.deletingLastPathComponent(),
                 updatedAt: modDate,
                 sourceKind: .localCache
-            )
+            ) {
+                return parsed
+            }
         }
 
-        let markdown = (json["markdown"] as? String)
+        let topLevelText = (json["markdown"] as? String)
             ?? (json["content"] as? String)
             ?? (json["plainText"] as? String)
+            ?? (json["text"] as? String)
+            ?? (json["searchText"] as? String)
+            ?? (json["body"] as? String)
+            ?? (json["indexedText"] as? String)
+            ?? (json["fullText"] as? String)
+            ?? (json["documentText"] as? String)
+            ?? (json["searchableText"] as? String)
             ?? ""
+
+        var markdown = topLevelText
+        if markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let extracted = extractMeaningfulStrings(from: json, excludingTitle: title)
+            if !extracted.isEmpty {
+                markdown = extracted.joined(separator: "\n")
+            }
+        }
+
         guard !markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !title.isEmpty else {
             return nil
         }
@@ -593,6 +629,45 @@ public actor CraftImportService {
             tags: tags,
             isDailyNoteOverride: isDaily
         )
+    }
+
+    private func extractMeaningfulStrings(from node: Any, excludingTitle title: String) -> [String] {
+        let skippedKeys: Set<String> = [
+            "id", "documentid", "spaceid", "folderid", "title", "type", "entitytype",
+            "tags", "url", "icon", "color", "hash", "checksum", "modificationdate",
+            "createdat", "updatedat", "isdailynote", "foldername", "version", "schemaversion",
+            "blockid", "parentid", "styleattributes", "liststyle", "textstyle", "language", "source"
+        ]
+        var lines: [String] = []
+        var seen: Set<String> = []
+        let lowerTitle = title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+
+        func walk(_ value: Any, key: String?) {
+            if let k = key?.lowercased(), skippedKeys.contains(k) {
+                return
+            }
+            if let str = value as? String {
+                let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty, trimmed.lowercased() != lowerTitle else { return }
+                // Skip pure UUIDs / hex hashes
+                if trimmed.range(of: #"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"#, options: .regularExpression) != nil {
+                    return
+                }
+                if trimmed.count >= 24 && trimmed.range(of: #"^[0-9a-fA-F]+$"#, options: .regularExpression) != nil {
+                    return
+                }
+                if seen.insert(trimmed).inserted {
+                    lines.append(trimmed)
+                }
+            } else if let arr = value as? [Any] {
+                for item in arr { walk(item, key: nil) }
+            } else if let dict = value as? [String: Any] {
+                for (k, v) in dict { walk(v, key: k) }
+            }
+        }
+
+        walk(node, key: nil)
+        return lines
     }
 
     // MARK: - SQLite Safe Reader (Copies DB + WAL/SHM to Temp Dir)
@@ -763,7 +838,16 @@ public actor CraftImportService {
         updatedAt: Date,
         sourceKind: CraftPreviewSourceKind
     ) -> CraftPreviewDocument? {
-        guard let subBlocks = (root["subBlocks"] as? [[String: Any]]) ?? (root["content"] as? [[String: Any]]) else {
+        let rawSubBlockSource = root["subBlocks"] ?? root["blocks"] ?? root["children"] ?? root["items"] ?? root["content"]
+        var subBlocks: [[String: Any]] = []
+        if let dictArr = rawSubBlockSource as? [[String: Any]] {
+            subBlocks = dictArr
+        } else if let stringArr = rawSubBlockSource as? [String] {
+            subBlocks = stringArr.compactMap { line in
+                let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                return trimmed.isEmpty ? nil : ["type": "text", "content": trimmed]
+            }
+        } else {
             return nil
         }
 
@@ -785,7 +869,17 @@ public actor CraftImportService {
                 let styleDict = raw["styleAttributes"] as? [String: Any]
                 let props = raw["properties"] as? [String: Any]
                 let indent = max(0, min((styleDict?["indentationLevel"] as? Int) ?? 0, 8))
-                let content = (raw["content"] as? String) ?? (raw["text"] as? String) ?? (raw["markdown"] as? String) ?? ""
+                let content = (raw["content"] as? String)
+                    ?? (raw["plainText"] as? String)
+                    ?? (raw["text"] as? String)
+                    ?? (raw["textContent"] as? String)
+                    ?? (raw["markdown"] as? String)
+                    ?? (raw["body"] as? String)
+                    ?? (raw["value"] as? String)
+                    ?? (raw["snippet"] as? String)
+                    ?? (raw["rawText"] as? String)
+                    ?? (raw["title"] as? String)
+                    ?? ""
 
                 if typeStr == "line" || typeStr == "horizontalrule" {
                     blocks.append(Block(documentId: ownerDocId, kind: .line, content: "---", indentLevel: indent))
@@ -830,7 +924,12 @@ public actor CraftImportService {
 
                 let rawTextStyle = (styleDict?["textStyle"] as? String) ?? ""
                 let isPageOrCard = rawTextStyle == "pageRegular" || rawTextStyle == "pageCard" || typeStr == "page" || typeStr == "card"
-                let nestedChildren = (raw["subBlocks"] as? [[String: Any]]) ?? (raw["content"] as? [[String: Any]]) ?? []
+                let nestedChildren = (raw["subBlocks"] as? [[String: Any]])
+                    ?? (raw["blocks"] as? [[String: Any]])
+                    ?? (raw["children"] as? [[String: Any]])
+                    ?? (raw["items"] as? [[String: Any]])
+                    ?? (raw["content"] as? [[String: Any]])
+                    ?? []
 
                 if isPageOrCard {
                     let childDocId = UUID().uuidString
@@ -937,9 +1036,13 @@ public actor CraftImportService {
             return blocks
         }
 
-        var rootBlocks = buildBlocks(from: subBlocks, ownerDocId: rootDocId, ownerTitle: title)
-        if rootBlocks.isEmpty {
-            rootBlocks = [Block(documentId: rootDocId, content: "")]
+        let rootBlocks = buildBlocks(from: subBlocks, ownerDocId: rootDocId, ownerTitle: title)
+        let hasMeaningfulContent = rootBlocks.contains { blk in
+            blk.kind == .image || blk.kind == .table || blk.isSubdocumentBlock
+                || !blk.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        if !hasMeaningfulContent && allDocs.isEmpty {
+            return nil
         }
 
         let rootDoc = RoweDocument(
