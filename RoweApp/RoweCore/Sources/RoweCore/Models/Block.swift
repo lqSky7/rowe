@@ -1,5 +1,43 @@
 import Foundation
 
+public enum PageCardLayout: String, Codable, CaseIterable, Sendable {
+    case regular
+    case small
+    case card
+    case embed
+}
+
+public struct PageCardStyle: Codable, Hashable, Sendable {
+    public var layout: PageCardLayout
+    public var accentHex: String?
+    public var coverImageBase64: String?
+    public var iconName: String?
+
+    public init(
+        layout: PageCardLayout = .card,
+        accentHex: String? = nil,
+        coverImageBase64: String? = nil,
+        iconName: String? = nil
+    ) {
+        self.layout = layout
+        self.accentHex = accentHex
+        self.coverImageBase64 = coverImageBase64
+        self.iconName = iconName
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case layout, accentHex, coverImageBase64, iconName
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        layout = try c.decodeIfPresent(PageCardLayout.self, forKey: .layout) ?? .card
+        accentHex = try c.decodeIfPresent(String.self, forKey: .accentHex)
+        coverImageBase64 = try c.decodeIfPresent(String.self, forKey: .coverImageBase64)
+        iconName = try c.decodeIfPresent(String.self, forKey: .iconName)
+    }
+}
+
 /// Mirrors Craft's recovered v2BlockModelType kinds.
 public enum BlockKind: String, Codable, CaseIterable, Sendable {
     case text
@@ -472,6 +510,8 @@ public struct Block: Identifiable, Codable, Hashable, Sendable {
     public var tableData: TableData?
     public var collectionData: CollectionData?
     public var subblocks: [Block]
+    public var subdocumentId: String?
+    public var pageCardStyle: PageCardStyle?
     public var updatedAt: Date
     public var deletedAt: Date?
     public var sortOrder: Double?
@@ -507,6 +547,8 @@ public struct Block: Identifiable, Codable, Hashable, Sendable {
         tableData: TableData? = nil,
         collectionData: CollectionData? = nil,
         subblocks: [Block] = [],
+        subdocumentId: String? = nil,
+        pageCardStyle: PageCardStyle? = nil,
         updatedAt: Date = Date(),
         deletedAt: Date? = nil,
         sortOrder: Double? = nil
@@ -541,6 +583,8 @@ public struct Block: Identifiable, Codable, Hashable, Sendable {
         self.tableData = tableData
         self.collectionData = collectionData
         self.subblocks = subblocks
+        self.subdocumentId = subdocumentId
+        self.pageCardStyle = pageCardStyle
         self.updatedAt = updatedAt
         self.deletedAt = deletedAt
         self.sortOrder = sortOrder
@@ -552,7 +596,7 @@ public struct Block: Identifiable, Codable, Hashable, Sendable {
         case isBold, isItalic, isStrikethrough, isInlineCode, isToggleExpanded
         case separatorStyle, codeLanguage, urlString, fileName
         case imageBase64, audioBase64, audioDurationSeconds, audioWaveformSamples
-        case task, tableData, collectionData, subblocks, updatedAt, deletedAt, sortOrder
+        case task, tableData, collectionData, subblocks, subdocumentId, pageCardStyle, updatedAt, deletedAt, sortOrder
     }
 
     public init(from decoder: Decoder) throws {
@@ -588,6 +632,8 @@ public struct Block: Identifiable, Codable, Hashable, Sendable {
         tableData = try c.decodeIfPresent(TableData.self, forKey: .tableData)
         collectionData = try c.decodeIfPresent(CollectionData.self, forKey: .collectionData)
         subblocks = try c.decodeIfPresent([Block].self, forKey: .subblocks) ?? []
+        subdocumentId = try c.decodeIfPresent(String.self, forKey: .subdocumentId)
+        pageCardStyle = try c.decodeIfPresent(PageCardStyle.self, forKey: .pageCardStyle)
         updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
         deletedAt = try c.decodeIfPresent(Date.self, forKey: .deletedAt)
         sortOrder = try c.decodeIfPresent(Double.self, forKey: .sortOrder)
@@ -620,6 +666,10 @@ public struct Block: Identifiable, Codable, Hashable, Sendable {
         listStyle == .todo || task != nil
     }
 
+    public var isSubdocumentBlock: Bool {
+        textStyle == .pageRegular || textStyle == .pageCard || subdocumentId != nil
+    }
+
     public var isEditableTextBlock: Bool {
         kind == .text && textStyle != .pageRegular && textStyle != .pageCard
     }
@@ -649,6 +699,7 @@ public struct Block: Identifiable, Codable, Hashable, Sendable {
         tableData = nil
         collectionData = nil
         subblocks = []
+        pageCardStyle = nil
         if var t = task {
             t.attachedImagesBase64 = []
             t.notes = ""
@@ -694,6 +745,8 @@ public struct Block: Identifiable, Codable, Hashable, Sendable {
               collectionData == other.collectionData,
               (deletedAt == nil) == (other.deletedAt == nil),
               sortOrder == other.sortOrder,
+              subdocumentId == other.subdocumentId,
+              pageCardStyle == other.pageCardStyle,
               subblocks.count == other.subblocks.count else {
             return false
         }

@@ -98,7 +98,16 @@ struct IOSAllDocsView: View {
     }
 
     private var filteredDocs: [RoweDocument] {
-        var list = store.visibleDocuments.filter { $0.isTrashed == isTrashMode && (isTrashMode || !$0.isClassDocument) }
+        let visible = store.visibleDocuments
+        let trashedIds = isTrashMode ? Set(visible.lazy.filter(\.isTrashed).map(\.id)) : []
+        var list = visible.filter { doc in
+            guard doc.isTrashed == isTrashMode else { return false }
+            if isTrashMode {
+                if !doc.isSubdocument { return true }
+                return doc.parentDocumentId.map { !trashedIds.contains($0) } ?? true
+            }
+            return !doc.isClassDocument && !doc.isSubdocument
+        }
         if let folderId {
             list = list.filter { $0.folderId == folderId }
         }
@@ -684,6 +693,7 @@ struct IOSAllDocsView: View {
         let ink = doc.style.textColorHex.map(Color.init(hex:)) ?? (colorScheme == .dark ? Color(hex: "#F2F3F5") : Color(hex: "#1C1E22"))
         let isPicked = selectedIds.contains(doc.id)
         let isDropTarget = dropTargetDocId == doc.id
+        let subCount = isTrashMode ? 0 : store.subdocumentCount(for: doc.id)
 
         return Button { handleTap(doc) } label: {
             ZStack(alignment: .topTrailing) {
@@ -719,9 +729,24 @@ struct IOSAllDocsView: View {
                             Text(doc.previewSnippet)
                                 .font(.system(size: 12.5))
                                 .foregroundStyle(ink.opacity(0.70))
-                                .lineLimit(5)
+                                .lineLimit(subCount > 0 ? 4 : 5)
                                 .multilineTextAlignment(.leading)
                             Spacer(minLength: 0)
+                            if subCount > 0 {
+                                HStack {
+                                    Spacer(minLength: 0)
+                                    HStack(spacing: 3) {
+                                        RoweIcon("doc.on.doc", size: 10, weight: .medium)
+                                        Text("\(subCount)")
+                                            .font(.system(size: 11, weight: .semibold))
+                                            .monospacedDigit()
+                                    }
+                                    .foregroundStyle(ink.opacity(0.68))
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 3)
+                                    .background(Capsule().fill(ink.opacity(0.08)))
+                                }
+                            }
                         }
                     }
                     .padding(14)
@@ -872,6 +897,7 @@ struct IOSAllDocsView: View {
     private func listRow(_ doc: RoweDocument, in docs: [RoweDocument]) -> some View {
         let isPicked = selectedIds.contains(doc.id)
         let isDropTarget = dropTargetDocId == doc.id
+        let subCount = isTrashMode ? 0 : store.subdocumentCount(for: doc.id)
 
         return Button { handleTap(doc) } label: {
             HStack(spacing: 12) {
@@ -898,6 +924,18 @@ struct IOSAllDocsView: View {
                         .lineLimit(1)
                 }
                 Spacer()
+                if subCount > 0 {
+                    HStack(spacing: 3) {
+                        RoweIcon("doc.on.doc", size: 10, weight: .medium)
+                        Text("\(subCount)")
+                            .font(.system(size: 11, weight: .semibold))
+                            .monospacedDigit()
+                    }
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(Color.primary.opacity(0.07)))
+                }
                 Text(doc.updatedAt.craftRelativeString)
                     .font(.system(size: 12.5))
                     .foregroundStyle(.secondary)

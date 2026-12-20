@@ -26,7 +26,7 @@ struct WorkspaceSidebarView: View {
     }
 
     private var activeVisibleDocs: [RoweDocument] {
-        store.visibleDocuments.filter { !$0.isTrashed && !$0.isClassDocument }
+        store.visibleDocuments.filter { !$0.isTrashed && !$0.isClassDocument && !$0.isSubdocument }
     }
 
     var body: some View {
@@ -607,26 +607,6 @@ struct WorkspaceSidebarView: View {
             } isTargeted: { targeted in
                 dropHighlightTarget = targeted ? "trash" : (dropHighlightTarget == "trash" ? nil : dropHighlightTarget)
             }
-
-            Button {
-                HapticsManager.shared.tap()
-                let panel = NSOpenPanel()
-                panel.title = "Import from Craft or Markdown"
-                panel.canChooseFiles = true
-                panel.canChooseDirectories = true
-                panel.allowsMultipleSelection = true
-                if panel.runModal() == .OK, !panel.urls.isEmpty {
-                    let urls = panel.urls
-                    Task { _ = await store.importCraftExport(from: urls) }
-                }
-            } label: {
-                RoweKineticIcon("square.and.arrow.down", size: 13, trigger: rowTriggers["util-import", default: 0], reduceMotion: reduceMotion)
-                    .foregroundStyle(.secondary)
-                    .padding(5)
-            }
-            .buttonStyle(.plain)
-            .help("Import from Craft / Markdown")
-            .onHover { if $0 { rowTriggers["util-import", default: 0] += 1 } }
 
             Button {
                 HapticsManager.shared.tap()

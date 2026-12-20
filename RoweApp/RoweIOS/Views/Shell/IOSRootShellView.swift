@@ -1257,7 +1257,18 @@ private struct IOSRouteDestinationView: View {
         case .document(let docId):
             Group {
                 if let doc = store.document(for: docId) {
-                    IOSDocumentEditorView(store: store, document: doc)
+                    IOSDocumentEditorView(
+                        store: store,
+                        document: doc,
+                        onOpenDocument: { targetId in
+                            store.navigate(to: .document(targetId))
+                            if let existingIdx = path.lastIndex(of: .document(targetId)) {
+                                path = Array(path.prefix(existingIdx + 1))
+                            } else {
+                                path.append(.document(targetId))
+                            }
+                        }
+                    )
                         .onAppear {
                             store.ensureDailyClassPageIfNeeded(docId: docId)
                         }

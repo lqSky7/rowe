@@ -45,8 +45,26 @@ public actor ExportServiceActor {
                             lines.append(row.map(\.rawContent).joined(separator: "\t"))
                         }
                     }
+                case .url:
+                    let title = b.content.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let url = b.urlString ?? ""
+                    lines.append(indent + (title.isEmpty ? url : "\(title) (\(url))"))
+                case .objectList:
+                    if let col = b.collectionData {
+                        lines.append(indent + col.title)
+                        for row in col.rows {
+                            let vals = col.columns.map { row.values[$0.id] ?? "" }
+                            lines.append(indent + vals.joined(separator: "\t"))
+                        }
+                    }
+                case .file, .video, .drawing, .object, .whiteboard:
+                    let label = b.fileName ?? b.content
+                    lines.append(indent + "[\(b.kind.rawValue.capitalized): \(label.isEmpty ? b.kind.rawValue : label)]")
                 default:
-                    if b.listStyle == .todo, let task = b.task {
+                    if b.isSubdocumentBlock {
+                        let subTitle = b.content.trimmingCharacters(in: .whitespacesAndNewlines)
+                        lines.append(indent + "[Page: \(subTitle.isEmpty ? "Untitled Page" : subTitle)]")
+                    } else if b.listStyle == .todo, let task = b.task {
                         var tags: [String] = []
                         if task.isEffectivelyPinned() { tags.append("Pinned") }
                         if task.isTeamsTask { tags.append("Teams") }
@@ -502,7 +520,36 @@ public actor ExportServiceActor {
                         }
                     }
                 }
+            case .url:
+                let title = block.content.trimmingCharacters(in: .whitespacesAndNewlines)
+                let url = block.urlString ?? ""
+                lines.append(indent + (title.isEmpty ? url : "[\(title)](\(url))"))
+            case .objectList:
+                if let col = block.collectionData {
+                    lines.append(indent + "### \(col.title)")
+                    if !col.columns.isEmpty {
+                        lines.append(indent + "| " + col.columns.map(\.title).joined(separator: " | ") + " |")
+                        lines.append(indent + "| " + col.columns.map { _ in "---" }.joined(separator: " | ") + " |")
+                        for row in col.rows {
+                            let vals = col.columns.map { row.values[$0.id] ?? "" }
+                            lines.append(indent + "| " + vals.joined(separator: " | ") + " |")
+                        }
+                    }
+                }
+            case .file, .video, .drawing, .object, .whiteboard:
+                let label = block.fileName ?? block.content
+                lines.append(indent + "[\(block.kind.rawValue.capitalized): \(label.isEmpty ? block.kind.rawValue : label)]")
             default:
+                if block.isSubdocumentBlock {
+                    let subTitle = block.content.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let titleText = subTitle.isEmpty ? "Untitled Page" : subTitle
+                    if let subId = block.subdocumentId {
+                        lines.append(indent + "- [\(titleText)](rowe://doc/\(subId))")
+                    } else {
+                        lines.append(indent + "## \(titleText)")
+                    }
+                    continue
+                }
                 var prefix = ""
                 if block.decoration == .focus { prefix += "> " }
                 switch block.textStyle {

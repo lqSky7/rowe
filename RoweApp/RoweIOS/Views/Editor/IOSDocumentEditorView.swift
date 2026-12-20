@@ -15,6 +15,7 @@ struct IOSDocumentEditorView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Bindable var store: WorkspaceStore
     let document: RoweDocument
+    var onOpenDocument: ((String) -> Void)? = nil
 
     private final class IOSScrollStateBox {
         var currentScrollY: Double = 0
@@ -499,6 +500,63 @@ struct IOSDocumentEditorView: View {
         .tint(.primary)
     }
 
+    private func navigateToDocument(_ docId: String) {
+        IOSHaptics.shared.tap()
+        IOSKeyboard.dismiss()
+        store.navigate(to: .document(docId))
+        onOpenDocument?(docId)
+    }
+
+    private func insertSubdocument(style: BlockTextStyle) {
+        let anchorId = focusedBlockId ?? store.activeBlockId ?? visibleBlocks.last?.id
+        if let child = store.createSubdocument(
+            in: document.id,
+            afterBlockId: anchorId,
+            style: style,
+            title: "",
+            openImmediately: true
+        ) {
+            onOpenDocument?(child.id)
+        }
+    }
+
+    private func convertSlashTargetToSubdocument(style: BlockTextStyle) {
+        stripTrailingSlash()
+        guard let id = slashTargetBlockId ?? store.activeBlockId else { return }
+        let isEmpty = store.document(for: document.id)?.blocks.first(where: { $0.id == id })?.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true
+        if let child = store.convertBlockToSubdocument(
+            docId: document.id,
+            blockId: id,
+            style: style,
+            openImmediately: isEmpty
+        ), isEmpty {
+            onOpenDocument?(child.id)
+        }
+    }
+
+    private func convertTargetBlocksToSubdocument(style: BlockTextStyle) {
+        let targets: [String] = store.selectedBlockIds.isEmpty
+            ? ((store.activeBlockId ?? visibleBlocks.first?.id).map { [$0] } ?? [])
+            : visibleBlocks.filter { store.selectedBlockIds.contains($0.id) }.map(\.id)
+        guard !targets.isEmpty else { return }
+        let shouldOpen = targets.count == 1 && (store.document(for: document.id)?.blocks.first(where: { $0.id == targets[0] })?.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        if shouldOpen {
+            isBlockSelectionMode = false
+            store.clearBlockSelection()
+        }
+        for id in targets {
+            let openThis = shouldOpen && id == targets[0]
+            if let child = store.convertBlockToSubdocument(
+                docId: document.id,
+                blockId: id,
+                style: style,
+                openImmediately: openThis
+            ), openThis {
+                onOpenDocument?(child.id)
+            }
+        }
+    }
+
     private func quickInsertBlock(
         kind: BlockKind = .text,
         textStyle: BlockTextStyle = .body,
@@ -699,6 +757,8 @@ struct IOSDocumentEditorView: View {
 
                         VStack(alignment: .leading, spacing: 8) {
                             if segIdx == 0 {
+                                breadcrumbBar
+
                                 TextField(
                                     "Page Title",
                                     text: Binding(
@@ -730,11 +790,15 @@ struct IOSDocumentEditorView: View {
 
                             VStack(alignment: .leading, spacing: 1) {
                                 ForEach(segment.blocks) { block in
+                                    let childDoc = block.isSubdocumentBlock ? block.subdocumentId.flatMap { store.document(for: $0) } : nil
+                                    let childSubCount = childDoc.map { store.subdocumentCount(for: $0.id) } ?? 0
                                     IOSBlockRowView(
                                         store: store,
                                         documentId: document.id,
                                         documentStyle: document.style,
                                         block: block,
+                                        childDocument: childDoc,
+                                        childSubdocCount: childSubCount,
                                         listNumberIndex: listNumbers[block.id] ?? 1,
                                         isSingleBlockDoc: isSingleBlockDoc,
                                         isSelected: selectedIds.contains(block.id),
@@ -786,6 +850,9 @@ struct IOSDocumentEditorView: View {
                                         onPreviewImage: { b64 in
                                             previewImageBlockId = block.id
                                             previewImageBase64 = b64
+                                        },
+                                        onOpenSubdocument: { childId in
+                                            navigateToDocument(childId)
                                         },
                                         imageSharedNamespace: imageSharedNS
                                     )
@@ -1038,6 +1105,12 @@ struct IOSDocumentEditorView: View {
             },
             IOSSlashCommandItem(id: "card", title: "Block Card", icon: "rectangle.inset.filled", keywords: "block card box") {
                 applySlashBlockEdit { $0.decoration = .block }
+            },
+            IOSSlashCommandItem(id: "page", title: "Page", icon: "doc.plaintext", keywords: "page subpage nested child doc") {
+                convertSlashTargetToSubdocument(style: .pageRegular)
+            },
+            IOSSlashCommandItem(id: "pagecard", title: "Card", icon: "rectangle.on.rectangle", keywords: "card nested subpage box") {
+                convertSlashTargetToSubdocument(style: .pageCard)
             },
             IOSSlashCommandItem(id: "table", title: "Table", icon: "tablecells", keywords: "table grid spreadsheet formula") {
                 stripTrailingSlash()
@@ -1429,8 +1502,14 @@ struct IOSDocumentEditorView: View {
             docInsertGridTile("Code", icon: "chevron.left.forwardslash.chevron.right") {
                 quickInsertBlock(kind: .code)
             }
-            docInsertGridTile("Card", icon: "rectangle.portrait.on.rectangle.portrait") {
+            docInsertGridTile("Box", icon: "rectangle.portrait.on.rectangle.portrait") {
                 quickInsertBlock(decoration: .block)
+            }
+            docInsertGridTile("Page", icon: "doc.plaintext") {
+                insertSubdocument(style: .pageRegular)
+            }
+            docInsertGridTile("Card", icon: "rectangle.on.rectangle") {
+                insertSubdocument(style: .pageCard)
             }
             docInsertGridTile("Table", icon: "tablecells") {
                 let tableBlk = Block(
@@ -1837,6 +1916,19 @@ struct IOSDocumentEditorView: View {
                         }
                     }
 
+                    // Nested Documents (Pages & Cards)
+                    VStack(alignment: .leading, spacing: 8) {
+                        insertSectionLabel("NESTED PAGES")
+                        HStack(spacing: 10) {
+                            insertHeroTile("Page", subtitle: "Linked subpage row", icon: "doc.plaintext") {
+                                insertSubdocument(style: .pageRegular)
+                            }
+                            insertHeroTile("Card", subtitle: "Rich preview card", icon: "rectangle.on.rectangle") {
+                                insertSubdocument(style: .pageCard)
+                            }
+                        }
+                    }
+
                     // Blocks & Structure (6 balanced items = 2x3 grid)
                     VStack(alignment: .leading, spacing: 8) {
                         insertSectionLabel("BLOCKS & STRUCTURE")
@@ -1974,14 +2066,14 @@ struct IOSDocumentEditorView: View {
                     updateTargetBlocks { $0.textStyle = .body }
                 }
                 formatStyleBtn("Page", icon: "doc.plaintext", active: activeBlock?.textStyle == .pageRegular) {
-                    updateTargetBlocks { $0.textStyle = .pageRegular }
+                    convertTargetBlocksToSubdocument(style: .pageRegular)
                 }
                 Menu {
                     Button("Title") { updateTargetBlocks { $0.textStyle = .title } }
                     Button("Subtitle") { updateTargetBlocks { $0.textStyle = .subtitle } }
                     Button("Strong") { updateTargetBlocks { $0.textStyle = .strong } }
                     Button("Caption") { updateTargetBlocks { $0.textStyle = .caption } }
-                    Button("Card") { updateTargetBlocks { $0.textStyle = .pageCard } }
+                    Button("Card") { convertTargetBlocksToSubdocument(style: .pageCard) }
                 } label: {
                     Text("More…")
                         .font(.system(size: 14, weight: .medium))
@@ -2401,6 +2493,50 @@ struct IOSDocumentEditorView: View {
     }
 
     @ViewBuilder
+    @ViewBuilder
+    private var breadcrumbBar: some View {
+        let ancestors = store.ancestorChain(for: document.id)
+        if ancestors.count > 1 {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 5) {
+                    ForEach(Array(ancestors.enumerated()), id: \.element.id) { idx, anc in
+                        if idx > 0 {
+                            RoweIcon("chevron.right", size: 9.5, weight: .semibold)
+                                .foregroundStyle(pageInkColor.opacity(0.35))
+                        }
+                        if idx < ancestors.count - 1 {
+                            Button {
+                                navigateToDocument(anc.id)
+                            } label: {
+                                Text(anc.displayTitle)
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundStyle(pageInkColor.opacity(0.72))
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(
+                                        Capsule()
+                                            .fill(pageInkColor.opacity(appColorScheme == .dark ? 0.12 : 0.07))
+                                    )
+                                    .padding(.vertical, 4)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(RowePressScaleStyle())
+                        } else {
+                            Text(anc.displayTitle)
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(pageInkColor)
+                                .lineLimit(1)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 6)
+                        }
+                    }
+                }
+            }
+            .padding(.bottom, 2)
+        }
+    }
+
     private var documentBackdrop: some View {
         if let img = cachedCustomBackdropImage {
             GeometryReader { geo in
@@ -2436,6 +2572,8 @@ private struct IOSBlockRowView: View, Equatable {
     let documentId: String
     let documentStyle: DocumentStyle
     let block: Block
+    let childDocument: RoweDocument?
+    let childSubdocCount: Int
     let listNumberIndex: Int
     let isSingleBlockDoc: Bool
     let isSelected: Bool
@@ -2454,6 +2592,10 @@ private struct IOSBlockRowView: View, Equatable {
         lhs.documentId == rhs.documentId &&
         lhs.documentStyle == rhs.documentStyle &&
         lhs.block == rhs.block &&
+        lhs.childDocument?.id == rhs.childDocument?.id &&
+        lhs.childDocument?.title == rhs.childDocument?.title &&
+        lhs.childDocument?.updatedAt == rhs.childDocument?.updatedAt &&
+        lhs.childSubdocCount == rhs.childSubdocCount &&
         lhs.listNumberIndex == rhs.listNumberIndex &&
         lhs.isSingleBlockDoc == rhs.isSingleBlockDoc &&
         lhs.isSelected == rhs.isSelected &&
@@ -2476,6 +2618,7 @@ private struct IOSBlockRowView: View, Equatable {
     var onSyncFocusedToStoreActive: () -> Void
     var onSlashCheck: (String) -> Void
     var onPreviewImage: (String) -> Void
+    var onOpenSubdocument: (String) -> Void
     var imageSharedNamespace: Namespace.ID
 
     @State private var activeTableCell: IOSTableCellCoord?
@@ -2522,7 +2665,11 @@ private struct IOSBlockRowView: View, Equatable {
             case .objectList:
                 iosCollectionBlockView
             default:
-                iosTextBlockView
+                if block.isSubdocumentBlock {
+                    iosSubdocumentBlockView
+                } else {
+                    iosTextBlockView
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -2576,6 +2723,146 @@ private struct IOSBlockRowView: View, Equatable {
         .onChange(of: isCollectionFocused) { _, focused in
             if focused { store.activeBlockId = block.id }
             onFocusChanged(focused)
+        }
+    }
+
+    // MARK: - Nested Subdocument (Page Row & Rich Card)
+
+    private var iosSubdocumentBlockView: some View {
+        let resolvedChild = childDocument ?? block.subdocumentId.flatMap { store.document(for: $0) }
+        let isCard = block.textStyle == .pageCard
+        let rawTitle = (resolvedChild?.title ?? block.content).trimmingCharacters(in: .whitespacesAndNewlines)
+        let titleText = rawTitle.isEmpty ? (isCard ? "Untitled Card" : "Untitled Page") : rawTitle
+        let accent = Color(hex: accentColorChoice.resolvedHex(isDark: isDarkAppearance))
+        let previewText: String? = {
+            guard let child = resolvedChild else { return nil }
+            let snippet = child.previewSnippet
+            if !snippet.isEmpty && snippet != "Empty Document" {
+                return snippet
+            }
+            return nil
+        }()
+        let blockCount = resolvedChild?.blocks.filter { $0.deletedAt == nil && !$0.isEmptyPlainBody }.count ?? 0
+
+        let openAction: () -> Void = {
+            if isBlockSelectionMode {
+                onToggleSelection()
+                return
+            }
+            IOSHaptics.shared.tap()
+            IOSKeyboard.dismiss()
+            if let childId = resolvedChild?.id {
+                onOpenSubdocument(childId)
+            } else if let created = store.convertBlockToSubdocument(
+                docId: documentId,
+                blockId: block.id,
+                style: block.textStyle,
+                openImmediately: true
+            ) {
+                onOpenSubdocument(created.id)
+            }
+        }
+
+        return Button(action: openAction) {
+            if isCard {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 9) {
+                        RoweIcon("rectangle.on.rectangle", size: 15, weight: .semibold)
+                            .foregroundStyle(accent)
+                        Text(titleText)
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(pageInkColor)
+                            .lineLimit(1)
+                        Spacer(minLength: 8)
+                        if childSubdocCount > 0 {
+                            HStack(spacing: 3) {
+                                RoweIcon("doc.on.doc", size: 10.5, weight: .medium)
+                                Text("\(childSubdocCount)")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .monospacedDigit()
+                            }
+                            .foregroundStyle(pageInkColor.opacity(0.60))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(pageInkColor.opacity(isDarkAppearance ? 0.12 : 0.07)))
+                        }
+                        RoweIcon("chevron.right", size: 12, weight: .semibold)
+                            .foregroundStyle(pageInkColor.opacity(0.38))
+                    }
+
+                    if let previewText {
+                        Text(previewText)
+                            .font(.system(size: 13.5))
+                            .foregroundStyle(pageInkColor.opacity(0.66))
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                    } else {
+                        Text(blockCount == 0 ? "Empty page" : "\(blockCount) \(blockCount == 1 ? "block" : "blocks")")
+                            .font(.system(size: 13))
+                            .foregroundStyle(pageInkColor.opacity(0.42))
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 13)
+                .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(pageInkColor.opacity(isDarkAppearance ? 0.09 : 0.05))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .strokeBorder(pageInkColor.opacity(0.11), lineWidth: 0.75)
+                        )
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            } else {
+                HStack(spacing: 10) {
+                    RoweIcon("doc.plaintext", size: 15, weight: .medium)
+                        .foregroundStyle(pageInkColor.opacity(0.62))
+                    Text(titleText)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(pageInkColor)
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    if childSubdocCount > 0 {
+                        HStack(spacing: 3) {
+                            RoweIcon("doc.on.doc", size: 10, weight: .medium)
+                            Text("\(childSubdocCount)")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .monospacedDigit()
+                        }
+                        .foregroundStyle(pageInkColor.opacity(0.55))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(pageInkColor.opacity(isDarkAppearance ? 0.12 : 0.07)))
+                    }
+                    RoweIcon("chevron.right", size: 12, weight: .semibold)
+                        .foregroundStyle(pageInkColor.opacity(0.38))
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(pageInkColor.opacity(isDarkAppearance ? 0.08 : 0.045))
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+        }
+        .buttonStyle(RowePressScaleStyle())
+        .padding(.vertical, isCard ? 4 : 2)
+        .contextMenu {
+            Button("Open \(isCard ? "Card" : "Page")", systemImage: isCard ? "rectangle.on.rectangle" : "doc.plaintext") {
+                openAction()
+            }
+            Button(isCard ? "Convert to Page" : "Convert to Card", systemImage: isCard ? "doc.plaintext" : "rectangle.on.rectangle") {
+                let nextStyle: BlockTextStyle = isCard ? .pageRegular : .pageCard
+                _ = store.convertBlockToSubdocument(docId: documentId, blockId: block.id, style: nextStyle, openImmediately: false)
+            }
+            Divider()
+            Button("Delete", systemImage: "trash", role: .destructive) {
+                IOSHaptics.shared.destructive()
+                store.deleteBlock(in: documentId, blockId: block.id)
+            }
         }
     }
 

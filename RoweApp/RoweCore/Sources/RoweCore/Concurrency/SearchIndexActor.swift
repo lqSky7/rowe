@@ -105,10 +105,39 @@ public actor SearchIndexActor {
         let foldedSearchText: String
         let tokens: Set<String>
         let ownerDocumentId: String?
+        let parentDocumentId: String?
         let folderId: String?
         let tags: Set<String>
         let isClassDocument: Bool
         let isDeepBlockBody: Bool
+
+        init(
+            id: String,
+            kind: GlobalSearchHitKind,
+            title: String,
+            subtitle: String,
+            foldedSearchText: String,
+            tokens: Set<String>,
+            ownerDocumentId: String?,
+            parentDocumentId: String? = nil,
+            folderId: String?,
+            tags: Set<String>,
+            isClassDocument: Bool,
+            isDeepBlockBody: Bool
+        ) {
+            self.id = id
+            self.kind = kind
+            self.title = title
+            self.subtitle = subtitle
+            self.foldedSearchText = foldedSearchText
+            self.tokens = tokens
+            self.ownerDocumentId = ownerDocumentId
+            self.parentDocumentId = parentDocumentId
+            self.folderId = folderId
+            self.tags = tags
+            self.isClassDocument = isClassDocument
+            self.isDeepBlockBody = isDeepBlockBody
+        }
     }
 
     private struct CacheKey: Hashable {
@@ -421,6 +450,9 @@ public actor SearchIndexActor {
                 return false
             }
         case .relatedScope:
+            if case .document(let currentId) = context, rec.parentDocumentId == currentId {
+                return true
+            }
             return !rec.isDeepBlockBody
         case .everything:
             return true
@@ -528,10 +560,11 @@ public actor SearchIndexActor {
             let courseCode = doc.classCardStyle?.courseCode ?? ""
             let classSub = doc.classCardStyle?.subtitle ?? ""
             let classKeywords = doc.isClassDocument ? "class course \(courseCode) \(classSub)" : ""
-            let docText = fold("\(docTitle) \(classKeywords) \(doc.tags.joined(separator: " ")) \(doc.previewSnippet)")
+            let subKeywords = doc.isSubdocument ? "subpage nested" : ""
+            let docText = fold("\(docTitle) \(classKeywords) \(subKeywords) \(doc.tags.joined(separator: " ")) \(doc.previewSnippet)")
             let displaySub = doc.isClassDocument && !courseCode.isEmpty
                 ? "Class · \(courseCode) · \(doc.previewSnippet)"
-                : (doc.isClassDocument ? "Class · \(doc.previewSnippet)" : doc.previewSnippet)
+                : (doc.isClassDocument ? "Class · \(doc.previewSnippet)" : (doc.isSubdocument ? "Subpage · \(doc.previewSnippet)" : doc.previewSnippet))
             result.append(IndexedRecord(
                 id: "doc:\(doc.id)",
                 kind: .document(documentId: doc.id),
@@ -540,6 +573,7 @@ public actor SearchIndexActor {
                 foldedSearchText: docText,
                 tokens: Set(tokenize(docText)),
                 ownerDocumentId: doc.id,
+                parentDocumentId: doc.parentDocumentId,
                 folderId: doc.folderId,
                 tags: docTags,
                 isClassDocument: doc.isClassDocument,
@@ -556,11 +590,21 @@ public actor SearchIndexActor {
                     let course = taskMeta?.courseName ?? ""
                     let isPinned = taskMeta?.isEffectivelyPinned() ?? false
                     let isTeams = taskMeta?.isTeamsTask ?? false
+                    let isCraft = taskMeta?.source == .craft
+                    let stateKeyword: String = switch taskMeta?.state ?? .pending {
+                    case .pending: "pending open"
+                    case .completed: "completed done"
+                    case .canceled: "canceled cancelled crossed"
+                    }
+                    let originTitle = taskMeta?.originDocumentTitle ?? ""
                     let dateStr = taskMeta?.scheduleDate.map { $0.formatted(date: .abbreviated, time: .omitted) } ?? "Unscheduled"
                     let deadlineStr = taskMeta?.deadlineCountdownLabel() ?? ""
                     let keywords = [
                         isPinned ? "pinned" : "",
                         isTeams ? "teams microsoft assignment" : "",
+                        isCraft ? "craft" : "",
+                        stateKeyword,
+                        originTitle,
                         course,
                         deadlineStr
                     ].filter { !$0.isEmpty }.joined(separator: " ")
@@ -591,6 +635,8 @@ public actor SearchIndexActor {
                         bodyParts.append("photo image")
                     } else if b.kind == .audio {
                         bodyParts.append("voice note audio recording")
+                    } else if b.isSubdocumentBlock {
+                        bodyParts.append("page card subpage")
                     }
                     if let table = b.tableData {
                         bodyParts.append(contentsOf: table.cells.flatMap { $0.map(\.rawContent) })

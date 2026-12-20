@@ -275,7 +275,119 @@ struct BlockRowView: View, Equatable {
         case .url:
             urlBlockView
         default:
-            textBlockView
+            if block.isSubdocumentBlock {
+                subdocumentBlockView
+            } else {
+                textBlockView
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var subdocumentBlockView: some View {
+        let childDoc = block.subdocumentId.flatMap { store.document(for: $0) }
+        let titleText = {
+            let t = (childDoc?.title ?? block.content).trimmingCharacters(in: .whitespacesAndNewlines)
+            return t.isEmpty ? (block.textStyle == .pageCard ? "Untitled Card" : "Untitled Page") : t
+        }()
+        let isCard = block.textStyle == .pageCard
+        let subCount = childDoc.map { store.subdocumentCount(for: $0.id) } ?? 0
+        let blockCount = childDoc?.blocks.filter { $0.deletedAt == nil && !$0.isEmptyPlainBody }.count ?? 0
+
+        Button {
+            HapticsManager.shared.tap()
+            if let childId = childDoc?.id {
+                store.navigate(to: .document(childId))
+            } else {
+                _ = store.convertBlockToSubdocument(docId: block.documentId, blockId: block.id, style: block.textStyle, openImmediately: true)
+            }
+        } label: {
+            if isCard {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        RoweIcon("rectangle.on.rectangle", size: 13.5, weight: .semibold)
+                            .foregroundStyle(Color.accentColor)
+                        Text(titleText)
+                            .font(.system(size: 15.5, weight: .semibold))
+                            .foregroundStyle(pageInkColor)
+                            .lineLimit(1)
+                        Spacer()
+                        if subCount > 0 {
+                            Label("\(subCount)", systemImage: "doc.on.doc")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.secondary)
+                        }
+                        RoweIcon("chevron.right", size: 11, weight: .semibold)
+                            .foregroundStyle(.tertiary)
+                    }
+                    if let snippet = childDoc?.previewSnippet, !snippet.isEmpty, snippet != "Empty Document" {
+                        Text(snippet)
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                    } else {
+                        Text("\(blockCount) \(blockCount == 1 ? "block" : "blocks")")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.045))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75)
+                        )
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            } else {
+                HStack(spacing: 9) {
+                    RoweIcon("doc.plaintext", size: 13.5, weight: .medium)
+                        .foregroundStyle(.secondary)
+                    Text(titleText)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(pageInkColor)
+                        .lineLimit(1)
+                    Spacer()
+                    if subCount > 0 {
+                        Text("\(subCount) \(subCount == 1 ? "page" : "pages")")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.tertiary)
+                    }
+                    RoweIcon("chevron.right", size: 11, weight: .semibold)
+                        .foregroundStyle(.tertiary)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.05 : 0.03))
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button("Open \(isCard ? "Card" : "Page")") {
+                if let childId = childDoc?.id {
+                    store.navigate(to: .document(childId))
+                } else {
+                    _ = store.convertBlockToSubdocument(docId: block.documentId, blockId: block.id, style: block.textStyle, openImmediately: true)
+                }
+            }
+            Button(isCard ? "Convert to Page" : "Convert to Card") {
+                let nextStyle: BlockTextStyle = isCard ? .pageRegular : .pageCard
+                _ = store.convertBlockToSubdocument(docId: block.documentId, blockId: block.id, style: nextStyle, openImmediately: false)
+            }
+            Divider()
+            Button("Delete", role: .destructive) {
+                store.deleteBlock(in: block.documentId, blockId: block.id)
+            }
         }
     }
 

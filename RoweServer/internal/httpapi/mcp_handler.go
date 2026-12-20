@@ -72,10 +72,41 @@ type roweTaskMeta struct {
 	IsInbox           bool            `json:"isInbox"`
 	IsPinned          bool            `json:"isPinned,omitempty"`
 	AutoPinWithinDays *int            `json:"autoPinWithinDays,omitempty"`
-	Source            string          `json:"source,omitempty"`
-	ExternalID        string          `json:"externalId,omitempty"`
-	ExternalURL       string          `json:"externalURL,omitempty"`
-	CourseName        string          `json:"courseName,omitempty"`
+	Source              string          `json:"source,omitempty"`
+	ExternalID          string          `json:"externalId,omitempty"`
+	ExternalURL         string          `json:"externalURL,omitempty"`
+	CourseName          string          `json:"courseName,omitempty"`
+	CanceledDate        *string         `json:"canceledDate,omitempty"`
+	OriginDocumentTitle string          `json:"originDocumentTitle,omitempty"`
+}
+
+type roweTableCell struct {
+	RawContent string `json:"rawContent"`
+}
+
+type roweTableData struct {
+	HasHeaderRow bool              `json:"hasHeaderRow"`
+	Cells        [][]roweTableCell `json:"cells"`
+}
+
+type roweCollectionColumn struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+}
+
+type roweCollectionRow struct {
+	Values map[string]string `json:"values"`
+}
+
+type roweCollectionData struct {
+	Title   string                 `json:"title"`
+	Columns []roweCollectionColumn `json:"columns"`
+	Rows    []roweCollectionRow    `json:"rows"`
+}
+
+type roweHierarchyMeta struct {
+	ParentDocumentID string `json:"parentDocumentId,omitempty"`
+	ParentBlockID    string `json:"parentBlockId,omitempty"`
 }
 
 type roweClassCardStyle struct {
@@ -179,13 +210,19 @@ type roweBlock struct {
 	Alignment            string        `json:"alignment"`
 	Decoration           string        `json:"decoration"`
 	Color                string        `json:"color"`
-	SeparatorStyle       string        `json:"separatorStyle,omitempty"`
-	CodeLanguage         string        `json:"codeLanguage,omitempty"`
-	ImageBase64          string        `json:"imageBase64,omitempty"`
-	AudioBase64          string        `json:"audioBase64,omitempty"`
-	AudioDurationSeconds *float64      `json:"audioDurationSeconds,omitempty"`
-	Task                 *roweTaskMeta `json:"task,omitempty"`
-	UpdatedAt            time.Time     `json:"updatedAt"`
+	SeparatorStyle       string              `json:"separatorStyle,omitempty"`
+	CodeLanguage         string              `json:"codeLanguage,omitempty"`
+	URLString            string              `json:"urlString,omitempty"`
+	FileName             string              `json:"fileName,omitempty"`
+	ImageBase64          string              `json:"imageBase64,omitempty"`
+	AudioBase64          string              `json:"audioBase64,omitempty"`
+	AudioDurationSeconds *float64            `json:"audioDurationSeconds,omitempty"`
+	Task                 *roweTaskMeta       `json:"task,omitempty"`
+	TableData            *roweTableData      `json:"tableData,omitempty"`
+	CollectionData       *roweCollectionData `json:"collectionData,omitempty"`
+	SubdocumentID        string              `json:"subdocumentId,omitempty"`
+	PageCardStyle        json.RawMessage     `json:"pageCardStyle,omitempty"`
+	UpdatedAt            time.Time           `json:"updatedAt"`
 	DeletedAt            *time.Time    `json:"deletedAt,omitempty"`
 	SortOrder            *float64      `json:"sortOrder,omitempty"`
 }
@@ -526,17 +563,20 @@ func (h *MCPHandler) toolListDocumentsPolicy(ctx context.Context, p accessPolicy
 		return "failed to list documents: " + err.Error(), true
 	}
 	q := strings.ToLower(strings.TrimSpace(args.Query))
+	subpageCounts := buildSubpageCounts(docs)
 	type docSummary struct {
-		ID         string `json:"id"`
-		FolderID   string `json:"folderId,omitempty"`
-		Title      string `json:"title"`
-		IsClass    bool   `json:"isClass,omitempty"`
-		CourseCode string `json:"courseCode,omitempty"`
-		Subtitle   string `json:"subtitle,omitempty"`
-		IsLocked   bool   `json:"isLocked"`
-		IsStarred  bool   `json:"isStarred"`
-		IsTrashed  bool   `json:"isTrashed"`
-		UpdatedAt  string `json:"updatedAt"`
+		ID               string `json:"id"`
+		FolderID         string `json:"folderId,omitempty"`
+		ParentDocumentID string `json:"parent_document_id,omitempty"`
+		SubpageCount     int    `json:"subpage_count"`
+		Title            string `json:"title"`
+		IsClass          bool   `json:"isClass,omitempty"`
+		CourseCode       string `json:"courseCode,omitempty"`
+		Subtitle         string `json:"subtitle,omitempty"`
+		IsLocked         bool   `json:"isLocked"`
+		IsStarred        bool   `json:"isStarred"`
+		IsTrashed        bool   `json:"isTrashed"`
+		UpdatedAt        string `json:"updatedAt"`
 	}
 	var out []docSummary
 	for i := range docs {
@@ -554,6 +594,7 @@ func (h *MCPHandler) toolListDocumentsPolicy(ctx context.Context, p accessPolicy
 			continue
 		}
 		classMeta := decodeClassMetadata(d.PayloadJSON)
+		hierMeta := decodeHierarchyMetadata(d.PayloadJSON)
 		if args.ClassesOnly && !classMeta.IsClassDocument {
 			continue
 		}
@@ -571,16 +612,18 @@ func (h *MCPHandler) toolListDocumentsPolicy(ctx context.Context, p accessPolicy
 			continue
 		}
 		out = append(out, docSummary{
-			ID:         d.ID,
-			FolderID:   d.FolderID,
-			Title:      title,
-			IsClass:    classMeta.IsClassDocument,
-			CourseCode: courseCode,
-			Subtitle:   subtitle,
-			IsLocked:   d.IsLocked,
-			IsStarred:  d.IsStarred,
-			IsTrashed:  d.IsTrashed,
-			UpdatedAt:  d.UpdatedAt.UTC().Format(time.RFC3339),
+			ID:               d.ID,
+			FolderID:         d.FolderID,
+			ParentDocumentID: hierMeta.ParentDocumentID,
+			SubpageCount:     subpageCounts[d.ID],
+			Title:            title,
+			IsClass:          classMeta.IsClassDocument,
+			CourseCode:       courseCode,
+			Subtitle:         subtitle,
+			IsLocked:         d.IsLocked,
+			IsStarred:        d.IsStarred,
+			IsTrashed:        d.IsTrashed,
+			UpdatedAt:        d.UpdatedAt.UTC().Format(time.RFC3339),
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].UpdatedAt > out[j].UpdatedAt })
@@ -636,14 +679,26 @@ func (h *MCPHandler) toolReadDocumentPolicy(ctx context.Context, p accessPolicy,
 	}
 	blocks := decodeRoweBlocks(doc.PayloadJSON)
 	classMeta := decodeClassMetadata(doc.PayloadJSON)
+	hierMeta := decodeHierarchyMetadata(doc.PayloadJSON)
+	subpageCount := countSubpageBlocks(blocks)
+	if allDocs, err := h.store.ListDocumentsSince(ctx, p.UserID, time.Time{}); err == nil {
+		subpageCount = buildSubpageCounts(allDocs)[doc.ID]
+	}
 	md := renderBlocksToMarkdown(doc.Title, blocks)
 	resp := map[string]any{
-		"id":        doc.ID,
-		"folderId":  doc.FolderID,
-		"title":     doc.Title,
-		"isClass":   classMeta.IsClassDocument,
-		"updatedAt": doc.UpdatedAt.UTC().Format(time.RFC3339),
-		"markdown":  md,
+		"id":            doc.ID,
+		"folderId":      doc.FolderID,
+		"title":         doc.Title,
+		"isClass":       classMeta.IsClassDocument,
+		"subpage_count": subpageCount,
+		"updatedAt":     doc.UpdatedAt.UTC().Format(time.RFC3339),
+		"markdown":      md,
+	}
+	if hierMeta.ParentDocumentID != "" {
+		resp["parent_document_id"] = hierMeta.ParentDocumentID
+	}
+	if hierMeta.ParentBlockID != "" {
+		resp["parent_block_id"] = hierMeta.ParentBlockID
 	}
 	if classMeta.LastClassPageDateKey != "" {
 		resp["lastClassPageDateKey"] = classMeta.LastClassPageDateKey
@@ -670,11 +725,14 @@ func (h *MCPHandler) toolSearchDocumentsPolicy(ctx context.Context, p accessPoli
 	if err != nil {
 		return "search failed: " + err.Error(), true
 	}
+	subpageCounts := buildSubpageCounts(docs)
 	type hit struct {
-		Type       string `json:"type"`
-		DocumentID string `json:"documentId"`
-		Title      string `json:"title"`
-		Snippet    string `json:"snippet"`
+		Type             string `json:"type"`
+		DocumentID       string `json:"documentId"`
+		ParentDocumentID string `json:"parent_document_id,omitempty"`
+		SubpageCount     *int   `json:"subpage_count,omitempty"`
+		Title            string `json:"title"`
+		Snippet          string `json:"snippet"`
 	}
 	var hits []hit
 	for i := range docs {
@@ -726,6 +784,12 @@ func (h *MCPHandler) toolSearchDocumentsPolicy(ctx context.Context, p accessPoli
 		}
 		blocks := decodeRoweBlocks(d.PayloadJSON)
 		classMeta := decodeClassMetadata(d.PayloadJSON)
+		hierMeta := decodeHierarchyMetadata(d.PayloadJSON)
+		var subCountPtr *int
+		if !isTaskDay {
+			sc := subpageCounts[d.ID]
+			subCountPtr = &sc
+		}
 		metaSearch := d.Title
 		if classMeta.ClassCardStyle != nil {
 			metaSearch += " " + classMeta.ClassCardStyle.CourseCode + " " + classMeta.ClassCardStyle.Subtitle
@@ -735,7 +799,14 @@ func (h *MCPHandler) toolSearchDocumentsPolicy(ctx context.Context, p accessPoli
 			if classMeta.IsClassDocument {
 				docType = "class"
 			}
-			hits = append(hits, hit{Type: docType, DocumentID: d.ID, Title: d.Title, Snippet: metaSearch})
+			hits = append(hits, hit{
+				Type:             docType,
+				DocumentID:       d.ID,
+				ParentDocumentID: hierMeta.ParentDocumentID,
+				SubpageCount:     subCountPtr,
+				Title:            d.Title,
+				Snippet:          metaSearch,
+			})
 			continue
 		}
 		for _, blk := range blocks {
@@ -744,7 +815,7 @@ func (h *MCPHandler) toolSearchDocumentsPolicy(ctx context.Context, p accessPoli
 			}
 			searchable := blk.Content
 			if blk.Task != nil {
-				searchable += " " + blk.Task.Notes + " " + blk.Task.CourseName
+				searchable += " " + blk.Task.Notes + " " + blk.Task.CourseName + " " + blk.Task.OriginDocumentTitle
 				if isTaskEffectivelyPinned(blk.Task, time.Now().UTC()) {
 					searchable += " pinned"
 				}
@@ -772,10 +843,12 @@ func (h *MCPHandler) toolSearchDocumentsPolicy(ctx context.Context, p accessPoli
 					snippet = "[Photo]"
 				}
 				hits = append(hits, hit{
-					Type:       kind,
-					DocumentID: d.ID,
-					Title:      d.Title,
-					Snippet:    snippet,
+					Type:             kind,
+					DocumentID:       d.ID,
+					ParentDocumentID: hierMeta.ParentDocumentID,
+					SubpageCount:     subCountPtr,
+					Title:            d.Title,
+					Snippet:          snippet,
 				})
 				if !isTaskDay {
 					break
@@ -792,42 +865,59 @@ func (h *MCPHandler) toolCreateDocumentPolicy(ctx context.Context, p accessPolic
 		return "this connection is Read Only and cannot create documents", true
 	}
 	var args struct {
-		Title      string `json:"title"`
-		Markdown   string `json:"markdown"`
-		FolderID   string `json:"folder_id"`
-		IsClass    bool   `json:"is_class"`
-		CourseCode string `json:"course_code"`
-		Subtitle   string `json:"subtitle"`
+		Title            string `json:"title"`
+		Markdown         string `json:"markdown"`
+		FolderID         string `json:"folder_id"`
+		ParentDocumentID string `json:"parent_document_id"`
+		IsClass          bool   `json:"is_class"`
+		CourseCode       string `json:"course_code"`
+		Subtitle         string `json:"subtitle"`
 	}
 	if err := json.Unmarshal(rawArgs, &args); err != nil || strings.TrimSpace(args.Title) == "" {
 		return "title is required", true
 	}
+	parentDocID := strings.TrimSpace(args.ParentDocumentID)
 	targetFolder, err := p.defaultTargetFolderID(strings.TrimSpace(args.FolderID))
 	if err != nil {
 		return err.Error(), true
+	}
+	if parentDocID != "" {
+		if parentDoc, pErr := h.store.GetDocument(ctx, p.UserID, parentDocID); pErr == nil && parentDoc != nil {
+			if !p.canAccessDocument(parentDoc) {
+				return "parent_document_id is outside this connection's scope", true
+			}
+			if targetFolder == "" && parentDoc.FolderID != "" {
+				targetFolder = parentDoc.FolderID
+			}
+		}
 	}
 
 	docID := crypto.NewID()
 	now := time.Now().UTC()
 	var blocks []roweBlock
-	var baseEnvelope string
+	envMap := map[string]any{}
 	if args.IsClass || strings.TrimSpace(args.CourseCode) != "" {
 		todayKey := now.Format("2006-01-02")
 		blocks = buildInitialClassBlocks(docID, now, args.Markdown)
-		metaBytes, _ := json.Marshal(roweClassMeta{
-			IsClassDocument:      true,
-			LastClassPageDateKey: todayKey,
-			ClassCardStyle: &roweClassCardStyle{
-				CourseCode:     strings.TrimSpace(args.CourseCode),
-				Subtitle:       strings.TrimSpace(args.Subtitle),
-				Pattern:        "Stacked Pages",
-				Surface:        "Adaptive",
-				ShowSolidBevel: true,
-			},
-		})
-		baseEnvelope = string(metaBytes)
+		envMap["isClassDocument"] = true
+		envMap["lastClassPageDateKey"] = todayKey
+		envMap["classCardStyle"] = roweClassCardStyle{
+			CourseCode:     strings.TrimSpace(args.CourseCode),
+			Subtitle:       strings.TrimSpace(args.Subtitle),
+			Pattern:        "Stacked Pages",
+			Surface:        "Adaptive",
+			ShowSolidBevel: true,
+		}
 	} else {
 		blocks = parseMarkdownToRoweBlocks(docID, args.Markdown)
+	}
+	if parentDocID != "" {
+		envMap["parentDocumentId"] = parentDocID
+	}
+	var baseEnvelope string
+	if len(envMap) > 0 {
+		metaBytes, _ := json.Marshal(envMap)
+		baseEnvelope = string(metaBytes)
 	}
 	payloadStr := encodePayloadWithBlocks(baseEnvelope, marshalBlocksToRaw(blocks), false)
 	doc := &model.SyncDocument{
@@ -845,13 +935,17 @@ func (h *MCPHandler) toolCreateDocumentPolicy(ctx context.Context, p accessPolic
 		return "failed to create document: " + err.Error(), true
 	}
 	h.publishDocEvent(p.UserID, saved.ID)
-	b, _ := json.MarshalIndent(map[string]any{
+	resp := map[string]any{
 		"ok":         true,
 		"documentId": saved.ID,
 		"folderId":   saved.FolderID,
 		"title":      saved.Title,
 		"blockCount": len(blocks),
-	}, "", "  ")
+	}
+	if parentDocID != "" {
+		resp["parent_document_id"] = parentDocID
+	}
+	b, _ := json.MarshalIndent(resp, "", "  ")
 	return string(b), false
 }
 
@@ -2605,6 +2699,8 @@ func (h *MCPHandler) toolListTasksPolicy(ctx context.Context, p accessPolicy, ra
 		DocumentID          string `json:"documentId"`
 		Title               string `json:"title"`
 		State               string `json:"state"`
+		CanceledDate        string `json:"canceledDate,omitempty"`
+		OriginDocumentTitle string `json:"originDocumentTitle,omitempty"`
 		ScheduleDate        string `json:"scheduleDate,omitempty"`
 		DeadlineDate        string `json:"deadlineDate,omitempty"`
 		RepeatFrequency     string `json:"repeatFrequency,omitempty"`
@@ -2634,6 +2730,8 @@ func (h *MCPHandler) toolListTasksPolicy(ctx context.Context, p accessPolicy, ra
 				continue
 			}
 			st := 0
+			canceledStr := ""
+			originDocTitle := ""
 			schedStr := ""
 			deadlineStr := ""
 			notes := ""
@@ -2648,6 +2746,10 @@ func (h *MCPHandler) toolListTasksPolicy(ctx context.Context, p accessPolicy, ra
 			course := ""
 			if blk.Task != nil {
 				st = blk.Task.State
+				if blk.Task.CanceledDate != nil {
+					canceledStr = strings.TrimSpace(*blk.Task.CanceledDate)
+				}
+				originDocTitle = blk.Task.OriginDocumentTitle
 				notes = blk.Task.Notes
 				isPinned = blk.Task.IsPinned
 				effPinned = isTaskEffectivelyPinned(blk.Task, now)
@@ -2689,6 +2791,8 @@ func (h *MCPHandler) toolListTasksPolicy(ctx context.Context, p accessPolicy, ra
 				DocumentID:          d.ID,
 				Title:               blk.Content,
 				State:               taskStateName(st),
+				CanceledDate:        canceledStr,
+				OriginDocumentTitle: originDocTitle,
 				ScheduleDate:        schedStr,
 				DeadlineDate:        deadlineStr,
 				RepeatFrequency:     repeatFreq,
@@ -2949,12 +3053,22 @@ func (h *MCPHandler) toolUpdateTaskPolicy(ctx context.Context, p accessPolicy, r
 			case "pending":
 				blocks[bi].Task.State = 0
 				blocks[bi].Task.CheckedDate = nil
+				blocks[bi].Task.CanceledDate = nil
 			case "completed":
 				blocks[bi].Task.State = 1
-				blocks[bi].Task.CheckedDate = &now
+				if blocks[bi].Task.CheckedDate == nil {
+					blocks[bi].Task.CheckedDate = &now
+				}
+				blocks[bi].Task.CanceledDate = nil
 			case "canceled":
 				blocks[bi].Task.State = 2
-				blocks[bi].Task.CheckedDate = &now
+				if blocks[bi].Task.CheckedDate == nil {
+					blocks[bi].Task.CheckedDate = &now
+				}
+				if blocks[bi].Task.CanceledDate == nil || strings.TrimSpace(*blocks[bi].Task.CanceledDate) == "" {
+					canceledStr := now.UTC().Format(time.RFC3339)
+					blocks[bi].Task.CanceledDate = &canceledStr
+				}
 			}
 			blocks[bi].UpdatedAt = now
 
@@ -3026,6 +3140,12 @@ func (h *MCPHandler) toolUpdateTaskPolicy(ctx context.Context, p accessPolicy, r
 				"state":               taskStateName(blocks[bi].Task.State),
 				"isPinned":            blocks[bi].Task.IsPinned,
 				"isEffectivelyPinned": isTaskEffectivelyPinned(blocks[bi].Task, now),
+			}
+			if blocks[bi].Task.CanceledDate != nil && strings.TrimSpace(*blocks[bi].Task.CanceledDate) != "" {
+				resp["canceledDate"] = strings.TrimSpace(*blocks[bi].Task.CanceledDate)
+			}
+			if blocks[bi].Task.OriginDocumentTitle != "" {
+				resp["originDocumentTitle"] = blocks[bi].Task.OriginDocumentTitle
 			}
 			if nextTaskID != "" {
 				resp["nextOccurrenceTaskId"] = nextTaskID
@@ -3146,10 +3266,11 @@ func (h *MCPHandler) spawnNextRecurringTask(
 			IsInbox:           isHiddenSource,
 			IsPinned:          sourceBlock.Task.IsPinned,
 			AutoPinWithinDays: autoPinCopy,
-			Source:            sourceBlock.Task.Source,
-			ExternalID:        sourceBlock.Task.ExternalID,
-			ExternalURL:       sourceBlock.Task.ExternalURL,
-			CourseName:        sourceBlock.Task.CourseName,
+			Source:              sourceBlock.Task.Source,
+			ExternalID:          sourceBlock.Task.ExternalID,
+			ExternalURL:         sourceBlock.Task.ExternalURL,
+			CourseName:          sourceBlock.Task.CourseName,
+			OriginDocumentTitle: sourceBlock.Task.OriginDocumentTitle,
 		},
 		UpdatedAt: now,
 		SortOrder: &maxOrder,
@@ -3253,6 +3374,81 @@ func decodeClassMetadata(payloadJSON string) roweClassMeta {
 		_ = json.Unmarshal([]byte(trimmed), &meta)
 	}
 	return meta
+}
+
+func decodeHierarchyMetadata(payloadJSON string) roweHierarchyMeta {
+	var meta roweHierarchyMeta
+	trimmed := strings.TrimSpace(payloadJSON)
+	if strings.HasPrefix(trimmed, "{") {
+		_ = json.Unmarshal([]byte(trimmed), &meta)
+	}
+	return meta
+}
+
+func countSubpageBlocks(blocks []roweBlock) int {
+	count := 0
+	for _, blk := range blocks {
+		if blk.DeletedAt != nil {
+			continue
+		}
+		if blk.TextStyle == "pageRegular" || blk.TextStyle == "pageCard" || strings.TrimSpace(blk.SubdocumentID) != "" {
+			count++
+		}
+	}
+	return count
+}
+
+func buildSubpageCounts(docs []model.SyncDocument) map[string]int {
+	inactiveIDs := map[string]bool{}
+	for i := range docs {
+		d := &docs[i]
+		if d.DeletedAt != nil || d.IsTrashed {
+			inactiveIDs[d.ID] = true
+		}
+	}
+	sets := map[string]map[string]bool{}
+	anon := map[string]int{}
+	addRef := func(parentID, childID string) {
+		if parentID == "" || childID == "" || inactiveIDs[childID] {
+			return
+		}
+		if sets[parentID] == nil {
+			sets[parentID] = map[string]bool{}
+		}
+		sets[parentID][childID] = true
+	}
+	for i := range docs {
+		d := &docs[i]
+		if d.DeletedAt != nil || d.IsTrashed || strings.HasPrefix(d.ID, taskDayDocPrefix) || isPinboardDocument(d) || isHabitCardDocument(d) {
+			continue
+		}
+		hier := decodeHierarchyMetadata(d.PayloadJSON)
+		if pid := strings.TrimSpace(hier.ParentDocumentID); pid != "" {
+			addRef(pid, d.ID)
+		}
+		if !d.IsLocked {
+			for _, blk := range decodeRoweBlocks(d.PayloadJSON) {
+				if blk.DeletedAt != nil {
+					continue
+				}
+				if blk.TextStyle == "pageRegular" || blk.TextStyle == "pageCard" || strings.TrimSpace(blk.SubdocumentID) != "" {
+					if sid := strings.TrimSpace(blk.SubdocumentID); sid != "" {
+						addRef(d.ID, sid)
+					} else {
+						anon[d.ID]++
+					}
+				}
+			}
+		}
+	}
+	counts := make(map[string]int, len(sets)+len(anon))
+	for pid, s := range sets {
+		counts[pid] = len(s)
+	}
+	for pid, c := range anon {
+		counts[pid] += c
+	}
+	return counts
 }
 
 // normalizeClassPayloadForSync ensures classCardStyle always serializes all 5 fields
@@ -3401,7 +3597,88 @@ func renderBlocksToMarkdown(title string, blocks []roweBlock) string {
 			b.WriteString("\n")
 			b.WriteString(blk.Content)
 			b.WriteString("\n```\n\n")
+		case "table":
+			if blk.TableData != nil && len(blk.TableData.Cells) > 0 {
+				for idx, row := range blk.TableData.Cells {
+					vals := make([]string, 0, len(row))
+					for _, cell := range row {
+						vals = append(vals, cell.RawContent)
+					}
+					b.WriteString(indent + "| " + strings.Join(vals, " | ") + " |\n")
+					if idx == 0 {
+						seps := make([]string, len(row))
+						for i := range seps {
+							seps[i] = "---"
+						}
+						b.WriteString(indent + "| " + strings.Join(seps, " | ") + " |\n")
+					}
+				}
+				b.WriteString("\n")
+			}
+		case "url":
+			label := strings.TrimSpace(blk.Content)
+			u := strings.TrimSpace(blk.URLString)
+			if label == "" && u != "" {
+				b.WriteString(indent + u + "\n")
+			} else if u == "" {
+				b.WriteString(indent + label + "\n")
+			} else {
+				b.WriteString(fmt.Sprintf("%s[%s](%s)\n", indent, label, u))
+			}
+		case "objectList":
+			if blk.CollectionData != nil {
+				col := blk.CollectionData
+				colTitle := strings.TrimSpace(col.Title)
+				if colTitle == "" {
+					colTitle = "Collection"
+				}
+				b.WriteString(fmt.Sprintf("%s### %s\n", indent, colTitle))
+				if len(col.Columns) > 0 {
+					headers := make([]string, 0, len(col.Columns))
+					seps := make([]string, 0, len(col.Columns))
+					for _, c := range col.Columns {
+						headers = append(headers, c.Title)
+						seps = append(seps, "---")
+					}
+					b.WriteString(indent + "| " + strings.Join(headers, " | ") + " |\n")
+					b.WriteString(indent + "| " + strings.Join(seps, " | ") + " |\n")
+					for _, row := range col.Rows {
+						vals := make([]string, 0, len(col.Columns))
+						for _, c := range col.Columns {
+							vals = append(vals, row.Values[c.ID])
+						}
+						b.WriteString(indent + "| " + strings.Join(vals, " | ") + " |\n")
+					}
+				}
+				b.WriteString("\n")
+			}
+		case "file", "video", "drawing", "object", "whiteboard":
+			label := strings.TrimSpace(blk.FileName)
+			if label == "" {
+				label = strings.TrimSpace(blk.Content)
+			}
+			if label == "" {
+				label = blk.Kind
+			}
+			kindLabel := strings.ToUpper(blk.Kind[:1]) + blk.Kind[1:]
+			b.WriteString(fmt.Sprintf("%s[%s: %s]\n", indent, kindLabel, label))
 		default:
+			if blk.TextStyle == "pageRegular" || blk.TextStyle == "pageCard" || strings.TrimSpace(blk.SubdocumentID) != "" {
+				subTitle := strings.TrimSpace(blk.Content)
+				if subTitle == "" {
+					subTitle = "Untitled Page"
+				}
+				if sid := strings.TrimSpace(blk.SubdocumentID); sid != "" {
+					kindLabel := ""
+					if blk.TextStyle == "pageCard" {
+						kindLabel = " _(Card)_"
+					}
+					b.WriteString(fmt.Sprintf("%s- [%s](rowe://doc/%s)%s\n", indent, subTitle, sid, kindLabel))
+				} else {
+					b.WriteString(fmt.Sprintf("%s## %s\n", indent, subTitle))
+				}
+				continue
+			}
 			prefix := indent
 			if blk.ListStyle == "todo" {
 				if blk.Task != nil && blk.Task.State == 1 {

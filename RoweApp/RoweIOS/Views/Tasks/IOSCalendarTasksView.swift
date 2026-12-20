@@ -426,6 +426,9 @@ struct IOSCalendarTasksView: View {
                                 HStack(spacing: 8) {
                                     if item.block.task?.isTeamsTask == true {
                                         RoweTeamsIcon(size: 14)
+                                    } else if item.block.task?.source == .craft {
+                                        RoweIcon("doc.text", size: 13, weight: .semibold)
+                                            .foregroundStyle(.secondary)
                                     } else {
                                         RoweIcon("checkmark.square", size: 13, weight: .semibold)
                                             .foregroundStyle(selectedAccent)
@@ -719,7 +722,8 @@ struct IOSCalendarTasksView: View {
         let autoPin = item.block.task?.autoPinWithinDays.map(String.init) ?? ""
         let dl = item.block.task?.deadlineDate.map { String(Int($0.timeIntervalSince1970)) } ?? ""
         let src = item.block.task?.source?.rawValue ?? ""
-        return "\(item.id)|\(item.block.content)|\(state)|\(imgs)|\(rep)|\(notes)|\(rem)|\(pin)|\(autoPin)|\(dl)|\(src)"
+        let origin = item.block.task?.originDocumentTitle ?? ""
+        return "\(item.id)|\(item.block.content)|\(state)|\(imgs)|\(rep)|\(notes)|\(rem)|\(pin)|\(autoPin)|\(dl)|\(src)|\(origin)"
     }
 
     private func handleTaskStateChange(item: ResolvedTaskItem, newState: TaskCompletionState) {
@@ -838,6 +842,10 @@ struct IOSTaskRow: View, Equatable {
         item.block.task?.isTeamsTask ?? false
     }
 
+    private var isCraftTask: Bool {
+        item.block.task?.source == .craft
+    }
+
     private var isEffectivelyPinned: Bool {
         item.block.task?.isEffectivelyPinned(on: referenceDay) ?? false
     }
@@ -926,14 +934,37 @@ struct IOSTaskRow: View, Equatable {
                     RoweTeamsIcon(size: 17)
                 }
 
-                AnimatedStrikethroughText(
-                    item.block.content.isEmpty ? "Untitled Task" : item.block.content,
-                    isStruck: state != .pending,
-                    strikeColor: state == .canceled ? Color.red.opacity(0.85) : .secondary,
-                    font: .system(size: 16, weight: showPinnedHighlight ? .semibold : .medium),
-                    lineLimit: 2,
-                    reduceMotion: store.settings.reduceAnimations
-                )
+                VStack(alignment: .leading, spacing: 3) {
+                    AnimatedStrikethroughText(
+                        item.block.content.isEmpty ? "Untitled Task" : item.block.content,
+                        isStruck: state != .pending,
+                        strikeColor: state == .canceled ? Color.red.opacity(0.85) : .secondary,
+                        font: .system(size: 16, weight: showPinnedHighlight ? .semibold : .medium),
+                        lineLimit: 2,
+                        reduceMotion: store.settings.reduceAnimations
+                    )
+
+                    if isCraftTask {
+                        HStack(spacing: 5) {
+                            Text("Craft")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(
+                                    Capsule()
+                                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.08))
+                                )
+                            if let originTitle = item.block.task?.originDocumentTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
+                               !originTitle.isEmpty {
+                                Text(originTitle)
+                                    .font(.system(size: 11.5, weight: .regular))
+                                    .foregroundStyle(.tertiary)
+                                    .lineLimit(1)
+                            }
+                        }
+                    }
+                }
 
                 Spacer(minLength: 6)
 
@@ -1021,7 +1052,7 @@ struct IOSTaskRow: View, Equatable {
                     }
                 }
                 if let urlStr = item.block.task?.externalURL, let url = URL(string: urlStr) {
-                    Button("Open in Teams", systemImage: "arrow.up.right.square") {
+                    Button(isTeamsTask ? "Open in Teams" : (isCraftTask ? "Open in Craft" : "Open Link"), systemImage: "arrow.up.right.square") {
                         UIApplication.shared.open(url)
                     }
                 }

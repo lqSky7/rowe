@@ -145,36 +145,95 @@ public enum MarkdownBlockParser {
                 let parsed = parseInline(raw)
                 blocks.append(Block(documentId: documentId, content: parsed.text, runs: parsed.runs, decoration: .focus))
             }
-            // 7. Todos
+            // 7. Todos (including Craft [~] and ~~strikethrough~~ canceled variants)
             else if trimmed.hasPrefix("- [ ] ") || trimmed.hasPrefix("* [ ] ") {
-                let parsed = parseInline(String(trimmed.dropFirst(6)))
-                blocks.append(Block(
-                    documentId: documentId,
-                    content: parsed.text,
-                    runs: parsed.runs,
-                    listStyle: .todo,
-                    indentLevel: indent,
-                    task: TaskMetadata(state: .pending)
-                ))
+                let rawBody = String(trimmed.dropFirst(6))
+                let trimmedBody = rawBody.trimmingCharacters(in: .whitespaces)
+                if trimmedBody.hasPrefix("~~") && trimmedBody.hasSuffix("~~") && trimmedBody.count > 4 {
+                    let inner = String(trimmedBody.dropFirst(2).dropLast(2))
+                    let parsed = parseInline(inner)
+                    let now = Date()
+                    blocks.append(Block(
+                        documentId: documentId,
+                        content: parsed.text,
+                        runs: parsed.runs,
+                        listStyle: .todo,
+                        indentLevel: indent,
+                        task: TaskMetadata(state: .canceled, checkedDate: now, canceledDate: now)
+                    ))
+                } else {
+                    let parsed = parseInline(rawBody)
+                    blocks.append(Block(
+                        documentId: documentId,
+                        content: parsed.text,
+                        runs: parsed.runs,
+                        listStyle: .todo,
+                        indentLevel: indent,
+                        task: TaskMetadata(state: .pending)
+                    ))
+                }
             } else if trimmed.hasPrefix("- [x] ") || trimmed.hasPrefix("- [X] ") || trimmed.hasPrefix("* [x] ") || trimmed.hasPrefix("* [X] ") {
+                let rawBody = String(trimmed.dropFirst(6))
+                let trimmedBody = rawBody.trimmingCharacters(in: .whitespaces)
+                if trimmedBody.hasPrefix("~~") && trimmedBody.hasSuffix("~~") && trimmedBody.count > 4 {
+                    let inner = String(trimmedBody.dropFirst(2).dropLast(2))
+                    let parsed = parseInline(inner)
+                    let now = Date()
+                    blocks.append(Block(
+                        documentId: documentId,
+                        content: parsed.text,
+                        runs: parsed.runs,
+                        listStyle: .todo,
+                        indentLevel: indent,
+                        task: TaskMetadata(state: .canceled, checkedDate: now, canceledDate: now)
+                    ))
+                } else {
+                    let parsed = parseInline(rawBody)
+                    blocks.append(Block(
+                        documentId: documentId,
+                        content: parsed.text,
+                        runs: parsed.runs,
+                        listStyle: .todo,
+                        indentLevel: indent,
+                        task: TaskMetadata(state: .completed, checkedDate: Date())
+                    ))
+                }
+            } else if trimmed.hasPrefix("- [-] ") || trimmed.hasPrefix("* [-] ") || trimmed.hasPrefix("- [~] ") || trimmed.hasPrefix("* [~] ") {
                 let parsed = parseInline(String(trimmed.dropFirst(6)))
+                let now = Date()
                 blocks.append(Block(
                     documentId: documentId,
                     content: parsed.text,
                     runs: parsed.runs,
                     listStyle: .todo,
                     indentLevel: indent,
-                    task: TaskMetadata(state: .completed, checkedDate: Date())
+                    task: TaskMetadata(state: .canceled, checkedDate: now, canceledDate: now)
                 ))
-            } else if trimmed.hasPrefix("- [-] ") || trimmed.hasPrefix("* [-] ") {
-                let parsed = parseInline(String(trimmed.dropFirst(6)))
+            }
+            // 7b. Standalone Markdown image: ![alt](urlOrPath)
+            else if trimmed.hasPrefix("!["),
+                    let closeBracket = trimmed.range(of: "]("),
+                    trimmed.hasSuffix(")") {
+                let alt = String(trimmed[trimmed.index(trimmed.startIndex, offsetBy: 2)..<closeBracket.lowerBound])
+                let url = String(trimmed[closeBracket.upperBound..<trimmed.index(before: trimmed.endIndex)])
+                blocks.append(Block(
+                    documentId: documentId,
+                    kind: .image,
+                    content: alt,
+                    indentLevel: indent,
+                    urlString: url
+                ))
+            }
+            // 7c. Craft <callout>...</callout>
+            else if trimmed.hasPrefix("<callout>") && trimmed.hasSuffix("</callout>") {
+                let inner = String(trimmed.dropFirst("<callout>".count).dropLast("</callout>".count))
+                let parsed = parseInline(inner)
                 blocks.append(Block(
                     documentId: documentId,
                     content: parsed.text,
                     runs: parsed.runs,
-                    listStyle: .todo,
                     indentLevel: indent,
-                    task: TaskMetadata(state: .canceled, checkedDate: Date())
+                    decoration: .block
                 ))
             }
             // 8. Bullet lists (Markdown -, *, + and Unicode bullets •, ◦, ⚬, ○, ▪, ▸, ‣)

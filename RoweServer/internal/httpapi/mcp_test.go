@@ -693,3 +693,238 @@ func TestMCPOAuthConnectionClientIDAndSecret(t *testing.T) {
 		t.Fatalf("expected 200 for rotated secret, got %d: %s", newRec.Code, newRec.Body.String())
 	}
 }
+
+func TestMCPNestedDocumentsMarkdownAndCanceledTasks(t *testing.T) {
+	handler, cleanup := newTestServer(t)
+	defer cleanup()
+
+	reqJSON := func(method, targetURL, bearer string, body any) *httptest.ResponseRecorder {
+		var raw []byte
+		if body != nil {
+			raw, _ = json.Marshal(body)
+		}
+		req := httptest.NewRequest(method, targetURL, bytes.NewReader(raw))
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	reg := reqJSON(http.MethodPost, "https://rowe.example.test/api/v1/auth/register", "", map[string]any{
+		"email": "nested@example.com", "password": "password123", "displayName": "Nested User",
+	})
+	var auth map[string]any
+	_ = json.Unmarshal(reg.Body.Bytes(), &auth)
+	jwt, _ := auth["accessToken"].(string)
+
+	callTool := func(id int, name string, args map[string]any) map[string]any {
+		res := reqJSON(http.MethodPost, "https://rowe.example.test/mcp", jwt, map[string]any{
+			"jsonrpc": "2.0", "id": id, "method": "tools/call",
+			"params": map[string]any{"name": name, "arguments": args},
+		})
+		if res.Code != http.StatusOK {
+			t.Fatalf("tool %s expected 200, got %d: %s", name, res.Code, res.Body.String())
+		}
+		var env map[string]any
+		_ = json.Unmarshal(res.Body.Bytes(), &env)
+		txt := env["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+		var out map[string]any
+		if err := json.Unmarshal([]byte(txt), &out); err != nil {
+			t.Fatalf("tool %s returned non-JSON text %q", name, txt)
+		}
+		return out
+	}
+
+	// 1. Push a parent doc with pageRegular, pageCard (with pageCardStyle), table, url, objectList, and an image block with base64
+	parentPayload := `{
+		"blocks": [
+			{"id":"b-pg","documentId":"doc-parent","kind":"text","content":"Sub Notes","textStyle":"pageRegular","listStyle":"none","indentLevel":0,"alignment":"leading","decoration":"none","color":"Default","subdocumentId":"doc-child-1"},
+			{"id":"b-card","documentId":"doc-parent","kind":"text","content":"Design Card","textStyle":"pageCard","listStyle":"none","indentLevel":0,"alignment":"leading","decoration":"none","color":"Default","subdocumentId":"doc-child-2","pageCardStyle":{"theme":"noir","accent":"#112233","showBadge":true}},
+			{"id":"b-tbl","documentId":"doc-parent","kind":"table","content":"","textStyle":"body","listStyle":"none","indentLevel":0,"alignment":"leading","decoration":"none","color":"Default","tableData":{"hasHeaderRow":true,"cells":[[{"rawContent":"Key"},{"rawContent":"Val"}],[{"rawContent":"A"},{"rawContent":"1"}]]}},
+			{"id":"b-url","documentId":"doc-parent","kind":"url","content":"Rowe Site","textStyle":"body","listStyle":"none","indentLevel":0,"alignment":"leading","decoration":"none","color":"Default","urlString":"https://rowe.example.test"},
+			{"id":"b-col","documentId":"doc-parent","kind":"objectList","content":"","textStyle":"body","listStyle":"none","indentLevel":0,"alignment":"leading","decoration":"none","color":"Default","collectionData":{"title":"Roadmap","columns":[{"id":"c1","title":"Item"},{"id":"c2","title":"Status"}],"rows":[{"id":"r1","values":{"c1":"Sync","c2":"Done"}}]}},
+			{"id":"b-img","documentId":"doc-parent","kind":"image","content":"Diagram","textStyle":"body","listStyle":"none","indentLevel":0,"alignment":"leading","decoration":"none","color":"Default","imageBase64":"SUPERSECRETBASE64BLOB=="}
+		],
+		"style":{"fontFamily":"Sans"}
+	}`
+	childPayload := `{
+		"blocks":[{"id":"bc1","documentId":"doc-child-1","kind":"text","content":"Child body keywordxyz","textStyle":"body","listStyle":"none","indentLevel":0,"alignment":"leading","decoration":"none","color":"Default"}],
+		"parentDocumentId":"doc-parent",
+		"parentBlockId":"b-pg"
+	}`
+
+	pushRes := reqJSON(http.MethodPost, "https://rowe.example.test/api/v1/sync/push", jwt, map[string]any{
+		"documents": []map[string]any{
+			{"id": "doc-parent", "spaceId": "space-1", "title": "Parent Hub", "payloadJson": parentPayload},
+			{"id": "doc-child-1", "spaceId": "space-1", "title": "Sub Notes", "payloadJson": childPayload},
+		},
+	})
+	if pushRes.Code != http.StatusOK {
+		t.Fatalf("push failed: %d %s", pushRes.Code, pushRes.Body.String())
+	}
+
+	// 2. read_document renders pageRegular, pageCard, table, url, objectList cleanly without dumping base64
+	readParent := callTool(1, "read_document", map[string]any{"document_id": "doc-parent"})
+	md, _ := readParent["markdown"].(string)
+	for _, want := range []string{
+		"- [Sub Notes](rowe://doc/doc-child-1)",
+		"- [Design Card](rowe://doc/doc-child-2) _(Card)_",
+		"| Key | Val |",
+		"| A | 1 |",
+		"[Rowe Site](https://rowe.example.test)",
+		"### Roadmap",
+		"| Item | Status |",
+		"| Sync | Done |",
+		"![Diagram](rowe://image/b-img)",
+	} {
+		if !strings.Contains(md, want) {
+			t.Fatalf("expected markdown to contain %q, got:\n%s", want, md)
+		}
+	}
+	if strings.Contains(md, "SUPERSECRETBASE64BLOB") {
+		t.Fatalf("markdown must never dump raw base64, got:\n%s", md)
+	}
+	if int(readParent["subpage_count"].(float64)) != 2 {
+		t.Fatalf("expected parent subpage_count=2, got %+v", readParent)
+	}
+
+	// 3. list_documents exposes parent_document_id and subpage_count
+	listed := callTool(2, "list_documents", map[string]any{})
+	docsArr := listed["documents"].([]any)
+	foundParent, foundChild := false, false
+	for _, item := range docsArr {
+		m := item.(map[string]any)
+		switch m["id"] {
+		case "doc-parent":
+			foundParent = true
+			if int(m["subpage_count"].(float64)) != 2 {
+				t.Fatalf("list_documents expected doc-parent subpage_count=2, got %+v", m)
+			}
+		case "doc-child-1":
+			foundChild = true
+			if m["parent_document_id"] != "doc-parent" {
+				t.Fatalf("list_documents expected doc-child-1 parent_document_id=doc-parent, got %+v", m)
+			}
+		}
+	}
+	if !foundParent || !foundChild {
+		t.Fatalf("expected both parent and child in list_documents, got %+v", docsArr)
+	}
+
+	// 4. search_documents exposes parent_document_id and subpage_count
+	searchRes := callTool(3, "search_documents", map[string]any{"query": "keywordxyz"})
+	hits := searchRes["hits"].([]any)
+	if len(hits) != 1 {
+		t.Fatalf("expected 1 search hit, got %+v", searchRes)
+	}
+	hit0 := hits[0].(map[string]any)
+	if hit0["parent_document_id"] != "doc-parent" || int(hit0["subpage_count"].(float64)) != 0 {
+		t.Fatalf("expected search hit hierarchy fields, got %+v", hit0)
+	}
+
+	// 5. create_document preserves parent_document_id in envelope
+	createdChild := callTool(4, "create_document", map[string]any{
+		"title":              "Created Subpage",
+		"markdown":           "Nested body",
+		"parent_document_id": "doc-parent",
+	})
+	if createdChild["parent_document_id"] != "doc-parent" {
+		t.Fatalf("expected parent_document_id echoed from create_document, got %+v", createdChild)
+	}
+	createdChildID := createdChild["documentId"].(string)
+
+	// 6. update_document (append) preserves parentDocumentId, parentBlockId, and pageCardStyle losslessly
+	_ = callTool(5, "update_document", map[string]any{
+		"document_id": "doc-parent",
+		"markdown":    "Appended line",
+		"mode":        "append",
+	})
+	fetchedParent := reqJSON(http.MethodGet, "https://rowe.example.test/api/v1/documents/doc-parent", jwt, nil)
+	var fetchedParentResp struct {
+		Document struct {
+			PayloadJSON string `json:"payloadJson"`
+		} `json:"document"`
+	}
+	if err := json.Unmarshal(fetchedParent.Body.Bytes(), &fetchedParentResp); err != nil {
+		t.Fatalf("failed to decode fetched parent: %v", err)
+	}
+	if !strings.Contains(fetchedParentResp.Document.PayloadJSON, `"pageCardStyle"`) || !strings.Contains(fetchedParentResp.Document.PayloadJSON, `#112233`) || !strings.Contains(fetchedParentResp.Document.PayloadJSON, `"showBadge":true`) {
+		t.Fatalf("expected pageCardStyle preserved after append update, got: %s", fetchedParentResp.Document.PayloadJSON)
+	}
+
+	_ = callTool(6, "update_document", map[string]any{
+		"document_id": "doc-child-1",
+		"markdown":    "Replaced content",
+		"mode":        "replace",
+	})
+	fetchedChild := reqJSON(http.MethodGet, "https://rowe.example.test/api/v1/documents/doc-child-1", jwt, nil)
+	var fetchedChildResp struct {
+		Document struct {
+			PayloadJSON string `json:"payloadJson"`
+		} `json:"document"`
+	}
+	if err := json.Unmarshal(fetchedChild.Body.Bytes(), &fetchedChildResp); err != nil {
+		t.Fatalf("failed to decode fetched child: %v", err)
+	}
+	if !strings.Contains(fetchedChildResp.Document.PayloadJSON, `"parentDocumentId":"doc-parent"`) || !strings.Contains(fetchedChildResp.Document.PayloadJSON, `"parentBlockId":"b-pg"`) {
+		t.Fatalf("expected parentDocumentId/parentBlockId preserved after replace update, got: %s", fetchedChildResp.Document.PayloadJSON)
+	}
+
+	fetchedCreatedChild := reqJSON(http.MethodGet, "https://rowe.example.test/api/v1/documents/"+createdChildID, jwt, nil)
+	var fetchedCreatedResp struct {
+		Document struct {
+			PayloadJSON string `json:"payloadJson"`
+		} `json:"document"`
+	}
+	if err := json.Unmarshal(fetchedCreatedChild.Body.Bytes(), &fetchedCreatedResp); err != nil {
+		t.Fatalf("failed to decode created child: %v", err)
+	}
+	if !strings.Contains(fetchedCreatedResp.Document.PayloadJSON, `"parentDocumentId":"doc-parent"`) {
+		t.Fatalf("expected parentDocumentId stored in created subpage payload, got: %s", fetchedCreatedResp.Document.PayloadJSON)
+	}
+
+	// 7. Canceled task handling & originDocumentTitle
+	taskDocPayload := `[{"id":"t-cancel-1","documentId":"tasks-day-2026-12-20","kind":"text","content":"Drop old task","textStyle":"body","listStyle":"todo","alignment":"leading","decoration":"none","color":"Default","task":{"state":0,"isInbox":true,"originDocumentTitle":"Parent Hub"}}]`
+	_ = reqJSON(http.MethodPost, "https://rowe.example.test/api/v1/sync/push", jwt, map[string]any{
+		"documents": []map[string]any{
+			{"id": "tasks-day-2026-12-20", "spaceId": "space-1", "title": "Tasks", "payloadJson": taskDocPayload},
+		},
+	})
+
+	canceled := callTool(7, "update_task", map[string]any{"task_id": "t-cancel-1", "state": "canceled"})
+	if canceled["state"] != "canceled" || canceled["canceledDate"] == "" || canceled["canceledDate"] == nil {
+		t.Fatalf("expected canceled state with canceledDate, got %+v", canceled)
+	}
+	if canceled["originDocumentTitle"] != "Parent Hub" {
+		t.Fatalf("expected originDocumentTitle preserved, got %+v", canceled)
+	}
+
+	tasksAll := callTool(8, "list_tasks", map[string]any{"include_completed": true})
+	allArr := tasksAll["tasks"].([]any)
+	if len(allArr) != 1 {
+		t.Fatalf("expected 1 task when include_completed=true, got %+v", tasksAll)
+	}
+	t0 := allArr[0].(map[string]any)
+	if t0["state"] != "canceled" || t0["canceledDate"] == nil || t0["canceledDate"] == "" || t0["originDocumentTitle"] != "Parent Hub" {
+		t.Fatalf("list_tasks did not expose canceled metadata properly: %+v", t0)
+	}
+
+	tasksPendingOnly := callTool(9, "list_tasks", map[string]any{"include_completed": false})
+	if int(tasksPendingOnly["count"].(float64)) != 0 {
+		t.Fatalf("expected 0 pending tasks when canceled excluded, got %+v", tasksPendingOnly)
+	}
+
+	// Verify canceled -> pending clears canceledDate
+	reopened := callTool(10, "update_task", map[string]any{"task_id": "t-cancel-1", "state": "pending"})
+	if reopened["state"] != "pending" {
+		t.Fatalf("expected reopened state=pending, got %+v", reopened)
+	}
+	if _, hasCanceled := reopened["canceledDate"]; hasCanceled {
+		t.Fatalf("expected canceledDate cleared when reopened, got %+v", reopened)
+	}
+}

@@ -53,6 +53,7 @@ struct IOSHomeView: View {
 
     var body: some View {
         let visible = store.visibleDocuments
+        let trashedIds = Set(visible.lazy.filter(\.isTrashed).map(\.id))
         let summary: (unfiltered: [RoweDocument], trashed: [RoweDocument], folderDocCounts: [String: Int]) = {
             var unfiltered: [RoweDocument] = []
             var trashed: [RoweDocument] = []
@@ -60,8 +61,11 @@ struct IOSHomeView: View {
             unfiltered.reserveCapacity(visible.count)
             for doc in visible {
                 if doc.isTrashed {
-                    trashed.append(doc)
-                } else if !doc.isClassDocument {
+                    let isOrphanedSubdoc = doc.parentDocumentId.map { !trashedIds.contains($0) } ?? false
+                    if !doc.isSubdocument || isOrphanedSubdoc {
+                        trashed.append(doc)
+                    }
+                } else if !doc.isClassDocument && !doc.isSubdocument {
                     unfiltered.append(doc)
                     if let fid = doc.folderId {
                         folderDocCounts[fid, default: 0] += 1
@@ -572,7 +576,11 @@ struct IOSHomeView: View {
                             ScrollView(.horizontal, showsIndicators: false) {
                                 LazyHStack(spacing: 14) {
                                     ForEach(carousel.prefix(12)) { doc in
-                                        IOSHomeRecentCard(doc: doc, colorScheme: colorScheme) {
+                                        IOSHomeRecentCard(
+                                            doc: doc,
+                                            subdocumentCount: store.subdocumentCount(for: doc.id),
+                                            colorScheme: colorScheme
+                                        ) {
                                             IOSHaptics.shared.tap()
                                             IOSKeyboard.dismiss()
                                             onOpenDoc(doc.id)
@@ -864,6 +872,7 @@ struct IOSHomeView: View {
 
 struct IOSHomeRecentCard: View, Equatable {
     let doc: RoweDocument
+    var subdocumentCount: Int = 0
     let colorScheme: ColorScheme
     let action: () -> Void
 
@@ -874,6 +883,7 @@ struct IOSHomeRecentCard: View, Equatable {
         lhs.doc.style == rhs.doc.style &&
         lhs.doc.isStarred == rhs.doc.isStarred &&
         lhs.doc.isLocked == rhs.doc.isLocked &&
+        lhs.subdocumentCount == rhs.subdocumentCount &&
         lhs.colorScheme == rhs.colorScheme
     }
 
@@ -926,9 +936,24 @@ struct IOSHomeRecentCard: View, Equatable {
                         Text(doc.previewSnippet)
                             .font(.system(size: 11.5))
                             .foregroundStyle(inkColor.opacity(0.68))
-                            .lineLimit(6)
+                            .lineLimit(subdocumentCount > 0 ? 5 : 6)
                             .multilineTextAlignment(.leading)
                         Spacer(minLength: 0)
+                        if subdocumentCount > 0 {
+                            HStack {
+                                Spacer(minLength: 0)
+                                HStack(spacing: 3) {
+                                    RoweIcon("doc.on.doc", size: 9.5, weight: .medium)
+                                    Text("\(subdocumentCount)")
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .monospacedDigit()
+                                }
+                                .foregroundStyle(inkColor.opacity(0.68))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2.5)
+                                .background(Capsule().fill(inkColor.opacity(0.08)))
+                            }
+                        }
                     }
                 }
                 .padding(12)

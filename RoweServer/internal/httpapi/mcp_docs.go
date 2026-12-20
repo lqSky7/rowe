@@ -82,7 +82,7 @@ func allMCPToolSpecs() []mcpToolSpec {
 		{
 			Name:         "list_documents",
 			Title:        "List Documents",
-			Description:  "List accessible notes, documents, and Class notebooks in Rowe (excludes hidden daily task containers).",
+			Description:  "List accessible notes, documents, nested subpages, and Class notebooks in Rowe (excludes hidden daily task containers), including parent_document_id and subpage_count.",
 			Category:     "documents",
 			ReadOnly:     true,
 			Idempotent:   true,
@@ -100,7 +100,7 @@ func allMCPToolSpecs() []mcpToolSpec {
 		{
 			Name:         "read_document",
 			Title:        "Read Document",
-			Description:  "Read the full Markdown content of an unlocked accessible Rowe document by document_id or title.",
+			Description:  "Read the full Markdown content of an unlocked accessible Rowe document by document_id or title, including parent_document_id, subpage_count, and structured rowe://doc/ links for nested pages and cards.",
 			Category:     "documents",
 			ReadOnly:     true,
 			Idempotent:   true,
@@ -116,7 +116,7 @@ func allMCPToolSpecs() []mcpToolSpec {
 		{
 			Name:        "search_documents",
 			Title:       "Search Workspace",
-			Description: "Search across unlocked accessible Rowe documents and/or tasks by keyword.",
+			Description: "Search across unlocked accessible Rowe documents and/or tasks by keyword. Document hits include parent_document_id and subpage_count.",
 			Category:    "meta",
 			ReadOnly:    true,
 			Idempotent:  true,
@@ -131,7 +131,7 @@ func allMCPToolSpecs() []mcpToolSpec {
 		{
 			Name:          "create_document",
 			Title:         "Create Document",
-			Description:   "Create a new Rowe document or Class notebook from a title and Markdown body (optionally in a folder). Syncs immediately to macOS and iOS.",
+			Description:   "Create a new Rowe document, nested subpage (via parent_document_id), or Class notebook from a title and Markdown body (optionally in a folder). Syncs immediately to macOS and iOS.",
 			Category:      "documents",
 			RequiresDocs:  true,
 			RequiresWrite: true,
@@ -139,12 +139,13 @@ func allMCPToolSpecs() []mcpToolSpec {
 				"type":     "object",
 				"required": []string{"title"},
 				"properties": map[string]any{
-					"title":       map[string]any{"type": "string", "description": "Document or Class title."},
-					"markdown":    map[string]any{"type": "string", "description": "Markdown body supporting headings (#/##/###), checklists (- [ ]), bullets (- ), code blocks (```lang), quotes (> ), and dividers (---)."},
-					"folder_id":   map[string]any{"type": "string", "description": "Optional target folder ID (must be within Selected Folders if scoped)."},
-					"is_class":    map[string]any{"type": "boolean", "description": "Create as a Class notebook with daily auto page-breaks (default false)."},
-					"course_code": map[string]any{"type": "string", "description": "Optional course code when is_class is true (e.g. CS 301)."},
-					"subtitle":    map[string]any{"type": "string", "description": "Optional class schedule or room subtitle when is_class is true."},
+					"title":              map[string]any{"type": "string", "description": "Document or Class title."},
+					"markdown":           map[string]any{"type": "string", "description": "Markdown body supporting headings (#/##/###), checklists (- [ ]), bullets (- ), code blocks (```lang), quotes (> ), and dividers (---)."},
+					"folder_id":          map[string]any{"type": "string", "description": "Optional target folder ID (must be within Selected Folders if scoped)."},
+					"parent_document_id": map[string]any{"type": "string", "description": "Optional parent document ID when creating a nested subpage (stored in the payload envelope)."},
+					"is_class":           map[string]any{"type": "boolean", "description": "Create as a Class notebook with daily auto page-breaks (default false)."},
+					"course_code":        map[string]any{"type": "string", "description": "Optional course code when is_class is true (e.g. CS 301)."},
+					"subtitle":           map[string]any{"type": "string", "description": "Optional class schedule or room subtitle when is_class is true."},
 				},
 			},
 		},
@@ -665,7 +666,7 @@ func (h *MCPHandler) buildDynamicAgentGuide(ctx context.Context, p accessPolicy)
 	b.WriteString("\n")
 
 	b.WriteString("## 3. Rowe Content & Task Conventions\n")
-	b.WriteString("- **Markdown & Media Blocks**: `# Title`, `## Subtitle`, `### Heading`, `- [ ] Pending Task`, `- [x] Done Task`, `- Bullet`, `> Focus Callout`, `---` Divider, fenced ```` ```lang ```` code blocks, Photos (`![caption](rowe://image/<id>)`), and Voice Notes (`[Voice Note: title (MM:SS)](rowe://audio/<id>)`).\n")
+	b.WriteString("- **Markdown & Media Blocks**: `# Title`, `## Subtitle`, `### Heading`, `- [ ] Pending Task`, `- [x] Done Task`, `- [-] Canceled Task`, `- Bullet`, `> Focus Callout`, `---` Divider, fenced ```` ```lang ```` code blocks, Markdown tables, collections (`objectList`), links, nested subpages/cards (`- [Title](rowe://doc/<id>)`), Photos (`![caption](rowe://image/<id>)`), and Voice Notes (`[Voice Note: title (MM:SS)](rowe://audio/<id>)`).\n")
 	b.WriteString("- **Classes**: Use `list_classes`, `create_class`, `update_class`, `append_class_notes`, and `delete_class` to create and manage Class notebooks (including `course_code`, `subtitle`, and card styling). Daily page breaks are only inserted when the previous page already has content — never empty breaks.\n")
 	b.WriteString("- **Style/Theme Preservation**: `update_document` updates blocks while keeping the document's existing theme, paper color, font family, and backdrop intact.\n")
 	b.WriteString("- **Repeating & Persistent Tasks**: Supported `repeat_frequency` values are `" + strings.Join(supportedRepeatFrequencies, "`, `") + "`. Setting `state: \"completed\"` keeps the completed row on its day and automatically creates the next pending occurrence (stopping after `repeat_end_date` if set, while keeping `deadline_date` fixed).\n")

@@ -103,6 +103,52 @@ public struct RoweOnboardingView: View {
         Color(red: 0.88, green: 0.91, blue: 0.94)
     )
 
+    #if os(macOS)
+    private let slides: [OnboardingSlide] = [
+        OnboardingSlide(
+            id: 0,
+            eyebrow: "STEP 1 OF 6",
+            title: "Welcome to Rowe",
+            subtitle: "A calm, tactile workspace for crafted documents, daily planning, and effortless speed — built native for Apple devices.",
+            artwork: .welcome
+        ),
+        OnboardingSlide(
+            id: 1,
+            eyebrow: "STEP 2 OF 6",
+            title: "Documents That Feel Alive",
+            subtitle: "Pair custom wallpapers, editorial typography, multi-card page breaks, and washi or doodle separators in seconds.",
+            artwork: .documents
+        ),
+        OnboardingSlide(
+            id: 2,
+            eyebrow: "STEP 3 OF 6",
+            title: "Zero-Knowledge Locked Notes",
+            subtitle: "Lock private notes with a 4- or 6-digit PIN. Encrypted on-device with AES-256-GCM so nobody — not even the database — can read them.",
+            artwork: .vaultLock
+        ),
+        OnboardingSlide(
+            id: 3,
+            eyebrow: "STEP 4 OF 6",
+            title: "Adaptive Focus & Permissions",
+            subtitle: "Rowe learns your scroll rhythm and offers a quick task before long sessions — never blocking apps, and keeping everything private on-device.",
+            artwork: .focusPermissions
+        ),
+        OnboardingSlide(
+            id: 4,
+            eyebrow: "STEP 5 OF 6",
+            title: "Import from Craft",
+            subtitle: "Bring your Craft docs, nested pages & cards, and all tasks into Rowe.",
+            artwork: .documents
+        ),
+        OnboardingSlide(
+            id: 5,
+            eyebrow: "STEP 6 OF 6",
+            title: "Your Space, Everywhere",
+            subtitle: "Sync documents, profile, and your PIN-locked vault across Mac and iPhone.",
+            artwork: .syncOrbit
+        )
+    ]
+    #else
     private let slides: [OnboardingSlide] = [
         OnboardingSlide(
             id: 0,
@@ -140,6 +186,7 @@ public struct RoweOnboardingView: View {
             artwork: .syncOrbit
         )
     ]
+    #endif
 
     public init(
         store: WorkspaceStore,
@@ -153,6 +200,11 @@ public struct RoweOnboardingView: View {
 
     private var currentSlide: OnboardingSlide { slides[step] }
     private var isPermissionsStep: Bool { step == 3 }
+    #if os(macOS)
+    private var isCraftImportStep: Bool { step == 4 }
+    #else
+    private var isCraftImportStep: Bool { false }
+    #endif
     private var isAuthStep: Bool { step == slides.count - 1 }
 
     private var nativeSurfaceBackground: Color {
@@ -211,6 +263,15 @@ public struct RoweOnboardingView: View {
                 if isAuthStep {
                     integratedAuthSlide
                         .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                } else if isCraftImportStep {
+                    #if os(macOS)
+                    MacCraftImportOnboardingStep(store: store) {
+                        withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) {
+                            step += 1
+                        }
+                    }
+                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                    #endif
                 } else if isPermissionsStep {
                     permissionsSlideContent
                         .transition(.opacity.combined(with: .scale(scale: 0.96)))

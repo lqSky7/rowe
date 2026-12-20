@@ -70,7 +70,9 @@ struct AllDocsView: View {
     }
 
     private var filteredDocuments: [RoweDocument] {
-        var list = store.visibleDocuments.filter { $0.isTrashed == isTrashMode && (isTrashMode || !$0.isClassDocument) }
+        var list = store.visibleDocuments.filter {
+            $0.isTrashed == isTrashMode && (isTrashMode || (!$0.isClassDocument && !$0.isSubdocument))
+        }
         if let folderId {
             list = list.filter { $0.folderId == folderId }
         }

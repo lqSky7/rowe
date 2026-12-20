@@ -11,6 +11,7 @@ public enum RepeatFrequency: String, Codable, CaseIterable, Sendable {
 
 public enum TaskSource: String, Codable, CaseIterable, Hashable, Sendable {
     case teams = "teams"
+    case craft = "craft"
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()
@@ -18,6 +19,8 @@ public enum TaskSource: String, Codable, CaseIterable, Hashable, Sendable {
         switch raw {
         case "teams", "microsoft_teams", "ms_teams":
             self = .teams
+        case "craft", "craft_docs", "craftdocs":
+            self = .craft
         default:
             throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unknown TaskSource: \(raw)")
         }
@@ -142,6 +145,8 @@ public struct TaskMetadata: Codable, Hashable, Sendable {
     public var externalURL: String?
     /// Optional course/class label for external assignments.
     public var courseName: String?
+    public var canceledDate: Date?
+    public var originDocumentTitle: String?
 
     public init(
         state: TaskCompletionState = .pending,
@@ -158,7 +163,9 @@ public struct TaskMetadata: Codable, Hashable, Sendable {
         source: TaskSource? = nil,
         externalId: String? = nil,
         externalURL: String? = nil,
-        courseName: String? = nil
+        courseName: String? = nil,
+        canceledDate: Date? = nil,
+        originDocumentTitle: String? = nil
     ) {
         self.state = state
         self.scheduleDate = scheduleDate
@@ -175,11 +182,13 @@ public struct TaskMetadata: Codable, Hashable, Sendable {
         self.externalId = externalId
         self.externalURL = externalURL
         self.courseName = courseName
+        self.canceledDate = canceledDate
+        self.originDocumentTitle = originDocumentTitle
     }
 
     private enum CodingKeys: String, CodingKey {
         case state, scheduleDate, deadlineDate, reminderDate, repeatRule, checkedDate, notes, isInbox, attachedImagesBase64
-        case isPinned, autoPinWithinDays, source, externalId, externalURL, courseName
+        case isPinned, autoPinWithinDays, source, externalId, externalURL, courseName, canceledDate, originDocumentTitle
     }
 
     public init(from decoder: Decoder) throws {
@@ -199,6 +208,8 @@ public struct TaskMetadata: Codable, Hashable, Sendable {
         externalId = try c.decodeIfPresent(String.self, forKey: .externalId)
         externalURL = try c.decodeIfPresent(String.self, forKey: .externalURL)
         courseName = try c.decodeIfPresent(String.self, forKey: .courseName)
+        canceledDate = try c.decodeIfPresent(Date.self, forKey: .canceledDate)
+        originDocumentTitle = try c.decodeIfPresent(String.self, forKey: .originDocumentTitle)
     }
 
     public var isTeamsTask: Bool {
@@ -267,8 +278,16 @@ public struct TaskMetadata: Codable, Hashable, Sendable {
             rule.startDate = sched
             repeatRule = rule
         }
-        if !(state == .pending && newState == .pending) {
-            checkedDate = (newState == .pending) ? nil : (checkedDate ?? now)
+        switch newState {
+        case .pending:
+            checkedDate = nil
+            canceledDate = nil
+        case .completed:
+            checkedDate = checkedDate ?? now
+            canceledDate = nil
+        case .canceled:
+            checkedDate = checkedDate ?? now
+            canceledDate = canceledDate ?? now
         }
         state = newState
     }

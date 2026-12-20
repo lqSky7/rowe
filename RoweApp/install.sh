@@ -103,6 +103,7 @@ swiftc \
     -emit-module \
     -emit-module-path "$BUILD_DIR/core/RoweCore.swiftmodule" \
     -emit-library \
+    -lsqlite3 \
     -Xlinker -install_name -Xlinker "@rpath/libRoweCore.dylib" \
     -o "$BUILD_DIR/core/libRoweCore.dylib" \
     "${CORE_SOURCES[@]}"

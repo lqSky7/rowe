@@ -1,0 +1,1162 @@
+import Foundation
+import CoreGraphics
+import ImageIO
+import UniformTypeIdentifiers
+import SQLite3
+
+// MARK: - Public Craft Import Models
+
+public enum CraftLocalAccessStatus: Equatable, Sendable {
+    case available(path: String)
+    case needsFullDiskAccess
+    case notInstalled
+}
+
+public enum CraftImportPreset: String, CaseIterable, Codable, Sendable {
+    case everything = "Everything"
+    case allDocs = "All Docs"
+    case allTasks = "All Tasks"
+    case selective = "Select Docs"
+}
+
+public struct CraftImportOptions: Sendable, Hashable {
+    public var preset: CraftImportPreset
+    public var selectedDocumentIds: Set<String>
+    public var includeCompletedTasks: Bool
+    public var includeCanceledTasks: Bool
+    public var preserveNestedPages: Bool
+    public var preserveFolders: Bool
+    public var importDailyNotes: Bool
+
+    public init(
+        preset: CraftImportPreset = .everything,
+        selectedDocumentIds: Set<String> = [],
+        includeCompletedTasks: Bool = true,
+        includeCanceledTasks: Bool = true,
+        preserveNestedPages: Bool = true,
+        preserveFolders: Bool = true,
+        importDailyNotes: Bool = true
+    ) {
+        self.preset = preset
+        self.selectedDocumentIds = selectedDocumentIds
+        self.includeCompletedTasks = includeCompletedTasks
+        self.includeCanceledTasks = includeCanceledTasks
+        self.preserveNestedPages = preserveNestedPages
+        self.preserveFolders = preserveFolders
+        self.importDailyNotes = importDailyNotes
+    }
+}
+
+public struct CraftPreviewFolder: Identifiable, Hashable, Sendable {
+    public let id: String
+    public let name: String
+    public let documentCount: Int
+
+    public init(id: String, name: String, documentCount: Int) {
+        self.id = id
+        self.name = name
+        self.documentCount = documentCount
+    }
+}
+
+public enum CraftPreviewSourceKind: String, Sendable, Hashable {
+    case localCache = "Local Craft"
+    case textBundle = "TextBundle"
+    case craftJSON = "Craft JSON"
+    case markdown = "Markdown"
+    case sqlite = "Craft DB"
+}
+
+public struct CraftPreviewDocument: Identifiable, Hashable, Sendable {
+    public let id: String
+    public let externalSourceId: String
+    public let title: String
+    public let folderName: String?
+    public let isDailyNote: Bool
+    public let dailyNoteDateKey: String?
+    public let subpageCount: Int
+    public let blockCount: Int
+    public let pendingTaskCount: Int
+    public let completedTaskCount: Int
+    public let canceledTaskCount: Int
+    public let updatedAt: Date
+    public let previewSnippet: String
+    public let sourceKind: CraftPreviewSourceKind
+    public let tags: [String]
+    /// Root document + any nested subdocuments (flattened tree for commit).
+    public let documents: [RoweDocument]
+
+    public var totalTaskCount: Int {
+        pendingTaskCount + completedTaskCount + canceledTaskCount
+    }
+}
+
+public struct CraftPreviewTask: Identifiable, Hashable, Sendable {
+    public let id: String
+    public let externalId: String
+    public let content: String
+    public let state: TaskCompletionState
+    public let scheduleDate: Date?
+    public let deadlineDate: Date?
+    public let checkedDate: Date?
+    public let canceledDate: Date?
+    public let isInbox: Bool
+    public let notes: String
+    public let originDocumentId: String?
+    public let originDocumentTitle: String?
+}
+
+public struct CraftImportPreview: Sendable {
+    public let sourceDescription: String
+    public let localAccessStatus: CraftLocalAccessStatus
+    public let folders: [CraftPreviewFolder]
+    public let documents: [CraftPreviewDocument]
+    public let standaloneTasks: [CraftPreviewTask]
+
+    public var totalDocumentCount: Int { documents.count }
+    public var totalNestedPageCount: Int { documents.reduce(0) { $0 + $1.subpageCount } }
+
+    public var allTasks: [CraftPreviewTask] {
+        var seen: Set<String> = []
+        var result: [CraftPreviewTask] = []
+        for doc in documents {
+            for rDoc in doc.documents {
+                for b in rDoc.blocks where b.isTask {
+                    if let t = b.task {
+                        let extId = t.externalId ?? "craft:\(b.id)"
+                        if seen.insert(extId).inserted {
+                            result.append(CraftPreviewTask(
+                                id: b.id,
+                                externalId: extId,
+                                content: b.content,
+                                state: t.state,
+                                scheduleDate: t.scheduleDate,
+                                deadlineDate: t.deadlineDate,
+                                checkedDate: t.checkedDate,
+                                canceledDate: t.canceledDate,
+                                isInbox: t.isInbox,
+                                notes: t.notes,
+                                originDocumentId: rDoc.id,
+                                originDocumentTitle: t.originDocumentTitle ?? rDoc.title
+                            ))
+                        }
+                    }
+                }
+            }
+        }
+        for t in standaloneTasks where seen.insert(t.externalId).inserted {
+            result.append(t)
+        }
+        return result
+    }
+
+    public var totalPendingTasks: Int { allTasks.filter { $0.state == .pending }.count }
+    public var totalCompletedTasks: Int { allTasks.filter { $0.state == .completed }.count }
+    public var totalCanceledTasks: Int { allTasks.filter { $0.state == .canceled }.count }
+}
+
+public struct CraftImportResult: Sendable, Hashable {
+    public let importedDocuments: Int
+    public let importedNestedPages: Int
+    public let importedFolders: Int
+    public let importedPendingTasks: Int
+    public let importedCompletedTasks: Int
+    public let importedCanceledTasks: Int
+    public let skippedDuplicates: Int
+
+    public var totalTasks: Int {
+        importedPendingTasks + importedCompletedTasks + importedCanceledTasks
+    }
+}
+
+// MARK: - CraftImportService
+
+public actor CraftImportService {
+    public init() {}
+
+    // MARK: - Local Craft Discovery (macOS)
+
+    public nonisolated func checkLocalCraftAccess() -> CraftLocalAccessStatus {
+        #if os(macOS)
+        let fm = FileManager.default
+        let home = fm.homeDirectoryForCurrentUser
+        let containerAppSupport = home
+            .appendingPathComponent("Library/Containers/com.lukilabs.lukiapp/Data/Library/Application Support", isDirectory: true)
+        let containerRoot = home
+            .appendingPathComponent("Library/Containers/com.lukilabs.lukiapp", isDirectory: true)
+        let craftAppExists = fm.fileExists(atPath: "/Applications/Craft.app") || fm.fileExists(atPath: containerRoot.path)
+
+        guard craftAppExists else {
+            return .notInstalled
+        }
+        if fm.isReadableFile(atPath: containerAppSupport.path) {
+            return .available(path: containerAppSupport.path)
+        }
+        return .needsFullDiskAccess
+        #else
+        return .notInstalled
+        #endif
+    }
+
+    public func scanLocalCraft(spaceId: String) async -> CraftImportPreview {
+        let access = checkLocalCraftAccess()
+        #if os(macOS)
+        guard case .available(let appSupportPath) = access else {
+            return CraftImportPreview(
+                sourceDescription: "Local Craft App",
+                localAccessStatus: access,
+                folders: [],
+                documents: [],
+                standaloneTasks: []
+            )
+        }
+
+        let fm = FileManager.default
+        let home = fm.homeDirectoryForCurrentUser
+        var searchRoots: [URL] = [URL(fileURLWithPath: appSupportPath, isDirectory: true)]
+        let groupContainer = home.appendingPathComponent("Library/Group Containers/group.com.lukilabs.lukiapp.share", isDirectory: true)
+        if fm.isReadableFile(atPath: groupContainer.path) {
+            searchRoots.append(groupContainer)
+        }
+
+        var previewDocs: [CraftPreviewDocument] = []
+        var seenExtIds: Set<String> = []
+        var standaloneTasks: [CraftPreviewTask] = []
+        var seenTaskIds: Set<String> = []
+
+        for root in searchRoots {
+            // 1. PlainTextSearch JSONs + any document_*.json caches
+            for fileURL in enumerateFiles(under: root) {
+                let ext = fileURL.pathExtension.lowercased()
+                if ext == "json" && fileURL.lastPathComponent.hasPrefix("document_") {
+                    if let parsed = parsePlainTextSearchJSON(at: fileURL, spaceId: spaceId) {
+                        if seenExtIds.insert(parsed.externalSourceId).inserted {
+                            previewDocs.append(parsed)
+                        }
+                    }
+                } else if ext == "sqlite" || ext == "sqlite3" || ext == "db" {
+                    let sqliteRes = readCraftSQLiteSafely(at: fileURL, spaceId: spaceId)
+                    for doc in sqliteRes.documents where seenExtIds.insert(doc.externalSourceId).inserted {
+                        previewDocs.append(doc)
+                    }
+                    for task in sqliteRes.tasks where seenTaskIds.insert(task.externalId).inserted {
+                        standaloneTasks.append(task)
+                    }
+                }
+            }
+        }
+
+        let folders = buildFolderSummaries(from: previewDocs)
+        return CraftImportPreview(
+            sourceDescription: "Local Craft App",
+            localAccessStatus: access,
+            folders: folders,
+            documents: previewDocs.sorted { $0.updatedAt > $1.updatedAt },
+            standaloneTasks: standaloneTasks
+        )
+        #else
+        return CraftImportPreview(
+            sourceDescription: "Local Craft App",
+            localAccessStatus: access,
+            folders: [],
+            documents: [],
+            standaloneTasks: []
+        )
+        #endif
+    }
+
+    // MARK: - Export Folder / File / Archive Scanner
+
+    public func scan(urls: [URL], spaceId: String) async -> CraftImportPreview {
+        let fm = FileManager.default
+        var tempDirsToCleanup: [URL] = []
+        defer {
+            for dir in tempDirsToCleanup {
+                try? fm.removeItem(at: dir)
+            }
+        }
+
+        var expandedRoots: [URL] = []
+        for url in urls {
+            let ext = url.pathExtension.lowercased()
+            if ext == "zip" || ext == "textpack" {
+                #if os(macOS)
+                if let extracted = extractArchiveMacOS(at: url) {
+                    tempDirsToCleanup.append(extracted)
+                    expandedRoots.append(extracted)
+                }
+                #endif
+            } else {
+                expandedRoots.append(url)
+            }
+        }
+
+        var previewDocs: [CraftPreviewDocument] = []
+        var seenExtIds: Set<String> = []
+
+        for root in expandedRoots {
+            let collected = scanExportRoot(root, spaceId: spaceId)
+            for doc in collected where seenExtIds.insert(doc.externalSourceId).inserted {
+                previewDocs.append(doc)
+            }
+        }
+
+        let folders = buildFolderSummaries(from: previewDocs)
+        return CraftImportPreview(
+            sourceDescription: urls.count == 1 ? urls[0].lastPathComponent : "\(urls.count) Craft Items",
+            localAccessStatus: checkLocalCraftAccess(),
+            folders: folders,
+            documents: previewDocs.sorted { $0.updatedAt > $1.updatedAt },
+            standaloneTasks: []
+        )
+    }
+
+    // MARK: - Export Root Walker
+
+    private func scanExportRoot(_ rootURL: URL, spaceId: String) -> [CraftPreviewDocument] {
+        let fm = FileManager.default
+        var results: [CraftPreviewDocument] = []
+
+        let isDir = (try? rootURL.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+        if !isDir {
+            if let doc = parseSingleExportFile(rootURL, folderName: nil, spaceId: spaceId) {
+                results.append(doc)
+            }
+            return results
+        }
+
+        if rootURL.pathExtension.lowercased() == "textbundle" {
+            if let doc = parseTextBundle(at: rootURL, folderName: nil, spaceId: spaceId) {
+                results.append(doc)
+            }
+            return results
+        }
+
+        var textBundleDirs: Set<URL> = []
+        var candidateFiles: [URL] = []
+
+        if let enumerator = fm.enumerator(
+            at: rootURL,
+            includingPropertiesForKeys: [.isDirectoryKey, .isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ) {
+            for case let url as URL in enumerator {
+                if textBundleDirs.contains(where: { url.path.hasPrefix($0.path + "/") }) {
+                    continue
+                }
+                if url.pathExtension.lowercased() == "textbundle" {
+                    textBundleDirs.insert(url)
+                    enumerator.skipDescendants()
+                    continue
+                }
+                let isRegular = (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) ?? false
+                guard isRegular else { continue }
+                let ext = url.pathExtension.lowercased()
+                if ["md", "markdown", "txt", "json"].contains(ext) {
+                    candidateFiles.append(url)
+                }
+            }
+        }
+
+        for tbURL in textBundleDirs {
+            let parentName = tbURL.deletingLastPathComponent().lastPathComponent
+            let folderName = (parentName != rootURL.lastPathComponent) ? parentName : nil
+            if let doc = parseTextBundle(at: tbURL, folderName: folderName, spaceId: spaceId) {
+                results.append(doc)
+            }
+        }
+
+        for fileURL in candidateFiles {
+            let parentName = fileURL.deletingLastPathComponent().lastPathComponent
+            let folderName = (parentName != rootURL.lastPathComponent) ? parentName : nil
+            if let doc = parseSingleExportFile(fileURL, folderName: folderName, spaceId: spaceId) {
+                results.append(doc)
+            }
+        }
+
+        return results
+    }
+
+    private func parseSingleExportFile(_ fileURL: URL, folderName: String?, spaceId: String) -> CraftPreviewDocument? {
+        let ext = fileURL.pathExtension.lowercased()
+        let baseName = fileURL.deletingPathExtension().lastPathComponent
+        let modDate = (try? fileURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? Date()
+
+        if ext == "json", let data = try? Data(contentsOf: fileURL),
+           let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            if let parsed = parseCraftJSONTree(
+                root: root,
+                spaceId: spaceId,
+                folderName: folderName,
+                fallbackTitle: baseName,
+                externalKey: "craft:json:\(fileURL.lastPathComponent):\(baseName)",
+                assetBaseURL: fileURL.deletingLastPathComponent(),
+                updatedAt: modDate,
+                sourceKind: .craftJSON
+            ) {
+                return parsed
+            }
+        }
+
+        guard let text = try? String(contentsOf: fileURL, encoding: .utf8),
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+
+        return parseCraftMarkdownTree(
+            markdown: text,
+            spaceId: spaceId,
+            folderName: folderName,
+            fallbackTitle: baseName,
+            externalKey: "craft:md:\(folderName ?? "root"):\(fileURL.lastPathComponent)",
+            assetBaseURL: fileURL.deletingLastPathComponent(),
+            updatedAt: modDate,
+            sourceKind: .markdown,
+            tags: []
+        )
+    }
+
+    // MARK: - TextBundle Parser
+
+    private func parseTextBundle(at bundleURL: URL, folderName: String?, spaceId: String) -> CraftPreviewDocument? {
+        let fm = FileManager.default
+        let mdCandidates = ["text.markdown", "text.md", "text.txt"]
+        var textURL: URL?
+        for name in mdCandidates {
+            let candidate = bundleURL.appendingPathComponent(name)
+            if fm.fileExists(atPath: candidate.path) {
+                textURL = candidate
+                break
+            }
+        }
+        guard let mdURL = textURL,
+              let markdown = try? String(contentsOf: mdURL, encoding: .utf8),
+              !markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+
+        let baseName = bundleURL.deletingPathExtension().lastPathComponent
+        let modDate = (try? bundleURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? Date()
+
+        return parseCraftMarkdownTree(
+            markdown: markdown,
+            spaceId: spaceId,
+            folderName: folderName,
+            fallbackTitle: baseName,
+            externalKey: "craft:tb:\(folderName ?? "root"):\(baseName)",
+            assetBaseURL: bundleURL,
+            updatedAt: modDate,
+            sourceKind: .textBundle,
+            tags: []
+        )
+    }
+
+    // MARK: - PlainTextSearch JSON Parser
+
+    private func parsePlainTextSearchJSON(at fileURL: URL, spaceId: String) -> CraftPreviewDocument? {
+        guard let data = try? Data(contentsOf: fileURL),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+
+        let rawId = (json["id"] as? String)
+            ?? (json["documentId"] as? String)
+            ?? fileURL.deletingPathExtension().lastPathComponent
+        let title = (json["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let tags = (json["tags"] as? [String]) ?? []
+        let isDaily = (json["isDailyNote"] as? Bool) ?? false
+        let folderName = (json["folderName"] as? String) ?? (isDaily ? "Daily Notes" : nil)
+        let modDate = parseAnyDate(json["modificationDate"] ?? json["updatedAt"]) ?? Date()
+
+        if json["subBlocks"] != nil {
+            return parseCraftJSONTree(
+                root: json,
+                spaceId: spaceId,
+                folderName: folderName,
+                fallbackTitle: title.isEmpty ? "Untitled Craft Doc" : title,
+                externalKey: "craft:pts:\(rawId)",
+                assetBaseURL: fileURL.deletingLastPathComponent(),
+                updatedAt: modDate,
+                sourceKind: .localCache
+            )
+        }
+
+        let markdown = (json["markdown"] as? String)
+            ?? (json["content"] as? String)
+            ?? (json["plainText"] as? String)
+            ?? ""
+        guard !markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !title.isEmpty else {
+            return nil
+        }
+
+        return parseCraftMarkdownTree(
+            markdown: markdown,
+            spaceId: spaceId,
+            folderName: folderName,
+            fallbackTitle: title.isEmpty ? "Untitled Craft Doc" : title,
+            externalKey: "craft:pts:\(rawId)",
+            assetBaseURL: fileURL.deletingLastPathComponent(),
+            updatedAt: modDate,
+            sourceKind: .localCache,
+            tags: tags,
+            isDailyNoteOverride: isDaily
+        )
+    }
+
+    // MARK: - SQLite Safe Reader (Copies DB + WAL/SHM to Temp Dir)
+
+    private struct SQLiteScanResult {
+        var documents: [CraftPreviewDocument] = []
+        var tasks: [CraftPreviewTask] = []
+    }
+
+    private func readCraftSQLiteSafely(at dbURL: URL, spaceId: String) -> SQLiteScanResult {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("rowe-craft-sqlite-\(UUID().uuidString)", isDirectory: true)
+        try? fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let copiedDB = tempDir.appendingPathComponent(dbURL.lastPathComponent)
+        do {
+            try fm.copyItem(at: dbURL, to: copiedDB)
+            for suffix in ["-wal", "-shm"] {
+                let sidecar = URL(fileURLWithPath: dbURL.path + suffix)
+                if fm.fileExists(atPath: sidecar.path) {
+                    try? fm.copyItem(at: sidecar, to: URL(fileURLWithPath: copiedDB.path + suffix))
+                }
+            }
+        } catch {
+            return SQLiteScanResult()
+        }
+
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(copiedDB.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let db else {
+            if let db { sqlite3_close(db) }
+            return SQLiteScanResult()
+        }
+        defer { sqlite3_close(db) }
+
+        var tables: [String] = []
+        var stmt: OpaquePointer?
+        if sqlite3_prepare_v2(db, "SELECT name FROM sqlite_master WHERE type IN ('table', 'view')", -1, &stmt, nil) == SQLITE_OK {
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                if let cStr = sqlite3_column_text(stmt, 0) {
+                    tables.append(String(cString: cStr))
+                }
+            }
+        }
+        sqlite3_finalize(stmt)
+
+        var result = SQLiteScanResult()
+        for table in tables {
+            let lower = table.lowercased()
+            if lower.contains("document") || lower.contains("page") {
+                result.documents.append(contentsOf: extractDocsFromSQLiteTable(db: db, table: table, spaceId: spaceId))
+            }
+            if lower.contains("task") || lower.contains("todo") {
+                result.tasks.append(contentsOf: extractTasksFromSQLiteTable(db: db, table: table))
+            }
+        }
+        return result
+    }
+
+    private func extractDocsFromSQLiteTable(db: OpaquePointer, table: String, spaceId: String) -> [CraftPreviewDocument] {
+        var cols: [String] = []
+        var pragmaStmt: OpaquePointer?
+        if sqlite3_prepare_v2(db, "PRAGMA table_info(\"\(table)\")", -1, &pragmaStmt, nil) == SQLITE_OK {
+            while sqlite3_step(pragmaStmt) == SQLITE_ROW {
+                if let cName = sqlite3_column_text(pragmaStmt, 1) {
+                    cols.append(String(cString: cName))
+                }
+            }
+        }
+        sqlite3_finalize(pragmaStmt)
+
+        let lowerCols = cols.map { $0.lowercased() }
+        guard let titleIdx = lowerCols.firstIndex(where: { $0 == "title" || $0 == "name" }),
+              let contentIdx = lowerCols.firstIndex(where: { $0 == "content" || $0 == "markdown" || $0 == "text" || $0 == "body" }) else {
+            return []
+        }
+        let idIdx = lowerCols.firstIndex(where: { $0 == "id" || $0 == "document_id" || $0 == "docid" })
+
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "SELECT * FROM \"\(table)\" LIMIT 2000", -1, &stmt, nil) == SQLITE_OK else {
+            return []
+        }
+        defer { sqlite3_finalize(stmt) }
+
+        var docs: [CraftPreviewDocument] = []
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            let title = sqlite3_column_text(stmt, Int32(titleIdx)).map { String(cString: $0) } ?? ""
+            let body = sqlite3_column_text(stmt, Int32(contentIdx)).map { String(cString: $0) } ?? ""
+            let rowId = idIdx.flatMap { idx in sqlite3_column_text(stmt, Int32(idx)).map { String(cString: $0) } } ?? UUID().uuidString
+            if title.isEmpty && body.isEmpty { continue }
+            if let doc = parseCraftMarkdownTree(
+                markdown: body,
+                spaceId: spaceId,
+                folderName: nil,
+                fallbackTitle: title.isEmpty ? "Untitled Craft Doc" : title,
+                externalKey: "craft:sqlite:\(rowId)",
+                assetBaseURL: nil,
+                updatedAt: Date(),
+                sourceKind: .sqlite,
+                tags: []
+            ) {
+                docs.append(doc)
+            }
+        }
+        return docs
+    }
+
+    private func extractTasksFromSQLiteTable(db: OpaquePointer, table: String) -> [CraftPreviewTask] {
+        var cols: [String] = []
+        var pragmaStmt: OpaquePointer?
+        if sqlite3_prepare_v2(db, "PRAGMA table_info(\"\(table)\")", -1, &pragmaStmt, nil) == SQLITE_OK {
+            while sqlite3_step(pragmaStmt) == SQLITE_ROW {
+                if let cName = sqlite3_column_text(pragmaStmt, 1) {
+                    cols.append(String(cString: cName))
+                }
+            }
+        }
+        sqlite3_finalize(pragmaStmt)
+
+        let lowerCols = cols.map { $0.lowercased() }
+        guard let titleIdx = lowerCols.firstIndex(where: { $0 == "title" || $0 == "content" || $0 == "text" }) else {
+            return []
+        }
+        let idIdx = lowerCols.firstIndex(where: { $0 == "id" || $0 == "task_id" })
+        let stateIdx = lowerCols.firstIndex(where: { $0 == "state" || $0 == "status" || $0 == "istodochecked" })
+
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "SELECT * FROM \"\(table)\" LIMIT 5000", -1, &stmt, nil) == SQLITE_OK else {
+            return []
+        }
+        defer { sqlite3_finalize(stmt) }
+
+        var tasks: [CraftPreviewTask] = []
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            let content = sqlite3_column_text(stmt, Int32(titleIdx)).map { String(cString: $0) } ?? ""
+            guard !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+            let rowId = idIdx.flatMap { idx in sqlite3_column_text(stmt, Int32(idx)).map { String(cString: $0) } } ?? UUID().uuidString
+            let rawState = stateIdx.flatMap { idx in sqlite3_column_text(stmt, Int32(idx)).map { String(cString: $0) } } ?? "0"
+            let state = mapTaskState(rawState)
+            tasks.append(CraftPreviewTask(
+                id: rowId,
+                externalId: "craft:sqlite-task:\(rowId)",
+                content: content,
+                state: state,
+                scheduleDate: nil,
+                deadlineDate: nil,
+                checkedDate: state == .pending ? nil : Date(),
+                canceledDate: state == .canceled ? Date() : nil,
+                isInbox: true,
+                notes: "",
+                originDocumentId: nil,
+                originDocumentTitle: "Craft Tasks"
+            ))
+        }
+        return tasks
+    }
+
+    // MARK: - Recursive Craft JSON Tree Parser
+
+    private func parseCraftJSONTree(
+        root: [String: Any],
+        spaceId: String,
+        folderName: String?,
+        fallbackTitle: String,
+        externalKey: String,
+        assetBaseURL: URL?,
+        updatedAt: Date,
+        sourceKind: CraftPreviewSourceKind
+    ) -> CraftPreviewDocument? {
+        guard let subBlocks = (root["subBlocks"] as? [[String: Any]]) ?? (root["content"] as? [[String: Any]]) else {
+            return nil
+        }
+
+        let rootDocId = UUID().uuidString
+        let rawTitle = ((root["title"] as? String) ?? (root["content"] as? String) ?? fallbackTitle)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = rawTitle.isEmpty ? fallbackTitle : rawTitle
+        let dailyKey = detectDailyNoteKey(from: title)
+        let isDaily = (root["isDailyNote"] as? Bool) ?? (dailyKey != nil)
+        let tags = (root["tags"] as? [String]) ?? []
+
+        var allDocs: [RoweDocument] = []
+        var imageBudgetBytes = 5_500_000
+
+        func buildBlocks(from rawList: [[String: Any]], ownerDocId: String, ownerTitle: String) -> [Block] {
+            var blocks: [Block] = []
+            for raw in rawList {
+                let typeStr = (raw["type"] as? String ?? "text").lowercased()
+                let styleDict = raw["styleAttributes"] as? [String: Any]
+                let props = raw["properties"] as? [String: Any]
+                let indent = max(0, min((styleDict?["indentationLevel"] as? Int) ?? 0, 8))
+                let content = (raw["content"] as? String) ?? (raw["text"] as? String) ?? (raw["markdown"] as? String) ?? ""
+
+                if typeStr == "line" || typeStr == "horizontalrule" {
+                    blocks.append(Block(documentId: ownerDocId, kind: .line, content: "---", indentLevel: indent))
+                    continue
+                }
+
+                if typeStr == "code" {
+                    let lang = (props?["language"] as? String) ?? (raw["language"] as? String) ?? "swift"
+                    blocks.append(Block(documentId: ownerDocId, kind: .code, content: content, indentLevel: indent, codeLanguage: lang))
+                    continue
+                }
+
+                if typeStr == "image" {
+                    let urlStr = (props?["url"] as? String) ?? (raw["url"] as? String) ?? (raw["src"] as? String)
+                    var b64 = (raw["imageBase64"] as? String)
+                    if b64 == nil, let urlStr, let base = assetBaseURL {
+                        b64 = loadAndCompressImageBase64(relativePath: urlStr, baseURL: base, remainingBudget: &imageBudgetBytes)
+                    }
+                    blocks.append(Block(
+                        documentId: ownerDocId,
+                        kind: .image,
+                        content: content,
+                        indentLevel: indent,
+                        urlString: urlStr,
+                        imageBase64: b64
+                    ))
+                    continue
+                }
+
+                if typeStr == "url" || typeStr == "bookmark" {
+                    let urlStr = (props?["url"] as? String) ?? (raw["url"] as? String) ?? content
+                    blocks.append(Block(documentId: ownerDocId, kind: .url, content: content, indentLevel: indent, urlString: urlStr))
+                    continue
+                }
+
+                if typeStr == "table", let rowsRaw = raw["rows"] as? [[String]] {
+                    var table = TableData(rows: max(1, rowsRaw.count), columns: max(1, rowsRaw.first?.count ?? 1), hasHeaderRow: true)
+                    table.cells = rowsRaw.map { row in row.map { TableCell(rawContent: $0) } }
+                    blocks.append(Block(documentId: ownerDocId, kind: .table, content: "", indentLevel: indent, tableData: table))
+                    continue
+                }
+
+                let rawTextStyle = (styleDict?["textStyle"] as? String) ?? ""
+                let isPageOrCard = rawTextStyle == "pageRegular" || rawTextStyle == "pageCard" || typeStr == "page" || typeStr == "card"
+                let nestedChildren = (raw["subBlocks"] as? [[String: Any]]) ?? (raw["content"] as? [[String: Any]]) ?? []
+
+                if isPageOrCard {
+                    let childDocId = UUID().uuidString
+                    let blockId = UUID().uuidString
+                    let blockStyle: BlockTextStyle = (rawTextStyle == "pageCard" || typeStr == "card") ? .pageCard : .pageRegular
+                    let layout: PageCardLayout = (blockStyle == .pageCard) ? .card : .regular
+                    let childTitle = content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Untitled Page" : content.trimmingCharacters(in: .whitespacesAndNewlines)
+
+                    var childBlocks = buildBlocks(from: nestedChildren, ownerDocId: childDocId, ownerTitle: childTitle)
+                    if childBlocks.isEmpty {
+                        childBlocks = [Block(documentId: childDocId, content: "")]
+                    }
+
+                    let childDoc = RoweDocument(
+                        id: childDocId,
+                        spaceId: spaceId,
+                        folderId: nil,
+                        title: childTitle,
+                        blocks: childBlocks,
+                        tags: tags,
+                        authorName: "Craft Import",
+                        createdAt: updatedAt,
+                        updatedAt: updatedAt,
+                        lastViewedAt: updatedAt,
+                        parentDocumentId: ownerDocId,
+                        parentBlockId: blockId,
+                        externalSourceId: "\(externalKey):sub:\(childTitle):\(blocks.count)"
+                    )
+                    allDocs.append(childDoc)
+
+                    blocks.append(Block(
+                        id: blockId,
+                        documentId: ownerDocId,
+                        kind: .text,
+                        content: childTitle,
+                        textStyle: blockStyle,
+                        indentLevel: indent,
+                        subdocumentId: childDocId,
+                        pageCardStyle: PageCardStyle(layout: layout),
+                        updatedAt: updatedAt
+                    ))
+                    continue
+                }
+
+                let textStyle: BlockTextStyle = switch rawTextStyle {
+                case "title": .title
+                case "subtitle": .subtitle
+                case "heading": .heading
+                case "strong": .strong
+                case "caption": .caption
+                default: .body
+                }
+
+                let rawListStyle = (styleDict?["listStyle"] as? String) ?? ""
+                let listStyle: BlockListStyle = switch rawListStyle {
+                case "bullet": .bullet
+                case "numbered": .numbered
+                case "todo": .todo
+                case "toggle": .toggle
+                default: .none
+                }
+
+                let decorations = styleDict?["decorations"] as? [String: Any]
+                let dec: BlockDecoration = (decorations?["block"] != nil) ? .block : ((decorations?["focus"] != nil) ? .focus : .none)
+
+                var taskMeta: TaskMetadata?
+                if listStyle == .todo || raw["taskState"] != nil || props?["isTodoChecked"] != nil {
+                    let rawState = (props?["isTodoChecked"] as? String)
+                        ?? (raw["taskState"] as? String)
+                        ?? (props?["taskState"] as? String)
+                        ?? "0"
+                    let state = mapTaskState(rawState)
+                    let sched = parseAnyDate(props?["scheduleDate"] ?? raw["scheduleDate"])
+                    let due = parseAnyDate(props?["deadlineDate"] ?? raw["deadlineDate"] ?? raw["dueDate"])
+                    let checked = parseAnyDate(props?["completedAt"] ?? raw["checkedDate"]) ?? (state == .pending ? nil : updatedAt)
+                    let canceled = parseAnyDate(props?["canceledAt"] ?? raw["canceledDate"]) ?? (state == .canceled ? updatedAt : nil)
+                    let taskId = (raw["id"] as? String) ?? UUID().uuidString
+                    taskMeta = TaskMetadata(
+                        state: state,
+                        scheduleDate: sched,
+                        deadlineDate: due,
+                        checkedDate: checked,
+                        notes: (props?["notes"] as? String) ?? "",
+                        isInbox: (props?["isInbox"] as? Bool) ?? false,
+                        source: .craft,
+                        externalId: "craft:task:\(taskId)",
+                        canceledDate: canceled,
+                        originDocumentTitle: ownerTitle
+                    )
+                }
+
+                blocks.append(Block(
+                    documentId: ownerDocId,
+                    kind: .text,
+                    content: content,
+                    textStyle: textStyle,
+                    listStyle: listStyle == .none && taskMeta != nil ? .todo : listStyle,
+                    indentLevel: indent,
+                    decoration: dec,
+                    task: taskMeta,
+                    updatedAt: updatedAt
+                ))
+            }
+            return blocks
+        }
+
+        var rootBlocks = buildBlocks(from: subBlocks, ownerDocId: rootDocId, ownerTitle: title)
+        if rootBlocks.isEmpty {
+            rootBlocks = [Block(documentId: rootDocId, content: "")]
+        }
+
+        let rootDoc = RoweDocument(
+            id: rootDocId,
+            spaceId: spaceId,
+            folderId: nil,
+            title: title,
+            blocks: rootBlocks,
+            tags: tags,
+            isDailyNote: isDaily,
+            dailyNoteDateKey: dailyKey,
+            authorName: "Craft Import",
+            createdAt: updatedAt,
+            updatedAt: updatedAt,
+            lastViewedAt: updatedAt,
+            externalSourceId: externalKey
+        )
+        allDocs.insert(rootDoc, at: 0)
+
+        return makePreviewDocument(
+            rootDoc: rootDoc,
+            allDocs: allDocs,
+            folderName: folderName,
+            sourceKind: sourceKind
+        )
+    }
+
+    // MARK: - Recursive Craft Markdown Tree Parser
+
+    private func parseCraftMarkdownTree(
+        markdown: String,
+        spaceId: String,
+        folderName: String?,
+        fallbackTitle: String,
+        externalKey: String,
+        assetBaseURL: URL?,
+        updatedAt: Date,
+        sourceKind: CraftPreviewSourceKind,
+        tags: [String],
+        isDailyNoteOverride: Bool? = nil
+    ) -> CraftPreviewDocument? {
+        let rootDocId = UUID().uuidString
+        var allDocs: [RoweDocument] = []
+        var imageBudgetBytes = 5_500_000
+
+        let (extractedTitle, parsedBlocks) = MarkdownBlockParser.parseBlocks(
+            from: markdown,
+            documentId: rootDocId,
+            extractFirstH1AsTitle: true
+        )
+        let title = (extractedTitle?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+            ? extractedTitle!.trimmingCharacters(in: .whitespacesAndNewlines)
+            : fallbackTitle
+        let dailyKey = detectDailyNoteKey(from: title) ?? detectDailyNoteKey(from: fallbackTitle)
+        let isDaily = isDailyNoteOverride ?? (dailyKey != nil)
+
+        var finalBlocks: [Block] = []
+        for var block in parsedBlocks {
+            // Resolve local image paths into compressed base64
+            if block.kind == .image, let urlStr = block.urlString, block.imageBase64 == nil, let base = assetBaseURL {
+                if let b64 = loadAndCompressImageBase64(relativePath: urlStr, baseURL: base, remainingBudget: &imageBudgetBytes) {
+                    block.imageBase64 = b64
+                }
+            }
+
+            // Convert <page>...</page> or <card>...</card> into real nested subdocuments
+            let trimmed = block.content.trimmingCharacters(in: .whitespacesAndNewlines)
+            if (trimmed.hasPrefix("<page>") && trimmed.hasSuffix("</page>")) ||
+               (trimmed.hasPrefix("<card>") && trimmed.hasSuffix("</card>")) {
+                let isCard = trimmed.hasPrefix("<card>")
+                let tagLen = 6 // "<page>" or "<card>"
+                let endTagLen = 7 // "</page>" or "</card>"
+                let inner = String(trimmed.dropFirst(tagLen).dropLast(endTagLen)).trimmingCharacters(in: .whitespacesAndNewlines)
+                let childTitle = inner.isEmpty ? (isCard ? "Untitled Card" : "Untitled Page") : inner
+                let childDocId = UUID().uuidString
+                let childDoc = RoweDocument(
+                    id: childDocId,
+                    spaceId: spaceId,
+                    folderId: nil,
+                    title: childTitle,
+                    blocks: [Block(documentId: childDocId, content: "")],
+                    tags: tags,
+                    authorName: "Craft Import",
+                    createdAt: updatedAt,
+                    updatedAt: updatedAt,
+                    lastViewedAt: updatedAt,
+                    parentDocumentId: rootDocId,
+                    parentBlockId: block.id,
+                    externalSourceId: "\(externalKey):sub:\(childTitle):\(finalBlocks.count)"
+                )
+                allDocs.append(childDoc)
+
+                block.content = childTitle
+                block.textStyle = isCard ? .pageCard : .pageRegular
+                block.subdocumentId = childDocId
+                block.pageCardStyle = PageCardStyle(layout: isCard ? .card : .regular)
+                finalBlocks.append(block)
+                continue
+            }
+
+            // Enrich Craft tasks with source, externalId, originDocumentTitle, and inline date markers
+            if block.isTask, var t = block.task {
+                t.source = .craft
+                t.externalId = "craft:md-task:\(externalKey):\(finalBlocks.count):\(block.content.prefix(24))"
+                t.originDocumentTitle = title
+                if t.scheduleDate == nil, let inlineDate = extractInlineDate(from: block.content) {
+                    t.scheduleDate = inlineDate
+                }
+                if t.state == .canceled && t.canceledDate == nil {
+                    t.canceledDate = t.checkedDate ?? updatedAt
+                }
+                block.task = t
+            }
+
+            finalBlocks.append(block)
+        }
+
+        if finalBlocks.isEmpty {
+            finalBlocks = [Block(documentId: rootDocId, content: "")]
+        }
+
+        let rootDoc = RoweDocument(
+            id: rootDocId,
+            spaceId: spaceId,
+            folderId: nil,
+            title: title,
+            blocks: finalBlocks,
+            tags: tags,
+            isDailyNote: isDaily,
+            dailyNoteDateKey: dailyKey,
+            authorName: "Craft Import",
+            createdAt: updatedAt,
+            updatedAt: updatedAt,
+            lastViewedAt: updatedAt,
+            externalSourceId: externalKey
+        )
+        allDocs.insert(rootDoc, at: 0)
+
+        return makePreviewDocument(
+            rootDoc: rootDoc,
+            allDocs: allDocs,
+            folderName: folderName,
+            sourceKind: sourceKind
+        )
+    }
+
+    private nonisolated func enumerateFiles(under root: URL) -> [URL] {
+        var urls: [URL] = []
+        if let enumerator = FileManager.default.enumerator(
+            at: root,
+            includingPropertiesForKeys: [.isRegularFileKey, .contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) {
+            for case let url as URL in enumerator {
+                urls.append(url)
+            }
+        }
+        return urls
+    }
+
+    // MARK: - Helpers
+
+    private func makePreviewDocument(
+        rootDoc: RoweDocument,
+        allDocs: [RoweDocument],
+        folderName: String?,
+        sourceKind: CraftPreviewSourceKind
+    ) -> CraftPreviewDocument {
+        var blockCount = 0
+        var pending = 0
+        var completed = 0
+        var canceled = 0
+        for d in allDocs {
+            blockCount += d.blocks.count
+            for b in d.blocks where b.isTask {
+                switch b.task?.state ?? .pending {
+                case .pending: pending += 1
+                case .completed: completed += 1
+                case .canceled: canceled += 1
+                }
+            }
+        }
+        return CraftPreviewDocument(
+            id: rootDoc.id,
+            externalSourceId: rootDoc.externalSourceId ?? rootDoc.id,
+            title: rootDoc.displayTitle,
+            folderName: folderName,
+            isDailyNote: rootDoc.isDailyNote,
+            dailyNoteDateKey: rootDoc.dailyNoteDateKey,
+            subpageCount: max(0, allDocs.count - 1),
+            blockCount: blockCount,
+            pendingTaskCount: pending,
+            completedTaskCount: completed,
+            canceledTaskCount: canceled,
+            updatedAt: rootDoc.updatedAt,
+            previewSnippet: rootDoc.previewSnippet,
+            sourceKind: sourceKind,
+            tags: rootDoc.tags,
+            documents: allDocs
+        )
+    }
+
+    private func buildFolderSummaries(from docs: [CraftPreviewDocument]) -> [CraftPreviewFolder] {
+        var counts: [String: Int] = [:]
+        for doc in docs {
+            if let f = doc.folderName?.trimmingCharacters(in: .whitespacesAndNewlines), !f.isEmpty {
+                counts[f, default: 0] += 1
+            }
+        }
+        return counts.keys.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }.map {
+            CraftPreviewFolder(id: $0, name: $0, documentCount: counts[$0] ?? 0)
+        }
+    }
+
+    private func mapTaskState(_ raw: String) -> TaskCompletionState {
+        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "1", "done", "completed", "checked", "true":
+            return .completed
+        case "2", "canceled", "cancelled", "crossed":
+            return .canceled
+        default:
+            return .pending
+        }
+    }
+
+    private func parseAnyDate(_ value: Any?) -> Date? {
+        if let ts = value as? TimeInterval {
+            return ts > 1_000_000_000_000 ? Date(timeIntervalSince1970: ts / 1000.0) : Date(timeIntervalSince1970: ts)
+        }
+        guard let str = value as? String, !str.isEmpty else { return nil }
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let d = iso.date(from: str) { return d }
+        iso.formatOptions = [.withInternetDateTime]
+        if let d = iso.date(from: str) { return d }
+        let df = DateFormatter()
+        df.dateFormat = "yyyy-MM-dd"
+        df.locale = Locale(identifier: "en_US_POSIX")
+        return df.date(from: str)
+    }
+
+    private func detectDailyNoteKey(from text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil else {
+            return nil
+        }
+        return trimmed
+    }
+
+    private func extractInlineDate(from text: String) -> Date? {
+        guard let range = text.range(of: #"\d{4}-\d{2}-\d{2}"#, options: .regularExpression) else { return nil }
+        let df = DateFormatter()
+        df.dateFormat = "yyyy-MM-dd"
+        df.locale = Locale(identifier: "en_US_POSIX")
+        return df.date(from: String(text[range]))
+    }
+
+    private func loadAndCompressImageBase64(relativePath: String, baseURL: URL, remainingBudget: inout Int) -> String? {
+        guard remainingBudget > 4096 else { return nil }
+        let decodedPath = relativePath.removingPercentEncoding ?? relativePath
+        let candidate = baseURL.appendingPathComponent(decodedPath)
+        guard FileManager.default.fileExists(atPath: candidate.path),
+              let data = try? Data(contentsOf: candidate) else {
+            return nil
+        }
+        guard let src = CGImageSourceCreateWithData(data as CFData, nil),
+              let cgImage = CGImageSourceCreateImageAtIndex(src, 0, nil) else {
+            return nil
+        }
+        let maxDim: CGFloat = 1600
+        let w = CGFloat(cgImage.width)
+        let h = CGFloat(cgImage.height)
+        let scale = min(1.0, maxDim / max(w, h))
+        let targetW = max(1, Int(w * scale))
+        let targetH = max(1, Int(h * scale))
+
+        let outData = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(outData, UTType.jpeg.identifier as CFString, 1, nil) else {
+            return nil
+        }
+        let opts: [CFString: Any] = [
+            kCGImageDestinationLossyCompressionQuality: 0.78,
+            kCGImageDestinationImageMaxPixelSize: max(targetW, targetH)
+        ]
+        CGImageDestinationAddImage(dest, cgImage, opts as CFDictionary)
+        guard CGImageDestinationFinalize(dest) else { return nil }
+
+        let finalData = outData as Data
+        let b64 = finalData.base64EncodedString()
+        guard b64.utf8.count <= remainingBudget else { return nil }
+        remainingBudget -= b64.utf8.count
+        return b64
+    }
+
+    #if os(macOS)
+    private func extractArchiveMacOS(at archiveURL: URL) -> URL? {
+        let fm = FileManager.default
+        let dest = fm.temporaryDirectory.appendingPathComponent("rowe-craft-zip-\(UUID().uuidString)", isDirectory: true)
+        try? fm.createDirectory(at: dest, withIntermediateDirectories: true)
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        proc.arguments = ["-xk", archiveURL.path, dest.path]
+        do {
+            try proc.run()
+            proc.waitUntilExit()
+            return proc.terminationStatus == 0 ? dest : nil
+        } catch {
+            try? fm.removeItem(at: dest)
+            return nil
+        }
+    }
+    #endif
+}

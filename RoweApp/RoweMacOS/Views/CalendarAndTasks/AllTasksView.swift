@@ -236,9 +236,18 @@ struct AllTasksView: View {
                                                             item.block.content,
                                                             isStruck: state != .pending && store.settings.completedTaskStyle == .strikethrough,
                                                             font: .system(size: 14, weight: showPinnedHighlight ? .semibold : .regular),
+                                                            strikeColor: state == .canceled ? Color.red.opacity(0.82) : .secondary,
                                                             lineLimit: 1,
                                                             reduceMotion: store.settings.reduceAnimations
                                                         )
+                                                        if item.block.task?.source == .craft {
+                                                            Text("Craft")
+                                                                .font(.system(size: 10, weight: .semibold))
+                                                                .foregroundStyle(.secondary)
+                                                                .padding(.horizontal, 6)
+                                                                .padding(.vertical, 2)
+                                                                .background(Capsule().fill(Color.primary.opacity(0.06)))
+                                                        }
                                                         ForEach(Array((item.block.task?.attachedImagesBase64 ?? []).enumerated()), id: \.offset) { idx, b64 in
                                                             TaskImageChip(index: idx + 1, base64: b64)
                                                         }

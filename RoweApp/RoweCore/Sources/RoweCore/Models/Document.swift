@@ -495,6 +495,13 @@ public struct RoweDocument: Identifiable, Codable, Hashable, Sendable {
     public var lastViewedAt: Date
     public var publishedURL: String?
     public var sortOrder: Double?
+    public var parentDocumentId: String?
+    public var parentBlockId: String?
+    public var externalSourceId: String?
+
+    public var isSubdocument: Bool {
+        parentDocumentId != nil
+    }
 
     /// Deterministic document ID prefix for hidden per-day calendar task documents.
     public static let taskDayDocumentIdPrefix = "tasks-day-"
@@ -547,7 +554,10 @@ public struct RoweDocument: Identifiable, Codable, Hashable, Sendable {
         updatedAt: Date = Date(),
         lastViewedAt: Date = Date(),
         publishedURL: String? = nil,
-        sortOrder: Double? = nil
+        sortOrder: Double? = nil,
+        parentDocumentId: String? = nil,
+        parentBlockId: String? = nil,
+        externalSourceId: String? = nil
     ) {
         self.id = id
         self.spaceId = spaceId
@@ -577,6 +587,9 @@ public struct RoweDocument: Identifiable, Codable, Hashable, Sendable {
         self.lastViewedAt = lastViewedAt
         self.publishedURL = publishedURL
         self.sortOrder = sortOrder
+        self.parentDocumentId = parentDocumentId
+        self.parentBlockId = parentBlockId
+        self.externalSourceId = externalSourceId
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -586,6 +599,7 @@ public struct RoweDocument: Identifiable, Codable, Hashable, Sendable {
         case isPinboardItem, pinMetadata
         case isHabitCard, habitMetadata
         case isTrashed, isLocked, encryptedPayload, authorName, createdAt, updatedAt, lastViewedAt, publishedURL, sortOrder
+        case parentDocumentId, parentBlockId, externalSourceId
     }
 
     public init(from decoder: Decoder) throws {
@@ -622,6 +636,9 @@ public struct RoweDocument: Identifiable, Codable, Hashable, Sendable {
         lastViewedAt = try c.decodeIfPresent(Date.self, forKey: .lastViewedAt) ?? Date()
         publishedURL = try c.decodeIfPresent(String.self, forKey: .publishedURL)
         sortOrder = try c.decodeIfPresent(Double.self, forKey: .sortOrder)
+        parentDocumentId = try c.decodeIfPresent(String.self, forKey: .parentDocumentId)
+        parentBlockId = try c.decodeIfPresent(String.self, forKey: .parentBlockId)
+        externalSourceId = try c.decodeIfPresent(String.self, forKey: .externalSourceId)
     }
 
     public var displayTitle: String {

@@ -38,7 +38,6 @@ struct SettingsView: View {
     @State private var editedAuthorName: String = ""
     @State private var editedEmail: String = ""
     @State private var editedBio: String = ""
-    @State private var craftImportStatus: String?
     @State private var copiedVersionToast = false
     @State private var updateCheckStatus: String? = nil
     @Namespace private var settingsNavNS
@@ -244,50 +243,6 @@ struct SettingsView: View {
                     .font(.system(size: 14, weight: .medium))
                     .onSubmit { store.updateSpaceName(editedSpaceName) }
                     .onChange(of: editedSpaceName) { _, val in store.updateSpaceName(val) }
-            }
-        }
-
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Import from Craft")
-                .font(.system(size: 13, weight: .semibold))
-            settingsCard {
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Import All Docs from Craft App")
-                            .font(.system(size: 13, weight: .medium))
-                        Text("Select a Craft Markdown or JSON export folder to import all docs and preserve folders.")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    GlassPillButton("Import Folder", systemImage: "square.and.arrow.down.on.square") {
-                        importFromCraftPicker()
-                    }
-                }
-                if let status = craftImportStatus {
-                    Text(status)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Color.accentColor)
-                        .transition(.roweUnblur)
-                }
-            }
-        }
-    }
-
-    private func importFromCraftPicker() {
-        let panel = NSOpenPanel()
-        panel.title = "Select Craft Export Folder or Documents"
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = true
-        guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
-        let urls = panel.urls
-        Task {
-            let count = await store.importCraftExport(from: urls)
-            withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
-                craftImportStatus = count > 0
-                    ? "Imported \(count) document\(count == 1 ? "" : "s") from Craft."
-                    : "No Markdown or Craft JSON files found in that folder."
             }
         }
     }

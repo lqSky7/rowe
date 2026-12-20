@@ -649,6 +649,44 @@ struct DocumentEditorView: View {
                 }
             }
 
+            let ancestors = store.ancestorChain(for: document.id)
+            if ancestors.count > 1 {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 4) {
+                        ForEach(Array(ancestors.enumerated()), id: \.element.id) { idx, anc in
+                            if idx > 0 {
+                                RoweIcon("chevron.right", size: 9, weight: .semibold)
+                                    .foregroundStyle(.tertiary)
+                            }
+                            if idx < ancestors.count - 1 {
+                                Button {
+                                    HapticsManager.shared.tap()
+                                    store.navigate(to: .document(anc.id))
+                                } label: {
+                                    Text(anc.displayTitle)
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 5)
+                                        .frame(minHeight: 30)
+                                        .background(Capsule().fill(Color.primary.opacity(0.06)))
+                                        .contentShape(Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            } else {
+                                Text(anc.displayTitle)
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 6)
+                            }
+                        }
+                    }
+                }
+                .frame(maxWidth: 420)
+            }
+
             Spacer()
 
             lockToggleButton
@@ -867,7 +905,14 @@ struct DocumentEditorView: View {
                     if style == .todo && blk.task == nil { blk.task = TaskMetadata() }
                 }
             case .setTextStyle(let style):
-                mutateTargets { $0.textStyle = style }
+                if style == .pageRegular || style == .pageCard {
+                    for id in targetIds {
+                        let isEmpty = store.document(for: document.id)?.blocks.first(where: { $0.id == id })?.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true
+                        _ = store.convertBlockToSubdocument(docId: document.id, blockId: id, style: style, openImmediately: isEmpty)
+                    }
+                } else {
+                    mutateTargets { $0.textStyle = style }
+                }
             case .setDecoration(let dec):
                 mutateTargets { $0.decoration = dec }
             case .setColor(let color):
@@ -1017,6 +1062,8 @@ struct DocumentEditorView: View {
             let rows = block.collectionData?.rows.count ?? 3
             return CGFloat(104 + rows * 38)
         default:
+            if block.textStyle == .pageCard { return 112 }
+            if block.textStyle == .pageRegular { return 52 }
             let charsPerLine = max(24, Int(textW / 7.8))
             let lines = max(1, (block.content.count + charsPerLine - 1) / charsPerLine)
             let lineH: CGFloat = block.textStyle == .title ? 34 : (block.textStyle == .heading ? 26 : 22)

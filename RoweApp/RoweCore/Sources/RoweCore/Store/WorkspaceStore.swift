@@ -645,6 +645,171 @@ public final class WorkspaceStore {
         return doc
     }
 
+    // MARK: - Nested Documents (Pages & Cards)
+
+    public var topLevelDocuments: [RoweDocument] {
+        visibleDocuments.filter { !$0.isSubdocument }
+    }
+
+    public func subdocuments(of parentId: String, includeTrashed: Bool = false) -> [RoweDocument] {
+        documents.filter {
+            $0.parentDocumentId == parentId
+                && !$0.isHiddenTaskDocument
+                && !$0.isHiddenPreferencesDocument
+                && (includeTrashed || !$0.isTrashed)
+        }
+    }
+
+    public func subdocumentCount(for parentId: String) -> Int {
+        var visited: Set<String> = [parentId]
+        var queue: [String] = [parentId]
+        var count = 0
+        while !queue.isEmpty {
+            let current = queue.removeFirst()
+            for child in documents where child.parentDocumentId == current && !child.isTrashed && !child.isHiddenTaskDocument && !child.isHiddenPreferencesDocument {
+                if visited.insert(child.id).inserted {
+                    count += 1
+                    queue.append(child.id)
+                }
+            }
+        }
+        return count
+    }
+
+    public func ancestorChain(for docId: String) -> [RoweDocument] {
+        var chain: [RoweDocument] = []
+        var visited: Set<String> = []
+        var currentId: String? = docId
+        while let cid = currentId, visited.insert(cid).inserted, chain.count < 32 {
+            guard let doc = document(for: cid) else { break }
+            chain.append(doc)
+            currentId = doc.parentDocumentId
+        }
+        return chain.reversed()
+    }
+
+    private func descendantIds(of rootId: String) -> [String] {
+        var visited: Set<String> = [rootId]
+        var queue: [String] = [rootId]
+        var result: [String] = []
+        while !queue.isEmpty {
+            let current = queue.removeFirst()
+            for child in documents where child.parentDocumentId == current {
+                if visited.insert(child.id).inserted {
+                    result.append(child.id)
+                    queue.append(child.id)
+                }
+            }
+        }
+        return result
+    }
+
+    @discardableResult
+    public func convertBlockToSubdocument(
+        docId: String,
+        blockId: String,
+        style: BlockTextStyle,
+        openImmediately: Bool = false
+    ) -> RoweDocument? {
+        guard let parentIdx = documentIndex(for: docId),
+              let blockIdx = documents[parentIdx].blocks.firstIndex(where: { $0.id == blockId }) else {
+            return nil
+        }
+        let targetStyle: BlockTextStyle = (style == .pageCard) ? .pageCard : .pageRegular
+        let layout: PageCardLayout = (targetStyle == .pageCard) ? .card : .regular
+        let now = Date()
+
+        if let existingChildId = documents[parentIdx].blocks[blockIdx].subdocumentId,
+           let childIdx = documentIndex(for: existingChildId) {
+            documents[parentIdx].blocks[blockIdx].textStyle = targetStyle
+            if documents[parentIdx].blocks[blockIdx].pageCardStyle == nil {
+                documents[parentIdx].blocks[blockIdx].pageCardStyle = PageCardStyle(layout: layout)
+            } else {
+                documents[parentIdx].blocks[blockIdx].pageCardStyle?.layout = layout
+            }
+            documents[parentIdx].blocks[blockIdx].updatedAt = now
+            documents[parentIdx].updatedAt = max(now, documents[parentIdx].updatedAt.addingTimeInterval(0.005))
+            persistAndReindex(documents[parentIdx], fastSync: true)
+            let childDoc = documents[childIdx]
+            if openImmediately {
+                navigate(to: .document(childDoc.id))
+            }
+            return childDoc
+        }
+
+        let parentDoc = documents[parentIdx]
+        let block = documents[parentIdx].blocks[blockIdx]
+        let trimmedTitle = block.content.trimmingCharacters(in: .whitespacesAndNewlines)
+        let childId = UUID().uuidString
+
+        var childBlocks: [Block] = block.subblocks.map { sub in
+            var copy = sub
+            copy.documentId = childId
+            return copy
+        }
+        if childBlocks.isEmpty {
+            childBlocks = [Block(documentId: childId, content: "")]
+        }
+
+        let childDoc = RoweDocument(
+            id: childId,
+            spaceId: parentDoc.spaceId,
+            folderId: parentDoc.folderId,
+            title: trimmedTitle,
+            blocks: childBlocks,
+            style: parentDoc.style,
+            authorName: space.authorName,
+            createdAt: now,
+            updatedAt: now,
+            lastViewedAt: now,
+            parentDocumentId: parentDoc.id,
+            parentBlockId: block.id
+        )
+
+        documents[parentIdx].blocks[blockIdx].textStyle = targetStyle
+        documents[parentIdx].blocks[blockIdx].subdocumentId = childId
+        documents[parentIdx].blocks[blockIdx].pageCardStyle = PageCardStyle(layout: layout)
+        documents[parentIdx].blocks[blockIdx].subblocks = []
+        documents[parentIdx].blocks[blockIdx].updatedAt = now
+        documents[parentIdx].updatedAt = max(now, documents[parentIdx].updatedAt.addingTimeInterval(0.005))
+
+        documents.insert(childDoc, at: 0)
+        persistAndReindex(documents[parentIdx], fastSync: true)
+        persistAndReindex(childDoc, fastSync: true)
+
+        if openImmediately {
+            navigate(to: .document(childId))
+            activeBlockId = childBlocks.first?.id
+        }
+        return childDoc
+    }
+
+    @discardableResult
+    public func createSubdocument(
+        in parentDocId: String,
+        afterBlockId: String?,
+        style: BlockTextStyle,
+        title: String = "",
+        openImmediately: Bool = true
+    ) -> RoweDocument? {
+        guard let parentIdx = documentIndex(for: parentDocId) else { return nil }
+        let targetStyle: BlockTextStyle = (style == .pageCard) ? .pageCard : .pageRegular
+        let now = Date()
+        let block = Block(
+            documentId: parentDocId,
+            content: title,
+            textStyle: targetStyle,
+            updatedAt: now
+        )
+        if let afterBlockId,
+           let anchorIdx = documents[parentIdx].blocks.firstIndex(where: { $0.id == afterBlockId }) {
+            documents[parentIdx].blocks.insert(block, at: anchorIdx + 1)
+        } else {
+            documents[parentIdx].blocks.append(block)
+        }
+        return convertBlockToSubdocument(docId: parentDocId, blockId: block.id, style: targetStyle, openImmediately: openImmediately)
+    }
+
     // MARK: - Classes (Regular Documents with Daily Auto Page-Break & Date Stamp)
 
     public var classDocuments: [RoweDocument] {
@@ -863,9 +1028,24 @@ public final class WorkspaceStore {
 
     public func updateDocumentTitle(docId: String, title: String) {
         guard let idx = documentIndex(for: docId) else { return }
+        let now = max(Date(), documents[idx].updatedAt.addingTimeInterval(0.005))
         documents[idx].title = title
-        documents[idx].updatedAt = max(Date(), documents[idx].updatedAt.addingTimeInterval(0.005))
+        documents[idx].updatedAt = now
+        let parentDocId = documents[idx].parentDocumentId
+        let parentBlockId = documents[idx].parentBlockId
         persistAndReindex(documents[idx])
+
+        // Two-way title sync: reflect subdocument title back to its parent block
+        if let parentDocId, let pIdx = documentIndex(for: parentDocId) {
+            if let bIdx = documents[pIdx].blocks.firstIndex(where: { $0.id == parentBlockId || $0.subdocumentId == docId }) {
+                if documents[pIdx].blocks[bIdx].content != title {
+                    documents[pIdx].blocks[bIdx].content = title
+                    documents[pIdx].blocks[bIdx].updatedAt = now
+                    documents[pIdx].updatedAt = max(now, documents[pIdx].updatedAt.addingTimeInterval(0.005))
+                    persistAndReindex(documents[pIdx])
+                }
+            }
+        }
     }
 
     public func updateDocumentStyle(docId: String, _ mutate: (inout DocumentStyle) -> Void) {
@@ -903,44 +1083,79 @@ public final class WorkspaceStore {
 
     public func moveDocumentToTrash(docId: String) {
         guard let idx = documentIndex(for: docId) else { return }
+        let now = max(Date(), documents[idx].updatedAt.addingTimeInterval(0.005))
         documents[idx].isTrashed = true
-        documents[idx].updatedAt = max(Date(), documents[idx].updatedAt.addingTimeInterval(0.005))
+        documents[idx].updatedAt = now
         persistAndReindex(documents[idx], fastSync: true)
-        if case .document(let currentId) = currentDestination, currentId == docId {
+
+        let childIds = descendantIds(of: docId)
+        for childId in childIds {
+            if let cIdx = documentIndex(for: childId) {
+                documents[cIdx].isTrashed = true
+                documents[cIdx].updatedAt = max(now, documents[cIdx].updatedAt.addingTimeInterval(0.005))
+                persistAndReindex(documents[cIdx], fastSync: true)
+            }
+        }
+
+        if case .document(let currentId) = currentDestination, currentId == docId || childIds.contains(currentId) {
             navigate(to: .allDocs)
         }
     }
 
     public func restoreDocument(docId: String) {
         guard let idx = documentIndex(for: docId) else { return }
+        let now = max(Date(), documents[idx].updatedAt.addingTimeInterval(0.005))
         documents[idx].isTrashed = false
-        documents[idx].updatedAt = max(Date(), documents[idx].updatedAt.addingTimeInterval(0.005))
+        documents[idx].updatedAt = now
         persistAndReindex(documents[idx], fastSync: true)
+
+        for childId in descendantIds(of: docId) {
+            if let cIdx = documentIndex(for: childId) {
+                documents[cIdx].isTrashed = false
+                documents[cIdx].updatedAt = max(now, documents[cIdx].updatedAt.addingTimeInterval(0.005))
+                persistAndReindex(documents[cIdx], fastSync: true)
+            }
+        }
     }
 
     public func permanentlyDeleteDocument(docId: String) {
-        dirtyDocumentIds.remove(docId)
-        documents.removeAll(where: { $0.id == docId })
-        if authSession != nil {
-            pendingRemoteDeleteIds.insert(docId)
+        let allIds = [docId] + descendantIds(of: docId)
+        let idSet = Set(allIds)
+        for id in allIds {
+            dirtyDocumentIds.remove(id)
+            if authSession != nil {
+                pendingRemoteDeleteIds.insert(id)
+            }
         }
-        if case .document(let currentId) = currentDestination, currentId == docId {
+        documents.removeAll(where: { idSet.contains($0.id) })
+        if case .document(let currentId) = currentDestination, idSet.contains(currentId) {
             navigate(to: .allDocs)
         }
         schedulePersistence()
         rebuildSearchIndex()
         if authSession != nil {
             Task {
-                await deleteRemoteDocument(docId: docId)
+                for id in allIds {
+                    await deleteRemoteDocument(docId: id)
+                }
             }
         }
     }
 
     public func moveDocument(docId: String, toFolderId folderId: String?) {
         guard let idx = documentIndex(for: docId) else { return }
+        let now = max(Date(), documents[idx].updatedAt.addingTimeInterval(0.005))
         documents[idx].folderId = folderId
-        documents[idx].updatedAt = max(Date(), documents[idx].updatedAt.addingTimeInterval(0.005))
+        documents[idx].updatedAt = now
         persistAndReindex(documents[idx])
+
+        for childId in descendantIds(of: docId) {
+            if let cIdx = documentIndex(for: childId) {
+                documents[cIdx].folderId = folderId
+                documents[cIdx].updatedAt = max(now, documents[cIdx].updatedAt.addingTimeInterval(0.005))
+                persistAndReindex(documents[cIdx])
+            }
+        }
     }
 
     // MARK: - Batch Document Operations & Custom Ordering
@@ -3634,6 +3849,174 @@ public final class WorkspaceStore {
         return totalImported
     }
 
+    /// Commits a scanned Craft import preview with full deduplication, nested page/card preservation,
+    /// task state fidelity (pending, completed, canceled), folder creation, and cloud sync marking.
+    @discardableResult
+    public func commitCraftImport(preview: CraftImportPreview, options: CraftImportOptions) async -> CraftImportResult {
+        var existingExtDocIds = Set(documents.compactMap(\.externalSourceId))
+        var existingTaskExtIds: Set<String> = []
+        for doc in documents {
+            for b in doc.blocks {
+                if let ext = b.task?.externalId { existingTaskExtIds.insert(ext) }
+            }
+        }
+
+        var folderMap: [String: String] = [:]
+        for f in folders {
+            folderMap[f.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()] = f.id
+        }
+        var importedFoldersCount = 0
+        func ensureFolderId(named name: String?) -> String? {
+            guard options.preserveFolders,
+                  let raw = name?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !raw.isEmpty else { return nil }
+            let key = raw.lowercased()
+            if let existing = folderMap[key] { return existing }
+            let created = Folder(spaceId: space.id, name: raw, iconName: "folder", sortOrder: folders.count)
+            folders.append(created)
+            folderMap[key] = created.id
+            importedFoldersCount += 1
+            return created.id
+        }
+
+        var importedDocsCount = 0
+        var importedNestedCount = 0
+        var importedPending = 0
+        var importedCompleted = 0
+        var importedCanceled = 0
+        var skippedDuplicates = 0
+        var dirtyDocIds: Set<String> = []
+
+        func shouldIncludeTask(_ state: TaskCompletionState) -> Bool {
+            switch state {
+            case .pending: return true
+            case .completed: return options.includeCompletedTasks
+            case .canceled: return options.includeCanceledTasks
+            }
+        }
+
+        func countTask(_ state: TaskCompletionState) {
+            switch state {
+            case .pending: importedPending += 1
+            case .completed: importedCompleted += 1
+            case .canceled: importedCanceled += 1
+            }
+        }
+
+        if options.preset != .allTasks {
+            let candidateDocs = preview.documents.filter { doc in
+                if !options.importDailyNotes && doc.isDailyNote { return false }
+                if options.preset == .selective {
+                    return options.selectedDocumentIds.contains(doc.id)
+                }
+                return true
+            }
+
+            for previewDoc in candidateDocs {
+                if existingExtDocIds.contains(previewDoc.externalSourceId) {
+                    skippedDuplicates += 1
+                    continue
+                }
+                let targetFolderId = ensureFolderId(named: previewDoc.folderName)
+                let docsToInsert: [RoweDocument] = options.preserveNestedPages
+                    ? previewDoc.documents
+                    : Array(previewDoc.documents.prefix(1))
+
+                for (index, var rDoc) in docsToInsert.enumerated() {
+                    if let ext = rDoc.externalSourceId, !existingExtDocIds.insert(ext).inserted {
+                        continue
+                    }
+                    rDoc.spaceId = space.id
+                    rDoc.folderId = targetFolderId
+                    rDoc.blocks = rDoc.blocks.compactMap { b -> Block? in
+                        var copy = b
+                        if !options.preserveNestedPages && copy.isSubdocumentBlock {
+                            copy.textStyle = .heading
+                            copy.subdocumentId = nil
+                            copy.pageCardStyle = nil
+                        }
+                        if copy.isTask, let t = copy.task {
+                            if !shouldIncludeTask(t.state) { return nil }
+                            if let ext = t.externalId { existingTaskExtIds.insert(ext) }
+                            countTask(t.state)
+                        }
+                        return copy
+                    }
+                    if rDoc.blocks.isEmpty {
+                        rDoc.blocks = [Block(documentId: rDoc.id, content: "")]
+                    }
+                    documents.insert(rDoc, at: 0)
+                    dirtyDocIds.insert(rDoc.id)
+                    if index == 0 {
+                        importedDocsCount += 1
+                    } else {
+                        importedNestedCount += 1
+                    }
+                }
+            }
+        }
+
+        // Import standalone tasks (or all tasks when preset == .allTasks) into Tasks Inbox / Day docs
+        let tasksToImport: [CraftPreviewTask] = (options.preset == .allTasks)
+            ? preview.allTasks
+            : preview.standaloneTasks
+
+        for task in tasksToImport {
+            guard shouldIncludeTask(task.state) else { continue }
+            guard existingTaskExtIds.insert(task.externalId).inserted else { continue }
+
+            let targetDay = task.scheduleDate ?? task.checkedDate ?? task.canceledDate
+            let targetDocId = ensureTaskDayDocument(for: targetDay ?? Date()).id
+
+            if let docIdx = documentIndex(for: targetDocId) {
+                let meta = TaskMetadata(
+                    state: task.state,
+                    scheduleDate: task.scheduleDate,
+                    deadlineDate: task.deadlineDate,
+                    checkedDate: task.checkedDate,
+                    notes: task.notes,
+                    isInbox: task.isInbox || targetDay == nil,
+                    source: .craft,
+                    externalId: task.externalId,
+                    canceledDate: task.canceledDate,
+                    originDocumentTitle: task.originDocumentTitle
+                )
+                let blk = Block(
+                    documentId: targetDocId,
+                    kind: .text,
+                    content: task.content,
+                    listStyle: .todo,
+                    task: meta,
+                    updatedAt: Date()
+                )
+                documents[docIdx].blocks.append(blk)
+                documents[docIdx].updatedAt = max(Date(), documents[docIdx].updatedAt.addingTimeInterval(0.005))
+                dirtyDocIds.insert(targetDocId)
+                countTask(task.state)
+            }
+        }
+
+        for id in dirtyDocIds {
+            if let doc = document(for: id) {
+                persistAndReindex(doc)
+            }
+        }
+
+        if importedFoldersCount > 0 {
+            syncFoldersToBackendInBackground()
+        }
+
+        return CraftImportResult(
+            importedDocuments: importedDocsCount,
+            importedNestedPages: importedNestedCount,
+            importedFolders: importedFoldersCount,
+            importedPendingTasks: importedPending,
+            importedCompletedTasks: importedCompleted,
+            importedCanceledTasks: importedCanceled,
+            skippedDuplicates: skippedDuplicates
+        )
+    }
+
     public func triggerSyncNow() {
         Task {
             await syncScheduler.syncNow()
@@ -4184,6 +4567,9 @@ public final class WorkspaceStore {
         let pinMetadata: PinMetadata?
         let isHabitCard: Bool?
         let habitMetadata: HabitMetadata?
+        let parentDocumentId: String?
+        let parentBlockId: String?
+        let externalSourceId: String?
 
         init(
             blocks: [Block],
@@ -4194,7 +4580,10 @@ public final class WorkspaceStore {
             isPinboardItem: Bool? = nil,
             pinMetadata: PinMetadata? = nil,
             isHabitCard: Bool? = nil,
-            habitMetadata: HabitMetadata? = nil
+            habitMetadata: HabitMetadata? = nil,
+            parentDocumentId: String? = nil,
+            parentBlockId: String? = nil,
+            externalSourceId: String? = nil
         ) {
             self.blocks = blocks
             self.style = style
@@ -4205,10 +4594,14 @@ public final class WorkspaceStore {
             self.pinMetadata = pinMetadata
             self.isHabitCard = isHabitCard
             self.habitMetadata = habitMetadata
+            self.parentDocumentId = parentDocumentId
+            self.parentBlockId = parentBlockId
+            self.externalSourceId = externalSourceId
         }
 
         private enum CodingKeys: String, CodingKey {
             case blocks, style, isClassDocument, lastClassPageDateKey, classCardStyle, isPinboardItem, pinMetadata, isHabitCard, habitMetadata
+            case parentDocumentId, parentBlockId, externalSourceId
         }
 
         init(from decoder: Decoder) throws {
@@ -4222,6 +4615,9 @@ public final class WorkspaceStore {
             pinMetadata = try? c.decodeIfPresent(PinMetadata.self, forKey: .pinMetadata)
             isHabitCard = try c.decodeIfPresent(Bool.self, forKey: .isHabitCard)
             habitMetadata = try? c.decodeIfPresent(HabitMetadata.self, forKey: .habitMetadata)
+            parentDocumentId = try c.decodeIfPresent(String.self, forKey: .parentDocumentId)
+            parentBlockId = try c.decodeIfPresent(String.self, forKey: .parentBlockId)
+            externalSourceId = try c.decodeIfPresent(String.self, forKey: .externalSourceId)
         }
     }
 
@@ -4327,7 +4723,10 @@ public final class WorkspaceStore {
                             isPinboardItem: doc.isPinboardItem ? true : nil,
                             pinMetadata: doc.pinMetadata,
                             isHabitCard: doc.isHabitCard ? true : nil,
-                            habitMetadata: doc.habitMetadata
+                            habitMetadata: doc.habitMetadata,
+                            parentDocumentId: doc.parentDocumentId,
+                            parentBlockId: doc.parentBlockId,
+                            externalSourceId: doc.externalSourceId
                         )
                         payload = (try? String(data: encoder.encode(env), encoding: .utf8)) ?? "[]"
                     }
@@ -5218,6 +5617,15 @@ public final class WorkspaceStore {
                                 }
                             }
                         }
+                        if let remoteParentDocId = remoteEnv.parentDocumentId {
+                            documents[idx].parentDocumentId = remoteParentDocId
+                        }
+                        if let remoteParentBlockId = remoteEnv.parentBlockId {
+                            documents[idx].parentBlockId = remoteParentBlockId
+                        }
+                        if let remoteExtId = remoteEnv.externalSourceId {
+                            documents[idx].externalSourceId = remoteExtId
+                        }
                     }
                     if r.isLocked {
                         documents[idx].encryptedPayload = r.encryptedPayload
@@ -5264,7 +5672,10 @@ public final class WorkspaceStore {
                     isLocked: r.isLocked,
                     encryptedPayload: r.isLocked ? r.encryptedPayload : nil,
                     authorName: space.authorName,
-                    updatedAt: r.updatedAt ?? Date()
+                    updatedAt: r.updatedAt ?? Date(),
+                    parentDocumentId: decodedEnv?.parentDocumentId,
+                    parentBlockId: decodedEnv?.parentBlockId,
+                    externalSourceId: decodedEnv?.externalSourceId
                 )
                 documents.append(newDoc)
                 if let rTs = r.updatedAt {
