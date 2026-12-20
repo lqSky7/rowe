@@ -411,6 +411,11 @@ public struct RoweOnboardingView: View {
                 refreshPermissions()
             }
             #endif
+            .onChange(of: step) { _, newStep in
+                if newStep == 3 {
+                    refreshPermissions()
+                }
+            }
 
             #if os(iOS)
             if showCompletionWave {
@@ -578,13 +583,13 @@ public struct RoweOnboardingView: View {
 
     #if !os(macOS)
     private var iosCraftImportSlideContent: some View {
-        VStack(spacing: 22) {
-            RoweOnboardingMascotView(
-                mood: .helper,
-                size: 78,
-                reduceAnimations: store.settings.reduceAnimations
+        VStack(spacing: 20) {
+            RoweIsometricArtwork(
+                kind: .craftMacImport,
+                size: 164,
+                isPaused: store.settings.reduceAnimations
             )
-            .frame(height: 108)
+            .frame(height: 156)
 
             VStack(spacing: 10) {
                 Text("Import from Craft")
@@ -680,11 +685,11 @@ public struct RoweOnboardingView: View {
                 permissionCard(
                     title: screenTimeGranted ? "Full Disk Access On" : "Full Disk Access",
                     subtitle: screenTimeGranted
-                        ? "Ready to scan local Craft data and focus insights."
+                        ? "Granted — ready to scan local Craft data and focus insights."
                         : "Required to read Craft's local data. Toggle Rowe off & on in System Settings → Privacy & Security → Full Disk Access.",
                     icon: screenTimeGranted ? "checkmark.shield.fill" : "internaldrive",
                     isGranted: screenTimeGranted,
-                    actionTitle: screenTimeGranted ? "Granted" : "Open Settings"
+                    actionTitle: screenTimeGranted ? "Granted ✓" : "Open Settings"
                 ) {
                     requestScreenTime()
                 }
@@ -696,7 +701,7 @@ public struct RoweOnboardingView: View {
                         : "Optional gentle reminders for scheduled tasks.",
                     icon: notificationsGranted ? "bell.badge.fill" : "bell",
                     isGranted: notificationsGranted,
-                    actionTitle: notificationsGranted ? "Enabled" : "Allow"
+                    actionTitle: notificationsGranted ? "Enabled ✓" : "Allow"
                 ) {
                     requestNotifications()
                 }
@@ -738,10 +743,10 @@ public struct RoweOnboardingView: View {
         HStack(spacing: 14) {
             ZStack {
                 Circle()
-                    .fill(Color.primary.opacity(isGranted ? 0.14 : 0.08))
+                    .fill(isGranted ? Color.green.opacity(0.16) : Color.primary.opacity(0.08))
                     .frame(width: 38, height: 38)
                 RoweIcon(icon, size: 15, weight: .semibold)
-                    .foregroundStyle(isGranted ? Color.accentColor : Color.primary)
+                    .foregroundStyle(isGranted ? Color.green : Color.primary)
             }
 
             VStack(alignment: .leading, spacing: 2) {
@@ -759,12 +764,16 @@ public struct RoweOnboardingView: View {
             Button(action: action) {
                 Text(actionTitle)
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(isGranted ? Color.secondary : (colorScheme == .dark ? Color.black : Color.white))
+                    .foregroundStyle(isGranted ? Color.green : (colorScheme == .dark ? Color.black : Color.white))
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
                     .background(
                         Capsule()
-                            .fill(isGranted ? Color.primary.opacity(0.08) : Color.primary)
+                            .fill(isGranted ? Color.green.opacity(0.15) : Color.primary)
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(isGranted ? Color.green.opacity(0.32) : Color.clear, lineWidth: 0.75)
+                            )
                     )
                     .contentShape(Capsule())
             }
@@ -775,10 +784,10 @@ public struct RoweOnboardingView: View {
         .padding(.vertical, 12)
         .background(
             RoundedRectangle(cornerRadius: 15, style: .continuous)
-                .fill(Color.primary.opacity(0.05))
+                .fill(isGranted ? Color.green.opacity(0.05) : Color.primary.opacity(0.05))
                 .overlay(
                     RoundedRectangle(cornerRadius: 15, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(isGranted ? 0.14 : 0.09), lineWidth: 0.75)
+                        .strokeBorder(isGranted ? Color.green.opacity(0.28) : Color.primary.opacity(0.09), lineWidth: 0.75)
                 )
         )
     }
@@ -812,6 +821,40 @@ public struct RoweOnboardingView: View {
         .disabled(isGranted)
     }
 
+    #if os(macOS)
+    private func hasFullDiskAccess() -> Bool {
+        let fm = FileManager.default
+        let home = fm.homeDirectoryForCurrentUser
+
+        let readableFiles = [
+            home.appendingPathComponent("Library/Application Support/com.apple.TCC/TCC.db").path,
+            home.appendingPathComponent("Library/Application Support/Knowledge/knowledgeC.db").path
+        ]
+        for path in readableFiles {
+            if let handle = FileHandle(forReadingAtPath: path) {
+                try? handle.close()
+                return true
+            }
+        }
+
+        let listableDirs = [
+            home.appendingPathComponent("Library/Safari").path,
+            home.appendingPathComponent("Library/Mail").path,
+            home.appendingPathComponent("Library/Messages").path
+        ]
+        for path in listableDirs {
+            if (try? fm.contentsOfDirectory(atPath: path)) != nil {
+                return true
+            }
+        }
+
+        if case .available = CraftImportService().checkLocalCraftAccess() {
+            return true
+        }
+        return false
+    }
+    #endif
+
     private func refreshPermissions() {
         Task {
             let settings = await UNUserNotificationCenter.current().notificationSettings()
@@ -820,9 +863,7 @@ public struct RoweOnboardingView: View {
             }
         }
         #if os(macOS)
-        let dbPath = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/Knowledge/knowledgeC.db").path
-        screenTimeGranted = FileManager.default.isReadableFile(atPath: dbPath)
+        screenTimeGranted = hasFullDiskAccess()
         #elseif os(iOS)
         screenTimeGranted = AuthorizationCenter.shared.authorizationStatus == .approved
         #endif
