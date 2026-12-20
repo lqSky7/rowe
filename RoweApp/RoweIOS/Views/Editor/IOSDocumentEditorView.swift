@@ -2493,7 +2493,6 @@ struct IOSDocumentEditorView: View {
     }
 
     @ViewBuilder
-    @ViewBuilder
     private var breadcrumbBar: some View {
         let ancestors = store.ancestorChain(for: document.id)
         if ancestors.count > 1 {
@@ -2537,6 +2536,7 @@ struct IOSDocumentEditorView: View {
         }
     }
 
+    @ViewBuilder
     private var documentBackdrop: some View {
         if let img = cachedCustomBackdropImage {
             GeometryReader { geo in
