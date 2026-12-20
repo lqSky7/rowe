@@ -23,12 +23,14 @@ struct IOSDocumentEditorView: View {
     }
 
     @Namespace private var editorSheetNS
+    @Namespace private var docBottomBarNS
     @State private var scrollState = IOSScrollStateBox()
     @State private var isBlockSelectionMode = false
     @State private var showStyleSheet = false
     @State private var styleSheetHeight: CGFloat = 436
     @State private var styleSheetDetent: PresentationDetent = .height(436)
     @State private var showInsertSheet = false
+    @State private var showInsertMenu = false
     @State private var showTOCSheet = false
     @State private var showColorSheet = false
     @State private var showFindBar = false
@@ -62,6 +64,12 @@ struct IOSDocumentEditorView: View {
 
     private var reduceMotion: Bool {
         store.settings.reduceAnimations
+    }
+
+    private var insertMenuMorphSpring: Animation {
+        reduceMotion
+            ? .easeInOut(duration: 0.16)
+            : .spring(response: 0.36, dampingFraction: 0.78)
     }
 
     private var paperColorScheme: ColorScheme {
@@ -183,6 +191,19 @@ struct IOSDocumentEditorView: View {
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
+        .overlay {
+            if showInsertMenu && store.isDocumentUnlocked(document.id) {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .ignoresSafeArea()
+                    .onTapGesture {
+                        IOSHaptics.shared.tap()
+                        withAnimation(insertMenuMorphSpring) {
+                            showInsertMenu = false
+                        }
+                    }
+            }
+        }
         .overlay(alignment: .bottom) {
             if store.isDocumentUnlocked(document.id) {
                 editorBottomChrome
@@ -244,6 +265,31 @@ struct IOSDocumentEditorView: View {
         }
         .onChange(of: showKeyboardPhotoPicker) { _, visible in
             if !visible { showDocInlineCamera = false }
+            if visible && showInsertMenu { showInsertMenu = false }
+        }
+        .onChange(of: isKeyboardVisible) { _, visible in
+            if visible && showInsertMenu { showInsertMenu = false }
+        }
+        .onChange(of: showVoiceRecorder) { _, visible in
+            if visible && showInsertMenu { showInsertMenu = false }
+        }
+        .onChange(of: isSlashMenuOpen) { _, open in
+            if open && showInsertMenu { showInsertMenu = false }
+        }
+        .onChange(of: isBlockSelectionMode) { _, active in
+            if active && showInsertMenu { showInsertMenu = false }
+        }
+        .onChange(of: showStyleSheet) { _, open in
+            if open && showInsertMenu { showInsertMenu = false }
+        }
+        .onChange(of: showTOCSheet) { _, open in
+            if open && showInsertMenu { showInsertMenu = false }
+        }
+        .onChange(of: showInsertSheet) { _, open in
+            if open && showInsertMenu { showInsertMenu = false }
+        }
+        .onChange(of: showPhotoPopover) { _, open in
+            if open && showInsertMenu { showInsertMenu = false }
         }
         .fullScreenCover(isPresented: Binding(get: { previewImageBase64 != nil }, set: { if !$0 { previewImageBase64 = nil; previewImageBlockId = nil } })) {
             if let b64 = previewImageBase64 {
@@ -1255,100 +1301,194 @@ struct IOSDocumentEditorView: View {
             .frame(height: barHeight)
             .transition(.opacity)
         } else {
-            HStack(spacing: 10) {
-                restingDocActionPillContent
-                    .frame(height: barHeight)
-                    .roweIOSGlassCapsule(interactive: true)
+            IOSGlassMorphContainer(spacing: 12) {
+                HStack(alignment: .bottom, spacing: 10) {
+                    if showInsertMenu {
+                        docInsertActionGridCard
+                            .roweIOSGlassMorphID("docBarMorph", in: docBottomBarNS)
+                            .roweIOSGlassTransitionMatchedGeometry()
+                    } else {
+                        restingDocActionPillContent
+                            .frame(height: barHeight)
+                            .roweIOSGlassCapsule(interactive: true)
+                            .roweIOSGlassMorphID("docBarMorph", in: docBottomBarNS)
+                            .roweIOSGlassTransitionMatchedGeometry()
 
-                Spacer(minLength: 0)
+                        Spacer(minLength: 0)
 
-                HStack(spacing: 10) {
-                    IOSCompactImagePicker(
-                        clipShape: Circle(),
-                        isPresented: $showPhotoPopover,
-                        label: {
-                            Button {
-                                IOSHaptics.shared.tap()
-                                showPhotoPopover.toggle()
-                            } label: {
-                                RoweIcon("photo", size: 16.5, weight: .medium)
-                                    .foregroundStyle(.primary)
-                                    .frame(width: barHeight, height: barHeight)
-                                    .contentShape(Circle())
+                        IOSCompactImagePicker(
+                            clipShape: Circle(),
+                            isPresented: $showPhotoPopover,
+                            label: {
+                                Button {
+                                    IOSHaptics.shared.tap()
+                                    showPhotoPopover.toggle()
+                                } label: {
+                                    RoweIcon("photo", size: 16.5, weight: .medium)
+                                        .foregroundStyle(.primary)
+                                        .frame(width: barHeight, height: barHeight)
+                                        .contentShape(Circle())
+                                }
+                                .buttonStyle(.plain)
+                            },
+                            onSelection: { item in
+                                handlePickedPhotoItem(item)
+                            },
+                            onCaptureImage: { image in
+                                handleCapturedPhotoImage(image)
                             }
-                            .buttonStyle(RowePressScaleStyle())
-                        },
-                        onSelection: { item in
-                            handlePickedPhotoItem(item)
-                        },
-                        onCaptureImage: { image in
-                            handleCapturedPhotoImage(image)
-                        }
-                    )
+                        )
+                        .roweIOSGlassTransitionMaterialize()
 
-                    Button {
-                        IOSHaptics.shared.tap()
-                        IOSKeyboard.dismiss()
-                        withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
-                            showVoiceRecorder = true
+                        Button {
+                            IOSHaptics.shared.tap()
+                            IOSKeyboard.dismiss()
+                            withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+                                showVoiceRecorder = true
+                            }
+                        } label: {
+                            RoweIcon("mic.fill", size: 16, weight: .medium)
+                                .foregroundStyle(.primary)
+                                .frame(width: barHeight, height: barHeight)
+                                .contentShape(Circle())
                         }
-                    } label: {
-                        RoweIcon("mic.fill", size: 16, weight: .medium)
-                            .foregroundStyle(.primary)
-                            .frame(width: barHeight, height: barHeight)
-                            .contentShape(Circle())
+                        .buttonStyle(.plain)
+                        .roweIOSGlass(in: Circle(), interactive: true)
+                        .roweIOSGlassTransitionMaterialize()
                     }
-                    .buttonStyle(RowePressScaleStyle())
-                    .roweIOSGlass(in: Circle(), interactive: true)
 
-                    Menu {
-                        Button("Heading", systemImage: "textformat.size.larger") {
-                            IOSHaptics.shared.tap()
-                            quickInsertBlock(textStyle: .heading)
-                        }
-                        Button("To-Do", systemImage: "checkmark.square") {
-                            IOSHaptics.shared.tap()
-                            quickInsertBlock(listStyle: .todo)
-                        }
-                        Button("Bullet List", systemImage: "list.bullet") {
-                            IOSHaptics.shared.tap()
-                            quickInsertBlock(listStyle: .bullet)
-                        }
-                        Button("Quote", systemImage: "text.quote") {
-                            IOSHaptics.shared.tap()
-                            quickInsertBlock(decoration: .focus)
-                        }
-                        Button("Code Block", systemImage: "chevron.left.forwardslash.chevron.right") {
-                            IOSHaptics.shared.tap()
-                            quickInsertBlock(kind: .code)
-                        }
-                        Button("Card", systemImage: "rectangle.portrait.on.rectangle.portrait") {
-                            IOSHaptics.shared.tap()
-                            quickInsertBlock(decoration: .block)
-                        }
-                        Divider()
-                        Button("All Blocks…", systemImage: "square.grid.2x2") {
-                            IOSHaptics.shared.tap()
-                            showInsertSheet = true
-                        }
-                    } label: {
-                        let isDark = appColorScheme == .dark
-                        let accentFill = Color(hex: store.settings.accentColor.resolvedHex(isDark: isDark))
-                        let plusInk: Color = store.settings.accentColor.prefersDarkForeground(isDark: isDark) ? .black : .white
-                        RoweIcon("plus", size: 19, weight: .semibold)
-                            .foregroundStyle(plusInk)
-                            .frame(width: barHeight, height: barHeight)
-                            .background(accentFill, in: Circle())
-                            .contentShape(Circle())
-                    }
-                    .tint(store.settings.accentColor.prefersDarkForeground(isDark: appColorScheme == .dark) ? Color.black : Color.white)
-                    .roweIOSGlass(in: Circle(), interactive: true, tint: Color(hex: store.settings.accentColor.resolvedHex(isDark: appColorScheme == .dark)))
-                    .matchedTransitionSource(id: "editor-insert", in: editorSheetNS)
+                    docInsertToggleButton(barHeight: barHeight)
                 }
             }
-            .frame(height: barHeight)
+            .frame(maxWidth: .infinity, alignment: .bottom)
+            .animation(insertMenuMorphSpring, value: showInsertMenu)
             .transition(.opacity)
         }
+    }
+
+    private func docInsertToggleButton(barHeight: CGFloat) -> some View {
+        let isDark = appColorScheme == .dark
+        let accentFill = Color(hex: store.settings.accentColor.resolvedHex(isDark: isDark))
+        let closedInk: Color = store.settings.accentColor.prefersDarkForeground(isDark: isDark) ? .black : .white
+
+        return Button {
+            IOSHaptics.shared.tap()
+            IOSKeyboard.dismiss()
+            withAnimation(insertMenuMorphSpring) {
+                showInsertMenu.toggle()
+            }
+        } label: {
+            RoweIcon("plus", size: 19, weight: .semibold)
+                .foregroundStyle(showInsertMenu ? Color.primary : closedInk)
+                .rotationEffect(.degrees(showInsertMenu ? 45 : 0))
+                .frame(width: barHeight, height: barHeight)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .roweIOSGlass(in: Circle(), interactive: true, tint: showInsertMenu ? nil : accentFill)
+        .roweIOSGlassMorphID("docToggleMorph", in: docBottomBarNS)
+        .matchedTransitionSource(id: "editor-insert", in: editorSheetNS)
+        .accessibilityLabel(showInsertMenu ? "Close insert menu" : "Insert block")
+    }
+
+    private var docInsertActionGridCard: some View {
+        let cols = Array(repeating: GridItem(.flexible(), spacing: 10), count: 4)
+        return LazyVGrid(columns: cols, spacing: 12) {
+            docInsertGridTile("Heading", icon: "textformat.size.larger") {
+                quickInsertBlock(textStyle: .heading)
+            }
+            docInsertGridTile("To-Do", icon: "checkmark.square") {
+                quickInsertBlock(listStyle: .todo)
+            }
+            docInsertGridTile("Bullet", icon: "list.bullet") {
+                quickInsertBlock(listStyle: .bullet)
+            }
+            docInsertGridTile("Numbered", icon: "list.number") {
+                quickInsertBlock(listStyle: .numbered)
+            }
+            docInsertGridTile("Toggle", icon: "chevron.right.square") {
+                quickInsertBlock(listStyle: .toggle)
+            }
+            docInsertGridTile("Quote", icon: "text.quote") {
+                quickInsertBlock(decoration: .focus)
+            }
+            docInsertGridTile("Code", icon: "chevron.left.forwardslash.chevron.right") {
+                quickInsertBlock(kind: .code)
+            }
+            docInsertGridTile("Card", icon: "rectangle.portrait.on.rectangle.portrait") {
+                quickInsertBlock(decoration: .block)
+            }
+            docInsertGridTile("Table", icon: "tablecells") {
+                let tableBlk = Block(
+                    documentId: document.id,
+                    kind: .table,
+                    content: "",
+                    tableData: TableData(rows: 3, columns: 3)
+                )
+                let b = store.insertStructuredBlock(
+                    in: document.id,
+                    after: focusedBlockId ?? visibleBlocks.last?.id,
+                    block: tableBlk,
+                    focusTrailingBody: false
+                )
+                pendingScrollBlockId = b.id
+            }
+            docInsertGridTile("Divider", icon: "minus") {
+                store.insertOrUpdateSeparator(
+                    in: document.id,
+                    after: focusedBlockId ?? visibleBlocks.last?.id,
+                    style: document.style.separatorStyle
+                )
+            }
+            docInsertGridTile("All Blocks", icon: "square.grid.2x2", opensSheet: true) {
+                showInsertSheet = true
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity)
+        .roweIOSGlassRoundedRect(radius: 28, interactive: false)
+    }
+
+    private func docInsertGridTile(
+        _ title: String,
+        icon: String,
+        opensSheet: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button {
+            IOSHaptics.shared.tap()
+            withAnimation(insertMenuMorphSpring) {
+                showInsertMenu = false
+            }
+            if opensSheet {
+                action()
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
+                    action()
+                }
+            }
+        } label: {
+            VStack(spacing: 6) {
+                RoweIcon(icon, size: 19, weight: .medium)
+                    .foregroundStyle(.primary)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 50)
+                    .contentShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+                    .roweIOSGlass(
+                        in: RoundedRectangle(cornerRadius: 15, style: .continuous),
+                        interactive: true
+                    )
+
+                Text(title)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private var keyboardFormattingScrollContent: some View {
@@ -1482,7 +1622,7 @@ struct IOSDocumentEditorView: View {
                     .frame(width: 46, height: 46)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(RowePressScaleStyle())
+            .buttonStyle(.plain)
             .matchedTransitionSource(id: "editor-style", in: editorSheetNS)
 
             Button {
@@ -1497,7 +1637,7 @@ struct IOSDocumentEditorView: View {
                     .frame(width: 46, height: 46)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(RowePressScaleStyle())
+            .buttonStyle(.plain)
 
             Button {
                 IOSHaptics.shared.tap()
@@ -1508,7 +1648,7 @@ struct IOSDocumentEditorView: View {
                     .frame(width: 46, height: 46)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(RowePressScaleStyle())
+            .buttonStyle(.plain)
             .matchedTransitionSource(id: "editor-toc", in: editorSheetNS)
         }
         .foregroundStyle(.primary)

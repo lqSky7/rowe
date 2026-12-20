@@ -67,6 +67,24 @@ extension View {
         }
     }
 
+    @ViewBuilder
+    func roweIOSGlassTransitionMatchedGeometry() -> some View {
+        if #available(iOS 26.0, *) {
+            self.glassEffectTransition(.matchedGeometry)
+        } else {
+            self
+        }
+    }
+
+    @ViewBuilder
+    func roweIOSGlassTransitionMaterialize() -> some View {
+        if #available(iOS 26.0, *) {
+            self.glassEffectTransition(.materialize)
+        } else {
+            self
+        }
+    }
+
     /// Softly fades the leading and trailing edges of horizontally scrolling tag/filter bars.
     func roweHorizontalEdgeFade(edgeWidth: CGFloat = 16) -> some View {
         mask(
