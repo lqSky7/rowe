@@ -300,6 +300,8 @@ public final class WorkspaceStore {
     private let backendClient = RoweBackendClient()
     private let formulaEngine = FormulaEngine()
     private let pinIntelligence = PinIntelligenceActor()
+    private var linkPreviewAttemptedPinIds: Set<String> = []
+    private var linkPreviewBackfillInFlight: Bool = false
     private var docUndoStacks: [String: UndoCoordinator<EditorUndoSnapshot>] = [:]
     private var formulaTasks: [String: Task<Void, Never>] = [:]
     private var lastTableSnapshotByBlockId: [String: TableData] = [:]
@@ -330,6 +332,12 @@ public final class WorkspaceStore {
         if let rawAppearance = UserDefaults.standard.string(forKey: "rowe.appearanceMode"),
            let savedAppearance = AppearanceMode(rawValue: rawAppearance) {
             initialSettings.appearanceMode = savedAppearance
+        }
+        if UserDefaults.standard.object(forKey: "rowe.hideClassesTab") != nil {
+            initialSettings.hideClassesTab = UserDefaults.standard.bool(forKey: "rowe.hideClassesTab")
+        }
+        if UserDefaults.standard.object(forKey: "rowe.hideCalendarTab") != nil {
+            initialSettings.hideCalendarTab = UserDefaults.standard.bool(forKey: "rowe.hideCalendarTab")
         }
         self.settings = initialSettings
 
@@ -386,6 +394,8 @@ public final class WorkspaceStore {
             }
             UserDefaults.standard.set(loaded.settings.hasCompletedOnboarding, forKey: "rowe.hasCompletedOnboarding")
             UserDefaults.standard.set(loaded.settings.appearanceMode.rawValue, forKey: "rowe.appearanceMode")
+            UserDefaults.standard.set(loaded.settings.hideClassesTab, forKey: "rowe.hideClassesTab")
+            UserDefaults.standard.set(loaded.settings.hideCalendarTab, forKey: "rowe.hideCalendarTab")
             self.vaultEnvelope = loaded.vaultEnvelope
             self.authSession = loaded.authSession
             self.lastSyncServerTimeMs = loaded.lastSyncServerTimeMs
@@ -2131,7 +2141,11 @@ public final class WorkspaceStore {
                 current.extractedOCRText = ocr
             }
             if let link = enriched.linkMetadata {
-                current.link = link
+                if let existingLink = current.link {
+                    current.link = PinLinkMetadata.merged(local: existingLink, remote: link, preferRemote: true)
+                } else {
+                    current.link = link
+                }
             }
             current.isTaggingInFlight = false
             self.documents[idx].pinMetadata = current
@@ -2140,6 +2154,117 @@ public final class WorkspaceStore {
             self.persistAndReindex(self.documents[idx], fastSync: false)
         }
         return doc
+    }
+
+    /// Manually refreshes (or re-fetches) the rich link preview for a Pinboard link item.
+    public func refreshPinLinkPreview(id: String) {
+        guard let idx = documentIndex(for: id),
+              documents[idx].isPinboardItem,
+              var meta = documents[idx].pinMetadata else { return }
+        let rawURL = meta.link?.urlString
+            ?? PinMetadata.extractFirstURL(from: meta.text)?.absoluteString
+        guard let urlString = rawURL, !urlString.isEmpty else { return }
+
+        if meta.link == nil {
+            meta.link = PinLinkMetadata(urlString: urlString)
+        }
+        meta.isTaggingInFlight = true
+        documents[idx].pinMetadata = meta
+        linkPreviewAttemptedPinIds.insert(id)
+
+        let existingLink = meta.link
+        let engine = self.pinIntelligence
+        let existingBoardTags = allPinTags().map(\.tag)
+
+        Task { @MainActor [weak self] in
+            let fetched = await PinLinkPreviewFetcher.shared.fetchPreview(for: urlString, existing: existingLink)
+            guard let self, let currentIdx = self.documentIndex(for: id),
+                  var current = self.documents[currentIdx].pinMetadata else { return }
+            if let fetched {
+                current.link = fetched
+            }
+            // Re-run light tagging if the pin had zero tags and now has rich preview text
+            if current.effectiveTags.isEmpty && current.link?.hasRichPreview == true {
+                let enriched = await engine.enrich(pin: current, existingBoardTags: existingBoardTags)
+                if !enriched.autoTags.isEmpty {
+                    current.autoTags = enriched.autoTags
+                }
+            }
+            current.isTaggingInFlight = false
+            self.documents[currentIdx].pinMetadata = current
+            self.documents[currentIdx].title = current.displayTitle
+            self.documents[currentIdx].updatedAt = max(Date(), self.documents[currentIdx].updatedAt.addingTimeInterval(0.005))
+            self.persistAndReindex(self.documents[currentIdx], fastSync: false)
+        }
+    }
+
+    /// Lazily upgrades legacy/incomplete Pinboard link previews (e.g. Twitter/X pins saved before rich previews).
+    public func backfillIncompleteLinkPreviewsIfNeeded(limit: Int = 8) {
+        guard !linkPreviewBackfillInFlight else { return }
+        let candidates = allPins().compactMap { doc -> (String, String, PinLinkMetadata)? in
+            guard let pin = doc.pinMetadata, !pin.isTaggingInFlight,
+                  !linkPreviewAttemptedPinIds.contains(doc.id) else { return nil }
+            if let link = pin.link, link.isLegacyOrIncomplete {
+                return (doc.id, link.urlString, link)
+            }
+            if pin.link == nil, let url = PinMetadata.extractFirstURL(from: pin.text) {
+                return (doc.id, url.absoluteString, PinLinkMetadata(urlString: url.absoluteString))
+            }
+            return nil
+        }.prefix(limit)
+
+        guard !candidates.isEmpty else { return }
+        linkPreviewBackfillInFlight = true
+        for item in candidates {
+            linkPreviewAttemptedPinIds.insert(item.0)
+        }
+
+        let items = Array(candidates)
+        Task { @MainActor [weak self] in
+            defer { self?.linkPreviewBackfillInFlight = false }
+            let chunkSize = 3
+            for start in stride(from: 0, to: items.count, by: chunkSize) {
+                let slice = Array(items[start..<min(start + chunkSize, items.count)])
+                let results = await withTaskGroup(of: (String, PinLinkMetadata?).self) { group in
+                    for entry in slice {
+                        group.addTask {
+                            let preview = await PinLinkPreviewFetcher.shared.fetchPreview(
+                                for: entry.1,
+                                existing: entry.2
+                            )
+                            return (entry.0, preview)
+                        }
+                    }
+                    var collected: [(String, PinLinkMetadata?)] = []
+                    for await pair in group {
+                        collected.append(pair)
+                    }
+                    return collected
+                }
+                guard let self else { return }
+                var anyChanged = false
+                for (pinId, preview) in results {
+                    guard let preview,
+                          let idx = self.documentIndex(for: pinId),
+                          var current = self.documents[idx].pinMetadata else { continue }
+                    let merged = current.link.map { PinLinkMetadata.merged(local: $0, remote: preview, preferRemote: true) } ?? preview
+                    if merged != current.link {
+                        current.link = merged
+                        if current.kind == .text && current.attachments.isEmpty {
+                            current.kind = .link
+                        }
+                        self.documents[idx].pinMetadata = current
+                        self.documents[idx].title = current.displayTitle
+                        self.documents[idx].updatedAt = max(Date(), self.documents[idx].updatedAt.addingTimeInterval(0.005))
+                        self.persistAndReindex(self.documents[idx], fastSync: false)
+                        anyChanged = true
+                    }
+                }
+                if anyChanged {
+                    self.schedulePersistence(debounceMs: 250)
+                }
+            }
+        }
     }
 
     public func updatePin(id: String, _ mutate: (inout PinMetadata) -> Void) {
@@ -3325,6 +3450,8 @@ public final class WorkspaceStore {
         mutate(&settings)
         UserDefaults.standard.set(settings.hasCompletedOnboarding, forKey: "rowe.hasCompletedOnboarding")
         UserDefaults.standard.set(settings.appearanceMode.rawValue, forKey: "rowe.appearanceMode")
+        UserDefaults.standard.set(settings.hideClassesTab, forKey: "rowe.hideClassesTab")
+        UserDefaults.standard.set(settings.hideCalendarTab, forKey: "rowe.hideCalendarTab")
         if settings.accentColor != prevAccent || settings.iconPack != prevIconPack || settings.useLiquidGlassHabitCards != prevGlassHabits {
             upsertPreferencesDocument(fastSync: true)
         }
@@ -4836,7 +4963,11 @@ public final class WorkspaceStore {
                                 next.dismissedAutoTags = mergedDismissed
                                 next.autoTags = mergedAuto
                                 if next.extractedOCRText == nil { next.extractedOCRText = localPin.extractedOCRText }
-                                if next.link == nil { next.link = localPin.link }
+                                if let rLink = remotePin.link, let lLink = localPin.link {
+                                    next.link = PinLinkMetadata.merged(local: lLink, remote: rLink, preferRemote: true)
+                                } else if next.link == nil {
+                                    next.link = localPin.link
+                                }
                                 mergedPin = next
                             } else {
                                 var next = localPin
@@ -4844,7 +4975,11 @@ public final class WorkspaceStore {
                                 next.dismissedAutoTags = mergedDismissed
                                 next.autoTags = mergedAuto
                                 if next.extractedOCRText == nil { next.extractedOCRText = remotePin.extractedOCRText }
-                                if next.link == nil { next.link = remotePin.link }
+                                if let lLink = localPin.link, let rLink = remotePin.link {
+                                    next.link = PinLinkMetadata.merged(local: lLink, remote: rLink, preferRemote: false)
+                                } else if next.link == nil {
+                                    next.link = remotePin.link
+                                }
                                 mergedPin = next
                             }
                         } else {
@@ -5059,6 +5194,11 @@ public final class WorkspaceStore {
                                 if let localPin = localDoc.pinMetadata {
                                     remotePin.manualTags = PinMetadata.normalizeTagList(remotePin.manualTags + localPin.manualTags)
                                     remotePin.dismissedAutoTags = PinMetadata.normalizeTagList(remotePin.dismissedAutoTags + localPin.dismissedAutoTags)
+                                    if let rLink = remotePin.link, let lLink = localPin.link {
+                                        remotePin.link = PinLinkMetadata.merged(local: lLink, remote: rLink, preferRemote: true)
+                                    } else if remotePin.link == nil {
+                                        remotePin.link = localPin.link
+                                    }
                                 }
                                 documents[idx].pinMetadata = remotePin
                             }

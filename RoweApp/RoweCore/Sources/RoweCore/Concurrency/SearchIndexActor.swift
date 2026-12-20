@@ -485,18 +485,25 @@ public actor SearchIndexActor {
             let tagPrefix = tags.map { "#\($0)" }.joined(separator: " ")
             let ocrText = pin.extractedOCRText ?? ""
             let linkTitle = pin.link?.title ?? ""
+            let linkSummary = pin.link?.summary ?? ""
+            let linkSite = pin.link?.siteName ?? ""
+            let linkAuthor = [pin.link?.authorName ?? "", pin.link?.authorHandle ?? ""].joined(separator: " ")
+            let linkQuoted = pin.link?.quotedText ?? ""
+            let linkMetrics = pin.link?.metricsLabel ?? ""
             let linkDomain = pin.link?.domain ?? ""
             let linkURL = pin.link?.urlString ?? ""
             let kindKeywords: String = {
                 switch pin.kind {
                 case .media: return "pin pinboard photo image"
-                case .link: return "pin pinboard link bookmark url"
+                case .link: return "pin pinboard link bookmark url \(pin.link?.cardType?.rawValue ?? "")"
                 case .text: return "pin pinboard note thought"
                 }
             }()
-            let searchRaw = "\(pin.displayTitle) \(pin.text) \(tags.joined(separator: " ")) \(tagPrefix) \(ocrText) \(linkTitle) \(linkDomain) \(linkURL) \(kindKeywords)"
+            let searchRaw = "\(pin.displayTitle) \(pin.text) \(tags.joined(separator: " ")) \(tagPrefix) \(ocrText) \(linkTitle) \(linkSummary) \(linkSite) \(linkAuthor) \(linkQuoted) \(linkMetrics) \(linkDomain) \(linkURL) \(kindKeywords)"
             let folded = fold(searchRaw)
-            let snippet = !ocrText.isEmpty ? String(ocrText.prefix(90)) : (pin.link?.urlString ?? (pin.text.count > 90 ? String(pin.text.prefix(90)) : ""))
+            let snippet = !ocrText.isEmpty
+                ? String(ocrText.prefix(90))
+                : (pin.link?.summary.map { String($0.prefix(90)) } ?? pin.link?.urlString ?? (pin.text.count > 90 ? String(pin.text.prefix(90)) : ""))
             let subtitleParts = [tagPrefix, snippet].filter { !$0.isEmpty }
             result.append(IndexedRecord(
                 id: "pin:\(doc.id)",

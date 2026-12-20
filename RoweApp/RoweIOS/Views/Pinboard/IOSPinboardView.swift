@@ -80,11 +80,15 @@ struct IOSPinboardView: View {
             if let selectedTag, !pin.effectiveTags.contains(selectedTag) {
                 return false
             }
-            if !q.isEmpty {
+                    if !q.isEmpty {
                 let matched = pin.text.localizedCaseInsensitiveContains(q)
                     || (pin.link?.title?.localizedCaseInsensitiveContains(q) ?? false)
                     || (pin.link?.domain.localizedCaseInsensitiveContains(q) ?? false)
+                    || (pin.link?.siteName?.localizedCaseInsensitiveContains(q) ?? false)
+                    || (pin.link?.authorName?.localizedCaseInsensitiveContains(q) ?? false)
+                    || (pin.link?.authorHandle?.localizedCaseInsensitiveContains(q) ?? false)
                     || (pin.link?.summary?.localizedCaseInsensitiveContains(q) ?? false)
+                    || (pin.link?.quotedText?.localizedCaseInsensitiveContains(q) ?? false)
                     || (pin.extractedOCRText?.localizedCaseInsensitiveContains(q) ?? false)
                     || pin.effectiveTags.contains(where: { $0.localizedCaseInsensitiveContains(q) || (q.hasPrefix("#") && $0.localizedCaseInsensitiveContains(String(q.dropFirst()))) })
                 if !matched { return false }
@@ -124,7 +128,9 @@ struct IOSPinboardView: View {
                         let layoutAnimationKey = pins.map { doc -> String in
                             let tagCount = doc.pinMetadata?.effectiveTags.count ?? 0
                             let tagging = doc.pinMetadata?.isTaggingInFlight == true ? 1 : 0
-                            return "\(doc.id)-\(tagCount)-\(tagging)"
+                            let previewVer = doc.pinMetadata?.link?.previewVersion ?? 0
+                            let hasImg = doc.pinMetadata?.link?.previewImageBase64 != nil ? 1 : 0
+                            return "\(doc.id)-\(tagCount)-\(tagging)-\(previewVer)-\(hasImg)"
                         }
                         PinboardMasonryLayout(columns: 2, spacing: 12) {
                             ForEach(pins) { doc in
@@ -146,7 +152,8 @@ struct IOSPinboardView: View {
                                             if isSelectingPins {
                                                 toggleSelection(doc.id)
                                             } else {
-                                                detailSheetHeight = pin.attachments.isEmpty ? 280 : 450
+                                                let hasHero = !pin.attachments.isEmpty || (pin.link?.previewImageBase64 != nil)
+                                                detailSheetHeight = hasHero ? 480 : (pin.link?.hasRichPreview == true ? 390 : 280)
                                                 activeDetailPinId = doc.id
                                             }
                                         },
@@ -154,6 +161,10 @@ struct IOSPinboardView: View {
                                             IOSHaptics.shared.tap()
                                             isSelectingPins = true
                                             selectedPinIds.insert(doc.id)
+                                        },
+                                        onRefreshPreview: {
+                                            IOSHaptics.shared.tap()
+                                            store.refreshPinLinkPreview(id: doc.id)
                                         },
                                         onDelete: {
                                             IOSHaptics.shared.destructive()
@@ -329,6 +340,9 @@ struct IOSPinboardView: View {
                 IOSActivityShareSheet(items: [text])
                     .presentationDetents([.medium, .large])
             }
+        }
+        .onAppear {
+            store.backfillIncompleteLinkPreviewsIfNeeded()
         }
         .onChange(of: store.highlightedPinId) { _, newId in
             if let newId {
@@ -790,6 +804,7 @@ private struct IOSPinMasonryCard: View, Equatable {
     let isInFlight: Bool
     let onTap: () -> Void
     let onSelectMultiple: () -> Void
+    let onRefreshPreview: () -> Void
     let onDelete: () -> Void
     let onConvertToDoc: () -> Void
 
@@ -821,6 +836,7 @@ private struct IOSPinMasonryCard: View, Equatable {
         isInFlight: Bool,
         onTap: @escaping () -> Void,
         onSelectMultiple: @escaping () -> Void,
+        onRefreshPreview: @escaping () -> Void,
         onDelete: @escaping () -> Void,
         onConvertToDoc: @escaping () -> Void
     ) {
@@ -835,6 +851,7 @@ private struct IOSPinMasonryCard: View, Equatable {
         self.isInFlight = isInFlight
         self.onTap = onTap
         self.onSelectMultiple = onSelectMultiple
+        self.onRefreshPreview = onRefreshPreview
         self.onDelete = onDelete
         self.onConvertToDoc = onConvertToDoc
         let isFresh = !reduceMotion && !isInFlight && Date().timeIntervalSince(pin.createdAt) < 2.0
@@ -847,15 +864,8 @@ private struct IOSPinMasonryCard: View, Equatable {
         VStack(alignment: .leading, spacing: 0) {
             if let first = pin.attachments.first {
                 mediaPreview(first: first, totalCount: pin.attachments.count)
-            } else if let previewB64 = pin.link?.previewImageBase64 {
-                PinCachedCGImageView(
-                    attachmentId: "link-\(doc.id)",
-                    base64: previewB64,
-                    maxPixel: 640,
-                    contentMode: .fill
-                )
-                .frame(maxWidth: .infinity, maxHeight: 132)
-                .clipped()
+            } else if let link = pin.link, link.previewImageBase64 != nil {
+                PinRichLinkCardHero(docId: doc.id, link: link, maxHeight: 168)
             }
 
             if hasCardBodyText {
@@ -973,6 +983,9 @@ private struct IOSPinMasonryCard: View, Equatable {
                 Link(destination: url) {
                     Label("Open Link", systemImage: "safari")
                 }
+                Button("Refresh Preview", systemImage: "arrow.clockwise") {
+                    onRefreshPreview()
+                }
             }
             Button("Convert to Document", systemImage: "doc.text") {
                 onConvertToDoc()
@@ -1035,34 +1048,29 @@ private struct IOSPinMasonryCard: View, Equatable {
 
     private var cardBody: some View {
         let trimmed = pin.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let isShortQuote = pin.kind == .text && trimmed.count > 0 && trimmed.count <= 72
+        let isRedundantURL = pin.link.map { PinLinkMetadata.textIsOnlyURL(trimmed, urlString: $0.urlString) } ?? false
+        let showUserText = !trimmed.isEmpty && !isRedundantURL
+        let isShortQuote = pin.kind == .text && showUserText && trimmed.count <= 72
 
         return VStack(alignment: .leading, spacing: 7) {
             if let link = pin.link {
-                HStack(spacing: 4) {
-                    RoweIcon("link", size: 10.5, weight: .semibold)
-                        .foregroundStyle(resolvedAccent)
-                    Text(link.domain)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                if let title = link.title, !title.isEmpty {
-                    Text(title)
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(3)
-                }
+                PinRichLinkCardBody(
+                    docId: doc.id,
+                    link: link,
+                    resolvedAccent: resolvedAccent,
+                    isFetching: pin.isTaggingInFlight,
+                    isCompact: true
+                )
             }
 
-            if !trimmed.isEmpty {
+            if showUserText {
                 Text(trimmed)
                     .font(.system(
-                        size: isShortQuote ? 17.5 : (pin.kind == .text ? 15 : 13.5),
+                        size: isShortQuote ? 17.5 : (pin.kind == .text ? 15 : 12.5),
                         weight: isShortQuote ? .semibold : (pin.kind == .text ? .medium : .regular),
                         design: isShortQuote ? .serif : .default
                     ))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(pin.link != nil ? .secondary : .primary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .lineLimit(pin.kind == .text ? 8 : 3)
             }
@@ -1268,38 +1276,21 @@ private struct IOSPinDetailSheet: View {
     }
 
     private func linkBanner(_ link: PinLinkMetadata) -> some View {
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 3) {
-                if let title = link.title, !title.isEmpty {
-                    Text(title)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(2)
-                }
-                Text(link.domain)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 8)
-            if let url = URL(string: link.urlString) {
-                Button {
+        PinRichLinkDetailCard(
+            docId: doc.id,
+            link: link,
+            resolvedAccent: resolvedAccent,
+            isRefreshing: livePin?.isTaggingInFlight == true,
+            onRefresh: {
+                IOSHaptics.shared.tap()
+                store.refreshPinLinkPreview(id: doc.id)
+            },
+            onOpen: {
+                if let url = URL(string: link.urlString) {
                     IOSHaptics.shared.tap()
                     openURL(url)
-                } label: {
-                    RoweIcon("arrow.up.right", size: 13, weight: .bold)
-                        .foregroundStyle(.primary)
-                        .frame(width: 34, height: 34)
-                        .background(Circle().fill(Color.primary.opacity(isDark ? 0.12 : 0.07)))
                 }
-                .buttonStyle(RowePressScaleStyle())
             }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 11)
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(Color.primary.opacity(isDark ? 0.08 : 0.05))
         )
     }
 

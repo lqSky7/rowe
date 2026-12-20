@@ -294,10 +294,27 @@ public actor ExportServiceActor {
             guard let pin = doc.pinMetadata else { continue }
             lines.append("## \(pin.displayTitle)")
             if let link = pin.link {
-                lines.append("[\(link.title ?? link.domain)](\(link.urlString))")
+                lines.append("[\(link.title ?? link.displaySiteName)](\(link.urlString))")
+                if let author = link.authorName, !author.isEmpty {
+                    let handlePart = link.formattedHandle.map { " (\($0))" } ?? ""
+                    lines.append("By **\(author)\(handlePart)** · \(link.displaySiteName)")
+                }
+                if let summary = link.summary?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty {
+                    lines.append("")
+                    lines.append(summary)
+                }
+                if let qText = link.quotedText?.trimmingCharacters(in: .whitespacesAndNewlines), !qText.isEmpty {
+                    let qAuthor = link.quotedAuthor.map { "**\($0):** " } ?? ""
+                    lines.append("")
+                    lines.append("> \(qAuthor)\(qText)")
+                }
+                if let metrics = link.metricsLabel, !metrics.isEmpty {
+                    lines.append("")
+                    lines.append("_\(metrics)_")
+                }
             }
             let body = pin.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !body.isEmpty {
+            if !body.isEmpty && !(pin.link.map { PinLinkMetadata.textIsOnlyURL(body, urlString: $0.urlString) } ?? false) {
                 lines.append("")
                 lines.append(body)
             }
@@ -327,9 +344,19 @@ public actor ExportServiceActor {
             lines.append(pin.displayTitle)
             if let link = pin.link {
                 lines.append("URL: \(link.urlString)")
+                if let author = link.authorName, !author.isEmpty {
+                    let handlePart = link.formattedHandle.map { " (\($0))" } ?? ""
+                    lines.append("Author: \(author)\(handlePart)")
+                }
+                if let summary = link.summary?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty {
+                    lines.append(summary)
+                }
+                if let metrics = link.metricsLabel, !metrics.isEmpty {
+                    lines.append(metrics)
+                }
             }
             let body = pin.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !body.isEmpty && body != pin.displayTitle {
+            if !body.isEmpty && body != pin.displayTitle && !(pin.link.map { PinLinkMetadata.textIsOnlyURL(body, urlString: $0.urlString) } ?? false) {
                 lines.append(body)
             }
             if !pin.attachments.isEmpty {
@@ -351,13 +378,35 @@ public actor ExportServiceActor {
             var parts: [String] = []
             if let first = pin.attachments.first, !first.imageBase64.isEmpty {
                 parts.append("<img src=\"data:image/jpeg;base64,\(first.imageBase64)\" alt=\"\(escapeHTML(pin.displayTitle))\" />")
+            } else if let previewB64 = pin.link?.previewImageBase64, !previewB64.isEmpty {
+                parts.append("<img src=\"data:image/jpeg;base64,\(previewB64)\" alt=\"\(escapeHTML(pin.displayTitle))\" />")
             }
             if let link = pin.link {
-                let linkTitle = escapeHTML(link.title ?? link.domain)
-                parts.append("<div class=\"link\"><a href=\"\(escapeHTML(link.urlString))\">\(linkTitle)</a><div class=\"domain\">\(escapeHTML(link.domain))</div></div>")
+                var linkParts: [String] = []
+                if let author = link.authorName, !author.isEmpty {
+                    let avatarHTML = link.authorAvatarBase64.map { "<img class=\"avatar\" src=\"data:image/jpeg;base64,\($0)\" alt=\"\" />" } ?? ""
+                    let handleHTML = link.formattedHandle.map { " <span class=\"handle\">\(escapeHTML($0))</span>" } ?? ""
+                    linkParts.append("<div class=\"author\">\(avatarHTML)<strong>\(escapeHTML(author))</strong>\(handleHTML)</div>")
+                }
+                if let title = link.title, !title.isEmpty {
+                    linkParts.append("<a href=\"\(escapeHTML(link.urlString))\">\(escapeHTML(title))</a>")
+                } else {
+                    linkParts.append("<a href=\"\(escapeHTML(link.urlString))\">\(escapeHTML(link.displaySiteName))</a>")
+                }
+                if let summary = link.summary, !summary.isEmpty {
+                    linkParts.append("<p class=\"summary\">\(escapeHTML(summary).replacingOccurrences(of: "\n", with: "<br/>"))</p>")
+                }
+                if let qText = link.quotedText, !qText.isEmpty {
+                    let qa = link.quotedAuthor.map { "<div class=\"qauthor\">\(escapeHTML($0))</div>" } ?? ""
+                    linkParts.append("<blockquote class=\"quote\">\(qa)\(escapeHTML(qText))</blockquote>")
+                }
+                var metaBits = [escapeHTML(link.displaySiteName)]
+                if let m = link.metricsLabel, !m.isEmpty { metaBits.append(escapeHTML(m)) }
+                linkParts.append("<div class=\"domain\">\(metaBits.joined(separator: " · "))</div>")
+                parts.append("<div class=\"link\">\(linkParts.joined())</div>")
             }
             let body = pin.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !body.isEmpty {
+            if !body.isEmpty && !(pin.link.map { PinLinkMetadata.textIsOnlyURL(body, urlString: $0.urlString) } ?? false) {
                 parts.append("<p>\(escapeHTML(body).replacingOccurrences(of: "\n", with: "<br/>"))</p>")
             }
             let tags = pin.effectiveTags
@@ -382,8 +431,14 @@ public actor ExportServiceActor {
           .card { break-inside: avoid; background: #FFFFFF; border: 1px solid #E5E7EB; border-radius: 16px; margin-bottom: 16px; overflow: hidden; padding: 14px; }
           .card img { width: 100%; height: auto; border-radius: 10px; display: block; margin-bottom: 10px; }
           .card p { margin: 0 0 10px 0; font-size: 14px; line-height: 1.5; }
-          .link a { color: #111827; font-weight: 600; text-decoration: none; }
-          .domain { font-size: 12px; color: #6B7280; margin-top: 2px; margin-bottom: 8px; }
+          .link a { color: #111827; font-weight: 600; text-decoration: none; display: block; margin-bottom: 4px; }
+          .author { display: flex; align-items: center; gap: 6px; font-size: 12.5px; margin-bottom: 6px; }
+          .author img.avatar { width: 20px; height: 20px; border-radius: 999px; margin: 0; object-fit: cover; }
+          .handle { color: #6B7280; font-weight: 400; }
+          .summary { font-size: 13px; color: #374151; margin: 4px 0 8px 0; line-height: 1.45; }
+          .quote { border-left: 2px solid #D1D5DB; padding: 6px 10px; margin: 6px 0 8px 0; background: #F9FAFB; border-radius: 6px; font-size: 12px; color: #374151; }
+          .qauthor { font-weight: 600; margin-bottom: 2px; }
+          .domain { font-size: 11.5px; color: #6B7280; margin-top: 4px; margin-bottom: 8px; }
           .tags { display: flex; flex-wrap: wrap; gap: 6px; }
           .tag { font-size: 11px; color: #4B5563; background: #F3F4F6; padding: 3px 8px; border-radius: 999px; }
         </style>

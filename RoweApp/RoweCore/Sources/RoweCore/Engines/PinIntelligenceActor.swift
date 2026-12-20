@@ -86,8 +86,8 @@ public actor PinIntelligenceActor {
         }()
 
         var enrichedLink = pin.link
-        if let link = pin.link, (link.title?.isEmpty != false || link.summary?.isEmpty != false) {
-            if let unfurled = await fetchLinkMetadata(urlString: link.urlString) {
+        if let link = pin.link, link.isLegacyOrIncomplete {
+            if let unfurled = await PinLinkPreviewFetcher.shared.fetchPreview(for: link.urlString, existing: link) {
                 enrichedLink = unfurled
             }
         }
@@ -227,7 +227,17 @@ public actor PinIntelligenceActor {
         existingTags: [String]
     ) -> [String] {
         var candidates: [String] = []
-        let combined = [text, ocr ?? "", link?.title ?? "", link?.summary ?? "", link?.domain ?? ""]
+        let combined = [
+            text,
+            ocr ?? "",
+            link?.title ?? "",
+            link?.summary ?? "",
+            link?.quotedText ?? "",
+            link?.authorName ?? "",
+            link?.authorHandle ?? "",
+            link?.siteName ?? "",
+            link?.domain ?? ""
+        ]
             .joined(separator: " ")
             .lowercased()
         let wordSet = Self.tokenizedWords(from: combined)
@@ -363,7 +373,12 @@ public actor PinIntelligenceActor {
             promptParts.append("Image Scene: \(visionLabels.prefix(5).joined(separator: ", "))")
         }
         if let link {
-            promptParts.append("Link Domain: \(link.domain), Title: \(link.title ?? ""), Summary: \(link.summary ?? "")")
+            var linkDesc = "Link Site: \(link.displaySiteName), Domain: \(link.domain)"
+            if let author = link.authorName, !author.isEmpty { linkDesc += ", Author: \(author)" }
+            if let title = link.title, !title.isEmpty { linkDesc += ", Title: \(title)" }
+            if let summary = link.summary, !summary.isEmpty { linkDesc += ", Summary: \(String(summary.prefix(360)))" }
+            if let quoted = link.quotedText, !quoted.isEmpty { linkDesc += ", Quoted: \(String(quoted.prefix(200)))" }
+            promptParts.append(linkDesc)
         }
         guard !promptParts.isEmpty else { return [] }
 
@@ -410,77 +425,5 @@ public actor PinIntelligenceActor {
     }
     #endif
 
-    // MARK: - Lightweight Link Unfurl
-
-    private func fetchLinkMetadata(urlString: String) async -> PinLinkMetadata? {
-        guard let url = URL(string: urlString),
-              let scheme = url.scheme?.lowercased(),
-              scheme == "http" || scheme == "https" else { return nil }
-        var req = URLRequest(url: url)
-        req.timeoutInterval = 4.5
-        req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)", forHTTPHeaderField: "User-Agent")
-        guard let (data, resp) = try? await URLSession.shared.data(for: req),
-              let http = resp as? HTTPURLResponse,
-              (200..<400).contains(http.statusCode),
-              let html = String(data: data.prefix(65_536), encoding: .utf8) else {
-            return nil
-        }
-
-        let ogTitle = extractMetaContent(in: html, property: "og:title")
-        let htmlTitle = extractHTMLTag(in: html, tag: "title")
-        let ogDesc = extractMetaContent(in: html, property: "og:description")
-            ?? extractMetaContent(in: html, name: "description")
-
-        let resolvedTitle = decodeHTMLEntities(ogTitle ?? htmlTitle ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let resolvedSummary = decodeHTMLEntities(ogDesc ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-
-        return PinLinkMetadata(
-            urlString: urlString,
-            title: resolvedTitle.isEmpty ? nil : String(resolvedTitle.prefix(140)),
-            summary: resolvedSummary.isEmpty ? nil : String(resolvedSummary.prefix(240))
-        )
-    }
-
-    private var regexCache: [String: NSRegularExpression] = [:]
-
-    private func cachedRegex(_ pattern: String) -> NSRegularExpression? {
-        if let hit = regexCache[pattern] { return hit }
-        guard let compiled = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
-        regexCache[pattern] = compiled
-        return compiled
-    }
-
-    private func extractMetaContent(in html: String, property: String? = nil, name: String? = nil) -> String? {
-        let keyAttr = property != nil ? "property" : "name"
-        let keyVal = property ?? name ?? ""
-        let pattern = #"<meta[^>]+?"# + keyAttr + #"\s*=\s*["']"# + NSRegularExpression.escapedPattern(for: keyVal) + #"["'][^>]+?content\s*=\s*["']([^"']+)["']"#
-        if let regex = cachedRegex(pattern),
-           let match = regex.firstMatch(in: html, range: NSRange(html.startIndex..<html.endIndex, in: html)),
-           let r = Range(match.range(at: 1), in: html) {
-            return String(html[r])
-        }
-        return nil
-    }
-
-    private func extractHTMLTag(in html: String, tag: String) -> String? {
-        let pattern = "<\(tag)[^>]*>([\\s\\S]*?)</\(tag)>"
-        if let regex = cachedRegex(pattern),
-           let match = regex.firstMatch(in: html, range: NSRange(html.startIndex..<html.endIndex, in: html)),
-           let r = Range(match.range(at: 1), in: html) {
-            return String(html[r])
-        }
-        return nil
-    }
-
-    private func decodeHTMLEntities(_ s: String) -> String {
-        s.replacingOccurrences(of: "&amp;", with: "&")
-            .replacingOccurrences(of: "&quot;", with: "\"")
-            .replacingOccurrences(of: "&#39;", with: "'")
-            .replacingOccurrences(of: "&apos;", with: "'")
-            .replacingOccurrences(of: "&lt;", with: "<")
-            .replacingOccurrences(of: "&gt;", with: ">")
-            .replacingOccurrences(of: "&nbsp;", with: " ")
-    }
+    // Link unfurling is delegated to `PinLinkPreviewFetcher`.
 }

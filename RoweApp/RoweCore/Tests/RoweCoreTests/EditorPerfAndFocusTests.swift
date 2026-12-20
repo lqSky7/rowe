@@ -101,7 +101,8 @@ struct EditorPerfAndFocusTests {
         #expect(iosEditorSrc.contains(".toolbarBackgroundVisibility(.hidden, for: .navigationBar)"))
         #expect(iosEditorSrc.contains(".iosEditorNoScrollEdgeEffect()"))
         #expect(iosEditorSrc.contains("focusCoordinator.clearPendingFocus()"))
-        #expect(iosEditorSrc.contains("paragraph.lineBreakMode = .byWordWrapping"))
+        #expect(iosEditorSrc.contains("paragraph.lineBreakMode = containsLongUnbrokenToken(text) ? .byCharWrapping : .byWordWrapping"))
+        #expect(iosEditorSrc.contains("paragraph.lineBreakStrategy = []"))
         #expect(iosEditorSrc.contains("w.isFinite, w > 0"))
         #expect(iosEditorSrc.contains("override var intrinsicContentSize: CGSize"))
     }
@@ -162,7 +163,9 @@ struct EditorPerfAndFocusTests {
         // 5. Both static and editable iOS text views support multi-line wrapping, immediate wrap-height commit, and horizontal container bounds
         #expect(iosEditorSrc.contains("tc.lineBreakMode = .byWordWrapping"))
         #expect(iosEditorSrc.contains("tc.maximumNumberOfLines = 0"))
-        #expect(iosEditorSrc.contains("tc.widthTracksTextView = true"))
+        #expect(iosEditorSrc.contains("tc.widthTracksTextView = false"))
+        #expect(iosEditorSrc.contains("resetHorizontalScroll()"))
+        #expect(iosEditorSrc.contains("applyWrappingStyleForCurrentText()"))
         #expect(iosEditorSrc.contains("if heightChanged || emptyToggled"))
         #expect(iosEditorSrc.contains(".containerRelativeFrame(.horizontal)"))
         #expect(iosEditorSrc.contains("width: UIView.noIntrinsicMetric"))

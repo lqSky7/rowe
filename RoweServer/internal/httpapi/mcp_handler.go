@@ -101,11 +101,29 @@ type rowePinAttachment struct {
 }
 
 type rowePinLinkMetadata struct {
-	URLString          string `json:"urlString"`
-	Domain             string `json:"domain"`
-	Title              string `json:"title,omitempty"`
-	Summary            string `json:"summary,omitempty"`
-	PreviewImageBase64 string `json:"previewImageBase64,omitempty"`
+	URLString            string     `json:"urlString"`
+	Domain               string     `json:"domain"`
+	Title                string     `json:"title,omitempty"`
+	Summary              string     `json:"summary,omitempty"`
+	PreviewImageBase64   string     `json:"previewImageBase64,omitempty"`
+	CardType             string     `json:"cardType,omitempty"`
+	SiteName             string     `json:"siteName,omitempty"`
+	AuthorName           string     `json:"authorName,omitempty"`
+	AuthorHandle         string     `json:"authorHandle,omitempty"`
+	AuthorVerified       *bool      `json:"authorVerified,omitempty"`
+	AuthorAvatarBase64   string     `json:"authorAvatarBase64,omitempty"`
+	FaviconBase64        string     `json:"faviconBase64,omitempty"`
+	PreviewAspectRatio   *float64   `json:"previewAspectRatio,omitempty"`
+	PreviewDominantHex   string     `json:"previewDominantHex,omitempty"`
+	MediaCount           *int       `json:"mediaCount,omitempty"`
+	IsVideo              *bool      `json:"isVideo,omitempty"`
+	VideoDurationSeconds *int       `json:"videoDurationSeconds,omitempty"`
+	PublishedAt          *time.Time `json:"publishedAt,omitempty"`
+	QuotedAuthor         string     `json:"quotedAuthor,omitempty"`
+	QuotedText           string     `json:"quotedText,omitempty"`
+	MetricsLabel         string     `json:"metricsLabel,omitempty"`
+	PreviewVersion       *int       `json:"previewVersion,omitempty"`
+	FetchedAt            *time.Time `json:"fetchedAt,omitempty"`
 }
 
 type rowePinMetadata struct {
@@ -1564,10 +1582,18 @@ func (h *MCPHandler) toolListPinsPolicy(ctx context.Context, p accessPolicy, raw
 		Height int    `json:"height"`
 	}
 	type linkSummary struct {
-		URL     string `json:"url"`
-		Domain  string `json:"domain"`
-		Title   string `json:"title,omitempty"`
-		Summary string `json:"summary,omitempty"`
+		URL          string `json:"url"`
+		Domain       string `json:"domain"`
+		CardType     string `json:"cardType,omitempty"`
+		SiteName     string `json:"siteName,omitempty"`
+		Title        string `json:"title,omitempty"`
+		Summary      string `json:"summary,omitempty"`
+		AuthorName   string `json:"authorName,omitempty"`
+		AuthorHandle string `json:"authorHandle,omitempty"`
+		QuotedAuthor string `json:"quotedAuthor,omitempty"`
+		QuotedText   string `json:"quotedText,omitempty"`
+		MetricsLabel string `json:"metricsLabel,omitempty"`
+		HasPreview   bool   `json:"hasPreview,omitempty"`
 	}
 	type pinOut struct {
 		ID              string       `json:"id"`
@@ -1612,7 +1638,7 @@ func (h *MCPHandler) toolListPinsPolicy(ctx context.Context, p accessPolicy, raw
 		}
 		searchable := strings.ToLower(d.Title + " " + meta.Text + " " + strings.Join(tags, " ") + " " + meta.ExtractedOCRText)
 		if meta.Link != nil {
-			searchable += " " + strings.ToLower(meta.Link.URLString+" "+meta.Link.Domain+" "+meta.Link.Title)
+			searchable += " " + strings.ToLower(meta.Link.URLString+" "+meta.Link.Domain+" "+meta.Link.SiteName+" "+meta.Link.Title+" "+meta.Link.Summary+" "+meta.Link.AuthorName+" "+meta.Link.AuthorHandle+" "+meta.Link.QuotedText)
 		}
 		if q != "" && !strings.Contains(searchable, q) {
 			continue
@@ -1624,10 +1650,18 @@ func (h *MCPHandler) toolListPinsPolicy(ctx context.Context, p accessPolicy, raw
 		var linkOut *linkSummary
 		if meta.Link != nil {
 			linkOut = &linkSummary{
-				URL:     meta.Link.URLString,
-				Domain:  meta.Link.Domain,
-				Title:   meta.Link.Title,
-				Summary: meta.Link.Summary,
+				URL:          meta.Link.URLString,
+				Domain:       meta.Link.Domain,
+				CardType:     meta.Link.CardType,
+				SiteName:     meta.Link.SiteName,
+				Title:        meta.Link.Title,
+				Summary:      meta.Link.Summary,
+				AuthorName:   meta.Link.AuthorName,
+				AuthorHandle: meta.Link.AuthorHandle,
+				QuotedAuthor: meta.Link.QuotedAuthor,
+				QuotedText:   meta.Link.QuotedText,
+				MetricsLabel: meta.Link.MetricsLabel,
+				HasPreview:   meta.Link.PreviewImageBase64 != "",
 			}
 		}
 		ocrPrev := strings.TrimSpace(meta.ExtractedOCRText)
@@ -1688,9 +1722,37 @@ func (h *MCPHandler) toolReadPinPolicy(ctx context.Context, p accessPolicy, rawA
 	if meta.Link != nil {
 		label := meta.Link.Title
 		if label == "" {
+			label = meta.Link.SiteName
+		}
+		if label == "" {
 			label = meta.Link.Domain
 		}
-		md.WriteString(fmt.Sprintf("[%s](%s)\n\n", label, meta.Link.URLString))
+		md.WriteString(fmt.Sprintf("[%s](%s)\n", label, meta.Link.URLString))
+		if meta.Link.AuthorName != "" || meta.Link.AuthorHandle != "" {
+			author := meta.Link.AuthorName
+			if meta.Link.AuthorHandle != "" {
+				if author != "" {
+					author += " (@" + strings.TrimPrefix(meta.Link.AuthorHandle, "@") + ")"
+				} else {
+					author = "@" + strings.TrimPrefix(meta.Link.AuthorHandle, "@")
+				}
+			}
+			md.WriteString("By " + author + "\n")
+		}
+		if strings.TrimSpace(meta.Link.Summary) != "" {
+			md.WriteString("\n" + strings.TrimSpace(meta.Link.Summary) + "\n")
+		}
+		if strings.TrimSpace(meta.Link.QuotedText) != "" {
+			qa := ""
+			if meta.Link.QuotedAuthor != "" {
+				qa = "**" + meta.Link.QuotedAuthor + ":** "
+			}
+			md.WriteString("\n> " + qa + strings.TrimSpace(meta.Link.QuotedText) + "\n")
+		}
+		if meta.Link.MetricsLabel != "" {
+			md.WriteString("\n_" + meta.Link.MetricsLabel + "_\n")
+		}
+		md.WriteString("\n")
 	}
 	if strings.TrimSpace(meta.Text) != "" {
 		md.WriteString(meta.Text + "\n\n")

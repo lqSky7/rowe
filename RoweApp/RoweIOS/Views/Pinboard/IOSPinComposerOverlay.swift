@@ -187,6 +187,27 @@ private struct PinTransparentTextInputView: UIViewRepresentable {
     var onPasteImage: (UIImage) -> Void
     var onFocusChanged: (Bool) -> Void
 
+    static func containsLongUnbrokenToken(_ s: String) -> Bool {
+        if s.contains("://") || s.contains("www.") { return true }
+        var run = 0
+        for scalar in s.unicodeScalars {
+            if CharacterSet.whitespacesAndNewlines.contains(scalar) {
+                run = 0
+            } else {
+                run += 1
+                if run >= 18 { return true }
+            }
+        }
+        return false
+    }
+
+    static func paragraphStyle(for text: String) -> NSMutableParagraphStyle {
+        let p = NSMutableParagraphStyle()
+        p.lineBreakStrategy = []
+        p.lineBreakMode = containsLongUnbrokenToken(text) ? .byCharWrapping : .byWordWrapping
+        return p
+    }
+
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
     }
@@ -195,6 +216,11 @@ private struct PinTransparentTextInputView: UIViewRepresentable {
         let tv = InvisiblePasteUITextView()
         tv.delegate = context.coordinator
         tv.onPasteImage = onPasteImage
+        tv.onAfterPaste = { [weak coordinator = context.coordinator] view in
+            guard let coordinator else { return }
+            coordinator.parent.text = view.text ?? ""
+            coordinator.parent.recalcHeight(view, synchronous: true)
+        }
         tv.backgroundColor = .clear
         tv.isOpaque = false
         tv.font = UIFont.systemFont(ofSize: 16.5, weight: .regular)
@@ -203,10 +229,20 @@ private struct PinTransparentTextInputView: UIViewRepresentable {
         tv.textColor = .clear
         tv.tintColor = caretColor
         tv.isScrollEnabled = false
+        tv.textContainer.widthTracksTextView = false
+        tv.textContainer.lineBreakMode = .byWordWrapping
+        tv.textContainer.maximumNumberOfLines = 0
         tv.textContainerInset = UIEdgeInsets(top: 8, left: 4, bottom: 8, right: 4)
         tv.textContainer.lineFragmentPadding = 0
+        tv.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        tv.setContentHuggingPriority(.required, for: .vertical)
         tv.autocorrectionType = .yes
         tv.returnKeyType = .default
+        tv.typingAttributes = [
+            .font: UIFont.systemFont(ofSize: 16.5, weight: .regular),
+            .foregroundColor: UIColor.clear,
+            .paragraphStyle: Self.paragraphStyle(for: text)
+        ]
         return tv
     }
 
@@ -214,8 +250,17 @@ private struct PinTransparentTextInputView: UIViewRepresentable {
         context.coordinator.parent = self
         uiView.onPasteImage = onPasteImage
         uiView.tintColor = caretColor
+        uiView.onAfterPaste = { [weak coordinator = context.coordinator] view in
+            guard let coordinator else { return }
+            coordinator.parent.text = view.text ?? ""
+            coordinator.parent.recalcHeight(view, synchronous: true)
+        }
         if uiView.text != text {
+            let sel = uiView.selectedRange
             uiView.text = text
+            let len = (text as NSString).length
+            uiView.selectedRange = NSRange(location: min(sel.location, len), length: 0)
+            uiView.applyWrappingStyle()
         }
         if isFocused && !uiView.isFirstResponder {
             DispatchQueue.main.async {
@@ -226,17 +271,32 @@ private struct PinTransparentTextInputView: UIViewRepresentable {
         } else if !isFocused && uiView.isFirstResponder {
             uiView.resignFirstResponder()
         }
-        recalcHeight(uiView)
+        recalcHeight(uiView, synchronous: false)
     }
 
-    fileprivate func recalcHeight(_ tv: UITextView) {
-        let width = max(180, tv.bounds.width)
-        let fit = tv.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
-        let clamped = min(max(42, fit.height), 164)
-        tv.isScrollEnabled = fit.height > 164
-        if abs(clamped - measuredHeight) > 1.0 {
-            DispatchQueue.main.async {
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: InvisiblePasteUITextView, context: Context) -> CGSize? {
+        let width: CGFloat
+        if let pw = proposal.width, pw.isFinite, pw > 0 {
+            width = pw
+        } else if uiView.bounds.width.isFinite, uiView.bounds.width > 0 {
+            width = uiView.bounds.width
+        } else {
+            return nil
+        }
+        let h = uiView.measureHeight(forWidth: width)
+        return CGSize(width: width, height: h)
+    }
+
+    fileprivate func recalcHeight(_ tv: InvisiblePasteUITextView, synchronous: Bool) {
+        let width = tv.bounds.width > 20 ? tv.bounds.width : 280
+        let clamped = tv.measureHeight(forWidth: width)
+        if abs(clamped - measuredHeight) > 0.5 {
+            if synchronous {
                 measuredHeight = clamped
+            } else {
+                DispatchQueue.main.async {
+                    measuredHeight = clamped
+                }
             }
         }
     }
@@ -254,13 +314,119 @@ private struct PinTransparentTextInputView: UIViewRepresentable {
         }
 
         func textViewDidChange(_ textView: UITextView) {
-            parent.text = textView.text ?? ""
-            parent.recalcHeight(textView)
+            if let tv = textView as? InvisiblePasteUITextView {
+                tv.applyWrappingStyle()
+                tv.resetHorizontalScroll()
+                parent.text = tv.text ?? ""
+                parent.recalcHeight(tv, synchronous: true)
+            } else {
+                parent.text = textView.text ?? ""
+            }
         }
     }
 
     final class InvisiblePasteUITextView: UITextView {
         var onPasteImage: ((UIImage) -> Void)?
+        var onAfterPaste: ((InvisiblePasteUITextView) -> Void)?
+        private var lastLayoutWidth: CGFloat = -1
+        private var lastAppliedCharWrap: Bool?
+
+        convenience init() {
+            // Explicit TextKit-1 stack so long unbroken URLs wrap deterministically on paste.
+            let storage = NSTextStorage()
+            let lm = NSLayoutManager()
+            let tc = NSTextContainer(size: CGSize(width: 280, height: CGFloat.greatestFiniteMagnitude))
+            tc.widthTracksTextView = false
+            tc.lineBreakMode = .byWordWrapping
+            tc.maximumNumberOfLines = 0
+            tc.lineFragmentPadding = 0
+            lm.addTextContainer(tc)
+            storage.addLayoutManager(lm)
+            self.init(frame: .zero, textContainer: tc)
+        }
+
+        override var bounds: CGRect {
+            didSet {
+                syncContainerWidth()
+                resetHorizontalScroll()
+            }
+        }
+
+        override func layoutSubviews() {
+            syncContainerWidth()
+            super.layoutSubviews()
+            resetHorizontalScroll()
+        }
+
+        func resetHorizontalScroll() {
+            if abs(contentOffset.x) > 0.5 {
+                contentOffset = CGPoint(x: 0, y: contentOffset.y)
+            }
+        }
+
+        private func syncContainerWidth() {
+            guard bounds.width.isFinite, bounds.width > 20 else { return }
+            let targetW = max(20, bounds.width - textContainerInset.left - textContainerInset.right)
+            if !textContainer.size.width.isFinite || abs(textContainer.size.width - targetW) > 0.5 {
+                textContainer.size = CGSize(width: targetW, height: CGFloat.greatestFiniteMagnitude)
+                lastLayoutWidth = targetW
+                if textStorage.length > 0 {
+                    layoutManager.invalidateLayout(
+                        forCharacterRange: NSRange(location: 0, length: textStorage.length),
+                        actualCharacterRange: nil
+                    )
+                }
+            }
+        }
+
+        func applyWrappingStyle() {
+            let current = text ?? ""
+            let needsCharWrap = PinTransparentTextInputView.containsLongUnbrokenToken(current)
+            let p = PinTransparentTextInputView.paragraphStyle(for: current)
+            typingAttributes = [
+                .font: UIFont.systemFont(ofSize: 16.5, weight: .regular),
+                .foregroundColor: UIColor.clear,
+                .paragraphStyle: p
+            ]
+            if textStorage.length > 0 {
+                let fullRange = NSRange(location: 0, length: textStorage.length)
+                textStorage.beginEditing()
+                textStorage.addAttribute(.paragraphStyle, value: p, range: fullRange)
+                textStorage.addAttribute(.font, value: UIFont.systemFont(ofSize: 16.5, weight: .regular), range: fullRange)
+                textStorage.addAttribute(.foregroundColor, value: UIColor.clear, range: fullRange)
+                textStorage.endEditing()
+                if lastAppliedCharWrap != needsCharWrap {
+                    lastAppliedCharWrap = needsCharWrap
+                    layoutManager.invalidateLayout(forCharacterRange: fullRange, actualCharacterRange: nil)
+                }
+            } else {
+                lastAppliedCharWrap = needsCharWrap
+            }
+        }
+
+        func measureHeight(forWidth width: CGFloat) -> CGFloat {
+            let safeW = (width.isFinite && width > 20) ? width : 280
+            let targetW = max(20, safeW - textContainerInset.left - textContainerInset.right)
+            if !textContainer.size.width.isFinite || abs(textContainer.size.width - targetW) > 0.5 {
+                textContainer.size = CGSize(width: targetW, height: CGFloat.greatestFiniteMagnitude)
+                lastLayoutWidth = targetW
+                if textStorage.length > 0 {
+                    layoutManager.invalidateLayout(
+                        forCharacterRange: NSRange(location: 0, length: textStorage.length),
+                        actualCharacterRange: nil
+                    )
+                }
+            }
+            layoutManager.ensureLayout(for: textContainer)
+            let used = layoutManager.usedRect(for: textContainer)
+            let rawH = ceil(used.height + textContainerInset.top + textContainerInset.bottom + 2)
+            let clamped = min(max(42, rawH), 164)
+            let shouldScroll = rawH > 164
+            if isScrollEnabled != shouldScroll {
+                isScrollEnabled = shouldScroll
+            }
+            return clamped
+        }
 
         override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
             if action == #selector(paste(_:)), UIPasteboard.general.hasImages {
@@ -274,7 +440,20 @@ private struct PinTransparentTextInputView: UIViewRepresentable {
                 onPasteImage?(img)
                 return
             }
+            if let plain = UIPasteboard.general.string, !plain.isEmpty {
+                // Insert pure text inheriting our wrapping attributes (avoids rich-pasteboard nowrap styles)
+                insertText(plain)
+                applyWrappingStyle()
+                resetHorizontalScroll()
+                setNeedsLayout()
+                layoutIfNeeded()
+                onAfterPaste?(self)
+                return
+            }
             super.paste(sender)
+            applyWrappingStyle()
+            resetHorizontalScroll()
+            onAfterPaste?(self)
         }
     }
 }
@@ -764,6 +943,8 @@ struct IOSPinComposerOverlay: View {
                         .font(.system(size: 16.5, weight: .regular))
                         .foregroundStyle(.primary)
                         .multilineTextAlignment(.leading)
+                        .lineLimit(nil)
+                        .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 8)
                         .padding(.horizontal, 4)
                         .frame(maxWidth: .infinity, alignment: .topLeading)

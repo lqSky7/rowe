@@ -81,7 +81,11 @@ struct PinboardView: View {
                 let matched = pin.text.localizedCaseInsensitiveContains(q)
                     || (pin.link?.title?.localizedCaseInsensitiveContains(q) ?? false)
                     || (pin.link?.domain.localizedCaseInsensitiveContains(q) ?? false)
+                    || (pin.link?.siteName?.localizedCaseInsensitiveContains(q) ?? false)
+                    || (pin.link?.authorName?.localizedCaseInsensitiveContains(q) ?? false)
+                    || (pin.link?.authorHandle?.localizedCaseInsensitiveContains(q) ?? false)
                     || (pin.link?.summary?.localizedCaseInsensitiveContains(q) ?? false)
+                    || (pin.link?.quotedText?.localizedCaseInsensitiveContains(q) ?? false)
                     || (pin.extractedOCRText?.localizedCaseInsensitiveContains(q) ?? false)
                     || pin.effectiveTags.contains(where: { $0.localizedCaseInsensitiveContains(q) || (q.hasPrefix("#") && $0.localizedCaseInsensitiveContains(String(q.dropFirst()))) })
                 if !matched { return false }
@@ -111,7 +115,9 @@ struct PinboardView: View {
                             let layoutAnimationKey = pins.map { doc -> String in
                                 let tagCount = doc.pinMetadata?.effectiveTags.count ?? 0
                                 let tagging = doc.pinMetadata?.isTaggingInFlight == true ? 1 : 0
-                                return "\(doc.id)-\(tagCount)-\(tagging)"
+                                let previewVer = doc.pinMetadata?.link?.previewVersion ?? 0
+                                let hasImg = doc.pinMetadata?.link?.previewImageBase64 != nil ? 1 : 0
+                                return "\(doc.id)-\(tagCount)-\(tagging)-\(previewVer)-\(hasImg)"
                             }
                             ZStack(alignment: .topLeading) {
                                 PinboardMasonryLayout(columns: cols, spacing: 14) {
@@ -136,6 +142,10 @@ struct PinboardView: View {
                                                 },
                                                 onConvertToDoc: {
                                                     _ = store.convertPinToDocument(pinId: doc.id, openImmediately: true)
+                                                },
+                                                onRefreshPreview: {
+                                                    HapticsManager.shared.tap()
+                                                    store.refreshPinLinkPreview(id: doc.id)
                                                 },
                                                 onDelete: {
                                                     HapticsManager.shared.destructive()
@@ -287,6 +297,7 @@ struct PinboardView: View {
         }
         .onAppear {
             installBoardKeyMonitor()
+            store.backfillIncompleteLinkPreviewsIfNeeded()
             if let highlight = store.highlightedPinId {
                 withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
                     activeDetailPinId = highlight
@@ -834,6 +845,7 @@ private struct MacPinMasonryCard: View, Equatable {
     let onTap: () -> Void
     let onToggleSelect: () -> Void
     let onConvertToDoc: () -> Void
+    let onRefreshPreview: () -> Void
     let onDelete: () -> Void
 
     nonisolated static func == (lhs: MacPinMasonryCard, rhs: MacPinMasonryCard) -> Bool {
@@ -856,7 +868,9 @@ private struct MacPinMasonryCard: View, Equatable {
 
     var body: some View {
         let trimmed = pin.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let isShortQuote = pin.kind == .text && trimmed.count > 0 && trimmed.count <= 72
+        let isRedundantURL = pin.link.map { PinLinkMetadata.textIsOnlyURL(trimmed, urlString: $0.urlString) } ?? false
+        let showUserText = !trimmed.isEmpty && !isRedundantURL
+        let isShortQuote = pin.kind == .text && showUserText && trimmed.count <= 72
         let showSelectBadge = isSelecting || isSelected || isHovered
 
         VStack(alignment: .leading, spacing: 0) {
@@ -889,33 +903,30 @@ private struct MacPinMasonryCard: View, Equatable {
                         .padding(8)
                     }
                 }
+            } else if let link = pin.link, link.previewImageBase64 != nil {
+                PinRichLinkCardHero(docId: doc.id, link: link, maxHeight: 192)
             }
 
             if hasBodyContent {
                 VStack(alignment: .leading, spacing: 7) {
                     if let link = pin.link {
-                        HStack(spacing: 4) {
-                            RoweIcon("link", size: 10, weight: .semibold)
-                                .foregroundStyle(resolvedAccent)
-                            Text(link.domain)
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                        if let title = link.title, !title.isEmpty {
-                            Text(title)
-                                .font(.system(size: 13.5, weight: .semibold))
-                                .lineLimit(3)
-                        }
+                        PinRichLinkCardBody(
+                            docId: doc.id,
+                            link: link,
+                            resolvedAccent: resolvedAccent,
+                            isFetching: pin.isTaggingInFlight,
+                            isCompact: false
+                        )
                     }
 
-                    if !trimmed.isEmpty {
+                    if showUserText {
                         Text(trimmed)
                             .font(.system(
-                                size: isShortQuote ? 16.5 : (pin.kind == .text ? 14 : 12.5),
+                                size: isShortQuote ? 16.5 : (pin.kind == .text ? 14 : 12),
                                 weight: isShortQuote ? .semibold : (pin.kind == .text ? .medium : .regular),
                                 design: isShortQuote ? .serif : .default
                             ))
+                            .foregroundStyle(pin.link != nil ? .secondary : .primary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .lineLimit(pin.kind == .text ? 9 : 3)
                     }
@@ -1040,6 +1051,7 @@ private struct MacPinMasonryCard: View, Equatable {
             }
             if let urlStr = pin.link?.urlString, let url = URL(string: urlStr) {
                 Button("Open Link") { NSWorkspace.shared.open(url) }
+                Button("Refresh Preview", action: onRefreshPreview)
             }
             Button("Convert to Document", action: onConvertToDoc)
             if !pin.text.isEmpty {
@@ -1195,7 +1207,7 @@ private struct MacPinDetailModal: View {
             }
         }
         .padding(22)
-        .frame(width: hasPhotos ? 520 : 440)
+        .frame(width: hasPhotos ? 520 : (livePin?.link?.previewImageBase64 != nil ? 500 : (livePin?.link?.hasRichPreview == true ? 480 : 440)))
         .fixedSize(horizontal: false, vertical: true)
         .roweGlassRoundedRect(radius: 28, interactive: false)
         .shadow(color: .black.opacity(isDark ? 0.50 : 0.18), radius: 34, y: 14)
@@ -1271,36 +1283,20 @@ private struct MacPinDetailModal: View {
     }
 
     private func linkBanner(_ link: PinLinkMetadata) -> some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                if let title = link.title, !title.isEmpty {
-                    Text(title)
-                        .font(.system(size: 14, weight: .semibold))
-                        .lineLimit(2)
-                }
-                Text(link.domain)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            Spacer()
-            if let url = URL(string: link.urlString) {
-                Button {
+        PinRichLinkDetailCard(
+            docId: doc.id,
+            link: link,
+            resolvedAccent: resolvedAccent,
+            isRefreshing: livePin?.isTaggingInFlight == true,
+            onRefresh: {
+                HapticsManager.shared.tap()
+                store.refreshPinLinkPreview(id: doc.id)
+            },
+            onOpen: {
+                if let url = URL(string: link.urlString) {
                     NSWorkspace.shared.open(url)
-                } label: {
-                    RoweIcon("arrow.up.right", size: 12, weight: .bold)
-                        .frame(width: 32, height: 32)
-                        .background(Circle().fill(Color.primary.opacity(isDark ? 0.12 : 0.07)))
-                        .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
             }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(
-            RoundedRectangle(cornerRadius: 15, style: .continuous)
-                .fill(Color.primary.opacity(isDark ? 0.08 : 0.05))
         )
     }
 

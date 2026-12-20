@@ -151,4 +151,86 @@ func TestPinboardMCPHandlersAndZeroBase64Leakage(t *testing.T) {
 	if delOut, isErr := h.toolDeletePinPolicy(ctx, policy, delArgs); isErr {
 		t.Fatalf("toolDeletePinPolicy failed: %s", delOut)
 	}
+
+	// Verify rich link metadata (X/Twitter) round-trips losslessly and never leaks avatar/preview/favicon base64
+	isVid := true
+	verified := true
+	ver := 2
+	dur := 42
+	richMeta := rowePinMetadata{
+		Kind: "link",
+		Text: "https://x.com/roweapp/status/123",
+		Link: &rowePinLinkMetadata{
+			URLString:            "https://x.com/roweapp/status/123",
+			Domain:               "x.com",
+			CardType:             "post",
+			SiteName:             "X",
+			Summary:              "Shipping rich previews",
+			AuthorName:           "Rowe",
+			AuthorHandle:         "roweapp",
+			AuthorVerified:       &verified,
+			AuthorAvatarBase64:   "AVATAR_BASE64_SECRET_BLOB",
+			FaviconBase64:        "FAVICON_BASE64_SECRET_BLOB",
+			PreviewImageBase64:   "PREVIEW_BASE64_SECRET_BLOB",
+			IsVideo:              &isVid,
+			VideoDurationSeconds: &dur,
+			QuotedAuthor:         "Jack (@jack)",
+			QuotedText:           "just setting up my twttr",
+			MetricsLabel:         "12K likes · 1.5K reposts",
+			PreviewVersion:       &ver,
+		},
+		AutoTags:          []string{},
+		ManualTags:        []string{"launch"},
+		DismissedAutoTags: []string{},
+		SortOrder:         float64(now.Unix()),
+		CreatedAt:         now,
+	}
+	_, err = st.UpsertDocument(ctx, &model.SyncDocument{
+		ID:          "pin-rich-x-001",
+		UserID:      policy.UserID,
+		SpaceID:     "default-space",
+		Title:       "Rowe (@roweapp): Shipping rich previews",
+		PayloadJSON: encodePinPayload(richMeta),
+		UpdatedAt:   now,
+	})
+	if err != nil {
+		t.Fatalf("seed rich link pin: %v", err)
+	}
+
+	richList, isErr := h.toolListPinsPolicy(ctx, policy, json.RawMessage(`{"query":"roweapp"}`))
+	if isErr {
+		t.Fatalf("toolListPinsPolicy rich error: %s", richList)
+	}
+	for _, secret := range []string{"AVATAR_BASE64_SECRET_BLOB", "FAVICON_BASE64_SECRET_BLOB", "PREVIEW_BASE64_SECRET_BLOB"} {
+		if strings.Contains(richList, secret) {
+			t.Fatalf("list_pins leaked base64 secret %s", secret)
+		}
+	}
+	if !strings.Contains(richList, "just setting up my twttr") || !strings.Contains(richList, "12K likes") {
+		t.Fatalf("list_pins missing rich link fields: %s", richList)
+	}
+
+	richRead, isErr := h.toolReadPinPolicy(ctx, policy, json.RawMessage(`{"id":"pin-rich-x-001"}`))
+	if isErr {
+		t.Fatalf("toolReadPinPolicy rich error: %s", richRead)
+	}
+	if strings.Contains(richRead, "PREVIEW_BASE64_SECRET_BLOB") {
+		t.Fatalf("read_pin leaked previewImageBase64")
+	}
+	if !strings.Contains(richRead, "Shipping rich previews") || !strings.Contains(richRead, "Jack (@jack)") {
+		t.Fatalf("read_pin missing rich tweet fields: %s", richRead)
+	}
+
+	// Ensure MCP tag update preserves client-only rich link fields losslessly
+	if _, isErr := h.toolUpdatePinPolicy(ctx, policy, json.RawMessage(`{"id":"pin-rich-x-001","add_tags":["social"]}`)); isErr {
+		t.Fatalf("update rich pin failed")
+	}
+	updatedDoc, err := st.GetDocument(ctx, policy.UserID, "pin-rich-x-001")
+	if err != nil || updatedDoc == nil {
+		t.Fatalf("get updated rich pin failed: %v", err)
+	}
+	decoded := decodePinMetadata(updatedDoc.PayloadJSON)
+	if decoded.PinMetadata == nil || decoded.PinMetadata.Link == nil || decoded.PinMetadata.Link.AuthorAvatarBase64 != "AVATAR_BASE64_SECRET_BLOB" || decoded.PinMetadata.Link.PreviewImageBase64 != "PREVIEW_BASE64_SECRET_BLOB" {
+		t.Fatalf("update_pin stripped rich preview base64 metadata!")
+	}
 }

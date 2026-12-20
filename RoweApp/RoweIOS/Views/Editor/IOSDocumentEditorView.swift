@@ -3592,15 +3592,35 @@ private enum IOSBlockTextStyleHelper {
         style == .body ? 1.2 : 1.18
     }
 
+    static func containsLongUnbrokenToken(_ s: String) -> Bool {
+        if s.contains("://") || s.contains("www.") { return true }
+        var run = 0
+        for scalar in s.unicodeScalars {
+            if CharacterSet.whitespacesAndNewlines.contains(scalar) {
+                run = 0
+            } else {
+                run += 1
+                if run >= 18 { return true }
+            }
+        }
+        return false
+    }
+
+    static func paragraphStyle(for text: String, textStyle: BlockTextStyle) -> NSMutableParagraphStyle {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineHeightMultiple = lineHeightMultiple(for: textStyle)
+        paragraph.lineBreakStrategy = []
+        paragraph.lineBreakMode = containsLongUnbrokenToken(text) ? .byCharWrapping : .byWordWrapping
+        return paragraph
+    }
+
     static func baseAttributes(
         block: Block,
         font: UIFont,
         inkColor: UIColor,
         isStrikethrough: Bool
     ) -> [NSAttributedString.Key: Any] {
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineHeightMultiple = lineHeightMultiple(for: block.textStyle)
-        paragraph.lineBreakMode = .byWordWrapping
+        let paragraph = paragraphStyle(for: block.content, textStyle: block.textStyle)
         var attrs: [NSAttributedString.Key: Any] = [
             .font: font,
             .foregroundColor: inkColor,
@@ -3722,6 +3742,9 @@ private final class RoweIOSStaticTextUIView: UIView {
         backgroundColor = .clear
         isOpaque = false
         contentMode = .redraw
+        textContainer.widthTracksTextView = false
+        textContainer.lineBreakMode = .byWordWrapping
+        textContainer.maximumNumberOfLines = 0
         textContainer.lineFragmentPadding = 0
         layoutManager.addTextContainer(textContainer)
         textStorage.addLayoutManager(layoutManager)
@@ -3778,8 +3801,14 @@ private final class RoweIOSStaticTextUIView: UIView {
             return CGSize(width: width, height: h)
         }
         let targetWidth = max(20, width)
-        if abs(textContainer.size.width - targetWidth) > 0.5 {
+        if !textContainer.size.width.isFinite || abs(textContainer.size.width - targetWidth) > 0.5 {
             textContainer.size = CGSize(width: targetWidth, height: CGFloat.greatestFiniteMagnitude)
+            if textStorage.length > 0 {
+                layoutManager.invalidateLayout(
+                    forCharacterRange: NSRange(location: 0, length: textStorage.length),
+                    actualCharacterRange: nil
+                )
+            }
         }
         layoutManager.ensureLayout(for: textContainer)
         let used = layoutManager.usedRect(for: textContainer)
@@ -3878,7 +3907,7 @@ private struct IOSBlockTextView: UIViewRepresentable {
         tv.currentTextStyle = block.textStyle
         tv.backgroundColor = .clear
         tv.isScrollEnabled = false
-        tv.textContainer.widthTracksTextView = true
+        tv.textContainer.widthTracksTextView = false
         tv.textContainer.lineBreakMode = .byWordWrapping
         tv.textContainer.maximumNumberOfLines = 0
         tv.textContainer.lineFragmentPadding = 0
@@ -4079,6 +4108,10 @@ private struct IOSBlockTextView: UIViewRepresentable {
 
         func textViewDidChange(_ textView: UITextView) {
             guard !isApplyingModelSync else { return }
+            if let tv = textView as? RoweIOSUITextView {
+                tv.applyWrappingStyleForCurrentText()
+                tv.resetHorizontalScroll()
+            }
             let heightChanged = (textView as? RoweIOSUITextView)?.invalidateHeightIfNeeded() ?? false
             let text = textView.text ?? ""
             let nowEmpty = text.isEmpty
@@ -4135,7 +4168,7 @@ private final class RoweIOSUITextView: UITextView {
         let storage = NSTextStorage()
         let lm = NSLayoutManager()
         let tc = NSTextContainer(size: CGSize(width: 300, height: CGFloat.greatestFiniteMagnitude))
-        tc.widthTracksTextView = true
+        tc.widthTracksTextView = false
         tc.lineBreakMode = .byWordWrapping
         tc.maximumNumberOfLines = 0
         tc.lineFragmentPadding = 0
@@ -4144,14 +4177,49 @@ private final class RoweIOSUITextView: UITextView {
         self.init(frame: .zero, textContainer: tc)
     }
 
+    private var lastAppliedCharWrap: Bool?
+
+    func resetHorizontalScroll() {
+        if abs(contentOffset.x) > 0.5 {
+            contentOffset = CGPoint(x: 0, y: contentOffset.y)
+        }
+    }
+
+    func applyWrappingStyleForCurrentText() {
+        let current = text ?? ""
+        let needsCharWrap = IOSBlockTextStyleHelper.containsLongUnbrokenToken(current)
+        let p = IOSBlockTextStyleHelper.paragraphStyle(for: current, textStyle: currentTextStyle)
+        typingAttributes[.paragraphStyle] = p
+        guard lastAppliedCharWrap != needsCharWrap || textStorage.length > 0 else { return }
+        if textStorage.length > 0, lastAppliedCharWrap != needsCharWrap {
+            let fullRange = NSRange(location: 0, length: textStorage.length)
+            textStorage.beginEditing()
+            textStorage.addAttribute(.paragraphStyle, value: p, range: fullRange)
+            textStorage.endEditing()
+            layoutManager.invalidateLayout(forCharacterRange: fullRange, actualCharacterRange: nil)
+        }
+        lastAppliedCharWrap = needsCharWrap
+    }
+
+    private func updateContainerWidthIfNeeded(forWidth width: CGFloat) {
+        let targetWidth = max(20, width - textContainerInset.left - textContainerInset.right)
+        if !textContainer.size.width.isFinite || abs(textContainer.size.width - targetWidth) > 0.5 {
+            textContainer.size = CGSize(width: targetWidth, height: CGFloat.greatestFiniteMagnitude)
+            if textStorage.length > 0 {
+                layoutManager.invalidateLayout(
+                    forCharacterRange: NSRange(location: 0, length: textStorage.length),
+                    actualCharacterRange: nil
+                )
+            }
+        }
+    }
+
     override var bounds: CGRect {
         didSet {
             if bounds.width.isFinite, bounds.width > 0 {
-                let targetWidth = max(20, bounds.width - textContainerInset.left - textContainerInset.right)
-                if !textContainer.size.width.isFinite || abs(textContainer.size.width - targetWidth) > 0.5 {
-                    textContainer.size = CGSize(width: targetWidth, height: CGFloat.greatestFiniteMagnitude)
-                }
+                updateContainerWidthIfNeeded(forWidth: bounds.width)
             }
+            resetHorizontalScroll()
         }
     }
 
@@ -4250,10 +4318,7 @@ private final class RoweIOSUITextView: UITextView {
         if let h = cachedHeight, abs(safeWidth - cachedWidth) < 0.5 {
             return CGSize(width: safeWidth, height: h)
         }
-        let targetWidth = max(20, safeWidth - textContainerInset.left - textContainerInset.right)
-        if !textContainer.size.width.isFinite || abs(textContainer.size.width - targetWidth) > 0.5 {
-            textContainer.size = CGSize(width: targetWidth, height: CGFloat.greatestFiniteMagnitude)
-        }
+        updateContainerWidthIfNeeded(forWidth: safeWidth)
         layoutManager.ensureLayout(for: textContainer)
         let used = layoutManager.usedRect(for: textContainer)
         let h = IOSBlockTextStyleHelper.measuredHeight(usedHeight: used.height, font: currentFont, textStyle: currentTextStyle)
@@ -4264,12 +4329,10 @@ private final class RoweIOSUITextView: UITextView {
 
     override func layoutSubviews() {
         if bounds.width.isFinite, bounds.width > 0 {
-            let targetWidth = max(20, bounds.width - textContainerInset.left - textContainerInset.right)
-            if !textContainer.size.width.isFinite || abs(textContainer.size.width - targetWidth) > 0.5 {
-                textContainer.size = CGSize(width: targetWidth, height: CGFloat.greatestFiniteMagnitude)
-            }
+            updateContainerWidthIfNeeded(forWidth: bounds.width)
         }
         super.layoutSubviews()
+        resetHorizontalScroll()
         if bounds.width.isFinite, bounds.width > 0 {
             if cachedWidth > 0, abs(bounds.width - cachedWidth) >= 0.5 {
                 cachedHeight = nil
@@ -4341,7 +4404,20 @@ private final class RoweIOSUITextView: UITextView {
             )
             return
         }
+        if let plain = plainString, !plain.isEmpty {
+            // Insert plain text inheriting Rowe's paragraph/wrapping attributes so pasted URLs wrap immediately
+            insertText(plain)
+            applyWrappingStyleForCurrentText()
+            resetHorizontalScroll()
+            invalidateHeightIfNeeded()
+            setNeedsLayout()
+            layoutIfNeeded()
+            return
+        }
         super.paste(sender)
+        applyWrappingStyleForCurrentText()
+        resetHorizontalScroll()
+        invalidateHeightIfNeeded()
     }
 
     private static func attributedStringToMarkdown(_ attr: NSAttributedString) -> String? {
