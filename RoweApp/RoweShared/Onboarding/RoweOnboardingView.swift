@@ -164,7 +164,7 @@ public struct RoweOnboardingView: View {
     private let slides: [OnboardingSlide] = [
         OnboardingSlide(
             id: 0,
-            eyebrow: "STEP 1 OF 5",
+            eyebrow: "STEP 1 OF 6",
             title: "Welcome to Rowe",
             subtitle: "A calm, tactile workspace for crafted documents, daily planning, and effortless speed — built native for Apple devices.",
             artwork: .welcome,
@@ -172,7 +172,7 @@ public struct RoweOnboardingView: View {
         ),
         OnboardingSlide(
             id: 1,
-            eyebrow: "STEP 2 OF 5",
+            eyebrow: "STEP 2 OF 6",
             title: "Documents That Feel Alive",
             subtitle: "Pair custom wallpapers, editorial typography, nested pages & cards, and washi or doodle separators in seconds.",
             artwork: .documents,
@@ -180,7 +180,7 @@ public struct RoweOnboardingView: View {
         ),
         OnboardingSlide(
             id: 2,
-            eyebrow: "STEP 3 OF 5",
+            eyebrow: "STEP 3 OF 6",
             title: "Zero-Knowledge Locked Notes",
             subtitle: "Lock private notes with a 4- or 6-digit PIN. Encrypted on-device with AES-256-GCM so nobody — not even the database — can read them.",
             artwork: .vaultLock,
@@ -188,14 +188,21 @@ public struct RoweOnboardingView: View {
         ),
         OnboardingSlide(
             id: 3,
-            eyebrow: "STEP 4 OF 5",
+            eyebrow: "STEP 4 OF 6",
             title: "Adaptive Focus & Permissions",
             subtitle: "Rowe learns your scroll rhythm and offers a quick task before long sessions — never blocking apps, and keeping everything private on-device.",
             artwork: .focusPermissions
         ),
         OnboardingSlide(
             id: 4,
-            eyebrow: "STEP 5 OF 5",
+            eyebrow: "STEP 5 OF 6",
+            title: "Import from Craft",
+            subtitle: "Continue on Rowe for macOS to import your Craft documents, nested pages & cards, and all tasks.",
+            artwork: .documents
+        ),
+        OnboardingSlide(
+            id: 5,
+            eyebrow: "STEP 6 OF 6",
             title: "Your Space, Everywhere",
             subtitle: "Sync documents, profile, and your PIN-locked vault across Mac and iPhone.",
             artwork: .syncOrbit
@@ -217,8 +224,10 @@ public struct RoweOnboardingView: View {
     private var isPermissionsStep: Bool { step == 3 }
     #if os(macOS)
     private var isCraftImportStep: Bool { step == 4 }
+    private var isIOSCraftImportStep: Bool { false }
     #else
     private var isCraftImportStep: Bool { false }
+    private var isIOSCraftImportStep: Bool { step == 4 }
     #endif
     private var isAuthStep: Bool { step == slides.count - 1 }
 
@@ -338,6 +347,10 @@ public struct RoweOnboardingView: View {
                         )
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .padding(.top, 12)
+                        #endif
+                    } else if isIOSCraftImportStep {
+                        #if !os(macOS)
+                        iosCraftImportSlideContent
                         #endif
                     } else if isPermissionsStep {
                         permissionsSlideContent
@@ -562,6 +575,66 @@ public struct RoweOnboardingView: View {
             .padding(.horizontal, 28)
         }
     }
+
+    #if !os(macOS)
+    private var iosCraftImportSlideContent: some View {
+        VStack(spacing: 22) {
+            RoweOnboardingMascotView(
+                mood: .helper,
+                size: 78,
+                reduceAnimations: store.settings.reduceAnimations
+            )
+            .frame(height: 108)
+
+            VStack(spacing: 10) {
+                Text("Import from Craft")
+                    .font(.system(size: 28, weight: .bold, design: .rounded))
+                    .foregroundStyle(.primary)
+                    .multilineTextAlignment(.center)
+
+                Text("Continue on Rowe for macOS to import your Craft documents, nested pages & cards, and all tasks.")
+                    .font(.system(size: 15, weight: .regular))
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .lineSpacing(3)
+                    .frame(maxWidth: 360)
+            }
+            .padding(.horizontal, 28)
+
+            HStack(alignment: .top, spacing: 14) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color.primary.opacity(0.08))
+                        .frame(width: 40, height: 40)
+                    RoweIcon("laptopcomputer", size: 17, weight: .semibold)
+                        .foregroundStyle(.primary)
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Continue on Rowe for macOS")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.primary)
+                    Text("Scan your local Craft workspace or drop a Craft export on your Mac. Everything syncs straight to your iPhone once you sign in.")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                        .lineSpacing(2.5)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: 400, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(Color.primary.opacity(0.045))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75)
+                    )
+            )
+            .padding(.horizontal, 24)
+        }
+    }
+    #endif
 
     private var permissionsSlideContent: some View {
         VStack(spacing: 20) {

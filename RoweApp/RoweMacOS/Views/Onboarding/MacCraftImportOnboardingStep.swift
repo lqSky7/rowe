@@ -465,12 +465,8 @@ public struct MacCraftImportOnboardingStep: View {
     }
 
     private func toggleDocumentSelection(_ docId: String, in preview: CraftImportPreview) {
-        if options.preset == .allTasks {
+        if options.preset != .selective {
             options.selectedDocumentIds = [docId]
-            options.preset = .selective
-        } else if options.preset != .selective {
-            options.selectedDocumentIds = Set(preview.documents.map(\.id))
-            options.selectedDocumentIds.remove(docId)
             options.preset = .selective
         } else if options.selectedDocumentIds.contains(docId) {
             options.selectedDocumentIds.remove(docId)
@@ -779,7 +775,7 @@ public struct MacCraftImportOnboardingStep: View {
             let scanned = await importer.scanLocalCraft(spaceId: store.space.id)
             await MainActor.run {
                 preview = scanned
-                options.selectedDocumentIds = Set(scanned.documents.map(\.id))
+                options.selectedDocumentIds = []
                 visibleCardLimit = 60
                 recomputeFilteredDocs()
                 isScanning = false
@@ -843,7 +839,7 @@ public struct MacCraftImportOnboardingStep: View {
             let scanned = await importer.scan(urls: urls, spaceId: store.space.id)
             await MainActor.run {
                 preview = scanned
-                options.selectedDocumentIds = Set(scanned.documents.map(\.id))
+                options.selectedDocumentIds = []
                 visibleCardLimit = 60
                 recomputeFilteredDocs()
                 isScanning = false
