@@ -95,9 +95,9 @@ public struct DailyTaskSummaryHeader: View {
 
     public var body: some View {
         let reaction = reactionBus.tasksReaction
-        HStack(alignment: .center, spacing: 14) {
+        HStack(alignment: .center, spacing: 10) {
             VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .center, spacing: 7) {
+                HStack(alignment: .center, spacing: 6) {
                     Text("You have")
                         .font(.system(size: fontSize, weight: .regular))
                         .foregroundStyle(.secondary)
@@ -110,8 +110,10 @@ public struct DailyTaskSummaryHeader: View {
                         .foregroundStyle(.primary)
                         .contentTransition(.numericText())
                 }
+                .lineLimit(1)
+                .minimumScaleFactor(0.72)
 
-                HStack(alignment: .center, spacing: 7) {
+                HStack(alignment: .center, spacing: 6) {
                     Text("and")
                         .font(.system(size: fontSize, weight: .regular))
                         .foregroundStyle(.secondary)
@@ -128,10 +130,13 @@ public struct DailyTaskSummaryHeader: View {
                         .font(.system(size: fontSize, weight: .regular))
                         .foregroundStyle(.secondary)
                 }
+                .lineLimit(1)
+                .minimumScaleFactor(0.72)
             }
+            .layoutPriority(1)
             .fixedSize(horizontal: false, vertical: true)
 
-            Spacer(minLength: 8)
+            Spacer(minLength: 4)
 
             HStack(spacing: 10) {
                 if let caption = reaction.caption, !caption.isEmpty {
