@@ -307,6 +307,7 @@ struct PinboardView: View {
                     }
                     .frame(width: board.size.width, height: board.size.height)
                 }
+                .allowsHitTesting(activeDetailPinId != nil)
             }
             .overlay {
                 if isDropTargeted {
