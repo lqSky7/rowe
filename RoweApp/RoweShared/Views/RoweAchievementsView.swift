@@ -10,10 +10,13 @@ struct RoweAchievementsView: View {
     let achievements: [RoweAchievementProgress]
     let equippedBadgeID: String?
     var activityByPeriod: [String: [RowePodiumEntry]] = [:]
+    /// Rowe’s in-app preference is additive: it can never override the system preference.
+    var reduceAnimations = false
     let onEquip: (String?) -> Void
 
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    private var reduceMotion: Bool { systemReduceMotion || reduceAnimations }
     @State private var studioOpen = false
     @State private var selectedID: String?
     @State private var gallery = false
@@ -26,7 +29,7 @@ struct RoweAchievementsView: View {
     }
     private var paper: Color { scheme == .dark ? Color(white: 0.095) : .white }
     private var canvas: Color { scheme == .dark ? Color(white: 0.065) : Color(white: 0.975) }
-    private var spring: Animation { RoweMotion.elasticBouncy(reduceMotion: reduceMotion) }
+    private var spring: Animation? { reduceMotion ? nil : RoweMotion.elasticBouncy(reduceMotion: false) }
 
     var body: some View {
         GeometryReader { geo in
@@ -51,7 +54,7 @@ struct RoweAchievementsView: View {
                                 }
                             }
                             if !achievements.isEmpty {
-                                RoweActivityShelf(activityByPeriod: activityByPeriod)
+                                RoweActivityShelf(activityByPeriod: activityByPeriod, reduceMotion: reduceMotion)
                             } else {
                                 VStack(spacing: 12) {
                                     RoweIsometricArtwork(kind: .welcome, size: 108, isPaused: reduceMotion)
@@ -83,7 +86,7 @@ struct RoweAchievementsView: View {
                     RoweBadgeStudio(
                         badges: achievements, selected: selected, equippedBadgeID: equippedBadgeID,
                         gallery: $gallery, namespace: cabinet,
-                        select: { selectedID = $0 }, equip: onEquip, close: dismiss
+                        select: { selectedID = $0 }, equip: onEquip, close: dismiss, reduceMotion: reduceMotion
                     )
                     .frame(width: max(1, studioWidth), height: max(1, studioHeight))
                     .background {
@@ -185,8 +188,8 @@ private struct RoweBadgeStudio: View {
     let select: (String) -> Void
     let equip: (String?) -> Void
     let close: () -> Void
+    let reduceMotion: Bool
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicType
     @Environment(\.colorScheme) private var scheme
     @State private var showHow = false
@@ -196,7 +199,7 @@ private struct RoweBadgeStudio: View {
         badges.first { $0.id == equippedBadgeID && $0.isUnlocked }
     }
     private var index: Int { badges.firstIndex { $0.id == selected.id } ?? 0 }
-    private var spring: Animation { RoweMotion.elasticBouncy(reduceMotion: reduceMotion) }
+    private var spring: Animation? { reduceMotion ? nil : RoweMotion.elasticBouncy(reduceMotion: false) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -361,7 +364,7 @@ private struct BadgeFilmstrip: View {
         GeometryReader { geo in
             let size = min(geo.size.height - 14, max(88, geo.size.width * 0.58))
             let pitch = size * 0.95
-            let raw = drag / max(pitch, 1)
+            let raw: CGFloat = reduceMotion ? 0 : drag / max(pitch, 1)
             let edge = (index == 0 && raw > 0) || (index == badges.count - 1 && raw < 0)
             let displacement = max(-1, min(1, raw)) * (edge ? 0.20 : 1.0)
             ZStack {
@@ -411,8 +414,8 @@ struct RowePodiumEntry: Identifiable, Equatable {
 
 private struct RoweActivityShelf: View {
     let activityByPeriod: [String: [RowePodiumEntry]]
+    let reduceMotion: Bool
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicType
     @Environment(\.colorScheme) private var scheme
     @State private var period = "week"
@@ -424,6 +427,7 @@ private struct RoweActivityShelf: View {
     }
     private var focused: RowePodiumEntry? { ranked.first { $0.id == focusedID } ?? ranked.first }
     private var maxCount: Int { max(1, ranked.first?.count ?? 0) }
+    private var selectionAnimation: Animation? { reduceMotion ? nil : RoweMotion.pillGlide(reduceMotion: false) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
@@ -431,7 +435,7 @@ private struct RoweActivityShelf: View {
                 .font(.system(.title3, design: .rounded, weight: .bold))
             Text("Badges you earned by category. Only visible to you.")
                 .font(.subheadline).foregroundStyle(.secondary)
-            Picker("Activity period", selection: $period.animation(RoweMotion.pillGlide(reduceMotion: reduceMotion))) {
+            Picker("Activity period", selection: $period.animation(selectionAnimation)) {
                 Text("Week").tag("week")
                 Text("Month").tag("month")
                 Text("Year").tag("year")
@@ -458,7 +462,7 @@ private struct RoweActivityShelf: View {
                             let finish = RoweBadgeFinish(id: key)
                             let fill = active ? Color(roweMicroHex: "BDF45E") : finish.light
                             Button {
-                                withAnimation(RoweMotion.pillGlide(reduceMotion: reduceMotion)) { focusedID = entry.id }
+                                withAnimation(selectionAnimation) { focusedID = entry.id }
                             } label: {
                                 VStack(spacing: -5) {
                                     BloubMascotView(state: finish.pose, expression: active ? .proud : .happy,
