@@ -967,3 +967,23 @@ struct IOSProgressiveBlurEdge: View {
         .allowsHitTesting(false)
     }
 }
+
+// MARK: - Connected presentation
+/// Use the native interruptible spring for whole sheets/covers. Matching an interior
+/// child to the complete source snapshot distorts photos and type. Don't add a
+/// second spring to the destination. Programmatic opens need not have a source.
+struct IOSConnectedPresentationZoom: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    let sourceID: String?
+    let namespace: Namespace.ID
+    let reduceMotion: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if let sourceID, !reduceMotion, !systemReduceMotion {
+            content.navigationTransition(.zoom(sourceID: sourceID, in: namespace))
+        } else {
+            content
+        }
+    }
+}

@@ -30,8 +30,7 @@ final class IOSPinBubbleCoordinator {
     var settledBlurProgress: Double = 0
     var overlayOpacity: Double = 1
     var launchSpring: Animation = .spring(response: 0.36, dampingFraction: 0.82)
-    var launchingPinText: String = ""
-    var launchingAttachments: [PinMediaAttachment] = []
+    var launchingDocument: RoweDocument?
     var didCrossStretchThreshold: Bool = false
     var isArmedForLaunch: Bool = false
     var backdropSnapshot: UIImage? = nil
@@ -159,8 +158,7 @@ final class IOSPinBubbleCoordinator {
         cancelSettleBlur()
         draftText = ""
         draftAttachments = []
-        launchingPinText = ""
-        launchingAttachments = []
+        launchingDocument = nil
         inFlightCardRect = nil
         launchSurfaceProgress = 0
         settledBlurProgress = 0
@@ -649,7 +647,8 @@ struct IOSPinComposerOverlay: View {
     @State private var pendingFocusTask: Task<Void, Never>?
 
     private var isDark: Bool { colorScheme == .dark }
-    private var reduceMotion: Bool { store.settings.reduceAnimations }
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    private var reduceMotion: Bool { systemReduceMotion || store.settings.reduceAnimations }
 
     private var onAccentForeground: Color {
         store.settings.accentColor.prefersDarkForeground(isDark: isDark)
@@ -1370,39 +1369,27 @@ struct IOSPinComposerOverlay: View {
         }
     }
 
-    /// Pixel-identical card preview rendered inside the flying frame during `.launching` so handoff has ZERO blink.
+    /// Layout exactly the landing card once at its masonry width. The flying
+    /// aperture can change shape without asking type or images to reflow.
+    @ViewBuilder
     private func launchingCardMorphPreview(bubbleSize: CGSize) -> some View {
-        let trimmed = coordinator.launchingPinText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let hasMedia = !coordinator.launchingAttachments.isEmpty
-        let isShortQuote = !hasMedia && !trimmed.isEmpty && trimmed.count <= 72
-        return VStack(alignment: .leading, spacing: 0) {
-            if let first = coordinator.launchingAttachments.first {
-                PinCachedCGImageView(
-                    attachmentId: first.id,
-                    base64: first.imageBase64,
-                    dominantHex: first.dominantHex,
-                    maxPixel: 720,
-                    contentMode: .fill
-                )
-                .frame(width: bubbleSize.width)
-                .aspectRatio(CGFloat(first.aspectRatio), contentMode: .fit)
-                .clipped()
-            }
-            if !trimmed.isEmpty {
-                Text(trimmed)
-                    .font(.system(
-                        size: isShortQuote ? 17.5 : (!hasMedia ? 15 : 13.5),
-                        weight: isShortQuote ? .semibold : (!hasMedia ? .medium : .regular),
-                        design: isShortQuote ? .serif : .default
-                    ))
-                    .foregroundStyle(.primary)
-                    .lineLimit(!hasMedia ? 8 : 3)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(12)
-            }
-            Spacer(minLength: 0)
+        if let doc = coordinator.launchingDocument, let pin = doc.pinMetadata {
+            let width = max(1, coordinator.inFlightCardRect?.width ?? coordinator.topLeftSlotRect.width)
+            IOSPinMasonryCard(
+                doc: doc, pin: pin, isHighlighted: false, isSelecting: false, isSelected: false,
+                resolvedAccent: resolvedAccent, onAccentForeground: onAccentForeground,
+                reduceMotion: true, isInFlight: true, onTap: {}, onSelectMultiple: {},
+                onRefreshPreview: {}, onDelete: {}, onConvertToDoc: {}
+            )
+            .equatable()
+            .frame(width: width)
+            .fixedSize(horizontal: false, vertical: true)
+            .scaleEffect(max(0.001, bubbleSize.width / width), anchor: .topLeading)
+            .frame(width: bubbleSize.width, height: bubbleSize.height, alignment: .topLeading)
+            .clipped()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
         }
-        .frame(width: bubbleSize.width, height: bubbleSize.height, alignment: .topLeading)
     }
 
     private func syncAnimatedMetricsForModeTransition(
@@ -1585,14 +1572,13 @@ struct IOSPinComposerOverlay: View {
         )
         IOSHaptics.shared.playPinSettle(speedNorm: speedNorm)
 
-        coordinator.launchingPinText = textToSave
-        coordinator.launchingAttachments = attachmentsToSave
         coordinator.inFlightCardRect = nil
         coordinator.launchSpring = spring
         coordinator.overlayOpacity = 1.0
 
         withAnimation(spring) {
             let created = store.createPin(text: textToSave, attachments: attachmentsToSave)
+            coordinator.launchingDocument = created
             coordinator.inFlightPinId = created.id
             coordinator.mode = .launching
             coordinator.launchSurfaceProgress = 1.0

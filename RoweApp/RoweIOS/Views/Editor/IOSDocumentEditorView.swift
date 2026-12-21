@@ -1,5 +1,4 @@
 import PhotosUI
-import Portal
 import SwiftUI
 import UIKit
 import RoweCore
@@ -7,6 +6,12 @@ import RoweCore
 private struct IOSTableCellCoord: Hashable {
     let row: Int
     let col: Int
+}
+
+private struct IOSDocumentImagePresentation: Identifiable {
+    let id: String
+    let base64: String
+    let thumbnailPixels: Int
 }
 
 struct IOSDocumentEditorView: View {
@@ -51,8 +56,7 @@ struct IOSDocumentEditorView: View {
     @State private var expandKeyboardPhotoPicker = false
     @State private var showDocInlineCamera = false
     @State private var showVoiceRecorder = false
-    @State private var previewImageBase64: String? = nil
-    @State private var previewImageBlockId: String? = nil
+    @State private var previewImage: IOSDocumentImagePresentation?
     @State private var pinchDismissProgress: CGFloat = 0.0
     @State private var didTriggerPinchDismissHaptic: Bool = false
     @Namespace private var imageSharedNS
@@ -63,8 +67,9 @@ struct IOSDocumentEditorView: View {
         store.visibleBlocks(in: document.id)
     }
 
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     private var reduceMotion: Bool {
-        store.settings.reduceAnimations
+        systemReduceMotion || store.settings.reduceAnimations
     }
 
     private var insertMenuMorphSpring: Animation {
@@ -117,8 +122,7 @@ struct IOSDocumentEditorView: View {
     var body: some View {
         let p = pinchDismissProgress
         let isPinchingOutOfDoc = p > 0.004
-        let docScaleX = 1.0 - p * 0.42
-        let docScaleY = 1.0 - p * 0.52
+        let docScale = 1.0 - p * 0.46
         let docRadius = p * 38.0
 
         ZStack {
@@ -141,7 +145,7 @@ struct IOSDocumentEditorView: View {
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: docRadius, style: .continuous))
-            .scaleEffect(x: docScaleX, y: docScaleY, anchor: .center)
+            .scaleEffect(docScale)
             .shadow(color: .black.opacity(isPinchingOutOfDoc ? 0.52 : 0), radius: 28, y: 12)
         }
         .simultaneousGesture(
@@ -306,17 +310,11 @@ struct IOSDocumentEditorView: View {
         .onChange(of: showPhotoPopover) { _, open in
             if open && showInsertMenu { showInsertMenu = false }
         }
-        .fullScreenCover(isPresented: Binding(get: { previewImageBase64 != nil }, set: { if !$0 { previewImageBase64 = nil; previewImageBlockId = nil } })) {
-            if let b64 = previewImageBase64 {
-                IOSDocumentPhotoViewer(
-                    base64: b64,
-                    sharedId: previewImageBlockId.map { "doc-img-\($0)" },
-                    sharedNamespace: imageSharedNS
-                ) {
-                    previewImageBase64 = nil
-                    previewImageBlockId = nil
-                }
-            }
+        .fullScreenCover(item: $previewImage) { route in
+            IOSDocumentPhotoViewer(route: route) { previewImage = nil }
+                .modifier(IOSConnectedPresentationZoom(
+                    sourceID: "doc-img-\(route.id)", namespace: imageSharedNS, reduceMotion: reduceMotion
+                ))
         }
         .onAppear {
             decodeCustomBackdropIfNeeded()
@@ -848,8 +846,10 @@ struct IOSDocumentEditorView: View {
                                             updateSlashTrigger(for: text, blockId: block.id)
                                         },
                                         onPreviewImage: { b64 in
-                                            previewImageBlockId = block.id
-                                            previewImageBase64 = b64
+                                            previewImage = IOSDocumentImagePresentation(
+                                                id: block.id, base64: b64,
+                                                thumbnailPixels: store.settings.largeDocumentImages ? 1600 : 960
+                                            )
                                         },
                                         onOpenSubdocument: { childId in
                                             navigateToDocument(childId)
@@ -3107,13 +3107,13 @@ private struct IOSBlockRowView: View, Equatable {
             if let b64 = block.imageBase64, !b64.isEmpty {
                 IOSCachedDocumentImageView(
                     blockId: block.id,
+                    imageNamespace: imageSharedNamespace,
                     base64: b64,
                     largeDocumentImages: largeDocumentImages,
                     pageInkColor: pageInkColor,
                     onPreview: { onPreviewImage(b64) },
                     onDelete: { store.deleteBlock(in: documentId, blockId: block.id) }
                 )
-                .sharedElementSource(id: "doc-img-\(block.id)", in: imageSharedNamespace)
             } else {
                 HStack(spacing: 8) {
                     RoweIcon("photo", size: 15)
@@ -4816,6 +4816,7 @@ private struct IOSTabBarDismissRevealBridge: UIViewControllerRepresentable {
 /// Off-main-thread cached image renderer for document image blocks.
 private struct IOSCachedDocumentImageView: View {
     let blockId: String
+    let imageNamespace: Namespace.ID
     let base64: String
     let largeDocumentImages: Bool
     let pageInkColor: Color
@@ -4848,6 +4849,7 @@ private struct IOSCachedDocumentImageView: View {
                             RoundedRectangle(cornerRadius: 14, style: .continuous)
                                 .strokeBorder(pageInkColor.opacity(0.10), lineWidth: 0.75)
                         )
+                        .matchedTransitionSource(id: "doc-img-\(blockId)", in: imageNamespace)
                         .onTapGesture {
                             IOSHaptics.shared.tap()
                             onPreview()
@@ -4921,10 +4923,10 @@ private struct IOSCachedDocumentImageView: View {
 
 /// Full-screen interactive document photo viewer with pinch/double-tap zoom, pan, Copy Image, and Save to Photos.
 private struct IOSDocumentPhotoViewer: View {
-    let base64: String
-    let sharedId: String?
-    let sharedNamespace: Namespace.ID
+    let route: IOSDocumentImagePresentation
     let onDismiss: () -> Void
+
+    private var base64: String { route.base64 }
 
     @State private var decodedImage: UIImage?
     @State private var scale: CGFloat = 1.0
@@ -4934,29 +4936,26 @@ private struct IOSDocumentPhotoViewer: View {
     @State private var didCopy: Bool = false
     @State private var didSave: Bool = false
 
-    private var cacheId: String { "doc-preview-\(base64.count)-\(base64.prefix(16))" }
+    private var cacheId: String { "doc-preview-\(route.id)-\(base64.count)-\(base64.prefix(16))" }
 
     var body: some View {
-        let resolvedImage: UIImage? = decodedImage ?? PinDecodedImageCache.shared.cachedCGImage(id: cacheId, maxPixel: 2048).map { UIImage(cgImage: $0) }
+        let resolvedImage = decodedImage ?? PinDecodedImageCache.shared.cachedCGImage(id: cacheId, maxPixel: 2048).map { UIImage(cgImage: $0) }
+        // Show the very same decoded thumbnail on the first frame; upgrade it in
+        // place when the full-size decode finishes. Never animate a spinner into a photo.
+        let thumbnailID = "doc-img-\(route.id)-\(route.thumbnailPixels)-\(base64.count)-\(base64.prefix(16))"
+        let displayImage = resolvedImage ?? PinDecodedImageCache.shared.cachedCGImage(id: thumbnailID, maxPixel: route.thumbnailPixels).map { UIImage(cgImage: $0) }
 
         GeometryReader { geo in
             ZStack {
                 Color.black.ignoresSafeArea()
 
-                if let image = resolvedImage {
-                    let photoView = Image(uiImage: image)
+                if let image = displayImage {
+                    Image(uiImage: image)
                         .resizable()
                         .aspectRatio(contentMode: .fit)
                         .scaleEffect(scale)
                         .offset(offset)
                         .frame(width: geo.size.width, height: geo.size.height)
-                    Group {
-                        if let sharedId {
-                            photoView.sharedElementDestination(id: sharedId, in: sharedNamespace)
-                        } else {
-                            photoView
-                        }
-                    }
                         .gesture(
                             MagnifyGesture()
                                 .onChanged { value in
