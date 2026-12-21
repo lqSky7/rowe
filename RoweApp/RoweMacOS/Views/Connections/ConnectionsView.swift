@@ -9,7 +9,8 @@ struct ConnectionsView: View {
     @Bindable var store: WorkspaceStore
 
     @State private var selectedKind: ConnectionKind = .mcp
-    @State private var spotlightIndex: Int = 0
+    @State private var spotlightIDs: [ConnectionKind: String] = [:]
+    @State private var lastConnectionIDs: [ConnectionKind: [String]] = [:]
     @State private var activeEditor: ConnectionEditorMode?
     @State private var showAllPopover = false
     @State private var copiedId: String?
@@ -30,9 +31,8 @@ struct ConnectionsView: View {
         Color(hex: store.settings.accentColor.hex)
     }
 
-    private var reduceMotion: Bool {
-        store.settings.reduceAnimations
-    }
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    private var reduceMotion: Bool { systemReduceMotion || store.settings.reduceAnimations }
 
     private var isDark: Bool {
         colorScheme == .dark
@@ -56,15 +56,14 @@ struct ConnectionsView: View {
         selectedKind == .mcp ? mcpConnections : apiConnections
     }
 
-    private var clampedSpotlightIndex: Int {
-        guard !activeConnections.isEmpty else { return 0 }
-        return min(max(spotlightIndex, 0), activeConnections.count - 1)
+    private var spotlightConnection: ConnectionItem? {
+        let connections = activeConnections
+        let resolved = WorkspaceNavigationPolicy.connectionID(
+            selected: spotlightIDs[selectedKind], previous: lastConnectionIDs[selectedKind] ?? [], current: connections.map(\.id)
+        )
+        return connections.first { $0.id == resolved }
     }
 
-    private var spotlightConnection: ConnectionItem? {
-        guard !activeConnections.isEmpty else { return nil }
-        return activeConnections[clampedSpotlightIndex]
-    }
 
     var body: some View {
         ZStack {
@@ -116,7 +115,7 @@ struct ConnectionsView: View {
             }
             .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: store.connections.map(\.id))
             .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: selectedKind)
-            .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: clampedSpotlightIndex)
+            .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: spotlightConnection?.id)
 
             if let mode = activeEditor {
                 Color.black.opacity(0.22)
@@ -168,15 +167,13 @@ struct ConnectionsView: View {
         .task {
             await store.syncConnectionsAndFoldersFromBackend()
         }
-        .onChange(of: selectedKind) { _, _ in
-            spotlightIndex = 0
-        }
-        .onChange(of: activeConnections.count) { _, newCount in
-            if newCount == 0 {
-                spotlightIndex = 0
-            } else if spotlightIndex >= newCount {
-                spotlightIndex = newCount - 1
-            }
+        .onChange(of: activeConnections.map(\.id), initial: true) { previous, current in
+            // Keep the ID through a temporarily empty sync snapshot.
+            guard let resolved = WorkspaceNavigationPolicy.connectionID(
+                selected: spotlightIDs[selectedKind], previous: lastConnectionIDs[selectedKind] ?? previous, current: current
+            ) else { return }
+            spotlightIDs[selectedKind] = resolved
+            lastConnectionIDs[selectedKind] = current
         }
     }
 
@@ -223,7 +220,7 @@ struct ConnectionsView: View {
                         ForEach(Array(activeConnections.enumerated()), id: \.element.id) { idx, item in
                             Button {
                                 HapticsManager.shared.tap()
-                                spotlightIndex = idx
+                                spotlightIDs[selectedKind] = item.id
                                 showAllPopover = false
                                 withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
                                     activeEditor = .edit(item)
@@ -286,7 +283,7 @@ struct ConnectionsView: View {
             HapticsManager.shared.tap()
             withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
                 selectedKind = kind
-                spotlightIndex = 0
+
             }
         } label: {
             Text(kind.rawValue)
@@ -320,6 +317,7 @@ struct ConnectionsView: View {
     private var spotlightSwitcherCard: some View {
         let _ = store.lastConnectionSecretRevision
         let item = spotlightConnection
+        let selectedEndpointID = item?.id
 
         return VStack(alignment: .leading, spacing: 20) {
             HStack(alignment: .top, spacing: 12) {
@@ -339,12 +337,12 @@ struct ConnectionsView: View {
                 if !activeConnections.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
-                            ForEach(0..<activeConnections.count, id: \.self) { idx in
-                                let isSelected = idx == clampedSpotlightIndex
+                            ForEach(Array(activeConnections.enumerated()), id: \.element.id) { idx, item in
+                                let isSelected = item.id == selectedEndpointID
                                 Button {
                                     HapticsManager.shared.tap()
                                     withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
-                                        spotlightIndex = idx
+                                        spotlightIDs[selectedKind] = item.id
                                     }
                                 } label: {
                                     Text("\(idx + 1)")
@@ -506,7 +504,7 @@ struct ConnectionsView: View {
                             HapticsManager.shared.tap()
                             withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
                                 selectedKind = isMCP ? .api : .mcp
-                                spotlightIndex = 0
+
                             }
                         } label: {
                             HStack(spacing: 6) {

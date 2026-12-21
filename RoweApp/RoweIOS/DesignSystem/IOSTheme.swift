@@ -815,3 +815,40 @@ extension View {
         modifier(IOSDragToDismissModifier(onDismiss: onDismiss))
     }
 }
+
+private struct RoweNavigationZoom<ID: Hashable>: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    let sourceID: ID
+    let namespace: Namespace.ID
+    let appReduceMotion: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if systemReduceMotion || appReduceMotion {
+            content
+        } else {
+            content.navigationTransition(.zoom(sourceID: sourceID, in: namespace))
+        }
+    }
+}
+
+extension View {
+    func roweNavigationZoom<ID: Hashable>(sourceID: ID, in namespace: Namespace.ID, appReduceMotion: Bool) -> some View {
+        modifier(RoweNavigationZoom(sourceID: sourceID, namespace: namespace, appReduceMotion: appReduceMotion))
+    }
+}
+
+/// Scoped to navigation mutations, not to controls and animations inside the screen.
+struct RoweReduceMotionPath<Path: Equatable>: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var systemReduced
+    let path: Path
+    let appReduced: Bool
+
+    func body(content: Content) -> some View {
+        content.transaction(value: path) { transaction in
+            guard appReduced || systemReduced else { return }
+            transaction.animation = nil
+            transaction.disablesAnimations = true
+        }
+    }
+}

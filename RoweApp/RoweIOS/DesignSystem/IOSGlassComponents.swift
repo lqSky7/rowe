@@ -522,6 +522,7 @@ final class IOSExpandableSearchCoordinator {
     /// shrinks, tucks up, and fades out instead of popping out of the view tree on frame 1.
     var isVisible: Bool = false
 
+    @ObservationIgnored private var collapseGeneration = 0
     @ObservationIgnored private var hideTask: Task<Void, Never>?
 
     private init() {}
@@ -540,6 +541,7 @@ final class IOSExpandableSearchCoordinator {
 
     func updatePullProgress(_ rawProgress: CGFloat) {
         guard !isExpanded else { return }
+        if rawProgress > 0.001 && !isPulling { collapseGeneration += 1 }
         if rawProgress > 0.001 {
             hideTask?.cancel()
             hideTask = nil
@@ -574,6 +576,7 @@ final class IOSExpandableSearchCoordinator {
     }
 
     func expand(store: WorkspaceStore, reduceMotion: Bool) {
+        collapseGeneration += 1
         hideTask?.cancel()
         hideTask = nil
         let wasVisible = isVisible
@@ -602,16 +605,23 @@ final class IOSExpandableSearchCoordinator {
         }
     }
 
-    func collapse(store: WorkspaceStore, reduceMotion: Bool) {
+    func collapse(store: WorkspaceStore, reduceMotion: Bool, onCollapsed: (() -> Void)? = nil) {
+        guard isExpanded || isPulling || progress > 0.005 else { return }
+        hideTask?.cancel()
+        hideTask = nil
         isPulling = false
-        withAnimation(Self.collapseAnimation(reduceMotion: reduceMotion)) {
+        collapseGeneration += 1
+        let generation = collapseGeneration
+        withAnimation(Self.collapseAnimation(reduceMotion: reduceMotion), completionCriteria: .removed) {
             isExpanded = false
             progress = 0
+        } completion: { [weak self] in
+            guard let self, self.collapseGeneration == generation,
+                  !self.isExpanded, !self.isPulling, self.progress == 0 else { return }
+            self.isVisible = false
+            onCollapsed?()
         }
-        if store.isQuickOpenPresented {
-            store.isQuickOpenPresented = false
-        }
-        scheduleHide(after: reduceMotion ? 0.18 : 0.36)
+        if store.isQuickOpenPresented { store.isQuickOpenPresented = false }
     }
 
     private func scheduleHide(after seconds: Double) {

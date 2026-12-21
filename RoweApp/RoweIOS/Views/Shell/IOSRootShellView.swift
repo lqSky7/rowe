@@ -132,6 +132,7 @@ struct IOSRootShellView: View {
     @State private var isDismissingSearchBySwipe: Bool = false
     @Bindable private var searchCoordinator = IOSExpandableSearchCoordinator.shared
     @Bindable private var bottomBarCoordinator = IOSBottomBarCoordinator.shared
+    @State private var calendarSearch = IOSCalendarSearchReveal()
     @State private var flightCoordinator = IOSTaskFlightCoordinator()
     @State private var downsyncWaveCoordinator = IOSDownsyncWaveCoordinator()
     @State private var pinBubbleCoordinator = IOSPinBubbleCoordinator()
@@ -475,6 +476,7 @@ struct IOSRootShellView: View {
             CompactTabBarContainer(
                 store: store,
                 visibleTabs: visibleTabs,
+                calendarSearch: calendarSearch,
                 selectedTab: $selectedTab,
                 homePath: $homePath,
                 classesPath: $classesPath,
@@ -885,6 +887,11 @@ struct IOSRootShellView: View {
                     case .events: eventsPath.append(route)
                     }
                 },
+                onOpenCalendarItem: { item in
+                    calendarPath.removeAll()
+                    calendarSearch.select(item, from: store)
+                    selectedTab = .calendar
+                },
                 onOpenPin: { pinId in
                     selectedTab = .pinboard
                     pinboardPath.removeAll()
@@ -1292,19 +1299,19 @@ private struct IOSRouteDestinationView: View {
             .navigationTransition(.zoom(sourceID: "doc-\(docId)", in: zoomNS))
         case .settings:
             IOSSettingsView(store: store, onReplayOnboarding: { bridge.onReplayOnboarding() })
-                .navigationTransition(.zoom(sourceID: "settings-avatar", in: zoomNS))
+                .roweNavigationZoom(sourceID: "settings-avatar", in: zoomNS, appReduceMotion: store.settings.reduceAnimations)
         case .achievements:
             RoweAchievementsDestination(store: store)
                 .navigationTitle("Achievements")
                 .navigationBarTitleDisplayMode(.inline)
         case .connections:
             IOSConnectionsView(store: store)
-                .navigationTransition(.zoom(sourceID: "row-connections", in: zoomNS))
+                .roweNavigationZoom(sourceID: "row-connections", in: zoomNS, appReduceMotion: store.settings.reduceAnimations)
         case .sharedWithMe:
             IOSSharedPlaceholderView(store: store, resolvedAccent: bridge.resolvedAccent) {
                 path = [.allDocs(folderId: nil, title: "All Docs", isTrash: false)]
             }
-            .navigationTransition(.zoom(sourceID: "row-shared", in: zoomNS))
+            .roweNavigationZoom(sourceID: "row-shared", in: zoomNS, appReduceMotion: store.settings.reduceAnimations)
         }
     }
 }
@@ -1333,6 +1340,7 @@ private struct IOSHomeTabRoot: View {
                 IOSRouteDestinationView(store: store, route: route, path: $path, zoomNS: zoomNS, bridge: bridge)
             }
         }
+        .modifier(RoweReduceMotionPath(path: path, appReduced: store.settings.reduceAnimations))
     }
 }
 
@@ -1355,6 +1363,7 @@ private struct IOSClassesTabRoot: View {
                 IOSRouteDestinationView(store: store, route: route, path: $path, zoomNS: zoomNS, bridge: bridge)
             }
         }
+        .modifier(RoweReduceMotionPath(path: path, appReduced: store.settings.reduceAnimations))
     }
 }
 
@@ -1379,12 +1388,14 @@ private struct IOSPinboardTabRoot: View {
                 IOSRouteDestinationView(store: store, route: route, path: $path, zoomNS: zoomNS, bridge: bridge)
             }
         }
+        .modifier(RoweReduceMotionPath(path: path, appReduced: store.settings.reduceAnimations))
     }
 }
 
 private struct IOSCalendarTabRoot: View {
     @Bindable var store: WorkspaceStore
     @Binding var path: [IOSRoute]
+    let calendarSearch: IOSCalendarSearchReveal
     let flightCoordinator: IOSTaskFlightCoordinator
     let downsyncWaveCoordinator: IOSDownsyncWaveCoordinator
     let bridge: IOSTabShellBridge
@@ -1396,6 +1407,7 @@ private struct IOSCalendarTabRoot: View {
                 store: store,
                 mode: .calendar,
                 zoomNamespace: zoomNS,
+                searchReveal: calendarSearch,
                 flightCoordinator: flightCoordinator,
                 downsyncWaveCoordinator: downsyncWaveCoordinator,
                 onOpenSettings: { path.append(.settings) },
@@ -1406,6 +1418,7 @@ private struct IOSCalendarTabRoot: View {
                 IOSRouteDestinationView(store: store, route: route, path: $path, zoomNS: zoomNS, bridge: bridge)
             }
         }
+        .modifier(RoweReduceMotionPath(path: path, appReduced: store.settings.reduceAnimations))
     }
 }
 
@@ -1426,12 +1439,14 @@ private struct IOSEventsTabRoot: View {
                 IOSRouteDestinationView(store: store, route: route, path: $path, zoomNS: zoomNS, bridge: bridge)
             }
         }
+        .modifier(RoweReduceMotionPath(path: path, appReduced: store.settings.reduceAnimations))
     }
 }
 
 private struct CompactTabBarContainer: UIViewControllerRepresentable {
     @Bindable var store: WorkspaceStore
     let visibleTabs: [IOSTab]
+    let calendarSearch: IOSCalendarSearchReveal
     @Binding var selectedTab: IOSTab
     @Binding var homePath: [IOSRoute]
     @Binding var classesPath: [IOSRoute]
@@ -1501,6 +1516,7 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
             rootView: IOSCalendarTabRoot(
                 store: store,
                 path: $calendarPath,
+                calendarSearch: calendarSearch,
                 flightCoordinator: flightCoordinator,
                 downsyncWaveCoordinator: downsyncWaveCoordinator,
                 bridge: bridge
@@ -1633,14 +1649,14 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
             animationControllerForTransitionFrom fromVC: UIViewController,
             to toVC: UIViewController
         ) -> UIViewControllerAnimatedTransitioning? {
-            guard !parent.store.settings.reduceAnimations,
-                  fromVC !== toVC,
+            guard fromVC !== toVC,
                   let vcs = tabBarController.viewControllers,
                   let fromIdx = vcs.firstIndex(of: fromVC),
                   let toIdx = vcs.firstIndex(of: toVC) else {
                 return nil
             }
-            return CompactTabSpringTransitionAnimator(direction: toIdx >= fromIdx ? 1 : -1)
+            return CompactTabSpringTransitionAnimator(direction: toIdx >= fromIdx ? 1 : -1,
+                reduced: parent.store.settings.reduceAnimations || UIAccessibility.isReduceMotionEnabled)
         }
 
         func tabBarController(_ tabBarController: UITabBarController, didSelect viewController: UIViewController) {
@@ -1673,13 +1689,15 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
 @MainActor
 private final class CompactTabSpringTransitionAnimator: NSObject, UIViewControllerAnimatedTransitioning {
     let direction: CGFloat
+    let reduced: Bool
 
-    init(direction: CGFloat) {
+    init(direction: CGFloat, reduced: Bool) {
         self.direction = direction
+        self.reduced = reduced
     }
 
     func transitionDuration(using transitionContext: UIViewControllerContextTransitioning?) -> TimeInterval {
-        0.26
+        reduced ? 0.12 : 0.26
     }
 
     func animateTransition(using transitionContext: UIViewControllerContextTransitioning) {
@@ -1695,7 +1713,7 @@ private final class CompactTabSpringTransitionAnimator: NSObject, UIViewControll
         let finalFrame = transitionContext.finalFrame(for: toVC)
         toView.frame = finalFrame.isEmpty ? container.bounds : finalFrame
         toView.alpha = 0
-        toView.transform = CGAffineTransform(translationX: direction * 10, y: 5)
+        toView.transform = reduced ? .identity : CGAffineTransform(translationX: direction * 10, y: 5)
             .scaledBy(x: 0.982, y: 0.982)
         container.addSubview(toView)
 
@@ -1703,12 +1721,15 @@ private final class CompactTabSpringTransitionAnimator: NSObject, UIViewControll
             dampingRatio: 0.90,
             initialVelocity: CGVector(dx: 0.22, dy: 0.22)
         )
-        let animator = UIViewPropertyAnimator(duration: transitionDuration(using: transitionContext), timingParameters: spring)
+        let duration = transitionDuration(using: transitionContext)
+        let animator = reduced
+            ? UIViewPropertyAnimator(duration: duration, curve: .easeOut, animations: nil)
+            : UIViewPropertyAnimator(duration: duration, timingParameters: spring)
         animator.addAnimations {
             toView.alpha = 1
             toView.transform = .identity
             fromView.alpha = 0
-            fromView.transform = CGAffineTransform(translationX: -self.direction * 6, y: -2)
+            fromView.transform = self.reduced ? .identity : CGAffineTransform(translationX: -self.direction * 6, y: -2)
                 .scaledBy(x: 0.992, y: 0.992)
         }
         animator.addCompletion { _ in
@@ -1788,312 +1809,6 @@ enum IOSQuickOpenItem: Identifiable {
     }
 }
 
-private struct IOSQuickOpenView: View {
-    @Bindable var store: WorkspaceStore
-    let resolvedAccent: Color
-    var maxResultsHeight: CGFloat = 380
-    var dragOffsetY: CGFloat = 0
-    var onDragChanged: (DragGesture.Value) -> Void
-    var onDragEnded: (DragGesture.Value) -> Void
-    var onPullDownDismiss: () -> Void
-    var onNavigateRoute: (IOSRoute, IOSTab?) -> Void
-    var onOpenPin: (String) -> Void
-
-    @State private var query: String = ""
-    @State private var isResultsScrolledDown: Bool = false
-    @FocusState private var isFocused: Bool
-
-    private var contextDisplayName: String {
-        store.tabTitle(for: store.currentDestination)
-    }
-
-    private var items: [IOSQuickOpenItem] {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
-            var list: [IOSQuickOpenItem] = [.newDocument]
-            list.append(contentsOf: store.visibleDocuments.filter { !$0.isTrashed }.prefix(8).map { .recentDoc($0) })
-            return list
-        }
-        var list: [IOSQuickOpenItem] = store.contextualSearchResponse.hits.map { .searchHit($0) }
-        if list.isEmpty {
-            list.append(.createDoc(trimmed))
-            list.append(.createTask(trimmed))
-        }
-        return list
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                RoweIcon("magnifyingglass", size: 16, weight: .medium)
-                    .foregroundStyle(resolvedAccent)
-
-                TextField("Search \(contextDisplayName) or anything…", text: $query)
-                    .font(.system(size: 16))
-                    .focused($isFocused)
-                    .submitLabel(.search)
-                    .onSubmit {
-                        if let first = items.first { activate(first) }
-                    }
-
-                Menu {
-                    Section("Maximum Search Depth") {
-                        ForEach(SearchMaxDepth.allCases, id: \.self) { depth in
-                            Button {
-                                store.updateSettings { $0.searchMaxDepth = depth }
-                                store.performContextualSearch(query: query)
-                            } label: {
-                                Label(depth.label, systemImage: store.settings.searchMaxDepth == depth ? "checkmark" : "")
-                            }
-                        }
-                    }
-                    Toggle("Auto-Deepen", isOn: Binding(
-                        get: { store.settings.searchAutoDeepen },
-                        set: { val in
-                            store.updateSettings { $0.searchAutoDeepen = val }
-                            store.performContextualSearch(query: query)
-                        }
-                    ))
-                    Button("Clear Query Cache", systemImage: "trash") {
-                        store.clearSearchCache()
-                    }
-                    Button("Rebuild Index", systemImage: "arrow.clockwise") {
-                        store.rebuildSearchIndex()
-                    }
-                } label: {
-                    RoweIcon("slider.horizontal.3", size: 14, weight: .medium)
-                        .foregroundStyle(.secondary)
-                        .frame(width: 28, height: 28)
-                        .background(Circle().fill(Color.primary.opacity(0.08)))
-                }
-
-                Button {
-                    if !query.isEmpty {
-                        query = ""
-                    } else {
-                        dismissSearch()
-                    }
-                } label: {
-                    RoweIcon("xmark", size: 12, weight: .bold)
-                        .foregroundStyle(.secondary)
-                        .frame(width: 28, height: 28)
-                        .background(Circle().fill(Color.primary.opacity(0.10)))
-                }
-                .buttonStyle(RowePressScaleStyle())
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 12)
-            .padding(.bottom, 10)
-
-            Divider().opacity(0.25)
-
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 4) {
-                    ForEach(items) { item in
-                        rowView(for: item)
-                    }
-                }
-                .padding(10)
-            }
-            .frame(maxHeight: maxResultsHeight)
-            .scrollDismissesKeyboard(.interactively)
-            .onScrollGeometryChange(for: CGFloat.self) { geo in
-                geo.contentOffset.y + geo.contentInsets.top
-            } action: { _, offsetY in
-                isResultsScrolledDown = offsetY > 4
-                if offsetY < -32 {
-                    onPullDownDismiss()
-                }
-            }
-
-            Divider().opacity(0.2)
-
-            HStack(spacing: 8) {
-                Label("Context: \(contextDisplayName)", systemImage: "scope")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-
-                let activeLabel = query.trimmingCharacters(in: .whitespaces).isEmpty
-                    ? store.settings.searchMaxDepth.label
-                    : store.contextualSearchResponse.reachedDepth.label
-                Text("·")
-                    .foregroundStyle(.tertiary)
-                Text(activeLabel)
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
-
-                if !query.trimmingCharacters(in: .whitespaces).isEmpty && store.contextualSearchResponse.servedFromCache {
-                    Text("Cached")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1.5)
-                        .background(Capsule().fill(Color.primary.opacity(0.08)))
-                }
-
-                Spacer()
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-        }
-        .contentShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-        .roweIOSGlassRoundedRect(radius: 26, interactive: false)
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 8, coordinateSpace: .global)
-                .onChanged { value in
-                    guard !isResultsScrolledDown || dragOffsetY > 0 else { return }
-                    onDragChanged(value)
-                }
-                .onEnded { value in
-                    guard !isResultsScrolledDown || dragOffsetY > 0 else { return }
-                    onDragEnded(value)
-                }
-        )
-        .onAppear {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { isFocused = true }
-        }
-        .onChange(of: query) { _, newValue in
-            store.performContextualSearch(query: newValue)
-        }
-    }
-
-    private func dismissSearch() {
-        IOSKeyboard.dismiss()
-        withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
-            store.isQuickOpenPresented = false
-        }
-    }
-
-    @ViewBuilder
-    private func rowView(for item: IOSQuickOpenItem) -> some View {
-        switch item {
-        case .searchHit(let hit):
-            searchRow(
-                hit.title,
-                icon: iconForHit(hit.kind),
-                subtitle: hit.subtitle,
-                badge: hit.scopeLabel,
-                isPrimaryScope: hit.depthTier == .currentView
-            ) { activate(item) }
-        case .recentDoc(let doc):
-            searchRow(doc.displayTitle, icon: "doc.text", subtitle: doc.previewSnippet, badge: nil, isPrimaryScope: false) {
-                activate(item)
-            }
-        case .createDoc(let title):
-            searchRow("Create \"\(title)\"", icon: "plus.circle", subtitle: "New document with this title", badge: nil, isPrimaryScope: false) {
-                activate(item)
-            }
-        case .createTask(let title):
-            searchRow("Add Task: \"\(title)\"", icon: "checkmark.square", subtitle: "Schedule for Today in Inbox", badge: nil, isPrimaryScope: false) {
-                activate(item)
-            }
-        case .newDocument:
-            searchRow("New Document", icon: "doc.badge.plus", subtitle: "Create blank page", badge: nil, isPrimaryScope: false) {
-                activate(item)
-            }
-        }
-    }
-
-    private func iconForHit(_ kind: GlobalSearchHitKind) -> String {
-        switch kind {
-        case .document: "doc.text"
-        case .block: "text.alignleft"
-        case .task: "checkmark.square"
-        case .habit: "repeat.circle"
-        case .pin: "pin.fill"
-        case .folder: "folder"
-        case .tag: "number"
-        case .connection: "cloud"
-        case .sharedDocument: "person.2"
-        case .settingsSection: "gearshape"
-        }
-    }
-
-    private func searchRow(_ title: String, icon: String, subtitle: String, badge: String?, isPrimaryScope: Bool, action: @escaping () -> Void) -> some View {
-        Button {
-            IOSHaptics.shared.tap()
-            action()
-        } label: {
-            HStack(spacing: 12) {
-                RoweIcon(icon, size: 15)
-                    .foregroundStyle(isPrimaryScope ? resolvedAccent : .secondary)
-                    .frame(width: 24)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    Text(subtitle)
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 8)
-                if let badge {
-                    Text(badge)
-                        .font(.system(size: 11, weight: isPrimaryScope ? .semibold : .regular))
-                        .foregroundStyle(isPrimaryScope ? resolvedAccent : .secondary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Capsule().fill(isPrimaryScope ? resolvedAccent.opacity(0.14) : Color.primary.opacity(0.08)))
-                }
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 9)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(RowePressScaleStyle())
-    }
-
-    private func activate(_ item: IOSQuickOpenItem) {
-        IOSHaptics.shared.tap()
-        dismissSearch()
-        switch item {
-        case .searchHit(let hit):
-            switch hit.kind {
-            case .document(let docId):
-                onNavigateRoute(.document(docId), nil)
-            case .block(let docId, let blockId):
-                store.activeBlockId = blockId
-                onNavigateRoute(.document(docId), nil)
-            case .task(let docId, _):
-                onNavigateRoute(.document(docId), nil)
-            case .pin(let pinId):
-                onOpenPin(pinId)
-            case .habit(let habitId):
-                store.highlightedHabitId = habitId
-                onNavigateRoute(.allDocs(folderId: nil, title: "All Docs", isTrash: false), .calendar)
-            case .folder(let folderId):
-                let name = store.folders.first(where: { $0.id == folderId })?.name ?? "Folder"
-                onNavigateRoute(.allDocs(folderId: folderId, title: name, isTrash: false), .home)
-            case .tag(let name):
-                onNavigateRoute(.allDocs(folderId: nil, title: "#\(name)", isTrash: false, initialSearch: "#\(name)"), .home)
-            case .connection:
-                onNavigateRoute(.connections, .home)
-            case .sharedDocument:
-                onNavigateRoute(.sharedWithMe, .home)
-            case .settingsSection(let sectionID):
-                if sectionID == "Achievements" {
-                    onNavigateRoute(.achievements, .home)
-                } else {
-                    onNavigateRoute(.settings, nil)
-                }
-            }
-        case .recentDoc(let doc):
-            onNavigateRoute(.document(doc.id), nil)
-        case .createDoc(let title):
-            let doc = store.createDocument(title: title, openImmediately: false)
-            onNavigateRoute(.document(doc.id), nil)
-        case .createTask(let title):
-            _ = store.addInboxTask(title: title, scheduleDate: Calendar.current.startOfDay(for: Date()))
-        case .newDocument:
-            let doc = store.createDocument(openImmediately: false)
-            onNavigateRoute(.document(doc.id), nil)
-        }
-    }
-}
-
 // MARK: - Isolated Search Overlay & Fade Modifier (Prevents Root Shell Re-renders During Search Morph)
 
 private struct IOSSearchFadeModifier: ViewModifier {
@@ -2113,7 +1828,10 @@ private struct IOSExpandableSearchOverlay: View {
     let resolvedAccent: Color
     let measuredTopSafeArea: CGFloat
     var onNavigateRoute: (IOSRoute, IOSTab?) -> Void
+    var onOpenCalendarItem: (IOSCalendarRowID) -> Void
     var onOpenPin: (String) -> Void
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    private var reduceMotion: Bool { systemReduceMotion || store.settings.reduceAnimations }
 
     var body: some View {
         if coordinator.isVisible || coordinator.progress > 0.005 || coordinator.isExpanded {
@@ -2123,13 +1841,13 @@ private struct IOSExpandableSearchOverlay: View {
                     .ignoresSafeArea()
                     .allowsHitTesting(coordinator.isExpanded)
                     .onTapGesture {
-                        coordinator.collapse(store: store, reduceMotion: store.settings.reduceAnimations)
+                        coordinator.collapse(store: store, reduceMotion: reduceMotion)
                     }
                     .gesture(
                         DragGesture(minimumDistance: 10)
                             .onEnded { value in
                                 if value.translation.height < -32 || value.translation.height > 48 {
-                                    coordinator.collapse(store: store, reduceMotion: store.settings.reduceAnimations)
+                                    coordinator.collapse(store: store, reduceMotion: reduceMotion)
                                 }
                             }
                     )
@@ -2147,8 +1865,12 @@ private struct IOSExpandableSearchOverlay: View {
                         screenWidth: quickGeo.size.width,
                         onNavigateRoute: onNavigateRoute,
                         onOpenPin: onOpenPin,
+                        onOpenCalendarItem: onOpenCalendarItem,
+                        onCommit: { navigation in
+                            coordinator.collapse(store: store, reduceMotion: reduceMotion, onCollapsed: navigation)
+                        },
                         onCollapse: {
-                            coordinator.collapse(store: store, reduceMotion: store.settings.reduceAnimations)
+                            coordinator.collapse(store: store, reduceMotion: reduceMotion)
                         }
                     )
                     .frame(width: quickGeo.size.width, height: quickGeo.size.height, alignment: .top)

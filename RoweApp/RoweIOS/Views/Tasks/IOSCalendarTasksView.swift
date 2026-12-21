@@ -22,6 +22,11 @@ struct IOSCalendarTasksView: View {
     @Bindable var store: WorkspaceStore
     let mode: IOSTaskViewMode
     let zoomNamespace: Namespace.ID
+    var searchReveal: IOSCalendarSearchReveal? = nil
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @State private var mountedDays: Set<Date> = []
+    @State private var resolvedSearchTicket: UUID?
+    @AccessibilityFocusState private var focusedResult: IOSCalendarSearchAnchor?
     var flightCoordinator: IOSTaskFlightCoordinator? = nil
     var downsyncWaveCoordinator: IOSDownsyncWaveCoordinator? = nil
     var onOpenSettings: @MainActor () -> Void
@@ -42,7 +47,7 @@ struct IOSCalendarTasksView: View {
     @State private var dropTargetedDay: Date? = nil
 
     private var reduceMotion: Bool {
-        store.settings.reduceAnimations
+        systemReduceMotion || store.settings.reduceAnimations
     }
 
     private var selectedAccent: Color {
@@ -57,7 +62,10 @@ struct IOSCalendarTasksView: View {
         let cal = Calendar.current
         let today = cal.startOfDay(for: Date())
         let startOffset = showPreviousDays ? -5 : 0
-        return (startOffset...6).compactMap { cal.date(byAdding: .day, value: $0, to: today) }
+        var days = (startOffset...6).compactMap { cal.date(byAdding: .day, value: $0, to: today) }
+        // Search can reveal one historical or distant result without materializing all intervening days.
+        if let day = searchReveal?.request?.anchor.day, !days.contains(day) { days.append(day); days.sort() }
+        return days
     }
 
     private func tasksBucketedByDay() -> [Date: [ResolvedTaskItem]] {
@@ -66,21 +74,21 @@ struct IOSCalendarTasksView: View {
         var buckets: [Date: [ResolvedTaskItem]] = [:]
         for item in allTasks {
             let isPending = (item.block.task?.state ?? .pending) == .pending
-            if let sched = item.block.task?.scheduleDate {
-                let schedDay = cal.startOfDay(for: sched)
-                let targetDay = (isPending && schedDay < startOfToday) ? startOfToday : schedDay
-                buckets[targetDay, default: []].append(item)
-            } else {
-                buckets[startOfToday, default: []].append(item)
-            }
+            let day = WorkspaceNavigationPolicy.taskDisplayDay(scheduled: item.block.task?.scheduleDate,
+                pending: isPending, today: startOfToday, calendar: cal)
+            buckets[day, default: []].append(item)
         }
         return buckets
     }
 
     var body: some View {
-        ZStack {
+        ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
+                    if searchReveal?.missing == true {
+                        Label("This search result is no longer available.", systemImage: "magnifyingglass")
+                            .font(.callout).foregroundStyle(.secondary).padding(.horizontal, 18)
+                    }
                     if mode == .calendar {
                         let cal = Calendar.current
                         let buckets = tasksBucketedByDay()
@@ -113,6 +121,9 @@ struct IOSCalendarTasksView: View {
                         LazyVStack(alignment: .leading, spacing: 34) {
                             ForEach(visibleDays, id: \.self) { day in
                                 daySection(for: day, dayTasks: buckets[cal.startOfDay(for: day)] ?? [])
+                                    .id(day)
+                                    .onAppear { mountedDays.insert(day) }
+                                    .onDisappear { mountedDays.remove(day) }
                                     .transition(.opacity)
                             }
                         }
@@ -125,6 +136,30 @@ struct IOSCalendarTasksView: View {
             }
             .iosPullDownToSearch(isPresented: $store.isQuickOpenPresented, reduceMotion: reduceMotion)
             .scrollDismissesKeyboard(.interactively)
+            .onChange(of: searchReveal?.request, initial: true) { _, request in
+                guard let request else { return }
+                if request.isFinished {
+                    showCompleted = true
+                    expandedCompletedDays.insert(request.anchor.day)
+                }
+                if !mountedDays.contains(request.anchor.day) {
+                    // Materialize the lazy day first. Never animate across months of unrelated rows.
+                    var transaction = Transaction(animation: nil)
+                    transaction.disablesAnimations = true
+                    withTransaction(transaction) { proxy.scrollTo(request.anchor.day, anchor: .top) }
+                }
+            }
+            .onPreferenceChange(IOSCalendarVisibleSearchTicket.self) { ticket in
+                guard let ticket, ticket != resolvedSearchTicket,
+                      let request = searchReveal?.request, request.ticket == ticket else { return }
+                resolvedSearchTicket = ticket
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+                    proxy.scrollTo(request.anchor)
+                } completion: {
+                    guard searchReveal?.request?.ticket == ticket else { return }
+                    if UIAccessibility.isVoiceOverRunning { focusedResult = request.anchor }
+                }
+            }
         }
         .navigationTitle(mode == .calendar ? "" : "Tasks")
         .navigationBarTitleDisplayMode(mode == .calendar ? .inline : .large)
@@ -321,6 +356,8 @@ struct IOSCalendarTasksView: View {
                                     }
                                 }
                             )
+                            .modifier(IOSCalendarSearchMarker(anchor: .init(item: .habit(habitDoc.id), day: day),
+                                                              request: searchReveal?.request, focus: $focusedResult))
                             .transition(.roweUnblur)
                         }
                     }
@@ -359,6 +396,8 @@ struct IOSCalendarTasksView: View {
                                 handleTaskStateChange(item: item, newState: newState)
                             }
                             .equatable()
+                            .modifier(IOSCalendarSearchMarker(anchor: .init(item: .task(item.block.id), day: day),
+                                                              request: searchReveal?.request, focus: $focusedResult))
                         }
                         .dropDestination(for: String.self) { items, _ in
                             guard let raw = items.first, raw.hasPrefix("task:") else { return false }
@@ -425,6 +464,8 @@ struct IOSCalendarTasksView: View {
                                 handleTaskStateChange(item: item, newState: newState)
                             }
                             .equatable()
+                            .modifier(IOSCalendarSearchMarker(anchor: .init(item: .task(item.block.id), day: day),
+                                                              request: searchReveal?.request, focus: $focusedResult))
                             .background(
                                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                                     .fill(flightCoordinator?.isEditingRow(item.block.id) == true ? selectedAccent.opacity(0.10) : Color.clear)
@@ -532,6 +573,8 @@ struct IOSCalendarTasksView: View {
                                                 }
                                             }
                                         )
+                                        .modifier(IOSCalendarSearchMarker(anchor: .init(item: .habit(habitDoc.id), day: day),
+                                                                          request: searchReveal?.request, focus: $focusedResult))
                                         .transition(.roweUnblur)
                                     }
                                 }
@@ -554,6 +597,8 @@ struct IOSCalendarTasksView: View {
                                         handleTaskStateChange(item: item, newState: newState)
                                     }
                                     .equatable()
+                                    .modifier(IOSCalendarSearchMarker(anchor: .init(item: .task(item.block.id), day: day),
+                                                                      request: searchReveal?.request, focus: $focusedResult))
                                     .transition(.roweUnblur)
                                 }
                             }

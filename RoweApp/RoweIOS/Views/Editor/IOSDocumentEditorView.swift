@@ -38,6 +38,9 @@ struct IOSDocumentEditorView: View {
     @State private var showInsertSheet = false
     @State private var showInsertMenu = false
     @State private var showTOCSheet = false
+    @State private var tocSelectionAfterDismissal: String?
+    @State private var readingJumpID: String?
+    @AccessibilityFocusState private var accessibilityHeadingID: String?
     @State private var showColorSheet = false
     @State private var showFindBar = false
     @State private var findQuery: String = ""
@@ -235,21 +238,24 @@ struct IOSDocumentEditorView: View {
                 preferredHeight: $styleSheetHeight,
                 selectedDetent: $styleSheetDetent
             )
-            .navigationTransition(.zoom(sourceID: "editor-style", in: editorSheetNS))
+            .roweNavigationZoom(sourceID: "editor-style", in: editorSheetNS, appReduceMotion: store.settings.reduceAnimations)
             .presentationDetents(IOSStyleGallerySheet.allDetents, selection: $styleSheetDetent)
             .presentationDragIndicator(.visible)
             .presentationCornerRadius(28)
         }
         .sheet(isPresented: $showInsertSheet) {
             insertContentSheet
-                .navigationTransition(.zoom(sourceID: "editor-insert", in: editorSheetNS))
+                .roweNavigationZoom(sourceID: "editor-insert", in: editorSheetNS, appReduceMotion: store.settings.reduceAnimations)
                 .presentationDetents([.height(472), .large])
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(28)
         }
-        .sheet(isPresented: $showTOCSheet) {
+        .sheet(isPresented: $showTOCSheet, onDismiss: {
+            readingJumpID = tocSelectionAfterDismissal
+            tocSelectionAfterDismissal = nil
+        }) {
             tocSheet
-                .navigationTransition(.zoom(sourceID: "editor-toc", in: editorSheetNS))
+                .roweNavigationZoom(sourceID: "editor-toc", in: editorSheetNS, appReduceMotion: store.settings.reduceAnimations)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(28)
@@ -858,6 +864,7 @@ struct IOSDocumentEditorView: View {
                                     )
                                     .equatable()
                                     .id(block.id)
+                                    .accessibilityFocused($accessibilityHeadingID, equals: block.id)
                                 }
                             }
 
@@ -932,6 +939,16 @@ struct IOSDocumentEditorView: View {
             .scrollDismissesKeyboard(.interactively)
             .iosEditorNoScrollEdgeEffect()
             .iosPullDownToSearch(isPresented: $store.isQuickOpenPresented, reduceMotion: reduceMotion)
+            .onChange(of: readingJumpID) { _, target in
+                guard let target else { return }
+                readingJumpID = nil
+                guard visibleBlocks.contains(where: { $0.id == target }) else { return }
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
+                    proxy.scrollTo(target, anchor: .top)
+                } completion: {
+                    if UIAccessibility.isVoiceOverRunning { accessibilityHeadingID = target }
+                }
+            }
             .onChange(of: pendingScrollBlockId) { _, target in
                 guard let target else { return }
                 withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
@@ -2376,10 +2393,13 @@ struct IOSDocumentEditorView: View {
 
         return Button {
             IOSHaptics.shared.tap()
+            // Reading navigation must not become a caret request.
+            tocSelectionAfterDismissal = h.id
+            focusedBlockId = nil
+            retiringFocusedBlockId = nil
+            isTitleFocused = false
+            store.caretRequest = nil
             showTOCSheet = false
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                pendingScrollBlockId = h.id
-            }
         } label: {
             HStack(spacing: 10) {
                 if level > 0 {
