@@ -200,7 +200,8 @@ struct DocumentSidebarView: View {
                     HStack(alignment: .top, spacing: 8) {
                         TaskCheckboxControl(
                             state: state,
-                            prefersDarkCheckmark: store.settings.accentColor.prefersDarkForeground(isDark: colorScheme == .dark)
+                            prefersDarkCheckmark: store.settings.accentColor.prefersDarkForeground(isDark: colorScheme == .dark),
+                            reduceMotion: store.settings.reduceAnimations
                         ) { newState in
                             store.setTaskState(docId: document.id, blockId: block.id, state: newState)
                         }
@@ -280,7 +281,8 @@ struct DocumentSidebarView: View {
         return HStack(alignment: .top, spacing: 8) {
             TaskCheckboxControl(
                 state: state,
-                prefersDarkCheckmark: store.settings.accentColor.prefersDarkForeground(isDark: colorScheme == .dark)
+                prefersDarkCheckmark: store.settings.accentColor.prefersDarkForeground(isDark: colorScheme == .dark),
+                reduceMotion: store.settings.reduceAnimations
             ) { newState in
                 store.setTaskState(docId: item.documentId, blockId: item.block.id, state: newState)
             }

@@ -306,7 +306,8 @@ struct TaskEditorPopover: View {
             HStack(alignment: .top, spacing: 12) {
                 TaskCheckboxControl(
                     state: taskState,
-                    prefersDarkCheckmark: store.settings.accentColor.prefersDarkForeground(isDark: colorScheme == .dark)
+                    prefersDarkCheckmark: store.settings.accentColor.prefersDarkForeground(isDark: colorScheme == .dark),
+                    reduceMotion: store.settings.reduceAnimations
                 ) { newState in
                     taskState = newState
                     if existingItem != nil { persistExistingChanges() }

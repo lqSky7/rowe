@@ -218,7 +218,8 @@ struct AllTasksView: View {
                                                 TaskCheckboxControl(
                                                     state: state,
                                                     prefersDarkCheckmark: isTeams ? false : store.settings.accentColor.prefersDarkForeground(isDark: colorScheme == .dark),
-                                                    accentOverride: showPinnedHighlight ? pinAccent : nil
+                                                    accentOverride: showPinnedHighlight ? pinAccent : nil,
+                                                    reduceMotion: store.settings.reduceAnimations
                                                 ) { newState in
                                                     handleTaskStateChange(item: item, newState: newState)
                                                 }
@@ -387,6 +388,11 @@ struct AllTasksView: View {
                     }
                 }
             }
+        }
+        .onDisappear {
+            for timer in lingerTimers.values { timer.cancel() }
+            lingerTimers.removeAll()
+            lingeringTaskIds.removeAll()
         }
         .onChange(of: scope) { _, _ in
             visibleTaskLimit = 150

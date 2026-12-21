@@ -40,9 +40,11 @@ struct IOSCalendarTasksView: View {
     @State private var deletedExitTask: Task<Void, Never>? = nil
     @State private var dropTargetedTaskId: String? = nil
     @State private var dropTargetedDay: Date? = nil
+    @State private var dropEndHint = ""
 
+    @Environment(\.accessibilityReduceMotion) private var systemReduced
     private var reduceMotion: Bool {
-        store.settings.reduceAnimations
+        RoweMotion.isReduced(app: store.settings.reduceAnimations, system: systemReduced)
     }
 
     private var selectedAccent: Color {
@@ -176,6 +178,9 @@ struct IOSCalendarTasksView: View {
         .onDisappear {
             showPreviousDays = false
             deletedExitTask?.cancel()
+            for timer in lingerTimers.values { timer.cancel() }
+            lingerTimers.removeAll()
+            lingeringTaskIds.removeAll()
             for timer in habitLingerTimers.values { timer.cancel() }
             habitLingerTimers.removeAll()
         }
@@ -336,14 +341,6 @@ struct IOSCalendarTasksView: View {
                         let isDropTarget = dropTargetedTaskId == item.block.id
 
                         VStack(spacing: 0) {
-                            if isDropTarget {
-                                Capsule()
-                                    .fill(selectedAccent)
-                                    .frame(height: 2.5)
-                                    .padding(.horizontal, 18)
-                                    .padding(.bottom, 4)
-                                    .transition(.opacity)
-                            }
 
                             IOSTaskRow(
                                 store: store,
@@ -360,23 +357,14 @@ struct IOSCalendarTasksView: View {
                             }
                             .equatable()
                         }
-                        .dropDestination(for: String.self) { items, _ in
-                            guard let raw = items.first, raw.hasPrefix("task:") else { return false }
-                            let sourceId = String(raw.dropFirst("task:".count))
-                            IOSHaptics.shared.snap()
-                            withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
-                                store.reorderOrRescheduleTask(sourceBlockId: sourceId, targetBlockId: item.block.id, targetDay: day)
-                            }
-                            RoweMascotReactionBus.shared.reactTaskRescheduled()
-                            dropTargetedTaskId = nil
-                            return true
+                        .onDrag { RoweCalendarDrag.provider(id: item.block.id) }
+                        .overlay(alignment: .top) {
+                            RoweTaskInsertionMark(active: isDropTarget, tint: selectedAccent, reduced: reduceMotion)
+                        }
+                        .dropDestination(for: RoweCalendarDrag.self) { items, _ in
+                            commitTaskDrop(items, before: item.block.id, on: day)
                         } isTargeted: { targeted in
-                            if targeted && dropTargetedTaskId != item.block.id {
-                                IOSHaptics.shared.tap()
-                            }
-                            withAnimation(.easeInOut(duration: 0.14)) {
-                                dropTargetedTaskId = targeted ? item.block.id : (dropTargetedTaskId == item.block.id ? nil : dropTargetedTaskId)
-                            }
+                            showDropTarget(targeted, before: item.block.id, on: day)
                         }
                         .opacity(isHidden ? 0 : 1)
                         .scaleEffect(isHiddenForReveal ? 0.90 : 1.0)
@@ -402,14 +390,6 @@ struct IOSCalendarTasksView: View {
                         let isDropTarget = dropTargetedTaskId == item.block.id
 
                         VStack(spacing: 0) {
-                            if isDropTarget {
-                                Capsule()
-                                    .fill(selectedAccent)
-                                    .frame(height: 2.5)
-                                    .padding(.horizontal, 18)
-                                    .padding(.bottom, 4)
-                                    .transition(.opacity)
-                            }
 
                             IOSTaskRow(
                                 store: store,
@@ -431,7 +411,7 @@ struct IOSCalendarTasksView: View {
                                     .padding(.horizontal, 8)
                             )
                             .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: flightCoordinator?.isEditingRow(item.block.id) == true)
-                            .draggable("task:\(item.block.id)") {
+                            .onDrag { RoweCalendarDrag.provider(id: item.block.id) } preview: {
                                 HStack(spacing: 8) {
                                     if item.block.task?.isTeamsTask == true {
                                         RoweTeamsIcon(size: 14)
@@ -451,23 +431,13 @@ struct IOSCalendarTasksView: View {
                                 .background(.ultraThinMaterial, in: Capsule())
                             }
                         }
-                        .dropDestination(for: String.self) { items, _ in
-                            guard let raw = items.first, raw.hasPrefix("task:") else { return false }
-                            let sourceId = String(raw.dropFirst("task:".count))
-                            IOSHaptics.shared.snap()
-                            withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
-                                store.reorderOrRescheduleTask(sourceBlockId: sourceId, targetBlockId: item.block.id, targetDay: day)
-                            }
-                            RoweMascotReactionBus.shared.reactTaskRescheduled()
-                            dropTargetedTaskId = nil
-                            return true
+                        .overlay(alignment: .top) {
+                            RoweTaskInsertionMark(active: isDropTarget, tint: selectedAccent, reduced: reduceMotion)
+                        }
+                        .dropDestination(for: RoweCalendarDrag.self) { items, _ in
+                            commitTaskDrop(items, before: item.block.id, on: day)
                         } isTargeted: { targeted in
-                            if targeted && dropTargetedTaskId != item.block.id {
-                                IOSHaptics.shared.tap()
-                            }
-                            withAnimation(.easeInOut(duration: 0.14)) {
-                                dropTargetedTaskId = targeted ? item.block.id : (dropTargetedTaskId == item.block.id ? nil : dropTargetedTaskId)
-                            }
+                            showDropTarget(targeted, before: item.block.id, on: day)
                         }
                         .opacity(isHidden ? 0 : 1)
                         .scaleEffect(isHiddenForReveal ? 0.90 : 1.0)
@@ -483,6 +453,8 @@ struct IOSCalendarTasksView: View {
                 }
                 .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: regularPendingTasks.map(taskVisualSignature))
             }
+
+            endOfDayDropTarget(day, empty: dayTasks.isEmpty)
 
             if showCompleted && totalFinishedCount > 0 {
                 Button {
@@ -565,29 +537,68 @@ struct IOSCalendarTasksView: View {
             }
         }
         .padding(.vertical, 4)
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(dropTargetedDay == day ? selectedAccent.opacity(0.75) : Color.clear, lineWidth: 1.5)
-                .padding(.horizontal, 10)
-        )
-        .dropDestination(for: String.self) { items, _ in
-            guard let raw = items.first, raw.hasPrefix("task:") else { return false }
-            let sourceId = String(raw.dropFirst("task:".count))
-            IOSHaptics.shared.snap()
-            withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
-                store.reorderOrRescheduleTask(sourceBlockId: sourceId, targetBlockId: nil, targetDay: day)
-            }
-            RoweMascotReactionBus.shared.reactTaskRescheduled()
+    }
+
+    private func commitTaskDrop(_ items: [RoweCalendarDrag], before target: String?, on day: Date) -> Bool {
+        guard let drag = items.first, drag.session == RoweCalendarDrag.active?.session else { return false }
+        defer {
+            RoweCalendarDrag.finish(drag.session)
+            dropTargetedTaskId = nil
             dropTargetedDay = nil
-            return true
-        } isTargeted: { targeted in
-            if targeted && dropTargetedDay != day {
-                IOSHaptics.shared.tap()
-            }
-            withAnimation(.easeInOut(duration: 0.14)) {
-                dropTargetedDay = targeted ? day : (dropTargetedDay == day ? nil : dropTargetedDay)
-            }
         }
+        let moved = withAnimation(reduceMotion ? nil : .spring(response: 0.29, dampingFraction: 0.89)) {
+            store.reorderOrRescheduleTask(sourceBlockId: drag.blockID, targetBlockId: target, targetDay: day)
+        }
+        guard moved else { return false }
+        IOSHaptics.shared.snap()
+        RoweMascotReactionBus.shared.reactTaskRescheduled()
+        return true
+    }
+
+    private func showDropTarget(_ targeted: Bool, before target: String?, on day: Date) {
+        let valid: Bool
+        if targeted, let drag = RoweCalendarDrag.active {
+            valid = store.canReorderOrRescheduleTask(sourceBlockId: drag.blockID, targetBlockId: target, targetDay: day)
+        } else {
+            valid = false
+        }
+        if let target {
+            if valid { dropTargetedTaskId = target; dropTargetedDay = nil }
+            else if dropTargetedTaskId == target { dropTargetedTaskId = nil }
+        } else {
+            if valid {
+                dropTargetedDay = day
+                dropTargetedTaskId = nil
+                let task = store.allTasks().first { $0.block.id == RoweCalendarDrag.active?.blockID }?.block.task
+                dropEndHint = (task?.state ?? .pending) != .pending ? "End of finished tasks" :
+                    (task?.isEffectivelyPinned(on: day) == true ? "End of pinned tasks" : "End of tasks")
+            }
+            else if dropTargetedDay == day { dropTargetedDay = nil }
+        }
+    }
+
+    /// Separate, non-overlapping end target; a rejected/self row drop cannot fall through to append.
+    private func endOfDayDropTarget(_ day: Date, empty: Bool) -> some View {
+        Color.clear
+            .frame(maxWidth: .infinity)
+            .frame(height: empty ? 40 : 22)
+            .contentShape(Rectangle())
+            .overlay {
+                Text(dropEndHint)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(selectedAccent)
+                    .padding(.horizontal, 9)
+                    .background(Capsule().fill(selectedAccent.opacity(0.10)))
+                    .opacity(dropTargetedDay == day ? 1 : 0)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.10), value: dropTargetedDay == day)
+                    .allowsHitTesting(false)
+            }
+            .dropDestination(for: RoweCalendarDrag.self) { items, _ in
+                commitTaskDrop(items, before: nil, on: day)
+            } isTargeted: { targeted in
+                showDropTarget(targeted, before: nil, on: day)
+            }
+            .accessibilityHidden(true)
     }
 
     private func handleHabitToggle(habitDoc: RoweDocument, on day: Date) {
@@ -616,6 +627,11 @@ struct IOSCalendarTasksView: View {
     }
 
     private func handleHabitCompleteWithNote(habitDoc: RoweDocument, on day: Date, note: String) {
+        if habitDoc.habitMetadata?.isCompleted(on: day) == true {
+            // Editing a note on a finished habit is not another completion or a second celebration.
+            store.setHabitLog(id: habitDoc.id, on: day, isCompleted: true, note: note)
+            return
+        }
         let lingerKey = "\(habitDoc.id)|\(HabitMetadata.dateKey(for: day))"
         habitLingerTimers[lingerKey]?.cancel()
         lingeringHabitKeys.insert(lingerKey)
@@ -803,6 +819,9 @@ struct IOSCalendarTasksView: View {
                     }
                     lingerTimers.removeValue(forKey: id)
                 }
+            } else {
+                lingerTimers.removeValue(forKey: id)?.cancel()
+                lingeringTaskIds.remove(id)
             }
         }
 
@@ -845,11 +864,7 @@ struct IOSTaskRow: View, Equatable {
     var holdContentForUnfurl: Bool = false
     var onSelectTask: (() -> Void)? = nil
     var onStateChange: ((TaskCompletionState) -> Void)? = nil
-    @State private var redFlash = false
-    @State private var accentFlash = false
-    @State private var popScale: CGFloat = 1.0
     @State private var lastTapDate: Date = .distantPast
-    @State private var lastLocalToggleDate: Date = .distantPast
     @State private var isRescheduleLiftOpen: Bool = false
 
     private var state: TaskCompletionState {
@@ -883,51 +898,13 @@ struct IOSTaskRow: View, Equatable {
         return selectedAccent
     }
 
-    private var checkboxGlowColor: Color {
-        if redFlash { return Color.red.opacity(0.50) }
-        if accentFlash { return rowAccent.opacity(0.50) }
-        if state == .canceled { return Color.red.opacity(0.24) }
-        if state == .completed { return rowAccent.opacity(0.24) }
-        return .clear
-    }
-
     var body: some View {
         HStack(spacing: 10) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(checkboxGlowColor)
-                    .frame(width: 24, height: 24)
-                    .blur(radius: 4)
-                    .allowsHitTesting(false)
-
-                RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-                    .fill(
-                        redFlash || state == .canceled
-                            ? Color.red
-                            : (state == .completed ? rowAccent : Color.clear)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-                            .strokeBorder(
-                                redFlash || state == .canceled
-                                    ? Color.red
-                                    : (state == .completed ? Color.clear : (showPinnedHighlight ? rowAccent.opacity(0.65) : Color.primary.opacity(0.35))),
-                                lineWidth: 1.4
-                            )
-                    )
-                if state == .completed && !redFlash {
-                    RoweIcon("checkmark", size: 10.5, weight: .bold)
-                        .foregroundStyle((isTeamsTask ? false : store.settings.accentColor.prefersDarkForeground(isDark: colorScheme == .dark)) ? Color.black.opacity(0.88) : Color.white)
-                        .transition(.scale(scale: 0.4).combined(with: .opacity))
-                } else if state == .canceled || redFlash {
-                    RoweIcon("xmark", size: 10, weight: .bold)
-                        .foregroundStyle(.white)
-                        .transition(.scale(scale: 0.4).combined(with: .opacity))
-                }
-            }
-            .animation(.easeOut(duration: 0.16), value: redFlash)
-            .animation(.easeOut(duration: 0.16), value: accentFlash)
-            .scaleEffect(popScale)
+            RoweTaskMark(state: state, accent: rowAccent,
+                         checkInk: !isTeamsTask && store.settings.accentColor.prefersDarkForeground(isDark: colorScheme == .dark)
+                            ? Color.black.opacity(0.88) : .white,
+                         pendingBorder: showPinnedHighlight ? rowAccent.opacity(0.65) : Color.primary.opacity(0.35),
+                         size: 19, appReduced: store.settings.reduceAnimations)
             .opacity(hideCheckboxForFlight ? 0 : 1)
             .frame(width: 19, height: 19)
             // Generous tap padding above/below/left, but tight 3pt trailing margin so tapping near text never triggers completion
@@ -940,6 +917,12 @@ struct IOSTaskRow: View, Equatable {
             .padding(.bottom, -9)
             .padding(.leading, -9)
             .padding(.trailing, -3)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Task status")
+            .accessibilityValue(state == .pending ? "Pending" : (state == .completed ? "Completed" : "Canceled"))
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { triggerCompleteToggle() }
+            .accessibilityAction(named: Text("Cross out or reopen")) { triggerCrossOut() }
             .onTapGesture {
                 let now = Date()
                 if now.timeIntervalSince(lastTapDate) < 0.34 {
@@ -1062,9 +1045,6 @@ struct IOSTaskRow: View, Equatable {
                 )
         )
         .padding(.horizontal, showPinnedHighlight ? 10 : 0)
-        .onChange(of: state) { _, newState in
-            animateRemoteStateTransition(to: newState)
-        }
         .contextMenu {
             Section {
                 Button(isEffectivelyPinned ? "Unpin Task" : "Pin Task", systemImage: isEffectivelyPinned ? "pin.slash" : "pin") {
@@ -1234,64 +1214,16 @@ struct IOSTaskRow: View, Equatable {
         }
     }
 
-    private func triggerPop() {
-        withAnimation(.spring(response: 0.16, dampingFraction: 0.55)) {
-            popScale = 1.18
-        }
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 120_000_000)
-            withAnimation(.spring(response: 0.24, dampingFraction: 0.72)) {
-                popScale = 1.0
-            }
-        }
-    }
-
-    private func animateRemoteStateTransition(to newState: TaskCompletionState) {
-        guard Date().timeIntervalSince(lastLocalToggleDate) > 0.25 else { return }
-        triggerPop()
-        if newState == .completed {
-            withAnimation(.easeOut(duration: 0.10)) { accentFlash = true }
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 360_000_000)
-                withAnimation(.easeInOut(duration: 0.26)) { accentFlash = false }
-            }
-        } else if newState == .canceled {
-            withAnimation(.easeOut(duration: 0.10)) { redFlash = true }
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 360_000_000)
-                withAnimation(.easeInOut(duration: 0.26)) { redFlash = false }
-            }
-        }
-    }
-
     private func triggerCompleteToggle() {
-        lastLocalToggleDate = Date()
-        triggerPop()
         let next: TaskCompletionState = state == .pending ? .completed : .pending
-        if next == .completed {
-            IOSHaptics.shared.taskComplete()
-            withAnimation(.easeOut(duration: 0.08)) { accentFlash = true }
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 340_000_000)
-                withAnimation(.easeInOut(duration: 0.24)) { accentFlash = false }
-            }
-        } else {
-            IOSHaptics.shared.tap()
-        }
+        if next == .completed { IOSHaptics.shared.taskComplete() } else { IOSHaptics.shared.tap() }
         applyState(next)
     }
 
     private func triggerCrossOut() {
-        lastLocalToggleDate = Date()
-        triggerPop()
-        IOSHaptics.shared.errorBuzz()
-        withAnimation(.easeOut(duration: 0.08)) { redFlash = true }
         let next: TaskCompletionState = state == .canceled ? .pending : .canceled
+        if next == .canceled { IOSHaptics.shared.errorBuzz() } else { IOSHaptics.shared.tap() }
         applyState(next)
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 340_000_000)
-            withAnimation(.easeInOut(duration: 0.24)) { redFlash = false }
-        }
     }
 
     private func updateTaskMeta(_ mutate: (inout TaskMetadata) -> Void) {
