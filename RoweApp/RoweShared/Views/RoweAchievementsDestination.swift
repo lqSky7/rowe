@@ -17,6 +17,7 @@ struct RoweAchievementsDestination: View {
                     equippedBadgeID: store.wornAchievementID,
                     activityByPeriod: activityByPeriod,
                     reduceAnimations: systemReduceMotion || store.settings.reduceAnimations,
+                    communityStore: store,
                     onEquip: { store.setWornAchievement($0) }
                 )
                 .id(AccountScope(server: store.authSession?.serverURL, user: store.authSession?.user.id))
