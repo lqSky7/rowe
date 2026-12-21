@@ -57,6 +57,7 @@ private struct OnboardingSlide: Identifiable {
 /// with bespoke GlassGlow artworks reused across Settings, a detailed Permissions step, and integrated Auth.
 public struct RoweOnboardingView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Bindable var store: WorkspaceStore
     var onSignInRequested: () -> Void
     var onFinish: () -> Void
@@ -74,13 +75,9 @@ public struct RoweOnboardingView: View {
     @State private var password: String = ""
     @State private var notificationsGranted = false
     @State private var screenTimeGranted = false
-    @State private var cursorState = OnboardingCursorState()
     @State private var craftImportBusy = false
     @State private var craftImportDone = false
-    #if os(macOS)
-    @State private var mouseMonitor: Any? = nil
-    @State private var lastCursorUpdateTime: TimeInterval = 0
-    #endif
+    @State private var importVisit = UUID()
     #if os(iOS)
     @State private var completionCtaFrame: CGRect = .zero
     @State private var showCompletionWave = false
@@ -239,31 +236,96 @@ public struct RoweOnboardingView: View {
         #endif
     }
 
-    private var currentMascotMood: RoweMascotMood {
-        if isAuthStep && focusedField == .password { return .shyPassword }
-        if isCraftImportStep {
-            if craftImportDone { return .celebrating }
-            if craftImportBusy { return .excited }
-            return .helper
-        }
-        if isPermissionsStep {
-            return (screenTimeGranted && notificationsGranted) ? .celebrating : .hopeful
-        }
-        switch step {
-        case 0: return .excited
-        case 1: return .curious
-        case 2: return .secretive
-        default: return .curious
-        }
+    private var calm: Bool { systemReduceMotion || store.settings.reduceAnimations }
+
+    private var chapter: OnboardingCompanion.Scene {
+        #if os(macOS)
+        let isMac = true
+        #else
+        let isMac = false
+        #endif
+        return .resolve(step: step, isMac: isMac, permissionsReady: screenTimeGranted && notificationsGranted,
+                        importing: craftImportBusy, imported: craftImportDone, registering: isRegisterMode,
+                        passwordFocused: focusedField == .password)
+    }
+
+    private var guide: some View {
+        BloubDeskNote(chapter: chapter, settings: store.settings, calm: calm)
     }
 
     private var slideTransition: AnyTransition {
+        if calm { return .identity }
         let insertionEdge: Edge = isMovingForward ? .trailing : .leading
         let removalEdge: Edge = isMovingForward ? .leading : .trailing
         return .asymmetric(
             insertion: .move(edge: insertionEdge).combined(with: .opacity),
             removal: .move(edge: removalEdge).combined(with: .opacity)
         )
+    }
+
+    @ViewBuilder private var slideContent: some View {
+        Group {
+            if isAuthStep {
+                integratedAuthSlide
+            } else if isCraftImportStep {
+                #if os(macOS)
+                MacCraftImportOnboardingStep(
+                    store: store,
+                    onImportStateChanged: { [visit = importVisit] isBusy, isDone in
+                        guard step == 4, importVisit == visit else { return }
+                        craftImportBusy = isBusy
+                        craftImportDone = isDone
+                    },
+                    onContinue: {
+                        goToStep(step + 1)
+                    }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.top, 12)
+                #endif
+            } else if isIOSCraftImportStep {
+                #if !os(macOS)
+                iosCraftImportSlideContent
+                #endif
+            } else if isPermissionsStep {
+                permissionsSlideContent
+            } else {
+                introSlideContent
+            }
+        }
+    }
+
+    @ViewBuilder private var tourBody: some View {
+        if isCraftImportStep {
+            // The native Mac importer manages its own scrolling and drop destinations.
+            VStack(spacing: 6) {
+                guide
+                slideContent
+            }.padding(.top, 8)
+        } else {
+            GeometryReader { geo in
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(spacing: 16) {
+                            Color.clear.frame(height: 0).id("tourTop").accessibilityHidden(true)
+                            guide
+                            slideContent
+                                .id(step)
+                                .transition(slideTransition)
+                        }
+                        .padding(.bottom, 10)
+                        .frame(maxWidth: .infinity)
+                        .frame(minHeight: geo.size.height)
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .onChange(of: step) { _, _ in
+                        var transaction = Transaction()
+                        transaction.disablesAnimations = true
+                        withTransaction(transaction) { proxy.scrollTo("tourTop", anchor: .top) }
+                    }
+                }
+            }
+        }
     }
 
     public var body: some View {
@@ -305,14 +367,18 @@ public struct RoweOnboardingView: View {
                                 .onTapGesture {
                                     goToStep(s.id)
                                 }
+                                .accessibilityElement()
+                                .accessibilityLabel("Step \(s.id + 1) of \(slides.count): \(s.title)")
+                                .accessibilityAddTraits(.isButton)
+                                .accessibilityAction { goToStep(s.id) }
                         }
                     }
-                    .animation(.spring(response: 0.36, dampingFraction: 0.8), value: step)
+                    .animation(calm ? nil : .spring(response: 0.36, dampingFraction: 0.8), value: step)
 
                     Spacer()
 
                     Button(isAuthStep ? "Offline" : "Skip") {
-                        finishOnboarding()
+                        finishOnboarding(animated: false)
                     }
                     .buttonStyle(.plain)
                     .font(.system(size: 12.5, weight: .medium))
@@ -325,45 +391,11 @@ public struct RoweOnboardingView: View {
                 .padding(.horizontal, 28)
                 .padding(.top, 22)
 
-                if !isCraftImportStep {
-                    Spacer(minLength: 8)
-                }
-
-                Group {
-                    if isAuthStep {
-                        integratedAuthSlide
-                    } else if isCraftImportStep {
-                        #if os(macOS)
-                        MacCraftImportOnboardingStep(
-                            store: store,
-                            cursorState: cursorState,
-                            onImportStateChanged: { isBusy, isDone in
-                                craftImportBusy = isBusy
-                                craftImportDone = isDone
-                            },
-                            onContinue: {
-                                goToStep(step + 1)
-                            }
-                        )
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .padding(.top, 12)
-                        #endif
-                    } else if isIOSCraftImportStep {
-                        #if !os(macOS)
-                        iosCraftImportSlideContent
-                        #endif
-                    } else if isPermissionsStep {
-                        permissionsSlideContent
-                    } else {
-                        introSlideContent
-                    }
-                }
-                .id("slide-\(step)")
-                .transition(slideTransition)
-
-                if !isCraftImportStep {
-                    Spacer(minLength: 10)
-                }
+                #if os(iOS)
+                if !showCompletionWave { tourBody }
+                #else
+                tourBody
+                #endif
 
                 if !isAuthStep && !isCraftImportStep {
                     Button {
@@ -385,7 +417,6 @@ public struct RoweOnboardingView: View {
                     .padding(.bottom, 26)
                 }
             }
-            .animation(.spring(response: 0.42, dampingFraction: 0.84), value: step)
             .opacity(appeared ? 1 : 0)
             .onAppear {
                 if displayName.isEmpty && store.space.authorName != "Owner" {
@@ -394,17 +425,9 @@ public struct RoweOnboardingView: View {
                 if email.isEmpty { email = store.space.email }
                 store.authErrorMessage = nil
                 refreshPermissions()
-                #if os(macOS)
-                installMouseMonitor()
-                #endif
-                withAnimation(.spring(response: 0.52, dampingFraction: 0.84)) {
+                withAnimation(calm ? nil : .spring(response: 0.52, dampingFraction: 0.84)) {
                     appeared = true
                 }
-            }
-            .onDisappear {
-                #if os(macOS)
-                removeMouseMonitor()
-                #endif
             }
             #if os(macOS)
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -440,11 +463,7 @@ public struct RoweOnboardingView: View {
                     } revealed: {
                         VStack(spacing: 16) {
                             Spacer()
-                            RoweIsometricArtwork(
-                                kind: .welcome,
-                                size: 112,
-                                isPaused: store.settings.reduceAnimations
-                            )
+                            BloubDeskNote(chapter: .farewell, settings: store.settings, calm: calm)
                             Text("Your Space is Ready")
                                 .font(.system(size: 26, weight: .bold, design: .rounded))
                                 .foregroundStyle(.primary)
@@ -476,44 +495,18 @@ public struct RoweOnboardingView: View {
     private func goToStep(_ next: Int) {
         let clamped = max(0, min(slides.count - 1, next))
         guard clamped != step else { return }
+        // An importer has view-local state; don't re-use an earlier visit's
+        // finished pose when this new visit starts on its entry screen.
+        if clamped == 4 {
+            importVisit = UUID()
+            craftImportBusy = false
+            craftImportDone = false
+        }
         isMovingForward = clamped > step
-        withAnimation(.spring(response: 0.42, dampingFraction: 0.84)) {
+        withAnimation(calm ? nil : .spring(response: 0.42, dampingFraction: 0.84)) {
             step = clamped
         }
     }
-
-    #if os(macOS)
-    private func installMouseMonitor() {
-        guard mouseMonitor == nil else { return }
-        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { event in
-            let now = ProcessInfo.processInfo.systemUptime
-            guard now - lastCursorUpdateTime >= 0.033 else { return event }
-            if let window = event.window ?? NSApp.keyWindow {
-                let pt = event.locationInWindow
-                let w = max(1, window.frame.width)
-                let h = max(1, window.frame.height)
-                let nx = (pt.x / w) * 2.0 - 1.0
-                let ny = -((pt.y / h) * 2.0 - 1.0)
-                let prev = cursorState.normalized
-                if abs(nx - prev.x) < 0.015 && abs(ny - prev.y) < 0.015 {
-                    return event
-                }
-                lastCursorUpdateTime = now
-                MainActor.assumeIsolated {
-                    cursorState.normalized = CGPoint(x: nx, y: ny)
-                }
-            }
-            return event
-        }
-    }
-
-    private func removeMouseMonitor() {
-        if let monitor = mouseMonitor {
-            NSEvent.removeMonitor(monitor)
-            mouseMonitor = nil
-        }
-    }
-    #endif
 
     @ViewBuilder
     private func onboardingPreviewImage(named name: String) -> some View {
@@ -548,22 +541,14 @@ public struct RoweOnboardingView: View {
             if let imageName = currentSlide.previewImageName {
                 onboardingPreviewImage(named: imageName)
                     #if os(macOS)
-                    .frame(maxWidth: 680, maxHeight: 400)
+                    .frame(maxWidth: 600, maxHeight: 300)
                     #else
+                    .frame(maxHeight: 240)
                     .padding(.horizontal, 16)
                     #endif
             }
 
-            HStack(spacing: 14) {
-                RoweOnboardingMascotView(
-                    mood: currentMascotMood,
-                    cursorState: cursorState,
-                    size: 46,
-                    reduceAnimations: store.settings.reduceAnimations
-                )
-                .frame(width: 68, height: 60)
-
-                VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 5) {
                     Text(currentSlide.title)
                         .font(.system(size: 26, weight: .bold, design: .rounded))
                         .foregroundStyle(.primary)
@@ -575,7 +560,6 @@ public struct RoweOnboardingView: View {
                         .lineSpacing(2.5)
                         .frame(maxWidth: 460, alignment: .leading)
                         .contentTransition(.numericText())
-                }
             }
             .padding(.horizontal, 28)
         }
@@ -587,7 +571,7 @@ public struct RoweOnboardingView: View {
             RoweIsometricArtwork(
                 kind: .craftMacImport,
                 size: 164,
-                isPaused: store.settings.reduceAnimations
+                isPaused: calm
             )
             .frame(height: 156)
 
@@ -643,13 +627,6 @@ public struct RoweOnboardingView: View {
 
     private var permissionsSlideContent: some View {
         VStack(spacing: 20) {
-            RoweOnboardingMascotView(
-                mood: currentMascotMood,
-                cursorState: cursorState,
-                size: 80,
-                reduceAnimations: store.settings.reduceAnimations
-            )
-            .frame(height: 112)
 
             VStack(spacing: 10) {
                 #if os(macOS)
@@ -900,13 +877,6 @@ public struct RoweOnboardingView: View {
 
     private var integratedAuthSlide: some View {
         VStack(spacing: 16) {
-            RoweOnboardingMascotView(
-                mood: currentMascotMood,
-                cursorState: cursorState,
-                size: 70,
-                reduceAnimations: store.settings.reduceAnimations
-            )
-            .frame(height: 92)
 
             VStack(spacing: 6) {
                 Text(isRegisterMode ? "Create your Rowe account" : "Sign in to Rowe")
@@ -923,13 +893,13 @@ public struct RoweOnboardingView: View {
 
             HStack(spacing: 4) {
                 authModeTab("Sign In", active: !isRegisterMode) {
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) {
+                    withAnimation(calm ? nil : .spring(response: 0.3, dampingFraction: 0.82)) {
                         isRegisterMode = false
                         store.authErrorMessage = nil
                     }
                 }
                 authModeTab("Create Account", active: isRegisterMode) {
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) {
+                    withAnimation(calm ? nil : .spring(response: 0.3, dampingFraction: 0.82)) {
                         isRegisterMode = true
                         store.authErrorMessage = nil
                     }
@@ -983,7 +953,7 @@ public struct RoweOnboardingView: View {
                 }
             }
             .frame(maxWidth: 340)
-            .animation(.spring(response: 0.32, dampingFraction: 0.84), value: isRegisterMode)
+            .animation(calm ? nil : .spring(response: 0.32, dampingFraction: 0.84), value: isRegisterMode)
 
             if let err = store.authErrorMessage, !err.isEmpty {
                 HStack(spacing: 6) {
@@ -1030,7 +1000,7 @@ public struct RoweOnboardingView: View {
                 .disabled(!canSubmitAuth || store.isAuthBusy)
 
                 Button {
-                    finishOnboarding()
+                    finishOnboarding(animated: false)
                 } label: {
                     Text("Continue Offline — Start Writing Locally")
                         .font(.system(size: 13, weight: .medium))
@@ -1116,9 +1086,10 @@ public struct RoweOnboardingView: View {
         }
     }
 
-    private func finishOnboarding() {
+    private func finishOnboarding(animated: Bool = true) {
         #if os(iOS)
         guard !showCompletionWave else { return }
+        guard animated && !calm else { commitFinishOnboarding(); return }
         showCompletionWave = true
         #else
         store.updateSettings { $0.hasCompletedOnboarding = true }

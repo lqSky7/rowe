@@ -465,6 +465,7 @@ public struct BloubMascotView: View {
     public var reducedMotion: Bool
     public var interactive: Bool
     public var companionReaction: BloubReactionPayload?
+    private var onPet: (() -> Void)? = nil
     public var onTap: (() -> Void)?
 
     @Environment(\.colorScheme) private var colorScheme
@@ -474,7 +475,8 @@ public struct BloubMascotView: View {
     @State private var choreography = MascotChoreography()
     @State private var wakingFace: BloubFrame?
     @State private var quietCuddle = false
-    @State private var engine: BloubBotEngine
+    @State private var rendering = BloubRenderFrames()
+    private var engine: BloubBotEngine { rendering.live(state: state, shape: shape, expression: expression) }
     @State private var originUptime = ProcessInfo.processInfo.systemUptime
     @State private var transitionStartedAt: Double = -10
     @State private var tapBounceAt: Double = -10
@@ -507,12 +509,13 @@ public struct BloubMascotView: View {
         self.interactive = interactive
         self.companionReaction = companionReaction
         self.onTap = onTap
-        self._engine = State(initialValue: BloubBotEngine(
-            scale: BloubGeometry.bodyRadius,
-            initial: state,
-            shape: shape,
-            expression: expression
-        ))
+    }
+
+    // A modifier keeps existing trailing closures unambiguously bound to onTap.
+    func onCompanionPet(_ action: @escaping () -> Void) -> Self {
+        var view = self
+        view.onPet = action
+        return view
     }
 
     public static func resolvedColor(for choice: BloubColorId, accent: Color, isDark: Bool) -> Color {
@@ -569,22 +572,26 @@ public struct BloubMascotView: View {
             if let room { receive(room.input) }
         }
         .onChange(of: calm) { _, _ in quietCuddle = false }
+        .onChange(of: frozenAt != nil) { _, frozen in
+            if frozen { rendering.discardLive() } else { resetPerformance() }
+        }
         .onChange(of: scenePhase) { _, phase in
             // No activity queue or catch-up animations from a background window.
             if phase == .active { resetPerformance() }
         }
         .onChange(of: state) { _, newState in
             let now = elapsedNow
-            engine.setState(newState, now: now, forceRestart: true)
+            rendering.currentEngine?.setState(newState, now: now, forceRestart: true)
             transitionStartedAt = now
         }
         .onChange(of: expression) { _, newExpr in
-            engine.setExpression(newExpr, now: elapsedNow)
+            rendering.currentEngine?.setExpression(newExpr, now: elapsedNow)
         }
         .onChange(of: shape) { _, newShape in
-            engine.setShape(newShape, now: elapsedNow)
+            rendering.currentEngine?.setShape(newShape, now: elapsedNow)
         }
         .onAppear { resetPerformance() }
+        .onDisappear { rendering.discardStill() }
         #if os(macOS)
         .onContinuousHover { phase in
             guard interactive, frozenAt == nil, !calm, scenePhase == .active else { return }
@@ -635,15 +642,14 @@ public struct BloubMascotView: View {
     }
 
     private func still(at time: Double) -> some View {
-        // Sample from this pose's local origin, not the live engine's transition time.
-        let still = BloubBotEngine(initial: state, shape: shape, expression: expression)
+        let frame = rendering.still(state: state, shape: shape, expression: expression, time: time)
         var pose = MascotChoreography.Pose()
         if isLiveCompanion && calm && scenePhase == .active && quietCuddle {
             // A steady blush acknowledges a pet without starting a timeline or timer.
             pose.cheeks = 1
             pose.eyelid = 0.52
         }
-        return canvasView(at: time, frame: still.sample(now: time), pose: pose, stationary: true)
+        return canvasView(at: time, frame: frame, pose: pose, stationary: true)
     }
 
     private func receive(_ cue: MascotChoreography.Input) {
@@ -663,11 +669,12 @@ public struct BloubMascotView: View {
     }
 
     private func resetPerformance() {
+        guard frozenAt == nil else { return }
         choreography = MascotChoreography(at: elapsedNow)
         wakingFace = nil
         quietCuddle = false
         isHovered = false
-        engine.setLook(nil, now: elapsedNow, morph: 0.01)
+        rendering.currentEngine?.setLook(nil, now: elapsedNow, morph: 0.01)
     }
 
     private func pet(hold: Bool) {
@@ -681,7 +688,7 @@ public struct BloubMascotView: View {
         }
         // An ordinary tap retains its original context-specific action/haptic.
         // A hold plays only the cuddle, not a second tap or a surprise navigation.
-        if !hold { onTap?() }
+        if hold { onPet?() } else { onTap?() }
     }
 
     private func canvasView(at t: Double, frame: BloubFrame, pose: MascotChoreography.Pose, stationary: Bool = false) -> some View {
