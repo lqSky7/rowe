@@ -2,7 +2,7 @@ import Foundation
 
 /// Geometry shared by the clipping aperture and the single transform on a
 /// connected pin presentation. All inputs are expressed in the board's space.
-public struct PinFlightOrigin {
+public struct PinFlightOrigin: Sendable {
     public let card: CGRect
     public let visible: CGRect
 
