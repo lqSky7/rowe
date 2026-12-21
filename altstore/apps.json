@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.106",
+          "buildVersion": "102",
+          "date": "2026-12-21",
+          "localizedDescription": "Restores connected achievement badge flights, the gallery morph and reversible springs while retaining 1.0.105 raster caching, fixed-layout sheet and Liquid Glass controls. Validated native iOS/macOS builds, Swift and Go tests. No backend code change.",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.106/Rowe-1.0.106.ipa",
+          "size": 48150544,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.105",
           "buildVersion": "101",
           "date": "2026-12-21",
