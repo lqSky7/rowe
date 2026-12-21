@@ -93,7 +93,7 @@ public struct RoweAchievementLedger: Codable, Equatable, Sendable {
         }
     }
 
-    private mutating func record(_ metric: String, identity: String, at date: Date, now: Date) {
+    mutating func record(_ metric: String, identity: String, at date: Date, now: Date) {
         guard !identity.isEmpty else { return }
         // Importers can supply distantPast/future dates; never persist an invalid wire timestamp.
         let ms = max(1, min(date.timeIntervalSince1970, now.timeIntervalSince1970) * 1_000)
@@ -109,14 +109,8 @@ public struct RoweAchievementLedger: Codable, Equatable, Sendable {
             for (day, log) in doc.habitMetadata?.logs ?? [:] where log.isCompleted {
                 record("habits", identity: doc.id + ":" + day, at: log.completedAt ?? log.updatedAt, now: now)
             }
-        } else if doc.isPinboardItem {
-            record("pins", identity: doc.id, at: doc.createdAt, now: now)
-        } else if doc.isClassDocument {
-            record("classes", identity: doc.id, at: doc.createdAt, now: now)
-        } else if !doc.isHiddenTaskDocument && (!doc.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || doc.blocks.contains(where: {
-            $0.deletedAt == nil && ($0.kind != .text || !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        })) {
-            record("notes", identity: doc.id, at: doc.createdAt, now: now)
+        } else if let metric = Self.primaryMetric(for: doc) {
+            record(metric, identity: doc.id, at: doc.createdAt, now: now)
         }
         func visit(_ blocks: [Block], ledger: inout Self) {
             for block in blocks where block.deletedAt == nil {
@@ -128,6 +122,17 @@ public struct RoweAchievementLedger: Codable, Equatable, Sendable {
             }
         }
         visit(doc.blocks, ledger: &self)
+    }
+
+    static func primaryMetric(for doc: RoweDocument) -> String? {
+        guard !doc.isTrashed, !doc.isLocked, !doc.isHiddenPreferencesDocument, !doc.isHabitCard else { return nil }
+        if doc.isPinboardItem { return "pins" }
+        if doc.isClassDocument { return "classes" }
+        guard !doc.isHiddenTaskDocument else { return nil }
+        if !doc.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "notes" }
+        return doc.blocks.contains(where: {
+            $0.deletedAt == nil && ($0.kind != .text || !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }) ? "notes" : nil
     }
 
     static func collected(from documents: [RoweDocument]) -> Self {

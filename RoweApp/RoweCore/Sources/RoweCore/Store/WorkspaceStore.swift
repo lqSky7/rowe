@@ -215,7 +215,8 @@ public final class WorkspaceStore {
                 achievementSyncTask?.cancel()
                 latestAchievementUnlock = nil
                 achievementSyncError = nil
-                pendingAchievementDocIds.removeAll()
+                // Sign-out keeps local files. They are not creations of the next account.
+                knownAchievementDocumentIDs = Set(documents.map(\.id))
                 if hasLoadedFromDisk && achievementLedgers[achievementScope] == nil {
                     // Existing local documents are not evidence of this new identity's work.
                     achievementLedgers[achievementScope] = RoweAchievementLedger()
@@ -318,6 +319,15 @@ public final class WorkspaceStore {
         return true
     }
 
+    // Capture one compact positive event at the user's action, not just a later snapshot.
+    // Never retain the source document/text. The normal save persists the updated journal.
+    private func captureAchievement(_ metric: String, identity: String, at date: Date) {
+        guard hasLoadedFromDisk else { return }
+        var fact = RoweAchievementLedger()
+        fact.record(metric, identity: identity, at: date, now: Date())
+        if incorporateAchievements(fact, scope: achievementScope, announce: true) { scheduleAchievementSync() }
+    }
+
     private func collectAchievements(from docs: [RoweDocument], scope: String, announce: Bool) async {
         guard !docs.isEmpty else { return }
         let fresh = await Task.detached(priority: .utility) {
@@ -409,7 +419,8 @@ public final class WorkspaceStore {
     private var lastTableSnapshotByBlockId: [String: TableData] = [:]
     private var persistenceFlushTask: Task<Void, Never>?
     private var pendingReindexDocIds: Set<String> = []
-    @ObservationIgnored private var pendingAchievementDocIds: Set<String> = []
+    @ObservationIgnored private var knownAchievementDocumentIDs: Set<String> = []
+
 
     private var searchTask: Task<Void, Never>?
     private var inDocFindTask: Task<Void, Never>?
@@ -562,6 +573,7 @@ public final class WorkspaceStore {
         let avatarB64 = self.space.avatarImageBase64
 
         recomputeAllTables()
+        knownAchievementDocumentIDs = Set(docs.map(\.id))
         self.hasLoadedFromDisk = true
         // Seed once when upgrading this workspace, never on account switch. No historical toasts.
         if achievementLedgers[achievementScope] == nil {
@@ -1359,7 +1371,7 @@ public final class WorkspaceStore {
             documents[idx].updatedAt = now
             dirtyDocumentIds.insert(documents[idx].id)
             dirtyDocumentVersions[documents[idx].id, default: 0] &+= 1
-            queueEditedDocument(documents[idx].id)
+            pendingReindexDocIds.insert(documents[idx].id)
             mutatedAny = true
         }
         if case .document(let currentId) = currentDestination, docIds.contains(currentId) {
@@ -1379,7 +1391,7 @@ public final class WorkspaceStore {
             documents[idx].updatedAt = now
             dirtyDocumentIds.insert(documents[idx].id)
             dirtyDocumentVersions[documents[idx].id, default: 0] &+= 1
-            queueEditedDocument(documents[idx].id)
+            pendingReindexDocIds.insert(documents[idx].id)
             mutatedAny = true
         }
         guard mutatedAny else { return }
@@ -1424,7 +1436,7 @@ public final class WorkspaceStore {
             documents[idx].updatedAt = now
             dirtyDocumentIds.insert(documents[idx].id)
             dirtyDocumentVersions[documents[idx].id, default: 0] &+= 1
-            queueEditedDocument(documents[idx].id)
+            pendingReindexDocIds.insert(documents[idx].id)
             mutatedAny = true
         }
         guard mutatedAny else { return }
@@ -1442,7 +1454,7 @@ public final class WorkspaceStore {
             documents[idx].updatedAt = now
             dirtyDocumentIds.insert(documents[idx].id)
             dirtyDocumentVersions[documents[idx].id, default: 0] &+= 1
-            queueEditedDocument(documents[idx].id)
+            pendingReindexDocIds.insert(documents[idx].id)
             mutatedAny = true
         }
         guard mutatedAny else { return }
@@ -1468,9 +1480,10 @@ public final class WorkspaceStore {
                 authorName: space.authorName
             )
             documents.insert(copy, at: 0)
+            captureCreatedAchievement(for: copy)
             dirtyDocumentIds.insert(copy.id)
             dirtyDocumentVersions[copy.id, default: 0] &+= 1
-            queueEditedDocument(copy.id)
+            pendingReindexDocIds.insert(copy.id)
             created.append(copy)
         }
         guard !created.isEmpty else { return [] }
@@ -1964,12 +1977,17 @@ public final class WorkspaceStore {
 
     public func updateBlock(in docId: String, blockId: String, coalesceUndo: Bool = false, _ mutate: (inout Block) -> Void) {
         var mutatedTaskTitle: String? = nil
+        var completedTaskAt: Date?
         var updatedScheduleDate: Date? = nil
         var mutatedTableBlock = false
         mutateBlocks(in: docId, coalesceUndo: coalesceUndo, recomputeTables: false) { blocks in
             _ = Self.mutateBlockRecursive(in: &blocks, id: blockId) { block in
                 let wasTable = block.kind == .table
+                let wasCompleted = block.task?.state == .completed
                 mutate(&block)
+                if !wasCompleted, block.isTask, block.task?.state == .completed {
+                    completedTaskAt = block.task?.checkedDate ?? Date()
+                }
                 if wasTable || block.kind == .table {
                     mutatedTableBlock = true
                 }
@@ -1978,6 +1996,9 @@ public final class WorkspaceStore {
                     updatedScheduleDate = block.task?.scheduleDate
                 }
             }
+        }
+        if let completedTaskAt, let doc = document(for: docId), !doc.isTrashed, !doc.isLocked, !doc.isHiddenPreferencesDocument {
+            captureAchievement("tasks", identity: blockId, at: completedTaskAt)
         }
         if mutatedTableBlock, let doc = document(for: docId) {
             recomputeTables(in: doc)
@@ -2622,7 +2643,7 @@ public final class WorkspaceStore {
             documents[idx].updatedAt = now
             dirtyDocumentIds.insert(documents[idx].id)
             dirtyDocumentVersions[documents[idx].id, default: 0] &+= 1
-            queueEditedDocument(documents[idx].id)
+            pendingReindexDocIds.insert(documents[idx].id)
             mutated = true
         }
         if let h = highlightedPinId, ids.contains(h) { highlightedPinId = nil }
@@ -2647,7 +2668,7 @@ public final class WorkspaceStore {
             documents[idx].updatedAt = now
             dirtyDocumentIds.insert(documents[idx].id)
             dirtyDocumentVersions[documents[idx].id, default: 0] &+= 1
-            queueEditedDocument(documents[idx].id)
+            pendingReindexDocIds.insert(documents[idx].id)
             mutated = true
         }
         guard mutated else { return }
@@ -2681,7 +2702,7 @@ public final class WorkspaceStore {
             documents[idx].updatedAt = now
             dirtyDocumentIds.insert(documents[idx].id)
             dirtyDocumentVersions[documents[idx].id, default: 0] &+= 1
-            queueEditedDocument(documents[idx].id)
+            pendingReindexDocIds.insert(documents[idx].id)
             mutated = true
         }
         guard mutated else { return }
@@ -2820,7 +2841,13 @@ public final class WorkspaceStore {
         guard let idx = documentIndex(for: id),
               documents[idx].isHabitCard,
               var meta = documents[idx].habitMetadata else { return }
+        let oldLogs = meta.logs
         mutate(&meta)
+        if !documents[idx].isTrashed, !documents[idx].isLocked {
+            for (day, entry) in meta.logs where entry.isCompleted && oldLogs[day]?.isCompleted != true {
+                captureAchievement("habits", identity: id + ":" + day, at: entry.completedAt ?? entry.updatedAt)
+            }
+        }
         documents[idx].habitMetadata = meta
         documents[idx].title = meta.displayTitle
         documents[idx].updatedAt = Date()
@@ -4073,6 +4100,7 @@ public final class WorkspaceStore {
 
             if !batchNewDocs.isEmpty {
                 documents.insert(contentsOf: batchNewDocs.reversed(), at: 0)
+                for doc in batchNewDocs { captureCreatedAchievement(for: doc) }
             }
         }
 
@@ -4191,6 +4219,9 @@ public final class WorkspaceStore {
                 updatedAt: importNow
             )
             documents[targetIdx].blocks.append(blk)
+            if task.state == .completed && !documents[targetIdx].isLocked && !documents[targetIdx].isTrashed {
+                captureAchievement("tasks", identity: blk.id, at: task.checkedDate ?? importNow)
+            }
             documents[targetIdx].updatedAt = max(importNow, documents[targetIdx].updatedAt.addingTimeInterval(0.001))
             dirtyDocIds.insert(targetDocId)
             countTask(task.state)
@@ -4201,7 +4232,7 @@ public final class WorkspaceStore {
             for id in dirtyDocIds {
                 dirtyDocumentIds.insert(id)
                 dirtyDocumentVersions[id] = (dirtyDocumentVersions[id] ?? 0) &+ 1
-                queueEditedDocument(id)
+                pendingReindexDocIds.insert(id)
             }
             schedulePersistence(debounceMs: 250)
             scheduleDebouncedCloudSync(delayOverride: 0.5)
@@ -4370,16 +4401,20 @@ public final class WorkspaceStore {
         }
     }
 
-    private func queueEditedDocument(_ id: String) {
-        pendingReindexDocIds.insert(id)
-        if hasLoadedFromDisk { pendingAchievementDocIds.insert(id) }
+    private func captureCreatedAchievement(for doc: RoweDocument) {
+        if hasLoadedFromDisk, !knownAchievementDocumentIDs.contains(doc.id),
+           let metric = RoweAchievementLedger.primaryMetric(for: doc) {
+            knownAchievementDocumentIDs.insert(doc.id)
+            captureAchievement(metric, identity: doc.id, at: doc.createdAt)
+        }
     }
 
     private func persistAndReindex(_ doc: RoweDocument, fastSync: Bool = false) {
+        captureCreatedAchievement(for: doc)
         dirtyDocumentIds.insert(doc.id)
         let newVer = (dirtyDocumentVersions[doc.id] ?? 0) &+ 1
         dirtyDocumentVersions[doc.id] = newVer
-        queueEditedDocument(doc.id)
+        pendingReindexDocIds.insert(doc.id)
         if SyncDiagnosticLogger.shared.isEnabled {
             let knownServer = lastServerUpdatedAtByDoc[doc.id]
             SyncDiagnosticLogger.shared.log(
@@ -4428,17 +4463,7 @@ public final class WorkspaceStore {
     }
 
     private func performCoalescedPersistenceFlush() async {
-        let scope = achievementScope
-        let localChanges = pendingAchievementDocIds
-        pendingAchievementDocIds.removeAll()
-        if !localChanges.isEmpty {
-            let edited = documents.filter { localChanges.contains($0.id) }
-            await collectAchievements(from: edited, scope: scope, announce: true)
-        }
         let docs = self.documents
-        let idsToReindex = self.pendingReindexDocIds
-        self.pendingReindexDocIds.removeAll()
-        let docsToReindex = idsToReindex.isEmpty ? [] : docs.filter { idsToReindex.contains($0.id) }
         let unlockedIds = self.unlockedDocumentIds
         let vaultKey = self.unlockedVaultKey
         let hasUnlockedLockedDocs = vaultKey != nil && docs.contains { $0.isLocked && unlockedIds.contains($0.id) }
@@ -4453,6 +4478,10 @@ public final class WorkspaceStore {
         }
 
         let snapshot = makeSnapshot(sealedDocuments: sealedDocs)
+        let idsToReindex = self.pendingReindexDocIds
+        self.pendingReindexDocIds.removeAll()
+        let docsToReindex = idsToReindex.isEmpty ? [] : docs.filter { idsToReindex.contains($0.id) }
+
         await database.flushNow(snapshot)
         for doc in docsToReindex {
             await searchIndex.indexDocument(doc)
@@ -4962,6 +4991,7 @@ public final class WorkspaceStore {
     /// O(1) fast downsync for single-document SSE `doc.updated` notifications — fetches only the changed document,
     /// verifies server watermark safety so no sibling edits are ever skipped, decodes off-main, and indexes incrementally.
     private func fetchAndMergeSingleDocument(docId: String, serverTimeMs: Int64) async {
+        let requestedScope = achievementScope
         guard authSession != nil, !isSyncing else {
             needsFollowUpSync = true
             needsFollowUpPull = true
@@ -5000,7 +5030,7 @@ public final class WorkspaceStore {
                 [remoteDoc],
                 localDirtyIds: dirtyDocumentIds,
                 forceFullPull: false,
-                predecodedEnvelopes: predecoded
+                predecodedEnvelopes: predecoded, achievementOwnerScope: requestedScope
             )
             // Only advance the global watermark when the server proves zero other documents changed since currentWatermark.
             if resp.watermarkSafe == true {
@@ -5046,6 +5076,7 @@ public final class WorkspaceStore {
     /// Coalesced delta sync: uses 1-RTT OCC-protected push-only fast path with server watermark proof when SSE is live,
     /// conditional ETag/304 delta pulls, off-main JSON encoding/decoding, O(1) single-doc SSE downsync, and full CRDT reconciliation on ⌘R.
     public func syncWithBackend(forceFullPull: Bool = false, pullRequested: Bool = true) async {
+        let requestedScope = achievementScope
         flushPendingTextEdit()
         guard authSession != nil else { return }
         if isSyncing {
@@ -5134,7 +5165,7 @@ public final class WorkspaceStore {
                         pulled.documents,
                         localDirtyIds: localDirtyBeforePull,
                         forceFullPull: forceFullPull,
-                        predecodedEnvelopes: predecoded
+                        predecodedEnvelopes: predecoded, achievementOwnerScope: requestedScope
                     )
                     if isFirstFullSync {
                         let localOnlyIds = Set(documents.map(\.id)).subtracting(pulledRemoteIds)
@@ -5248,7 +5279,7 @@ public final class WorkspaceStore {
                         let docIdsBeforeMerge = Set(documents.map(\.id))
                         let mayAffectTasks = conflicts.contains(where: { isLikelyTaskRemoteDoc($0) })
                         let tasksBefore = mayAffectTasks ? allTasks().map(\.block) : []
-                        let mergedConflicts = mergeRemoteDocuments(conflicts, localDirtyIds: pendingIds.union(dirtyDocumentIds), forceFullPull: false, predecodedEnvelopes: predecodedConflicts)
+                        let mergedConflicts = mergeRemoteDocuments(conflicts, localDirtyIds: pendingIds.union(dirtyDocumentIds), forceFullPull: false, predecodedEnvelopes: predecodedConflicts, achievementOwnerScope: requestedScope)
                         for c in conflicts {
                             conflictIds.insert(c.id)
                             dirtyDocumentIds.insert(c.id)
@@ -5273,7 +5304,7 @@ public final class WorkspaceStore {
                         let docIdsBeforeMerge = Set(documents.map(\.id))
                         let mayAffectTasks = remoteUpdates.contains(where: { isLikelyTaskRemoteDoc($0) })
                         let tasksBefore = mayAffectTasks ? allTasks().map(\.block) : []
-                        let mergedRemote = mergeRemoteDocuments(remoteUpdates, localDirtyIds: dirtyDocumentIds, forceFullPull: false, predecodedEnvelopes: predecodedUpdates)
+                        let mergedRemote = mergeRemoteDocuments(remoteUpdates, localDirtyIds: dirtyDocumentIds, forceFullPull: false, predecodedEnvelopes: predecodedUpdates, achievementOwnerScope: requestedScope)
                         if mergedRemote {
                             let delIds = Set(remoteUpdates.filter { $0.deletedAt != nil }.map(\.id))
                             let updIds = Set(remoteUpdates.map(\.id)).subtracting(delIds)
@@ -5466,8 +5497,14 @@ public final class WorkspaceStore {
         _ remoteDocs: [SyncDocumentDTO],
         localDirtyIds: Set<String>,
         forceFullPull: Bool = false,
-        predecodedEnvelopes: [String: SyncDocumentPayloadEnvelope]? = nil
+        predecodedEnvelopes: [String: SyncDocumentPayloadEnvelope]? = nil,
+        achievementOwnerScope: String? = nil
     ) -> Bool {
+        // Previously retained A documents are not evidence for B, even if main sync
+        // re-uploads them and the server echoes them. Only backfill genuinely new downloads.
+        let unseenRemoteIDs = Set(remoteDocs.lazy.filter {
+            $0.deletedAt == nil && !self.knownAchievementDocumentIDs.contains($0.id) && self.document(for: $0.id) == nil
+        }.map(\.id))
         let decoder: JSONDecoder? = predecodedEnvelopes == nil ? Self.makeFractionalISO8601Decoder() : nil
         var mergedAny = false
         for r in remoteDocs {
@@ -5913,12 +5950,10 @@ public final class WorkspaceStore {
             reconcileCrossDayTasks()
             rolloverOverduePendingTasksToToday()
         }
-        if mergedAny && hasLoadedFromDisk {
-            let scope = achievementScope
-            let restored = remoteDocs.compactMap { remote -> RoweDocument? in
-                guard remote.deletedAt == nil else { return nil }
-                return document(for: remote.id)
-            }
+        knownAchievementDocumentIDs.formUnion(unseenRemoteIDs)
+        if mergedAny && hasLoadedFromDisk && !unseenRemoteIDs.isEmpty,
+           let scope = achievementOwnerScope, scope == achievementScope {
+            let restored = unseenRemoteIDs.compactMap { document(for: $0) }
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 await self.collectAchievements(from: restored, scope: scope, announce: false)
