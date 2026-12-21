@@ -4,21 +4,23 @@ import "time"
 
 // Public rows have no account identifier, document identifiers or activity timestamps.
 type BoardRow struct {
-	Alias      string `json:"alias"`
-	Rank       int    `json:"rank"`
-	ActiveDays int    `json:"activeDays"`
-	IsMe       bool   `json:"isMe"`
+	WornBadgeID string `json:"wornBadgeId,omitempty"`
+	Alias       string `json:"alias"`
+	Rank        int    `json:"rank"`
+	ActiveDays  int    `json:"activeDays"`
+	IsMe        bool   `json:"isMe"`
 }
 type BoardPage struct {
-	MeOffset int        `json:"meOffset"`
-	Joined   bool       `json:"joined"`
-	Period   string     `json:"period"`
-	StartUTC string     `json:"startUTC"`
-	EndUTC   string     `json:"endUTC"` // exclusive
-	Rows     []BoardRow `json:"rows"`
-	Me       *BoardRow  `json:"me,omitempty"`
-	HasMore  bool       `json:"hasMore"`
-	Offset   int        `json:"offset"`
+	SharesWornBadge bool       `json:"sharesWornBadge"`
+	MeOffset        int        `json:"meOffset"`
+	Joined          bool       `json:"joined"`
+	Period          string     `json:"period"`
+	StartUTC        string     `json:"startUTC"`
+	EndUTC          string     `json:"endUTC"` // exclusive
+	Rows            []BoardRow `json:"rows"`
+	Me              *BoardRow  `json:"me,omitempty"`
+	HasMore         bool       `json:"hasMore"`
+	Offset          int        `json:"offset"`
 }
 
 const BoardPageSize = 25

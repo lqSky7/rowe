@@ -70,3 +70,26 @@ func (h *SyncHandler) LeaveLeaderboard(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]bool{"joined": false})
 }
+
+func (h *SyncHandler) SetBoardBadgeSharing(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	var input struct {
+		Share *bool `json:"share"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&input); err != nil || dec.Decode(&struct{}{}) != io.EOF || input.Share == nil {
+		writeError(w, 400, "Choose whether to show your currently worn badge.")
+		return
+	}
+	err := h.store.SetBoardBadgeSharing(r.Context(), middleware.UserIDFromContext(r.Context()), *input.Share)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, 403, "Join before sharing a badge.")
+		return
+	}
+	if err != nil {
+		writeError(w, 500, "Could not change badge sharing.")
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"sharesWornBadge": *input.Share})
+}

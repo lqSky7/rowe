@@ -62,7 +62,7 @@ measure synced edits, not time spent, genuine effort, or cheat-proof achievement
 
 - GET /api/v1/leaderboard?period=week&offset=0: authenticated. Nonmembers receive
   joined=false and no rows. Participants receive public alias, rank, activeDays,
-  and isMe only; me and meOffset locate the caller even on a different page.
+  and isMe, plus wornBadgeId only when separately shared; me and meOffset locate the caller even on a different page.
   Weeks start Monday. Bounds are UTC dates, start inclusive and end exclusive.
   Page size is 25. Scores tie at the same competition rank; ties display by alias.
   Pagination is live: refresh after another member edits, joins, renames or leaves.
@@ -70,6 +70,11 @@ measure synced edits, not time spent, genuine effort, or cheat-proof achievement
   Creates membership (or changes the caller's public alias). Aliases are unique
   ignoring ASCII case and 3–24 characters; letters/digits may surround internal
   hyphens or underscores. No display name, email, score, timestamp or profile accepted.
+- PUT /api/v1/leaderboard/badge-sharing: JSON {"share":true} or {"share":false}.
+  Separate consent, off by default. Participants may expose their single currently
+  worn, earned badge. The server derives its catalog ID from the saved selection;
+  no public history, individual evidence/timestamps, or client-supplied badge ID.
+  Turning this off removes the projection; leaving removes the opt-in entirely.
 - DELETE /api/v1/leaderboard/membership: idempotently removes this membership and
   all its scoring days in a single transaction. Rejoining starts with zero.
 
