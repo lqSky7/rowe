@@ -349,6 +349,36 @@ public final class WorkspaceStore {
         }
     }
 
+    // Never send a queued mutation or an authorization retry with another account's token.
+    private func onBoardAccount<T: Sendable>(_ scope: RoweBoardScope, _ operation: @Sendable (AuthSession) async throws -> T) async throws -> T {
+        guard isSignedIn, authSession.map(RoweBoardScope.init) == scope else { throw CancellationError() }
+        let result = try await withAuthorizedSession { session in
+            try Task.checkCancellation()
+            guard RoweBoardScope(session) == scope else { throw CancellationError() }
+            return try await operation(session)
+        }
+        guard authSession.map(RoweBoardScope.init) == scope else { throw CancellationError() }
+        return result
+    }
+
+    public func communityBoard(scope: RoweBoardScope, period: RoweBoardPeriod, offset: Int) async throws -> RoweBoardPage {
+        try await onBoardAccount(scope) { session in
+            try await self.backendClient.communityBoard(serverURL: session.serverURL, accessToken: session.accessToken, period: period, offset: offset)
+        }
+    }
+
+    public func joinCommunityBoard(scope: RoweBoardScope, alias: String) async throws {
+        try await onBoardAccount(scope) { session in
+            try await self.backendClient.joinCommunityBoard(serverURL: session.serverURL, accessToken: session.accessToken, alias: alias)
+        }
+    }
+
+    public func leaveCommunityBoard(scope: RoweBoardScope) async throws {
+        try await onBoardAccount(scope) { session in
+            try await self.backendClient.leaveCommunityBoard(serverURL: session.serverURL, accessToken: session.accessToken)
+        }
+    }
+
     /// Explicit retry from the shelf, without starting a full document sync.
     public func refreshAchievements() async {
         achievementSyncTask?.cancel()

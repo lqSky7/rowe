@@ -12,11 +12,13 @@ struct RoweAchievementsView: View {
     var activityByPeriod: [String: [RowePodiumEntry]] = [:]
     /// Rowe’s in-app preference is additive: it can never override the system preference.
     var reduceAnimations = false
+    var communityStore: WorkspaceStore? = nil
     let onEquip: (String?) -> Void
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     private var reduceMotion: Bool { systemReduceMotion || reduceAnimations }
+    @State private var showingCommunity = false
     @State private var studioOpen = false
     @State private var selectedID: String?
     @State private var gallery = false
@@ -39,6 +41,7 @@ struct RoweAchievementsView: View {
                 VStack(spacing: 0) {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 25) {
+                            if !showingCommunity {
                             HStack(alignment: .top, spacing: 14) {
                                 VStack(alignment: .leading, spacing: 5) {
                                     Text("YOUR WORKSPACE").font(.caption2.bold()).tracking(1.65).foregroundStyle(.secondary)
@@ -53,7 +56,12 @@ struct RoweAchievementsView: View {
                                     }.buttonStyle(.plain).accessibilityLabel("Wearing \(badge.title). View badge.")
                                 }
                             }
-                            if !achievements.isEmpty {
+                            }
+                            if let store = communityStore, store.isSignedIn, let session = store.authSession {
+                                RoweCommunityBoardSection(store: store, scope: RoweBoardScope(session), participationChanged: { showingCommunity = $0 }) {
+                                    RoweActivityShelf(activityByPeriod: activityByPeriod, reduceMotion: reduceMotion)
+                                }
+                            } else if !achievements.isEmpty {
                                 RoweActivityShelf(activityByPeriod: activityByPeriod, reduceMotion: reduceMotion)
                             } else {
                                 VStack(spacing: 12) {

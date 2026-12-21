@@ -51,3 +51,28 @@ metric keeps its first 50 IDs by (time, ID), retaining the earliest observation
 of duplicate IDs. Retrying or reconnecting cannot double-count work. Changes
 emit a private `achievements.updated` sync signal. This is private, client-observed
 progress, **not** trusted data for a public score, leaderboard, or authorization.
+
+### Opt-in active-day leaderboard
+
+Membership is private by default and scoped to an authenticated account on this server.
+This is separate from the private achievement journal. One active day is awarded when
+the server accepts at least one changed document in a sync push after joining, using
+the server's UTC date. Pulls, conflicts, and identical pushes do not count. Counts
+measure synced edits, not time spent, genuine effort, or cheat-proof achievement.
+
+- GET /api/v1/leaderboard?period=week&offset=0: authenticated. Nonmembers receive
+  joined=false and no rows. Participants receive public alias, rank, activeDays,
+  and isMe only; me and meOffset locate the caller even on a different page.
+  Weeks start Monday. Bounds are UTC dates, start inclusive and end exclusive.
+  Page size is 25. Scores tie at the same competition rank; ties display by alias.
+  Pagination is live: refresh after another member edits, joins, renames or leaves.
+- PUT /api/v1/leaderboard/membership: JSON {"alias":"MossFox","consent":true}.
+  Creates membership (or changes the caller's public alias). Aliases are unique
+  ignoring ASCII case and 3–24 characters; letters/digits may surround internal
+  hyphens or underscores. No display name, email, score, timestamp or profile accepted.
+- DELETE /api/v1/leaderboard/membership: idempotently removes this membership and
+  all its scoring days in a single transaction. Rejoining starts with zero.
+
+No leaderboard route returns document IDs/content, stable account identifiers,
+activity dates, profile avatars, badge ledgers, or workspace metadata. Responses
+are private/no-store. No leaderboard events are broadcast to private sync streams.

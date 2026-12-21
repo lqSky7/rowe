@@ -524,6 +524,24 @@ public actor RoweBackendClient {
         return env.updatedAt
     }
 
+    public func communityBoard(serverURL: String, accessToken: String, period: RoweBoardPeriod, offset: Int) async throws -> RoweBoardPage {
+        try await request(serverURL: serverURL, path: "/api/v1/leaderboard?period=\(period.rawValue)&offset=\(offset)",
+                          method: "GET", bearer: accessToken, body: Optional<String>.none)
+    }
+
+    public func joinCommunityBoard(serverURL: String, accessToken: String, alias: String) async throws {
+        struct Joining: Encodable { let alias: String; let consent: Bool }
+        let result: RoweBoardMembership = try await request(serverURL: serverURL, path: "/api/v1/leaderboard/membership",
+            method: "PUT", bearer: accessToken, body: Joining(alias: alias, consent: true))
+        guard result.joined else { throw BackendError.decodingFailed }
+    }
+
+    public func leaveCommunityBoard(serverURL: String, accessToken: String) async throws {
+        let result: RoweBoardMembership = try await request(serverURL: serverURL, path: "/api/v1/leaderboard/membership",
+            method: "DELETE", bearer: accessToken, body: Optional<String>.none)
+        guard !result.joined else { throw BackendError.decodingFailed }
+    }
+
     public func getAchievements(serverURL: String, accessToken: String) async throws -> RoweAchievementLedger {
         try await request(serverURL: serverURL, path: "/api/v1/achievements", method: "GET",
                           bearer: accessToken, body: Optional<String>.none)

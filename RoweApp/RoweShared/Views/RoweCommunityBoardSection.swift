@@ -1,0 +1,268 @@
+import SwiftUI
+import RoweCore
+
+/// The private shelf stays useful offline. Public results are ephemeral and bound
+/// to this account's view identity; they never go into the local workspace cache.
+struct RoweCommunityBoardSection<PrivateShelf: View>: View {
+    let store: WorkspaceStore
+    let scope: RoweBoardScope
+    let participationChanged: (Bool) -> Void
+    @ViewBuilder let privateShelf: () -> PrivateShelf
+    @Environment(\.scenePhase) private var phase
+    @State private var period: RoweBoardPeriod = .week
+    @State private var offset = 0
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @State private var centerOnSelf = true
+    @State private var revision = 0
+    @State private var page: RoweBoardPage?
+    @State private var joined: Bool?
+    @State private var alias = ""
+    @State private var consent = false
+    @State private var editing = false
+    @State private var busy = false
+    @State private var confirmingLeave = false
+    @State private var uncertainLeave = false
+    @State private var message: String?
+
+    private var quietMotion: Bool { systemReduceMotion || store.settings.reduceAnimations }
+
+    private struct Request: Equatable {
+        let period: RoweBoardPeriod
+        let offset: Int
+        let revision: Int
+        let active: Bool
+    }
+    private var request: Request {
+        Request(period: period, offset: offset, revision: revision, active: phase == .active)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            if joined != true { privateShelf() }
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("COMMUNITY").font(.caption2.bold()).tracking(1.6).foregroundStyle(.secondary)
+                        Text("Leaderboard").font(.system(.largeTitle, design: .rounded, weight: .bold))
+                    }
+                    Spacer()
+                    Button { reload() } label: {
+                        Image(systemName: "arrow.clockwise").frame(minWidth: 44, minHeight: 44)
+                    }.buttonStyle(.plain).disabled(busy).accessibilityLabel("Refresh leaderboard")
+                }
+                if joined == true, phase == .active, let me = page?.me {
+                    Text("You’re #\(me.rank) · \(me.activeDays) active days this \(period.rawValue)")
+                        .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                }
+                if let message {
+                    Text(message).font(.callout).foregroundStyle(.secondary)
+                    Button(uncertainLeave ? "Retry leaving" : "Retry loading") {
+                        if uncertainLeave { changeMembership(joining: false) } else { reload() }
+                    }.disabled(busy)
+                }
+                if joined == true {
+                    rankedContent
+                    Button("Leave leaderboard", role: .destructive) { confirmingLeave = true }
+                        .disabled(busy)
+                        .confirmationDialog("Leave the leaderboard?", isPresented: $confirmingLeave) {
+                            Button("Leave and delete my scores", role: .destructive) { changeMembership(joining: false) }
+                            Button("Cancel", role: .cancel) {}
+                        } message: {
+                            Text("Your alias and all leaderboard days will be removed. Your private badges stay yours.")
+                        }
+                } else if joined == false {
+                    Text("Your badge shelf is private. Join only if you want to compare active days with other participants on this server.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                    if editing {
+                        TextField("Choose a public alias", text: $alias).textFieldStyle(.roundedBorder)
+                            .autocorrectionDisabled()
+                        Text("3–24 letters or numbers. You can also use - or _ between them. Pick something other than your name or email.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                        Text("Members see only your alias, rank and number of active days. A day counts after a changed document syncs, at most once per UTC day after joining. No notes, badge history or profile details are shared. Leave any time to delete your scores.")
+                            .font(.callout)
+                        Toggle("Share my alias and active days with participants", isOn: $consent)
+                        HStack {
+                            Button("Join and share") { changeMembership(joining: true) }
+                                .buttonStyle(.borderedProminent)
+                                .disabled(!consent || !Self.validAlias(alias) || busy)
+                            Button("Cancel") { editing = false; alias = ""; consent = false }.disabled(busy)
+                        }
+                    } else {
+                        Button("Choose a leaderboard alias") { editing = true }.buttonStyle(.bordered)
+                    }
+                } else if message == nil {
+                    ProgressView("Checking participation…").font(.footnote)
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        }
+        .task(id: request) { await load(request) }
+        .onChange(of: joined) { _, value in participationChanged(value == true) }
+        .onChange(of: phase) { _, value in
+            if value != .active { page = nil }
+        }
+    }
+
+    @ViewBuilder private var rankedContent: some View {
+        Text("Active days · One per UTC day with a synced edit").font(.footnote).foregroundStyle(.secondary)
+        Picker("Leaderboard period", selection: Binding(get: { period }, set: {
+            period = $0; centerOnSelf = true; offset = 0; page = nil
+        })) {
+            ForEach(RoweBoardPeriod.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+        }.pickerStyle(.segmented).frame(maxWidth: 280).disabled(busy)
+        if phase == .active, let page, page.period == period, page.offset == offset {
+            Text("From \(page.startUTC) until \(page.endUTC) (exclusive), UTC")
+                .font(.caption).foregroundStyle(.secondary)
+            if !page.rows.isEmpty {
+                podium(page.rows)
+                    .transition(quietMotion ? .identity : .opacity.combined(with: .offset(y: 4)))
+            }
+            if let me = page.me {
+                Text("Your alias: \(me.alias)")
+                    .font(.subheadline.weight(.bold))
+                if page.meOffset != offset, page.meOffset <= 100_000 {
+                    Button("Show my place on the podium") { centerOnSelf = false; offset = page.meOffset; self.page = nil }
+                }
+                if me.activeDays == 0 {
+                    Text("No synced edits yet this period. Your next synced change will count.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            ForEach(page.rows, id: \.alias) { row in
+                HStack(spacing: 10) {
+                    Text("#\(row.rank)").monospacedDigit().foregroundStyle(.secondary)
+                    Text(row.alias).fontWeight(row.isMe ? .bold : .regular)
+                    if row.isMe { Text("YOU").font(.caption2.bold()).foregroundStyle(.secondary) }
+                    Spacer(minLength: 4)
+                    Text("\(row.activeDays)").monospacedDigit().fontWeight(.semibold)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Rank \(row.rank), \(row.alias)\(row.isMe ? ", you" : ""), \(row.activeDays) active days")
+                Divider()
+            }
+            if offset > 0 || page.hasMore {
+                HStack {
+                    Button("Previous") { centerOnSelf = false; offset = max(0, offset - RoweBoardPage.size); self.page = nil }
+                        .disabled(offset == 0 || busy)
+                    Spacer()
+                    Button("Next") { centerOnSelf = false; offset += RoweBoardPage.size; self.page = nil }
+                        .disabled(!page.hasMore || busy)
+                }
+            }
+        } else if message == nil {
+            ProgressView("Loading ranks…").font(.footnote)
+        }
+    }
+
+    private func podium(_ rows: [RoweBoardRow]) -> some View {
+        // Generic Bloub silhouettes only. Nothing is loaded from another account's avatar or cabinet.
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal) {
+                LazyHStack(alignment: .bottom, spacing: 8) {
+                    ForEach(rows.reversed(), id: \.alias) { row in
+                        column(row, maximum: max(1, rows.first?.activeDays ?? 1))
+                            .id(row.alias)
+                    }
+                }
+                .padding(.horizontal, 4)
+            }
+            .scrollIndicators(.hidden)
+            .task(id: rows) {
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                if let focus = rows.first(where: \.isMe) ?? rows.first { proxy.scrollTo(focus.alias, anchor: .center) }
+            }
+        }
+        .accessibilityHidden(true) // The same ranks and exact counts are read in the list.
+    }
+
+    private func column(_ row: RoweBoardRow, maximum: Int) -> some View {
+        let colors = [Color(red: 0.84, green: 0.79, blue: 0.99), Color(red: 0.71, green: 0.88, blue: 0.99),
+                      Color(red: 1, green: 0.82, blue: 0.74), Color(red: 0.98, green: 0.77, blue: 0.87)]
+        let index = (max(1, row.rank) - 1) % colors.count
+        let fill = row.isMe ? Color(red: 0.74, green: 0.96, blue: 0.37) : colors[index]
+        let poses: [BloubStateId] = [.wink, .wide, .play, .thinking]
+        let pose = poses[index]
+        return VStack(spacing: -4) {
+            BloubMascotView(state: pose, expression: row.isMe ? .proud : .happy, color: fill,
+                            size: row.isMe ? 60 : 52, frozenAt: pose.previewPoseTime, reducedMotion: true, interactive: false)
+                .allowsHitTesting(false).zIndex(1)
+            VStack(spacing: 4) {
+                Text(row.isMe ? "You" : row.alias)
+                    .font(.caption.weight(.bold)).lineLimit(2).multilineTextAlignment(.center)
+                    .padding(.horizontal, 6).padding(.vertical, 3)
+                    .foregroundStyle(row.isMe ? Color.white : Color.black)
+                    .background(row.isMe ? Color.black : Color.white.opacity(0.9), in: Capsule())
+                Text("#\(row.rank)").font(.system(.title2, design: .rounded, weight: .bold))
+                Text("\(row.activeDays) days").font(.caption.weight(.semibold))
+                Spacer(minLength: 0)
+            }
+            .padding(.top, 5).padding(.horizontal, 3)
+            .foregroundStyle(.black)
+            .frame(maxWidth: .infinity)
+            .frame(height: 88 + 64 * CGFloat(row.activeDays) / CGFloat(maximum))
+            .background(LinearGradient(colors: [fill, fill.opacity(0.50), fill.opacity(0.12)], startPoint: .top, endPoint: .bottom),
+                        in: UnevenRoundedRectangle(topLeadingRadius: 18, topTrailingRadius: 18))
+        }
+        .frame(width: row.isMe ? 96 : 88)
+    }
+
+    private static func validAlias(_ value: String) -> Bool {
+        value.range(of: #"^[A-Za-z0-9][A-Za-z0-9_-]{1,22}[A-Za-z0-9]$"#, options: .regularExpression) == value.startIndex..<value.endIndex
+    }
+
+    private func reload() { page = nil; centerOnSelf = true; offset = 0; revision += 1 }
+
+    @MainActor private func load(_ key: Request) async {
+        guard key.active, !busy else { return }
+        do {
+            let response = try await store.communityBoard(scope: scope, period: key.period, offset: key.offset)
+            guard !Task.isCancelled, key == request, !busy else { return }
+            joined = response.joined
+            if response.joined, centerOnSelf, response.meOffset != offset, response.meOffset <= 100_000 {
+                // Fetch the viewer's real page first, rather than leaving them offstage
+                // in large communities or centering on a fabricated “you” point.
+                centerOnSelf = false; page = nil; offset = response.meOffset
+                return
+            }
+            centerOnSelf = false
+            withAnimation(quietMotion ? nil : .easeOut(duration: 0.22)) {
+                page = response.joined ? response : nil
+            }
+            if !response.joined { uncertainLeave = false }
+            message = uncertainLeave ? "Leaving was not confirmed. Your listing is still visible; retry leaving." : nil
+        } catch {
+            guard !Task.isCancelled, key == request, !busy else { return }
+            page = nil
+            message = uncertainLeave ? "Leaving has not been confirmed. Your listing may still be visible." :
+                "Couldn’t load this server’s leaderboard. Your private badges aren’t affected."
+        }
+    }
+
+    @MainActor private func changeMembership(joining: Bool) {
+        guard !busy, !joining || (consent && Self.validAlias(alias)) else { return }
+        busy = true; revision += 1
+        let chosen = alias
+        Task { @MainActor in
+            do {
+                if joining { try await store.joinCommunityBoard(scope: scope, alias: chosen) }
+                else { try await store.leaveCommunityBoard(scope: scope) }
+                joined = joining; uncertainLeave = false; page = nil; message = nil
+                editing = false; consent = false; alias = ""; offset = 0
+                busy = false; reload()
+            } catch {
+                busy = false; page = nil
+                if joining {
+                    // A missing response doesn't prove the join failed. Re-read before claiming privacy.
+                    joined = nil
+                    message = "Joining wasn't confirmed. \(error.localizedDescription) Check your participation before trying again."
+                } else {
+                    uncertainLeave = true
+                    message = "Leaving wasn't confirmed. Your listing may still be visible. Reconnect and retry leaving."
+                }
+            }
+        }
+    }
+}

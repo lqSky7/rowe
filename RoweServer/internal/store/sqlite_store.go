@@ -116,6 +116,14 @@ func (s *SQLiteStore) migrate() error {
 			PRIMARY KEY (user_id, id),
 			FOREIGN KEY (user_id, id) REFERENCES documents(user_id, id) ON DELETE CASCADE
 		);`,
+		`CREATE TABLE IF NOT EXISTS leaderboard_members (
+            user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+            alias TEXT NOT NULL COLLATE NOCASE UNIQUE
+        );`,
+		`CREATE TABLE IF NOT EXISTS leaderboard_days (
+            user_id TEXT NOT NULL REFERENCES leaderboard_members(user_id) ON DELETE CASCADE,
+            day TEXT NOT NULL, PRIMARY KEY(user_id,day)
+        ) WITHOUT ROWID;`,
 		`CREATE TABLE IF NOT EXISTS achievement_ledgers (
 			user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
 			ledger_json TEXT NOT NULL
@@ -841,6 +849,11 @@ func (s *SQLiteStore) UpsertDocumentsBatchWithOptions(_ context.Context, userID 
 		}
 
 		if wroteAny {
+			// Only successfully changed documents count. Empty, identical, conflict-only and
+			// read/poll requests cannot earn activity; a later rollback also rolls back the day.
+			if err := s.recordBoardDayLocked(userID, time.Now()); err != nil {
+				return err
+			}
 			s.txLastMs[userID] = commitMs
 			res.ServerTimeMs = commitMs
 		} else if prevUserMaxMs > 0 {
