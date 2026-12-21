@@ -95,7 +95,7 @@ struct CraftWindowShell: View {
                         }
                     }
                     .animation(
-                        store.settings.reduceAnimations ? .linear(duration: 0.08) : .easeInOut(duration: 0.18),
+                        docFlight.trip != nil && !retained ? nil : .easeInOut(duration: (systemDocumentReduceMotion || store.settings.reduceAnimations) ? 0.08 : 0.18),
                         value: libraryRoute
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)

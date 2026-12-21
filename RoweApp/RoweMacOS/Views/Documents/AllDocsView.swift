@@ -7,6 +7,7 @@ struct AllDocsView: View {
     @Environment(\.documentCardFlight) private var cardFlight
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @State private var viewport = MacDocumentViewport()
+    @State private var layoutAnchorY: CGFloat = 0
     @State private var layoutFocus: String?
     @State private var visibleByStyle: [String: Set<String>] = [:]
     @State private var visibleFocus: String?
@@ -71,6 +72,7 @@ struct AllDocsView: View {
             set: { newStyle in
                 guard newStyle != viewStyle else { return }
                 layoutFocus = currentLayoutAnchor
+                layoutAnchorY = DocumentCardTrip.viewportAnchor(item: layoutFocus.flatMap { origin(for: $0)?.card }, viewport: viewport.clip)
                 withAnimation(systemReduceMotion || store.settings.reduceAnimations ? nil : .spring(duration: 0.32, bounce: 0.09)) {
                     store.updateSettings { $0.allDocsViewStyleRaw = newStyle.rawValue }
                 }
@@ -145,7 +147,8 @@ struct AllDocsView: View {
             topBar(docs: docs)
 
             if docs.isEmpty {
-                emptyState
+                // Empty-state artwork need not even be mounted behind the editor.
+                if cardFlight?.shown == true { Color.clear } else { emptyState }
             } else {
                 ZStack(alignment: .bottom) {
                     ScrollViewReader { reader in
@@ -222,7 +225,7 @@ struct AllDocsView: View {
                         guard let id = layoutFocus else { return }
                         var placement = Transaction()
                         placement.disablesAnimations = true
-                        withTransaction(placement) { reader.scrollTo(id, anchor: .top) }
+                        withTransaction(placement) { reader.scrollTo(id, anchor: UnitPoint(x: 0.5, y: layoutAnchorY)) }
                     }
                     }
 
@@ -303,8 +306,12 @@ struct AllDocsView: View {
                let tapped = origin(for: doc.id),
                let trip = DocumentCardTrip(document: doc.id, tab: store.activeTabId, library: store.currentDestination, locked: doc.isLocked) {
                 let revision = DocumentPreviewRevision(doc)
+                let initialStyle = viewStyle
+                let initialFolderName = doc.folderId.flatMap { id in store.folders.first { $0.id == id }?.name }
                 cardFlight.begin(trip, owner: MacDocumentCardFlight.owner(for: store), tile: preview, tapped: tapped) {
-                    guard let current = store.document(for: doc.id), !current.isLocked, !current.isTrashed,
+                    let currentFolderName = doc.folderId.flatMap { id in store.folders.first { $0.id == id }?.name }
+                    guard viewStyle == initialStyle, currentFolderName == initialFolderName,
+                          let current = store.document(for: doc.id), !current.isLocked, !current.isTrashed,
                           DocumentPreviewRevision(current) == revision,
                           visibleByStyle[viewStyle.rawValue]?.contains(doc.id) == true else { return nil }
                     return origin(for: doc.id)

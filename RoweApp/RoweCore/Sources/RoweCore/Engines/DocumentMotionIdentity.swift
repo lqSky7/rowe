@@ -26,6 +26,15 @@ public struct DocumentCardTrip: Equatable, Sendable {
         activeTab == tab && (route == library || route == .document(document))
     }
 
+    /// ScrollViewReader aligns the same unit point of the item and viewport.
+    /// Solve that equation using the old layout instead of snapping to its top.
+    public static func viewportAnchor(item: CGRect?, viewport: CGRect?) -> CGFloat {
+        guard let item, let viewport, !item.isNull, !viewport.isNull,
+              item.intersects(viewport), item.height > 0, viewport.height - item.height > 1 else { return 0 }
+        let fraction = (item.minY - viewport.minY) / (viewport.height - item.height)
+        return fraction.isFinite ? min(1, max(0, fraction)) : 0
+    }
+
     /// Ordered IDs, not recycled indices: keep the selected/front *visible* item.
     public static func anchor(ordered: [String], visible: Set<String>, selected: Set<String>, recent: String?) -> String? {
         if let recent, visible.contains(recent), ordered.contains(recent) { return recent }

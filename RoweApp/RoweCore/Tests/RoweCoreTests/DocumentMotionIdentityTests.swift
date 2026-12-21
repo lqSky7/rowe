@@ -50,6 +50,16 @@ final class DocumentMotionIdentityTests: XCTestCase {
         XCTAssertNil(DocumentCardTrip(document: "a", tab: "a", library: .document("b"), locked: false))
     }
 
+    func testLayoutRestoresRelativePositionForFrontMiddleBottomAndClippedCards() {
+        let viewport = CGRect(x: 0, y: 80, width: 700, height: 600)
+        for fraction: CGFloat in [0, 0.5, 1] {
+            let tile = CGRect(x: 0, y: viewport.minY + 450 * fraction, width: 120, height: 150)
+            XCTAssertEqual(DocumentCardTrip.viewportAnchor(item: tile, viewport: viewport), fraction, accuracy: 0.00001)
+        }
+        XCTAssertEqual(DocumentCardTrip.viewportAnchor(item: CGRect(x: 0, y: 35, width: 100, height: 180), viewport: viewport), 0)
+        XCTAssertEqual(DocumentCardTrip.viewportAnchor(item: nil, viewport: viewport), 0)
+    }
+
     func testStyleChangesPreserveVisibleIdentityRatherThanRecycledIndex() {
         let visible: Set<String> = ["b", "d"]
         XCTAssertEqual(DocumentCardTrip.anchor(ordered: ["a","d","b"], visible: visible, selected: [], recent: nil), "d")

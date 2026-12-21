@@ -383,6 +383,7 @@ struct IOSCrazyAllDocsStackView: View {
         zoomDirection: CGFloat,
         scrollProxy: ScrollViewProxy
     ) -> some View {
+        let edgeMotionReduced = reduceMotion
         let zoom = activeZoomProgress
         let isOtherDuringZoom = activeZoomDocId != nil && !isZoomTarget
         let cardHeight = baseHeight(for: tier)
@@ -449,7 +450,7 @@ struct IOSCrazyAllDocsStackView: View {
             let bottomScaleX = 1.0 - bottomRatio * 0.04
 
             return content
-                .scaleEffect(reduceMotion ? 1 : topScaleX * bottomScaleX, anchor: .top)
+                .scaleEffect(edgeMotionReduced ? 1 : topScaleX * bottomScaleX, anchor: .top)
                 .opacity(topOpacity)
         }
         .onGeometryChange(for: CGFloat.self) { proxy in
@@ -1340,6 +1341,7 @@ struct IOSCrazyHomeSectionsStackView: View {
         zoomDirection: CGFloat,
         scrollProxy: ScrollViewProxy
     ) -> some View {
+        let edgeMotionReduced = reduceMotion
         let zoom = activeZoomProgress
         let isOtherDuringZoom = activeZoomId != nil && !isZoomTarget
         let cardHeight = baseHeight(for: tier)
@@ -1400,7 +1402,7 @@ struct IOSCrazyHomeSectionsStackView: View {
             let bottomRatio = min(max(bottomDist / 160, 0), 1)
             let bottomScaleX = 1.0 - bottomRatio * 0.04
             return content
-                .scaleEffect(reduceMotion ? 1 : topScaleX * bottomScaleX, anchor: .top)
+                .scaleEffect(edgeMotionReduced ? 1 : topScaleX * bottomScaleX, anchor: .top)
                 .opacity(topOpacity)
         }
         .onGeometryChange(for: CGFloat.self) { proxy in

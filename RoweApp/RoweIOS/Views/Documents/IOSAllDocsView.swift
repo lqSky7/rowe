@@ -33,7 +33,14 @@ private struct ConditionalDraggableModifier: ViewModifier {
 
 struct IOSAllDocsView: View {
     @Environment(\.documentCardLink) private var cardLink
-    @State private var cardScope = UUID()
+    @State private var listSourceScope = UUID()
+    @State private var gridSourceScope = UUID()
+    @State private var waterfallSourceScope = UUID()
+    private var cardScope: UUID {
+        switch displayStyle { case .list: listSourceScope; case .grid: gridSourceScope; case .waterfall: waterfallSourceScope }
+    }
+    @State private var layoutGeometry = IOSDocumentLayoutGeometry()
+    @State private var layoutAnchorY: CGFloat = 0
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @Bindable var store: WorkspaceStore
@@ -407,6 +414,7 @@ struct IOSAllDocsView: View {
                                             Divider().opacity(0.2).padding(.leading, 18)
                                         }
                                         .id(doc.id)
+                                        .modifier(IOSFrontDocumentPosition(id: doc.id, focused: layoutFocus ?? visibleFocus, geometry: layoutGeometry))
                                         .onScrollVisibilityChange(threshold: 0.15) { visible in
                                             if visible { visibleByStyle[style, default: []].insert(doc.id) }
                                             else { visibleByStyle[style]?.remove(doc.id) }
@@ -419,6 +427,7 @@ struct IOSAllDocsView: View {
                                     ForEach(sectionDocs) { doc in
                                         gridCard(doc, in: docs, height: 184)
                                         .id(doc.id)
+                                        .modifier(IOSFrontDocumentPosition(id: doc.id, focused: layoutFocus ?? visibleFocus, geometry: layoutGeometry))
                                         .onScrollVisibilityChange(threshold: 0.15) { visible in
                                             if visible { visibleByStyle[style, default: []].insert(doc.id) }
                                             else { visibleByStyle[style]?.remove(doc.id) }
@@ -432,6 +441,7 @@ struct IOSAllDocsView: View {
                                     ForEach(sectionDocs) { doc in
                                         gridCard(doc, in: docs, height: 220)
                                         .id(doc.id)
+                                        .modifier(IOSFrontDocumentPosition(id: doc.id, focused: layoutFocus ?? visibleFocus, geometry: layoutGeometry))
                                         .onScrollVisibilityChange(threshold: 0.15) { visible in
                                             if visible { visibleByStyle[style, default: []].insert(doc.id) }
                                             else { visibleByStyle[style]?.remove(doc.id) }
@@ -449,11 +459,13 @@ struct IOSAllDocsView: View {
             .padding(.top, 6)
             .padding(.bottom, 100)
         }
+        .coordinateSpace(name: "documentLibraryViewport")
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { layoutGeometry.viewport = CGRect(origin: .zero, size: $0) }
         .onChange(of: displayStyle) { _, _ in
             guard let id = layoutFocus else { return }
             var t = Transaction()
             t.disablesAnimations = true
-            withTransaction(t) { reader.scrollTo(id, anchor: .top) }
+            withTransaction(t) { reader.scrollTo(id, anchor: UnitPoint(x: 0.5, y: layoutAnchorY)) }
         }
         .onScrollPhaseChange { _, phase in if phase == .interacting { layoutFocus = nil } }
         .onChange(of: visibleByStyle[style]) { _, ids in
@@ -498,6 +510,8 @@ struct IOSAllDocsView: View {
                         case .grid: "grid"
                         }
                         layoutFocus = visibleFocus
+                        let oldFrame = layoutGeometry.id == layoutFocus ? layoutGeometry.frame : nil
+                        layoutAnchorY = DocumentCardTrip.viewportAnchor(item: oldFrame, viewport: layoutGeometry.viewport)
                         withAnimation(reduced ? nil : .spring(duration: 0.32, bounce: 0.09)) {
                             store.updateSettings {
                                 $0.crazyAllDocsView = false
@@ -1016,5 +1030,26 @@ struct IOSAllDocsView: View {
             dropTargetDocId = targeted ? doc.id : (dropTargetDocId == doc.id ? nil : dropTargetDocId)
         }
         .contextMenu { documentContextMenu(doc, in: docs) }
+    }
+}
+
+@MainActor private final class IOSDocumentLayoutGeometry {
+    var viewport: CGRect?
+    var id: String?
+    var frame: CGRect?
+}
+
+private struct IOSFrontDocumentPosition: ViewModifier {
+    let id: String
+    let focused: String?
+    let geometry: IOSDocumentLayoutGeometry
+    func body(content: Content) -> some View {
+        // Recording only one tile does not publish a scroll offset to the hierarchy.
+        let track = id == focused
+        content.onGeometryChange(for: CGRect?.self) { proxy in
+            track ? proxy.frame(in: .named("documentLibraryViewport")) : nil
+        } action: { rect in
+            if let rect { geometry.id = id; geometry.frame = rect }
+        }
     }
 }
