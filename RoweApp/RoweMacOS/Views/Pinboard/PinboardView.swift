@@ -910,7 +910,8 @@ private struct MacPinFlight: AnimatableModifier {
     let board: CGSize
     let tile: MacPinMasonryCard
 
-    var animatableData: CGFloat {
+    // Animation interpolates only a value-type scalar, never UI or store state.
+    nonisolated var animatableData: CGFloat {
         get { progress }
         set { progress = newValue }
     }
@@ -920,14 +921,7 @@ private struct MacPinFlight: AnimatableModifier {
             .overlay {
                 if progress < 0.72 {
                     GeometryReader { geo in
-                        let s = origin.scale(for: geo.size)
-                        let mix = min(1, max(0, (progress - 0.12) / 0.6))
-                        tile
-                            .frame(width: origin.card.width, height: origin.card.height)
-                            .scaleEffect(1 / s)
-                            .position(x: geo.size.width / 2 + (origin.card.midX - origin.visible.midX) / s,
-                                      y: geo.size.height / 2 + (origin.card.midY - origin.visible.midY) / s)
-                            .opacity(Double(1 - mix * mix * (3 - 2 * mix)))
+                        MacPinFlightTile(tile: tile, origin: origin, canvas: geo.size, progress: progress)
                     }
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
@@ -935,6 +929,24 @@ private struct MacPinFlight: AnimatableModifier {
             }
             .clipShape(MacPinAperture(origin: origin, progress: progress))
             .modifier(MacPinTravel(origin: origin, board: board, progress: progress))
+    }
+}
+
+private struct MacPinFlightTile: View {
+    let tile: MacPinMasonryCard
+    let origin: PinFlightOrigin
+    let canvas: CGSize
+    let progress: CGFloat
+
+    var body: some View {
+        let scale: CGFloat = 1 / origin.scale(for: canvas)
+        let dx: CGFloat = (origin.card.midX - origin.visible.midX) * scale
+        let dy: CGFloat = (origin.card.midY - origin.visible.midY) * scale
+        let center = CGPoint(x: canvas.width / 2 + dx, y: canvas.height / 2 + dy)
+        let mix: CGFloat = min(1, max(0, (progress - 0.12) / 0.6))
+        let alpha: Double = Double(1 - mix * mix * (3 - 2 * mix))
+        let fitted = tile.frame(width: origin.card.width, height: origin.card.height)
+        return fitted.scaleEffect(scale).position(center).opacity(alpha)
     }
 }
 
