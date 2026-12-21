@@ -176,43 +176,49 @@ public struct PinCachedCGImageView: View {
     public let base64: String
     public let dominantHex: String?
     public var maxPixel: Int = 960
+    public let previewPixel: Int?
     public var contentMode: ContentMode = .fill
 
-    @State private var cgImage: CGImage?
+    @State private var decoded: (key: String, image: CGImage)?
+    private var requestKey: String { "\(attachmentId)-\(maxPixel)" }
 
     public init(
         attachmentId: String,
         base64: String,
         dominantHex: String? = nil,
         maxPixel: Int = 960,
+        previewPixel: Int? = nil,
         contentMode: ContentMode = .fill
     ) {
         self.attachmentId = attachmentId
         self.base64 = base64
         self.dominantHex = dominantHex
         self.maxPixel = maxPixel
+        self.previewPixel = previewPixel
         self.contentMode = contentMode
-        self._cgImage = State(initialValue: PinDecodedImageCache.shared.cachedCGImage(id: attachmentId, maxPixel: maxPixel))
     }
 
     public var body: some View {
+        let cache = PinDecodedImageCache.shared
+        let key = requestKey
+        // The masonry thumbnail is already decoded when opening a pin. Keep it
+        // on screen until its detail decode arrives, never the previous page's photo.
+        let image = (decoded?.key == key ? decoded?.image : nil)
+            ?? cache.cachedCGImage(id: attachmentId, maxPixel: maxPixel)
+            ?? previewPixel.flatMap { cache.cachedCGImage(id: attachmentId, maxPixel: $0) }
         ZStack {
-            if let cgImage {
-                Image(decorative: cgImage, scale: 1.0, orientation: .up)
+            if let image {
+                Image(decorative: image, scale: 1.0, orientation: .up)
                     .resizable()
                     .aspectRatio(contentMode: contentMode)
             } else {
-                Rectangle()
-                    .fill(Color.primary.opacity(0.07))
+                Rectangle().fill(Color.primary.opacity(0.07))
             }
         }
-        .task(id: attachmentId) {
-            if cgImage == nil {
-                cgImage = await PinDecodedImageCache.shared.decodeIfNeeded(
-                    id: attachmentId,
-                    base64: base64,
-                    maxPixel: maxPixel
-                )
+        .task(id: key) {
+            if let result = await cache.decodeIfNeeded(id: attachmentId, base64: base64, maxPixel: maxPixel),
+               !Task.isCancelled {
+                decoded = (key, result)
             }
         }
     }

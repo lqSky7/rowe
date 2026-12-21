@@ -26,10 +26,7 @@ struct IOSHabitCardView: View {
 
     @State private var expansion: IOSHabitExpansionMode = .collapsed
     @State private var noteDraft: String = ""
-    @State private var isHoldingRing: Bool = false
-    @State private var holdProgress: CGFloat = 0
-    @State private var popScale: CGFloat = 1.0
-    @State private var accentFlash: Bool = false
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @FocusState private var isNoteFieldFocused: Bool
 
     private var meta: HabitMetadata {
@@ -49,7 +46,7 @@ struct IOSHabitCardView: View {
     }
 
     private var reduceMotion: Bool {
-        store.settings.reduceAnimations
+        store.settings.reduceAnimations || systemReduceMotion
     }
 
     private var useLiquidGlass: Bool {
@@ -66,9 +63,9 @@ struct IOSHabitCardView: View {
             : .white
     }
 
-    private var morphAnimation: Animation {
+    private var morphAnimation: Animation? {
         reduceMotion
-            ? .easeInOut(duration: 0.16)
+            ? nil
             : .spring(response: 0.36, dampingFraction: 0.84, blendDuration: 0.1)
     }
 
@@ -129,18 +126,11 @@ struct IOSHabitCardView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 15)
 
-            if expansion == .quickNote {
-                quickNoteDrawer
-                    .transition(.asymmetric(
-                        insertion: .opacity.combined(with: .move(edge: .top)).combined(with: .scale(scale: 0.98, anchor: .top)),
-                        removal: .opacity
-                    ))
-            } else if expansion == .expanded {
-                expandedActionDrawer
-                    .transition(.asymmetric(
-                        insertion: .opacity.combined(with: .move(edge: .top)).combined(with: .scale(scale: 0.98, anchor: .top)),
-                        removal: .opacity
-                    ))
+            if expansion != .collapsed {
+                Group {
+                    if expansion == .quickNote { quickNoteDrawer } else { expandedActionDrawer }
+                }
+                .transition(reduceMotion ? .identity : .roweHabitDrawer)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -152,9 +142,12 @@ struct IOSHabitCardView: View {
             isHighlighted: isHighlighted,
             accent: selectedAccent
         ))
-        .scaleEffect(isHoldingRing ? 0.982 : 1.0)
-        .animation(morphAnimation, value: expansion)
-        .animation(.spring(response: 0.24, dampingFraction: 0.8), value: isHoldingRing)
+        .task(id: expansion) {
+            guard expansion == .quickNote else { isNoteFieldFocused = false; return }
+            do { try await Task.sleep(for: .milliseconds(reduceMotion ? 0 : 120)) } catch { return }
+            guard !Task.isCancelled, expansion == .quickNote else { return }
+            isNoteFieldFocused = true
+        }
         .padding(.horizontal, 16)
         .contextMenu {
             Button("Edit Habit", systemImage: "pencil") {
@@ -174,21 +167,6 @@ struct IOSHabitCardView: View {
     private var completionOrb: some View {
         ZStack {
             Circle()
-                .fill(accentFlash ? selectedAccent.opacity(0.45) : (isCompleted ? selectedAccent.opacity(0.20) : Color.clear))
-                .frame(width: 28, height: 28)
-                .blur(radius: 4)
-                .allowsHitTesting(false)
-
-            // Subtle clockwise progress ring while holding
-            Circle()
-                .trim(from: 0, to: holdProgress)
-                .stroke(selectedAccent, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-                .frame(width: 26, height: 26)
-                .opacity(holdProgress > 0.02 ? 1 : 0)
-                .allowsHitTesting(false)
-
-            Circle()
                 .fill(isCompleted ? selectedAccent : Color.clear)
                 .overlay(
                     Circle()
@@ -202,43 +180,29 @@ struct IOSHabitCardView: View {
             if isCompleted {
                 RoweIcon("checkmark", size: 10.5, weight: .bold)
                     .foregroundStyle(checkmarkForeground)
-                    .transition(.scale(scale: 0.45).combined(with: .opacity))
+                    .transition(reduceMotion ? .identity : .opacity)
             }
         }
-        .scaleEffect(popScale)
-        .frame(width: 22, height: 22)
-        // Generous >= 44x44pt hit target without inflating visual layout
-        .padding(11)
+        .frame(width: 44, height: 44)
         .contentShape(Rectangle())
-        .padding(-11)
-        .onTapGesture {
-            triggerTapComplete()
-        }
-        .onLongPressGesture(minimumDuration: 0.38, maximumDistance: 16, pressing: { pressing in
-            if pressing {
-                isHoldingRing = true
-                withAnimation(.easeOut(duration: 0.36)) {
-                    holdProgress = 1.0
-                }
-            } else {
-                isHoldingRing = false
-                withAnimation(.easeOut(duration: 0.14)) {
-                    holdProgress = 0
-                }
-            }
-        }, perform: {
-            isHoldingRing = false
-            holdProgress = 0
-            IOSHaptics.shared.snap()
-            noteDraft = loggedNote
-            withAnimation(morphAnimation) {
-                expansion = .quickNote
-            }
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 140_000_000)
-                isNoteFieldFocused = true
+        .gesture(LongPressGesture(minimumDuration: 0.38).exclusively(before: TapGesture()).onEnded { gesture in
+            switch gesture {
+            case .first: openQuickNote()
+            case .second: triggerTapComplete()
             }
         })
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(isCompleted ? "Mark habit incomplete" : "Complete habit")
+        .accessibilityAction { triggerTapComplete() }
+        .accessibilityAction(named: Text("Add quick note")) { openQuickNote() }
+    }
+
+    private func openQuickNote() {
+        guard expansion != .quickNote else { return }
+        IOSHaptics.shared.snap()
+        noteDraft = loggedNote
+        withAnimation(morphAnimation) { expansion = .quickNote }
     }
 
     private var quickNoteDrawer: some View {
@@ -341,38 +305,15 @@ struct IOSHabitCardView: View {
     }
 
     private func triggerTapComplete() {
-        let willComplete = !isCompleted
-        withAnimation(.spring(response: 0.16, dampingFraction: 0.56)) {
-            popScale = 1.16
-        }
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 120_000_000)
-            withAnimation(.spring(response: 0.24, dampingFraction: 0.74)) {
-                popScale = 1.0
-            }
-        }
-        if willComplete {
-            IOSHaptics.shared.taskComplete()
-            withAnimation(.easeOut(duration: 0.08)) { accentFlash = true }
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 340_000_000)
-                withAnimation(.easeInOut(duration: 0.24)) { accentFlash = false }
-            }
-        } else {
-            IOSHaptics.shared.tap()
-        }
+        if !isCompleted { IOSHaptics.shared.taskComplete() } else { IOSHaptics.shared.tap() }
         onToggleComplete()
     }
 
     private func saveQuickNoteAndComplete() {
+        guard expansion == .quickNote else { return }
         let trimmed = noteDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         isNoteFieldFocused = false
-        IOSHaptics.shared.taskComplete()
-        withAnimation(.easeOut(duration: 0.08)) { accentFlash = true }
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 340_000_000)
-            withAnimation(.easeInOut(duration: 0.24)) { accentFlash = false }
-        }
+        if !isCompleted { IOSHaptics.shared.taskComplete() } else { IOSHaptics.shared.tap() }
         withAnimation(morphAnimation) {
             expansion = .collapsed
         }

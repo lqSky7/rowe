@@ -646,7 +646,8 @@ struct BlockRowView: View, Equatable {
         case .todo:
             TaskCheckboxControl(
                 state: block.task?.state ?? .pending,
-                prefersDarkCheckmark: prefersDarkCheckmark
+                prefersDarkCheckmark: prefersDarkCheckmark,
+                reduceMotion: store.settings.reduceAnimations
             ) { newState in
                 store.setTaskState(docId: documentId, blockId: block.id, state: newState)
             }

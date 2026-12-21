@@ -2,6 +2,7 @@ import SwiftUI
 import RoweCore
 
 struct ClassesView: View {
+    @RoweMacReducedMotion private var macMotionReduced
     @Bindable var store: WorkspaceStore
     @State private var searchText: String = ""
     @State private var isSearchExpanded: Bool = false
@@ -68,7 +69,7 @@ struct ClassesView: View {
                 }
 
                 GlassCircleButton(systemImage: "magnifyingglass", helpText: "Filter Classes") {
-                    withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                    withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
                         isSearchExpanded.toggle()
                     }
                 }
@@ -77,7 +78,7 @@ struct ClassesView: View {
             .padding(.trailing, 20)
             .padding(.top, 14)
             .padding(.bottom, 10)
-            .animation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations), value: store.isLeftSidebarVisible)
+            .animation(CraftTheme.craftSpring(reduceMotion: macMotionReduced), value: store.isLeftSidebarVisible)
 
             if classes.isEmpty {
                 VStack {
@@ -89,7 +90,7 @@ struct ClassesView: View {
                             subtitleHeadline: "Try another course or code.",
                             message: "Nothing in Classes matched \"\(searchText)\".",
                             actionTitle: "Clear Filter",
-                            isPaused: store.settings.reduceAnimations
+                            isPaused: macMotionReduced
                         ) {
                             searchText = ""
                         }
@@ -100,7 +101,7 @@ struct ClassesView: View {
                             subtitleHeadline: "Start your first course.",
                             message: "Each class is a living notebook that adds a fresh dated page every day you open it.",
                             actionTitle: "New Class",
-                            isPaused: store.settings.reduceAnimations
+                            isPaused: macMotionReduced
                         ) {
                             showNewClassSheet = true
                         }

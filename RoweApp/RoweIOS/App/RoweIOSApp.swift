@@ -9,6 +9,7 @@ struct RoweIOSApp: App {
     var body: some Scene {
         WindowGroup {
             IOSRootShellView(store: store)
+                .modifier(RoweMascotActivityScope(store: store))
                 .onAppear {
                     if store.focusBehavior.isEnabled {
                         IOSFocusManager.shared.configure(with: store)

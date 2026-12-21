@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 import RoweCore
 
 struct WorkspaceSidebarView: View {
+    @RoweMacReducedMotion private var macMotionReduced
     @Bindable var store: WorkspaceStore
     var flightCoordinator: MacTaskFlightCoordinator? = nil
     @State private var isCreatingFolder = false
@@ -35,7 +36,7 @@ struct WorkspaceSidebarView: View {
             HStack(spacing: 6) {
                 Spacer()
                 GlassCircleButton(systemImage: "sidebar.left", helpText: "Hide Sidebar (⌘[)", size: 32) {
-                    withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                    withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
                         store.toggleLeftSidebar()
                     }
                 }
@@ -106,22 +107,12 @@ struct WorkspaceSidebarView: View {
                     sidebarActionRow(title: "Tasks", icon: "checkmark.circle", isSelected: store.currentDestination == .tasks) {
                         store.navigate(to: .tasks)
                     }
-                    .onGeometryChange(for: CGRect.self) { proxy in
-                        proxy.frame(in: .named("macWindowSpace"))
-                    } action: { frame in
-                        if store.settings.hideCalendarTab {
-                            flightCoordinator?.reportCalendarNavFrame(frame)
-                        }
-                    }
+                    .macFlightAnchor(store.settings.hideCalendarTab ? .navigation : nil)
                     if !store.settings.hideCalendarTab {
                         sidebarActionRow(title: "Calendar", icon: "calendar", isSelected: store.currentDestination == .calendar) {
                             store.navigate(to: .calendar)
                         }
-                        .onGeometryChange(for: CGRect.self) { proxy in
-                            proxy.frame(in: .named("macWindowSpace"))
-                        } action: { frame in
-                            flightCoordinator?.reportCalendarNavFrame(frame)
-                        }
+                        .macFlightAnchor(.navigation)
                     }
 
                     Divider()
@@ -129,6 +120,13 @@ struct WorkspaceSidebarView: View {
                         .padding(.vertical, 6)
                         .padding(.horizontal, 8)
 
+                    sidebarActionRow(
+                        title: "Achievements", icon: "rosette",
+                        isSelected: store.currentDestination == .settings && store.selectedSettingsSectionId == SettingsCategory.achievements.rawValue
+                    ) {
+                        store.selectedSettingsSectionId = SettingsCategory.achievements.rawValue
+                        store.navigate(to: .settings)
+                    }
                     sidebarActionRow(title: "Connections", icon: "cloud", isSelected: store.currentDestination == .connections) {
                         store.navigate(to: .connections)
                     }
@@ -199,7 +197,7 @@ struct WorkspaceSidebarView: View {
                         sectionHeader("Folders", type: .folders, isCollapsed: foldersSection.isCollapsed)
                         Spacer()
                         GlassCircleButton(systemImage: "plus", helpText: "New Folder", size: 22, iconSize: 10) {
-                            withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                            withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
                                 isCreatingFolder.toggle()
                             }
                         }
@@ -301,8 +299,9 @@ struct WorkspaceSidebarView: View {
                 }
                 .padding(.horizontal, 8)
                 .padding(.bottom, 12)
-                .animation(RoweMotion.pillGlide(reduceMotion: store.settings.reduceAnimations), value: store.currentDestination)
+                .animation(RoweMotion.pillGlide(reduceMotion: macMotionReduced), value: store.currentDestination)
             }
+            .macFlightAnchor(.sidebarViewport)
 
             Divider().opacity(0.28).padding(.horizontal, 14)
 
@@ -377,7 +376,7 @@ struct WorkspaceSidebarView: View {
             .help(store.isSignedIn ? "Signed in (\(store.authSession?.user.email ?? ""))" : "Sign In / Space Settings")
             .onTapGesture {
                 HapticsManager.shared.tap()
-                withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
                     if store.isSignedIn {
                         store.selectedSettingsSectionId = SettingsCategory.account.rawValue
                         store.navigate(to: .settings)
@@ -398,8 +397,9 @@ struct WorkspaceSidebarView: View {
                     plushTransition: store.settings.mascotPlushTransition,
                     color: mascotColor,
                     size: 36,
-                    reducedMotion: store.settings.reduceAnimations,
-                    interactive: true
+                    reducedMotion: macMotionReduced,
+                    interactive: true,
+                    companionReaction: reaction
                 ) {
                     HapticsManager.shared.tap()
                     _ = RoweMascotReactionBus.shared.reactSidebarTap()
@@ -459,7 +459,7 @@ struct WorkspaceSidebarView: View {
     private func sectionHeader(_ title: String, type: SidebarSectionType, isCollapsed: Bool) -> some View {
         Button {
             HapticsManager.shared.toggle()
-            withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+            withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
                 store.toggleSidebarSection(type)
             }
         } label: {
@@ -471,7 +471,7 @@ struct WorkspaceSidebarView: View {
                 RoweIcon("chevron.right", size: 9.5, weight: .semibold)
                     .foregroundStyle(.tertiary)
                     .rotationEffect(.degrees(isCollapsed ? 0 : 90))
-                    .animation(RoweMotion.pillGlide(reduceMotion: store.settings.reduceAnimations), value: isCollapsed)
+                    .animation(RoweMotion.pillGlide(reduceMotion: macMotionReduced), value: isCollapsed)
             }
             .padding(.horizontal, 10)
             .padding(.top, 14)
@@ -493,7 +493,7 @@ struct WorkspaceSidebarView: View {
     ) -> some View {
         let id = rowId ?? title
         let isHovered = hoveredRowId == id
-        let reduceMotion = store.settings.reduceAnimations
+        let reduceMotion = macMotionReduced
         return Button {
             HapticsManager.shared.tap()
             action()
@@ -560,7 +560,7 @@ struct WorkspaceSidebarView: View {
         let isSelected = store.currentDestination == .folder(folder.id)
         let isDropTarget = dropHighlightTarget == "folder:\(folder.id)"
         let isHovered = hoveredRowId == rowId
-        let reduceMotion = store.settings.reduceAnimations
+        let reduceMotion = macMotionReduced
         return Button {
             HapticsManager.shared.tap()
             store.navigate(to: .folder(folder.id))
@@ -629,7 +629,7 @@ struct WorkspaceSidebarView: View {
         let isTrashDrop = dropHighlightTarget == "trash"
         let isTrashSelected = store.currentDestination == .trash
         let trashedCount = store.documents.filter(\.isTrashed).count
-        let reduceMotion = store.settings.reduceAnimations
+        let reduceMotion = macMotionReduced
         return HStack(spacing: 12) {
             Button {
                 HapticsManager.shared.tap()

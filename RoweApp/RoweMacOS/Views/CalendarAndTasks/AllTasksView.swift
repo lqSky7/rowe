@@ -2,6 +2,7 @@ import SwiftUI
 import RoweCore
 
 struct AllTasksView: View {
+    @RoweMacReducedMotion private var macMotionReduced
     @Environment(\.colorScheme) private var colorScheme
     @Bindable var store: WorkspaceStore
     var flightCoordinator: MacTaskFlightCoordinator? = nil
@@ -71,7 +72,7 @@ struct AllTasksView: View {
                     title: "Tasks",
                     subtitle: headerSubtitle,
                     isSidebarVisible: store.isLeftSidebarVisible,
-                    reduceMotion: store.settings.reduceAnimations
+                    reduceMotion: macMotionReduced
                 ) {
                     LiquidGlassSegmentedControl(
                         items: TaskScopeFilter.allCases,
@@ -103,7 +104,7 @@ struct AllTasksView: View {
                     .buttonStyle(.plain)
 
                     GlassPillButton("Add Habit", systemImage: "repeat.circle") {
-                        withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                        withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
                             store.activeHabitEditor = .create
                         }
                     }
@@ -124,11 +125,11 @@ struct AllTasksView: View {
                                 ? "Check off tasks across your workspace to build your logbook."
                                 : "Capture a quick task to keep your day moving.",
                             actionTitle: scope == .logbook ? "View Active Tasks" : "Add Task",
-                            isPaused: store.settings.reduceAnimations
+                            isPaused: macMotionReduced
                         ) {
                             HapticsManager.shared.tap()
                             if scope == .logbook {
-                                withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                                withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
                                     scope = .active
                                 }
                             } else {
@@ -156,22 +157,22 @@ struct AllTasksView: View {
                                                 day: todayDate,
                                                 isHighlighted: store.highlightedHabitId == habitDoc.id,
                                                 onToggleComplete: {
-                                                    withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                                                    withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
                                                         store.toggleHabitCompletion(id: habitDoc.id, on: todayDate)
                                                     }
                                                 },
                                                 onCompleteWithNote: { note in
-                                                    withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                                                    withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
                                                         store.setHabitLog(id: habitDoc.id, on: todayDate, isCompleted: true, note: note)
                                                     }
                                                 },
                                                 onEdit: {
-                                                    withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                                                    withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
                                                         store.activeHabitEditor = .edit(habitDoc.id)
                                                     }
                                                 },
                                                 onDelete: {
-                                                    withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                                                    withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
                                                         store.deleteHabit(id: habitDoc.id)
                                                     }
                                                 }
@@ -218,16 +219,13 @@ struct AllTasksView: View {
                                                 TaskCheckboxControl(
                                                     state: state,
                                                     prefersDarkCheckmark: isTeams ? false : store.settings.accentColor.prefersDarkForeground(isDark: colorScheme == .dark),
-                                                    accentOverride: showPinnedHighlight ? pinAccent : nil
+                                                    accentOverride: showPinnedHighlight ? pinAccent : nil,
+                                                    reduceMotion: store.settings.reduceAnimations
                                                 ) { newState in
                                                     handleTaskStateChange(item: item, newState: newState)
                                                 }
                                                 .opacity(hideCheckboxForFlight ? 0 : 1)
-                                                .onGeometryChange(for: CGRect.self) { proxy in
-                                                    proxy.frame(in: .named("macWindowSpace"))
-                                                } action: { frame in
-                                                    flightCoordinator?.reportCheckboxFrame(frame, for: item.block.id)
-                                                }
+                                                .macFlightAnchor(.checkbox(item.block.id))
 
                                                 if isTeams {
                                                     RoweTeamsIcon(size: 15)
@@ -240,7 +238,7 @@ struct AllTasksView: View {
                                                             isStruck: state != .pending && store.settings.completedTaskStyle == .strikethrough,
                                                             font: .system(size: 14, weight: showPinnedHighlight ? .semibold : .regular),
                                                             lineLimit: 1,
-                                                            reduceMotion: store.settings.reduceAnimations
+                                                            reduceMotion: macMotionReduced
                                                         )
                                                         if item.block.task?.source == .craft {
                                                             Text("Craft")
@@ -326,7 +324,7 @@ struct AllTasksView: View {
                                             .contextMenu {
                                                 Button {
                                                     HapticsManager.shared.tap()
-                                                    withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                                                    withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
                                                         store.setTaskPinned(docId: item.documentId, blockId: item.block.id, isPinned: !isEffectivelyPinned)
                                                     }
                                                 } label: {
@@ -385,8 +383,14 @@ struct AllTasksView: View {
                         .frame(maxWidth: 920)
                         .frame(maxWidth: .infinity)
                     }
+                    .macFlightAnchor(.tasksViewport)
                 }
             }
+        }
+        .onDisappear {
+            for timer in lingerTimers.values { timer.cancel() }
+            lingerTimers.removeAll()
+            lingeringTaskIds.removeAll()
         }
         .onChange(of: scope) { _, _ in
             visibleTaskLimit = 150
@@ -410,7 +414,7 @@ struct AllTasksView: View {
         lingerTimers[id] = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 3_000_000_000)
             guard !Task.isCancelled else { return }
-            _ = withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+            _ = withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
                 lingeringTaskIds.remove(id)
             }
             lingerTimers.removeValue(forKey: id)

@@ -16,12 +16,15 @@ enum MacPinMediaFilter: String, CaseIterable, Identifiable {
 
 struct PinboardView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Bindable var store: WorkspaceStore
 
     @State private var selectedFilter: MacPinMediaFilter = .all
     @State private var selectedTag: String? = nil
     @State private var searchText: String = ""
     @State private var activeDetailPinId: String? = nil
+    @State private var hiddenSourceID: String?
+    @State private var presentationGeneration = 0
     @State private var isDropTargeted: Bool = false
     @State private var keyMonitor: Any? = nil
 
@@ -36,6 +39,11 @@ struct PinboardView: View {
     @State private var batchTagDraft: String = ""
     @State private var batchCopyConfirmed: Bool = false
     @State private var recentlyDeletedPinIds: [String] = []
+
+    private var reduceDetailMotion: Bool { systemReduceMotion || store.settings.reduceAnimations }
+    private var detailSpring: Animation {
+        reduceDetailMotion ? .easeOut(duration: 0.14) : .spring(response: 0.42, dampingFraction: 0.84)
+    }
 
     private var isDark: Bool { colorScheme == .dark }
 
@@ -132,7 +140,7 @@ struct PinboardView: View {
                                                 isSelected: isPicked,
                                                 resolvedAccent: resolvedAccent,
                                                 onAccentForeground: onAccentForeground,
-                                                reduceMotion: store.settings.reduceAnimations,
+                                                reduceMotion: reduceDetailMotion,
                                                 onTap: {
                                                     handlePinClick(doc, in: pins)
                                                 },
@@ -154,6 +162,10 @@ struct PinboardView: View {
                                                 }
                                             )
                                             .equatable()
+                                            .opacity(hiddenSourceID == doc.id ? 0 : 1)
+                                            .anchorPreference(key: MacPinAnchors.self, value: .bounds) { anchor in
+                                                MacPinAnchorValues(cards: [doc.id: anchor])
+                                            }
                                             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("pinboardCanvas")) } action: { rect in
                                                 pinFrames[doc.id] = rect
                                             }
@@ -164,7 +176,7 @@ struct PinboardView: View {
                                 .padding(.top, 14)
                                 .padding(.bottom, 120)
                                 .animation(
-                                    store.settings.reduceAnimations ? .easeInOut(duration: 0.14) : .spring(response: 0.40, dampingFraction: 0.82),
+                                    reduceDetailMotion ? .easeInOut(duration: 0.14) : .spring(response: 0.40, dampingFraction: 0.82),
                                     value: layoutAnimationKey
                                 )
 
@@ -213,7 +225,10 @@ struct PinboardView: View {
                             )
                         }
                     }
+                    .transformAnchorPreference(key: MacPinAnchors.self, value: .bounds) { $0.viewport = $1 }
                 }
+                .allowsHitTesting(activeDetailPinId == nil && hiddenSourceID == nil)
+                .accessibilityHidden(activeDetailPinId != nil)
 
                 // Bottom Floating Batch Action Dock or Undo Banner
                 VStack {
@@ -228,14 +243,14 @@ struct PinboardView: View {
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                 }
-                .animation(.spring(response: 0.30, dampingFraction: 0.84), value: !selectedPinIds.isEmpty)
+                .animation(reduceDetailMotion ? nil : .spring(response: 0.30, dampingFraction: 0.84), value: !selectedPinIds.isEmpty)
 
                 // Clean Task-Style Centered Pin Composer Popover
                 if store.isPinComposerPresented {
                     Color.black.opacity(0.2)
                         .ignoresSafeArea()
                         .onTapGesture {
-                            withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                            withAnimation(CraftTheme.craftSpring(reduceMotion: reduceDetailMotion)) {
                                 store.isPinComposerPresented = false
                             }
                         }
@@ -246,7 +261,7 @@ struct PinboardView: View {
                         resolvedAccent: resolvedAccent,
                         onAccentForeground: onAccentForeground,
                         onClose: {
-                            withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                            withAnimation(CraftTheme.craftSpring(reduceMotion: reduceDetailMotion)) {
                                 store.isPinComposerPresented = false
                             }
                         }
@@ -256,30 +271,43 @@ struct PinboardView: View {
                     .transition(.roweUnblur)
                 }
 
-                // Sculptural Frosted-Glass Pin Detail Modal
-                if let id = activeDetailPinId,
-                   let doc = store.documents.first(where: { $0.id == id && $0.isPinboardItem }) {
-                    Color.black.opacity(isDark ? 0.38 : 0.20)
-                        .ignoresSafeArea()
-                        .onTapGesture {
-                            closeDetailModal()
-                        }
-                        .transition(.opacity)
+            }
+            // Resolve anchors in the overlay's coordinate space: unlike marquee rects,
+            // these account for scroll offset, window resizing and masonry reflow.
+            .overlayPreferenceValue(MacPinAnchors.self) { anchors in
+                GeometryReader { board in
+                    ZStack {
+                        if let id = activeDetailPinId,
+                           let doc = store.documents.first(where: { $0.id == id && $0.isPinboardItem }),
+                           let pin = doc.pinMetadata {
+                            let viewport = anchors.viewport.map { board[$0] } ?? CGRect(origin: .zero, size: board.size)
+                            let origin = anchors.cards[id].flatMap { PinFlightOrigin(card: board[$0], viewport: viewport) }
+                            Color.black.opacity(isDark ? 0.38 : 0.20)
+                                .ignoresSafeArea()
+                                .onTapGesture { closeDetailModal() }
+                                .transition(.opacity)
 
-                    MacPinDetailModal(
-                        store: store,
-                        doc: doc,
-                        resolvedAccent: resolvedAccent,
-                        onAccentForeground: onAccentForeground,
-                        onDeleted: {
-                            closeDetailModal()
-                            showUndoToast(for: [id])
-                        },
-                        onClose: closeDetailModal
-                    )
-                    .padding(28)
-                    .transition(.roweConvergeUnblur)
+                            MacPinDetailModal(
+                                store: store,
+                                doc: doc,
+                                resolvedAccent: resolvedAccent,
+                                onAccentForeground: onAccentForeground,
+                                onDeleted: {
+                                    closeDetailModal()
+                                    showUndoToast(for: [id])
+                                },
+                                onClose: closeDetailModal
+                            )
+                            .id(id)
+                            .shadow(color: .black.opacity(isDark ? 0.40 : 0.16), radius: 26, y: 12)
+                            .transition(pinFlight(origin: origin, board: board.size, doc: doc, pin: pin))
+                            .accessibilityAddTraits(.isModal)
+                            .zIndex(1)
+                        }
+                    }
+                    .frame(width: board.size.width, height: board.size.height)
                 }
+                .allowsHitTesting(activeDetailPinId != nil)
             }
             .overlay {
                 if isDropTargeted {
@@ -299,20 +327,22 @@ struct PinboardView: View {
             installBoardKeyMonitor()
             store.backfillIncompleteLinkPreviewsIfNeeded()
             if let highlight = store.highlightedPinId {
-                withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
-                    activeDetailPinId = highlight
-                }
+                presentDetail(highlight)
                 store.highlightedPinId = nil
             }
         }
         .onDisappear {
             removeBoardKeyMonitor()
+            presentationGeneration += 1
+            hiddenSourceID = nil
+            activeDetailPinId = nil
+        }
+        .onChange(of: activeDetailPinId.map { id in allPins.contains { $0.id == id } }) { _, exists in
+            if exists == false { closeDetailModal() }
         }
         .onChange(of: store.highlightedPinId) { _, newId in
             if let newId {
-                withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
-                    activeDetailPinId = newId
-                }
+                presentDetail(newId)
                 store.highlightedPinId = nil
             }
         }
@@ -344,9 +374,7 @@ struct PinboardView: View {
             return
         }
         selectionAnchorPinId = doc.id
-        withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
-            activeDetailPinId = doc.id
-        }
+        presentDetail(doc.id)
     }
 
     private func toggleSelection(_ id: String) {
@@ -359,7 +387,7 @@ struct PinboardView: View {
     }
 
     private func exitSelectionMode() {
-        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+        withAnimation(reduceDetailMotion ? nil : .spring(response: 0.28, dampingFraction: 0.84)) {
             selectedPinIds.removeAll()
             selectionAnchorPinId = nil
             showBatchTagField = false
@@ -367,10 +395,37 @@ struct PinboardView: View {
         }
     }
 
+    private func presentDetail(_ id: String) {
+        guard activeDetailPinId != id else { return }
+        presentationGeneration += 1
+        hiddenSourceID = reduceDetailMotion ? nil : id
+        withAnimation(detailSpring) { activeDetailPinId = id }
+    }
+
     private func closeDetailModal() {
-        withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+        guard activeDetailPinId != nil else { return }
+        let generation = presentationGeneration
+        withAnimation(detailSpring, completionCriteria: .removed) {
             activeDetailPinId = nil
+        } completion: {
+            // A later open shouldn't unhide the new card when the old flight ends.
+            if generation == presentationGeneration, activeDetailPinId == nil {
+                hiddenSourceID = nil
+            }
         }
+    }
+
+    private func pinFlight(origin: PinFlightOrigin?, board: CGSize, doc: RoweDocument, pin: PinMetadata) -> AnyTransition {
+        guard !reduceDetailMotion, let origin else { return .opacity }
+        let tile = MacPinMasonryCard(
+            doc: doc, pin: pin, isHighlighted: false, isSelecting: false, isSelected: false,
+            resolvedAccent: resolvedAccent, onAccentForeground: onAccentForeground, reduceMotion: true,
+            onTap: {}, onToggleSelect: {}, onConvertToDoc: {}, onRefreshPreview: {}, onDelete: {}
+        )
+        return .modifier(
+            active: MacPinFlight(progress: 0, origin: origin, board: board, tile: tile),
+            identity: MacPinFlight(progress: 1, origin: origin, board: board, tile: tile)
+        )
     }
 
     private func adaptiveColumns(for width: CGFloat) -> Int {
@@ -408,7 +463,7 @@ struct PinboardView: View {
             .roweGlassCapsule(interactive: true)
 
             GlassPillButton("Add Pin", systemImage: "plus", tint: resolvedAccent) {
-                withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                withAnimation(CraftTheme.craftSpring(reduceMotion: reduceDetailMotion)) {
                     store.isPinComposerPresented = true
                 }
             }
@@ -494,7 +549,7 @@ struct PinboardView: View {
                     tint: showBatchTagField ? resolvedAccent : .primary
                 ) {
                     HapticsManager.shared.tap()
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                    withAnimation(reduceDetailMotion ? nil : .spring(response: 0.28, dampingFraction: 0.84)) {
                         showBatchTagField.toggle()
                     }
                 }
@@ -558,7 +613,7 @@ struct PinboardView: View {
         HapticsManager.shared.tap()
         store.addPinTag(ids: selectedPinIds, tag: cleaned)
         batchTagDraft = ""
-        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+        withAnimation(reduceDetailMotion ? nil : .spring(response: 0.28, dampingFraction: 0.84)) {
             showBatchTagField = false
         }
     }
@@ -613,7 +668,7 @@ struct PinboardView: View {
     }
 
     private func showUndoToast(for pinIds: [String]) {
-        withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
+        withAnimation(reduceDetailMotion ? nil : .spring(response: 0.30, dampingFraction: 0.84)) {
             recentlyDeletedPinIds = pinIds
         }
         Task { @MainActor in
@@ -642,7 +697,7 @@ struct PinboardView: View {
                             let isActive = selectedTag == entry.tag
                             Button {
                                 HapticsManager.shared.toggle()
-                                withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                                withAnimation(reduceDetailMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82)) {
                                     selectedTag = isActive ? nil : entry.tag
                                 }
                             } label: {
@@ -682,7 +737,7 @@ struct PinboardView: View {
                 subtitleHeadline: "Try clearing a filter or tag.",
                 message: "Nothing on your Pinboard matched the active filter.",
                 actionTitle: "Reset Filters",
-                isPaused: store.settings.reduceAnimations
+                isPaused: reduceDetailMotion
             ) {
                 selectedFilter = .all
                 selectedTag = nil
@@ -695,9 +750,9 @@ struct PinboardView: View {
                 subtitleHeadline: "Click or drag up the bottom bubble to pin.",
                 message: "Drop images, paste (⌘V), or type a quick thought. Everything auto-tags on device and stays searchable.",
                 actionTitle: "Open Pin Bubble",
-                isPaused: store.settings.reduceAnimations
+                isPaused: reduceDetailMotion
             ) {
-                withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                withAnimation(CraftTheme.craftSpring(reduceMotion: reduceDetailMotion)) {
                     store.isPinComposerPresented = true
                 }
             }
@@ -763,7 +818,7 @@ struct PinboardView: View {
                     return nil
                 }
                 if store.isPinComposerPresented {
-                    withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                    withAnimation(CraftTheme.craftSpring(reduceMotion: reduceDetailMotion)) {
                         store.isPinComposerPresented = false
                     }
                     return nil
@@ -790,7 +845,7 @@ struct PinboardView: View {
                 return nil
             }
             if mods == .command && key == "n" && !store.isPinComposerPresented && activeDetailPinId == nil {
-                withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                withAnimation(CraftTheme.craftSpring(reduceMotion: reduceDetailMotion)) {
                     store.isPinComposerPresented = true
                 }
                 return nil
@@ -827,6 +882,93 @@ struct PinboardView: View {
             return true
         }
         return false
+    }
+}
+
+// MARK: - Connected pin presentation
+
+private struct MacPinAnchorValues {
+    var cards: [String: Anchor<CGRect>] = [:]
+    var viewport: Anchor<CGRect>?
+}
+
+private enum MacPinAnchors: PreferenceKey {
+    static var defaultValue: MacPinAnchorValues { MacPinAnchorValues() }
+    static func reduce(value: inout MacPinAnchorValues, nextValue: () -> MacPinAnchorValues) {
+        let next = nextValue()
+        value.cards.merge(next.cards) { _, latest in latest }
+        value.viewport = next.viewport ?? value.viewport
+    }
+}
+
+/// One reversible spring drives travel, clipping and the hand-off. Layout the card
+/// and the detail once at their own sizes instead of animating the layout proposal
+/// (which rewraps text, recalculates media sizes, and makes the image rubber-band).
+private struct MacPinFlight: AnimatableModifier {
+    var progress: CGFloat
+    let origin: PinFlightOrigin
+    let board: CGSize
+    let tile: MacPinMasonryCard
+
+    // Animation interpolates only a value-type scalar, never UI or store state.
+    nonisolated var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                if progress < 0.72 {
+                    GeometryReader { geo in
+                        MacPinFlightTile(tile: tile, origin: origin, canvas: geo.size, progress: progress)
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+            }
+            .clipShape(MacPinAperture(origin: origin, progress: progress))
+            .modifier(MacPinTravel(origin: origin, board: board, progress: progress))
+    }
+}
+
+private struct MacPinFlightTile: View {
+    let tile: MacPinMasonryCard
+    let origin: PinFlightOrigin
+    let canvas: CGSize
+    let progress: CGFloat
+
+    var body: some View {
+        let scale: CGFloat = 1 / origin.scale(for: canvas)
+        let dx: CGFloat = (origin.card.midX - origin.visible.midX) * scale
+        let dy: CGFloat = (origin.card.midY - origin.visible.midY) * scale
+        let center = CGPoint(x: canvas.width / 2 + dx, y: canvas.height / 2 + dy)
+        let mix: CGFloat = min(1, max(0, (progress - 0.12) / 0.6))
+        let alpha: Double = Double(1 - mix * mix * (3 - 2 * mix))
+        let fitted = tile.frame(width: origin.card.width, height: origin.card.height)
+        return fitted.scaleEffect(scale).position(center).opacity(alpha)
+    }
+}
+
+private struct MacPinAperture: Shape {
+    let origin: PinFlightOrigin
+    let progress: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        let aperture = origin.aperture(in: rect, progress: progress)
+        return RoundedRectangle(cornerRadius: aperture.radius, style: .continuous).path(in: aperture.rect)
+    }
+}
+
+private struct MacPinTravel: GeometryEffect {
+    let origin: PinFlightOrigin
+    let board: CGSize
+    let progress: CGFloat
+
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        let pose = origin.pose(for: size, in: board, progress: progress)
+        return ProjectionTransform(CGAffineTransform(a: pose.scale, b: 0, c: 0, d: pose.scale,
+                                                     tx: pose.translation.x, ty: pose.translation.y))
     }
 }
 
@@ -995,9 +1137,9 @@ private struct MacPinMasonryCard: View, Equatable {
             }
         }
         .shadow(color: .black.opacity(isHovered ? 0.16 : 0.06), radius: isHovered ? 14 : 6, y: isHovered ? 5 : 2)
-        .scaleEffect(isSelected ? 0.985 : (isHovered ? 1.01 : 1.0))
+        .scaleEffect(reduceMotion ? 1 : (isSelected ? 0.985 : (isHovered ? 1.01 : 1.0)))
         .animation(.easeOut(duration: 0.14), value: isHovered)
-        .animation(.spring(response: 0.24, dampingFraction: 0.82), value: isSelected)
+        .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.82), value: isSelected)
         .animation(reduceMotion ? .easeInOut(duration: 0.16) : .spring(response: 0.42, dampingFraction: 0.80), value: pin.effectiveTags)
         .onHover { isHovered = $0 }
         .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -1100,6 +1242,18 @@ private struct MacPinDetailModal: View {
     @State private var noteCopiedFeedback: Bool = false
     @State private var ocrState: MacPinOCRCopyState = .idle
     @FocusState private var tagFieldFocused: Bool
+
+    init(store: WorkspaceStore, doc: RoweDocument, resolvedAccent: Color, onAccentForeground: Color,
+         onDeleted: @escaping () -> Void, onClose: @escaping () -> Void) {
+        self.store = store
+        self.doc = doc
+        self.resolvedAccent = resolvedAccent
+        self.onAccentForeground = onAccentForeground
+        self.onDeleted = onDeleted
+        self.onClose = onClose
+        // Lay out the note at its actual height on the very first frame.
+        _noteDraft = State(initialValue: doc.pinMetadata?.text ?? "")
+    }
 
     private var isDark: Bool { colorScheme == .dark }
 
@@ -1210,11 +1364,6 @@ private struct MacPinDetailModal: View {
         .frame(width: hasPhotos ? 520 : (livePin?.link?.previewImageBase64 != nil ? 500 : (livePin?.link?.hasRichPreview == true ? 480 : 440)))
         .fixedSize(horizontal: false, vertical: true)
         .roweGlassRoundedRect(radius: 28, interactive: false)
-        .shadow(color: .black.opacity(isDark ? 0.50 : 0.18), radius: 34, y: 14)
-        .onAppear {
-            noteDraft = livePin?.text ?? ""
-            currentPhotoIndex = 0
-        }
     }
 
     private func photoHeroStage(_ attachments: [PinMediaAttachment]) -> some View {
@@ -1226,9 +1375,12 @@ private struct MacPinDetailModal: View {
                 base64: currentAtt.imageBase64,
                 dominantHex: currentAtt.dominantHex,
                 maxPixel: 1280,
+                previewPixel: 720,
                 contentMode: .fit
             )
-            .frame(maxWidth: .infinity, maxHeight: 300)
+            .frame(maxWidth: .infinity)
+            // The decoded image and its placeholder must have the same proposed size.
+            .frame(height: min(300, 476 / max(0.45, CGFloat(currentAtt.aspectRatio))))
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             .contextMenu {
                 Button("Copy Image") {

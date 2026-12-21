@@ -14,6 +14,7 @@ private enum MacHabitExpansionMode: Equatable {
 /// - Click the circular control to mark done instantly; click-and-hold (0.38s) to smoothly morph open an inline quick-note field.
 /// - Click the card body to smoothly morph open connected Edit / Delete controls.
 struct MacHabitCardView: View {
+    @RoweMacReducedMotion private var macMotionReduced
     @Environment(\.colorScheme) private var colorScheme
     @Bindable var store: WorkspaceStore
     let habitDoc: RoweDocument
@@ -26,10 +27,6 @@ struct MacHabitCardView: View {
 
     @State private var expansion: MacHabitExpansionMode = .collapsed
     @State private var noteDraft: String = ""
-    @State private var isHoldingRing: Bool = false
-    @State private var holdProgress: CGFloat = 0
-    @State private var popScale: CGFloat = 1.0
-    @State private var accentFlash: Bool = false
     @State private var isHovered: Bool = false
     @FocusState private var isNoteFieldFocused: Bool
 
@@ -50,7 +47,7 @@ struct MacHabitCardView: View {
     }
 
     private var reduceMotion: Bool {
-        store.settings.reduceAnimations
+        macMotionReduced
     }
 
     private var useLiquidGlass: Bool {
@@ -67,9 +64,9 @@ struct MacHabitCardView: View {
             : .white
     }
 
-    private var morphAnimation: Animation {
+    private var morphAnimation: Animation? {
         reduceMotion
-            ? .easeInOut(duration: 0.16)
+            ? nil
             : .spring(response: 0.34, dampingFraction: 0.84, blendDuration: 0.08)
     }
 
@@ -129,18 +126,11 @@ struct MacHabitCardView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
 
-            if expansion == .quickNote {
-                quickNoteDrawer
-                    .transition(.asymmetric(
-                        insertion: .opacity.combined(with: .move(edge: .top)).combined(with: .scale(scale: 0.98, anchor: .top)),
-                        removal: .opacity
-                    ))
-            } else if expansion == .expanded {
-                expandedActionDrawer
-                    .transition(.asymmetric(
-                        insertion: .opacity.combined(with: .move(edge: .top)).combined(with: .scale(scale: 0.98, anchor: .top)),
-                        removal: .opacity
-                    ))
+            if expansion != .collapsed {
+                Group {
+                    if expansion == .quickNote { quickNoteDrawer } else { expandedActionDrawer }
+                }
+                .transition(reduceMotion ? .identity : .roweHabitDrawer)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -153,9 +143,12 @@ struct MacHabitCardView: View {
             isHovered: isHovered,
             accent: selectedAccent
         ))
-        .scaleEffect(isHoldingRing ? 0.985 : 1.0)
-        .animation(morphAnimation, value: expansion)
-        .animation(.spring(response: 0.22, dampingFraction: 0.8), value: isHoldingRing)
+        .task(id: expansion) {
+            guard expansion == .quickNote else { isNoteFieldFocused = false; return }
+            do { try await Task.sleep(for: .milliseconds(reduceMotion ? 0 : 120)) } catch { return }
+            guard !Task.isCancelled, expansion == .quickNote else { return }
+            isNoteFieldFocused = true
+        }
         .onHover { hovering in
             isHovered = hovering
         }
@@ -175,20 +168,6 @@ struct MacHabitCardView: View {
     private var completionOrb: some View {
         ZStack {
             Circle()
-                .fill(accentFlash ? selectedAccent.opacity(0.42) : (isCompleted ? selectedAccent.opacity(0.18) : Color.clear))
-                .frame(width: 24, height: 24)
-                .blur(radius: 3.5)
-                .allowsHitTesting(false)
-
-            Circle()
-                .trim(from: 0, to: holdProgress)
-                .stroke(selectedAccent, style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-                .frame(width: 22, height: 22)
-                .opacity(holdProgress > 0.02 ? 1 : 0)
-                .allowsHitTesting(false)
-
-            Circle()
                 .fill(isCompleted ? selectedAccent : Color.clear)
                 .overlay(
                     Circle()
@@ -202,44 +181,29 @@ struct MacHabitCardView: View {
             if isCompleted {
                 RoweIcon("checkmark", size: 9.5, weight: .bold)
                     .foregroundStyle(checkmarkForeground)
-                    .transition(.scale(scale: 0.45).combined(with: .opacity))
+                    .transition(reduceMotion ? .identity : .opacity)
             }
         }
-        .scaleEffect(popScale)
-        .frame(width: 18, height: 18)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
+        .frame(width: 34, height: 34)
         .contentShape(Rectangle())
-        .padding(.horizontal, -8)
-        .padding(.vertical, -6)
-        .onTapGesture {
-            triggerTapComplete()
-        }
-        .onLongPressGesture(minimumDuration: 0.38, maximumDistance: 14, pressing: { pressing in
-            if pressing {
-                isHoldingRing = true
-                withAnimation(.easeOut(duration: 0.36)) {
-                    holdProgress = 1.0
-                }
-            } else {
-                isHoldingRing = false
-                withAnimation(.easeOut(duration: 0.14)) {
-                    holdProgress = 0
-                }
-            }
-        }, perform: {
-            isHoldingRing = false
-            holdProgress = 0
-            HapticsManager.shared.boundarySnap()
-            noteDraft = loggedNote
-            withAnimation(morphAnimation) {
-                expansion = .quickNote
-            }
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 120_000_000)
-                isNoteFieldFocused = true
+        .gesture(LongPressGesture(minimumDuration: 0.38).exclusively(before: TapGesture()).onEnded { gesture in
+            switch gesture {
+            case .first: openQuickNote()
+            case .second: triggerTapComplete()
             }
         })
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(isCompleted ? "Mark habit incomplete" : "Complete habit")
+        .accessibilityAction { triggerTapComplete() }
+        .accessibilityAction(named: Text("Add quick note")) { openQuickNote() }
+    }
+
+    private func openQuickNote() {
+        guard expansion != .quickNote else { return }
+        HapticsManager.shared.boundarySnap()
+        noteDraft = loggedNote
+        withAnimation(morphAnimation) { expansion = .quickNote }
     }
 
     private var quickNoteDrawer: some View {
@@ -342,38 +306,15 @@ struct MacHabitCardView: View {
     }
 
     private func triggerTapComplete() {
-        let willComplete = !isCompleted
-        withAnimation(.spring(response: 0.16, dampingFraction: 0.56)) {
-            popScale = 1.15
-        }
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 120_000_000)
-            withAnimation(.spring(response: 0.24, dampingFraction: 0.74)) {
-                popScale = 1.0
-            }
-        }
-        if willComplete {
-            HapticsManager.shared.taskComplete()
-            withAnimation(.easeOut(duration: 0.08)) { accentFlash = true }
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 340_000_000)
-                withAnimation(.easeInOut(duration: 0.24)) { accentFlash = false }
-            }
-        } else {
-            HapticsManager.shared.tap()
-        }
+        if !isCompleted { HapticsManager.shared.taskComplete() } else { HapticsManager.shared.tap() }
         onToggleComplete()
     }
 
     private func saveQuickNoteAndComplete() {
+        guard expansion == .quickNote else { return }
         let trimmed = noteDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         isNoteFieldFocused = false
-        HapticsManager.shared.taskComplete()
-        withAnimation(.easeOut(duration: 0.08)) { accentFlash = true }
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 340_000_000)
-            withAnimation(.easeInOut(duration: 0.24)) { accentFlash = false }
-        }
+        if !isCompleted { HapticsManager.shared.taskComplete() } else { HapticsManager.shared.tap() }
         withAnimation(morphAnimation) {
             expansion = .collapsed
         }

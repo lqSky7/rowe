@@ -22,12 +22,15 @@ private enum CrazyHomeScope: Equatable {
 }
 
 struct IOSHomeView: View {
+    @Environment(\.documentCardLink) private var cardLink
+    @State private var cardScope = UUID()
     @Environment(\.colorScheme) private var colorScheme
     @Bindable var store: WorkspaceStore
     let zoomNamespace: Namespace.ID
     var onOpenDoc: (String) -> Void
     var onOpenAllDocs: (String?, String, Bool) -> Void
     var onOpenSettings: @MainActor () -> Void
+    var onOpenAchievements: () -> Void
     var onOpenConnections: () -> Void
     var onOpenShared: () -> Void
 
@@ -151,6 +154,10 @@ struct IOSHomeView: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
+                    Button("Achievements", systemImage: "rosette") {
+                        onOpenAchievements()
+                    }
+                    Divider()
                     Button("New Document", systemImage: "doc.badge.plus") {
                         let folderId: String? = {
                             if case .folder(let fid) = crazyScope, isCrazyHome { return fid }
@@ -583,10 +590,11 @@ struct IOSHomeView: View {
                                         ) {
                                             IOSHaptics.shared.tap()
                                             IOSKeyboard.dismiss()
-                                            onOpenDoc(doc.id)
+                                            if let cardLink { cardLink.open(doc.id, scope: cardScope, eligible: !doc.isLocked) { onOpenDoc(doc.id) } }
+                                            else { onOpenDoc(doc.id) }
                                         }
                                         .equatable()
-                                        .matchedTransitionSource(id: "doc-\(doc.id)", in: zoomNamespace)
+                                        .modifier(IOSDocumentCardSource(id: doc.id, scope: cardScope))
                                         .contextMenu { documentContextMenu(doc) }
                                     }
                                 }
@@ -601,6 +609,10 @@ struct IOSHomeView: View {
                             onOpenAllDocs(nil, "All Docs", false)
                         }
                         .matchedTransitionSource(id: "row-alldocs", in: zoomNamespace)
+                        Divider().opacity(0.25).padding(.leading, 50)
+                        homeRow(icon: "rosette", title: "Achievements", count: store.achievements.filter(\.isUnlocked).count) {
+                            onOpenAchievements()
+                        }
                         Divider().opacity(0.25).padding(.leading, 50)
                         homeRow(icon: "cloud", title: "Connections", count: store.connections.count) {
                             onOpenConnections()

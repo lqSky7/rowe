@@ -208,8 +208,29 @@ public final class WorkspaceStore {
 
     // Auth & Coalesced Delta Cloud Sync
     public static let defaultServerURL = "https://rowe.traverses.dpdns.org"
-    public var serverURL: String = WorkspaceStore.defaultServerURL
-    public var authSession: AuthSession?
+    /// Invalidates an in-flight capture even if an account or endpoint changes away and back.
+    public private(set) var voiceOwnerGeneration: UInt64 = 0
+    public var serverURL: String = WorkspaceStore.defaultServerURL {
+        didSet { if oldValue != serverURL { voiceOwnerGeneration &+= 1 } }
+    }
+    public var authSession: AuthSession? {
+        didSet {
+            if oldValue?.user.id != authSession?.user.id || oldValue?.serverURL != authSession?.serverURL {
+                voiceOwnerGeneration &+= 1
+            }
+            if Self.achievementScope(oldValue) != Self.achievementScope(authSession) {
+                achievementSyncTask?.cancel()
+                latestAchievementUnlock = nil
+                achievementSyncError = nil
+                // Sign-out keeps local files. They are not creations of the next account.
+                knownAchievementDocumentIDs = Set(documents.map(\.id))
+                if hasLoadedFromDisk && achievementLedgers[achievementScope] == nil {
+                    // Existing local documents are not evidence of this new identity's work.
+                    achievementLedgers[achievementScope] = RoweAchievementLedger()
+                }
+            }
+        }
+    }
     public var authErrorMessage: String?
     public var isAuthBusy: Bool = false
     public var lastSyncStatusMessage: String?
@@ -265,6 +286,140 @@ public final class WorkspaceStore {
     private let focusEngine = FocusNudgeEngine()
     private let focusEstimator = FocusIntelligenceEstimator()
 
+    // Personal achievement progress is independent of document sync watermarks.
+    // In particular, a previous user's badges must never leak into a new session.
+    private var achievementLedgers: [String: RoweAchievementLedger] = [:]
+    @ObservationIgnored private var achievementSyncTask: Task<Void, Never>?
+    public private(set) var latestAchievementUnlock: RoweAchievementProgress?
+    public private(set) var achievementSyncError: String?
+    nonisolated private static func achievementScope(_ session: AuthSession?) -> String {
+        guard let session else { return "local" }
+        return session.serverURL + "|" + session.user.id
+    }
+    private var achievementScope: String { Self.achievementScope(authSession) }
+    private var achievementLedger: RoweAchievementLedger { achievementLedgers[achievementScope] ?? .init() }
+    public var achievements: [RoweAchievementProgress] { achievementLedger.achievements }
+    public var wornAchievementID: String? { achievementLedger.wornAchievementID }
+
+    public func setWornAchievement(_ id: String?) {
+        var ledger = achievementLedger
+        guard ledger.setWorn(id) else { return }
+        achievementLedgers[achievementScope] = ledger
+        schedulePersistence()
+        scheduleAchievementSync()
+    }
+
+    @discardableResult
+    private func incorporateAchievements(_ evidence: RoweAchievementLedger, scope: String, announce: Bool) -> Bool {
+        guard scope == achievementScope else { return false }
+        let before = achievementLedger
+        var after = before
+        after.merge(evidence)
+        guard before != after else { return false }
+        achievementLedgers[scope] = after
+        if announce {
+            let known = Set(before.achievements.filter { $0.isUnlocked }.map { $0.id })
+            if let earned = after.achievements.first(where: { $0.isUnlocked && !known.contains($0.id) }) {
+                latestAchievementUnlock = earned
+            }
+        }
+        return true
+    }
+
+    // Capture one compact positive event at the user's action, not just a later snapshot.
+    // Never retain the source document/text. The normal save persists the updated journal.
+    private func captureAchievement(_ metric: String, identity: String, at date: Date) {
+        guard hasLoadedFromDisk else { return }
+        var fact = RoweAchievementLedger()
+        fact.record(metric, identity: identity, at: date, now: Date())
+        if incorporateAchievements(fact, scope: achievementScope, announce: true) { scheduleAchievementSync() }
+    }
+
+    private func collectAchievements(from docs: [RoweDocument], scope: String, announce: Bool) async {
+        guard !docs.isEmpty else { return }
+        let fresh = await Task.detached(priority: .utility) {
+            RoweAchievementLedger.collected(from: docs)
+        }.value
+        if incorporateAchievements(fresh, scope: scope, announce: announce) {
+            scheduleAchievementSync()
+        }
+    }
+
+    private func scheduleAchievementSync() {
+        guard isSignedIn else { return }
+        achievementSyncTask?.cancel()
+        let scope = achievementScope
+        achievementSyncTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            guard !Task.isCancelled, let self, self.achievementScope == scope else { return }
+            await self.syncAchievementJournal(scope: scope)
+        }
+    }
+
+    // Never send a queued mutation or an authorization retry with another account's token.
+    private func onBoardAccount<T: Sendable>(_ scope: RoweBoardScope, _ operation: @Sendable (AuthSession) async throws -> T) async throws -> T {
+        guard isSignedIn, authSession.map(RoweBoardScope.init) == scope else { throw CancellationError() }
+        let result = try await withAuthorizedSession { session in
+            try Task.checkCancellation()
+            guard RoweBoardScope(session) == scope else { throw CancellationError() }
+            return try await operation(session)
+        }
+        guard authSession.map(RoweBoardScope.init) == scope else { throw CancellationError() }
+        return result
+    }
+
+    public func communityBoard(scope: RoweBoardScope, period: RoweBoardPeriod, offset: Int) async throws -> RoweBoardPage {
+        try await onBoardAccount(scope) { session in
+            try await self.backendClient.communityBoard(serverURL: session.serverURL, accessToken: session.accessToken, period: period, offset: offset)
+        }
+    }
+
+    public func joinCommunityBoard(scope: RoweBoardScope, alias: String) async throws {
+        try await onBoardAccount(scope) { session in
+            try await self.backendClient.joinCommunityBoard(serverURL: session.serverURL, accessToken: session.accessToken, alias: alias)
+        }
+    }
+
+    public func setBoardBadgeSharing(scope: RoweBoardScope, share: Bool) async throws {
+        try await onBoardAccount(scope) { session in
+            try await self.backendClient.setBoardBadgeSharing(serverURL: session.serverURL, accessToken: session.accessToken, share: share)
+        }
+    }
+
+    public func leaveCommunityBoard(scope: RoweBoardScope) async throws {
+        try await onBoardAccount(scope) { session in
+            try await self.backendClient.leaveCommunityBoard(serverURL: session.serverURL, accessToken: session.accessToken)
+        }
+    }
+
+    /// Explicit retry from the shelf, without starting a full document sync.
+    public func refreshAchievements() async {
+        achievementSyncTask?.cancel()
+        await syncAchievementJournal(scope: achievementScope)
+    }
+
+    private func syncAchievementJournal(scope: String) async {
+        guard isSignedIn, scope == achievementScope else { return }
+        let local = achievementLedger
+        let device = deviceId
+        do {
+            let remote = try await withAuthorizedSession { session in
+                guard Self.achievementScope(session) == scope else { throw CancellationError() }
+                if local.evidence.isEmpty && local.wear == nil {
+                    return try await self.backendClient.getAchievements(serverURL: session.serverURL, accessToken: session.accessToken)
+                }
+                return try await self.backendClient.mergeAchievements(serverURL: session.serverURL, accessToken: session.accessToken, ledger: local, deviceId: device)
+            }
+            guard scope == achievementScope, !Task.isCancelled else { return }
+            achievementSyncError = nil
+            if incorporateAchievements(remote, scope: scope, announce: false) { schedulePersistence() }
+        } catch {
+            guard scope == achievementScope, !Task.isCancelled else { return }
+            // An older/offline server must never break ordinary document sync.
+            achievementSyncError = "Achievements are saved on this device. Cloud sync will retry."
+        }
+    }
+
     // Zero-Knowledge PIN-Locked Notes (vaultKey & unlockedDocumentIds stay strictly in RAM)
     public var vaultEnvelope: VaultKeyEnvelope?
     public var unlockedDocumentIds: Set<String> = []
@@ -307,6 +462,9 @@ public final class WorkspaceStore {
     private var lastTableSnapshotByBlockId: [String: TableData] = [:]
     private var persistenceFlushTask: Task<Void, Never>?
     private var pendingReindexDocIds: Set<String> = []
+    @ObservationIgnored private var knownAchievementDocumentIDs: Set<String> = []
+
+
     private var searchTask: Task<Void, Never>?
     private var inDocFindTask: Task<Void, Never>?
     private var lastSidebarToggleUptime: TimeInterval = 0
@@ -403,6 +561,7 @@ public final class WorkspaceStore {
             self.lastServerVersionByDoc = loaded.lastServerVersionByDoc
             self.dirtyDocumentIds = Set(loaded.dirtyDocumentIds)
             self.pendingRemoteDeleteIds = Set(loaded.pendingRemoteDeleteIds)
+            self.achievementLedgers = loaded.achievementLedgers
             self.focusBehavior = loaded.focusBehavior
             let focusBetaKey = "rowe.focusBetaDefaultOffV1"
             if !UserDefaults.standard.bool(forKey: focusBetaKey) {
@@ -457,7 +616,16 @@ public final class WorkspaceStore {
         let avatarB64 = self.space.avatarImageBase64
 
         recomputeAllTables()
+        knownAchievementDocumentIDs = Set(docs.map(\.id))
         self.hasLoadedFromDisk = true
+        // Seed once when upgrading this workspace, never on account switch. No historical toasts.
+        if achievementLedgers[achievementScope] == nil {
+            let scope = achievementScope
+            achievementLedgers[scope] = RoweAchievementLedger()
+            await collectAchievements(from: docs, scope: scope, announce: false)
+            schedulePersistence()
+        }
+        scheduleAchievementSync()
 
         if self.authSession != nil {
             startRealtimeSyncStream()
@@ -1355,6 +1523,7 @@ public final class WorkspaceStore {
                 authorName: space.authorName
             )
             documents.insert(copy, at: 0)
+            captureCreatedAchievement(for: copy)
             dirtyDocumentIds.insert(copy.id)
             dirtyDocumentVersions[copy.id, default: 0] &+= 1
             pendingReindexDocIds.insert(copy.id)
@@ -1851,12 +2020,17 @@ public final class WorkspaceStore {
 
     public func updateBlock(in docId: String, blockId: String, coalesceUndo: Bool = false, _ mutate: (inout Block) -> Void) {
         var mutatedTaskTitle: String? = nil
+        var completedTaskAt: Date?
         var updatedScheduleDate: Date? = nil
         var mutatedTableBlock = false
         mutateBlocks(in: docId, coalesceUndo: coalesceUndo, recomputeTables: false) { blocks in
             _ = Self.mutateBlockRecursive(in: &blocks, id: blockId) { block in
                 let wasTable = block.kind == .table
+                let wasCompleted = block.task?.state == .completed
                 mutate(&block)
+                if !wasCompleted, block.isTask, block.task?.state == .completed {
+                    completedTaskAt = block.task?.checkedDate ?? Date()
+                }
                 if wasTable || block.kind == .table {
                     mutatedTableBlock = true
                 }
@@ -1865,6 +2039,9 @@ public final class WorkspaceStore {
                     updatedScheduleDate = block.task?.scheduleDate
                 }
             }
+        }
+        if let completedTaskAt, let doc = document(for: docId), !doc.isTrashed, !doc.isLocked, !doc.isHiddenPreferencesDocument {
+            captureAchievement("tasks", identity: blockId, at: completedTaskAt)
         }
         if mutatedTableBlock, let doc = document(for: docId) {
             recomputeTables(in: doc)
@@ -2707,7 +2884,13 @@ public final class WorkspaceStore {
         guard let idx = documentIndex(for: id),
               documents[idx].isHabitCard,
               var meta = documents[idx].habitMetadata else { return }
+        let oldLogs = meta.logs
         mutate(&meta)
+        if !documents[idx].isTrashed, !documents[idx].isLocked {
+            for (day, entry) in meta.logs where entry.isCompleted && oldLogs[day]?.isCompleted != true {
+                captureAchievement("habits", identity: id + ":" + day, at: entry.completedAt ?? entry.updatedAt)
+            }
+        }
         documents[idx].habitMetadata = meta
         documents[idx].title = meta.displayTitle
         documents[idx].updatedAt = Date()
@@ -3329,39 +3512,123 @@ public final class WorkspaceStore {
         schedulePersistence()
     }
 
-    public func reorderOrRescheduleTask(sourceBlockId: String, targetBlockId: String?, targetDay: Date) {
-        // Always locate the LIVE (non-tombstoned) block so repeated cross-day drags cut instead of copying
-        guard let sourceDocIdx = documents.firstIndex(where: { !$0.isTrashed && $0.blocks.contains(where: { $0.id == sourceBlockId && $0.deletedAt == nil }) }),
-              let sourceBlockIdx = documents[sourceDocIdx].blocks.firstIndex(where: { $0.id == sourceBlockId && $0.deletedAt == nil }) else {
-            return
-        }
+    /// Hover is advisory and never writes. Commit revalidates against the latest synced state.
+    public func canReorderOrRescheduleTask(sourceBlockId: String, targetBlockId: String?, targetDay: Date) -> Bool {
+        taskDropPlan(sourceBlockId: sourceBlockId, targetBlockId: targetBlockId, targetDay: targetDay) != nil
+    }
+
+    private struct CalendarTaskDropPlan {
+        let source: ResolvedTaskItem
+        let docIndex: Int
+        let day: Date
+        let rank: Double
+        let repairs: [(item: ResolvedTaskItem, rank: Double)]
+    }
+
+    private func taskDropPlan(sourceBlockId: String, targetBlockId: String?, targetDay: Date)
+        -> CalendarTaskDropPlan? {
+        guard !sourceBlockId.isEmpty, sourceBlockId != targetBlockId else { return nil }
 
         let cal = Calendar.current
         let normalizedDay = cal.startOfDay(for: targetDay)
-        let isToday = cal.isDateInToday(normalizedDay)
-        let dayPeers = allTasks().filter { item in
-            guard item.block.id != sourceBlockId else { return false }
-            if let sched = item.block.task?.scheduleDate {
-                return cal.isDate(sched, inSameDayAs: normalizedDay)
+        let today = cal.startOfDay(for: Date())
+        let tasks = allTasks()
+        guard let source = tasks.first(where: { $0.block.id == sourceBlockId }),
+              let sourceDocIdx = documentIndex(for: source.documentId) else { return nil }
+        // Work in the same visible partition as the day lists. Hidden completed or pinned
+        // rows between two pending tasks must not turn a visually unchanged drop into a save.
+        let pinned = source.block.task?.isEffectivelyPinned(on: normalizedDay) ?? false
+        let pending = (source.block.task?.state ?? .pending) == .pending
+        let peers = tasks.filter { item in
+            let isPending = (item.block.task?.state ?? .pending) == .pending
+            guard isPending == pending, (item.block.task?.isEffectivelyPinned(on: normalizedDay) ?? false) == pinned
+            else { return false }
+            let scheduled = item.block.task?.scheduleDate.map { cal.startOfDay(for: $0) } ?? today
+            let displayedDay = isPending ? max(scheduled, today) : scheduled
+            return displayedDay == normalizedDay
+        }
+        let sourceIndex = peers.firstIndex { $0.block.id == sourceBlockId }
+        let dayPeers = peers.filter { $0.block.id != sourceBlockId }
+        let insertion: Int
+        if let targetBlockId {
+            // Never turn a deleted target, or a drop into another group, into an append.
+            guard let index = dayPeers.firstIndex(where: { $0.block.id == targetBlockId }) else { return nil }
+            insertion = index
+        } else {
+            insertion = dayPeers.endIndex
+        }
+        guard sourceIndex != insertion else { return nil }
+
+        let rank: Double
+        var repairs: [(item: ResolvedTaskItem, rank: Double)] = []
+        if insertion == dayPeers.endIndex {
+            rank = dayPeers.last.map { $0.block.effectiveSortOrder + 1024 } ?? Date().timeIntervalSince1970
+        } else if insertion == 0 {
+            rank = dayPeers[0].block.effectiveSortOrder - 1024
+        } else {
+            let left = dayPeers[insertion - 1].block.effectiveSortOrder
+            // Equal ranks from offline clients or exhausted fractional precision need space.
+            // Spread only the smallest run to the right, keeping all IDs and visual order.
+            // Match the canonical order comparator's tolerance, not merely Double equality.
+            var end = insertion
+            var step: Double = 1024
+            while end < dayPeers.count {
+                let right = dayPeers[end].block.effectiveSortOrder
+                step = (right - left) / Double(end - insertion + 2)
+                let lastMoved = left + step * Double(end - insertion + 1)
+                if step.isFinite, left + step - left > 1e-9, right - lastMoved > 1e-9 { break }
+                end += 1
             }
-            return isToday
+            if end == dayPeers.count { step = max(1024, left.ulp * 4) }
+            rank = left + step
+            for i in insertion..<end {
+                let newRank = left + step * Double(i - insertion + 2)
+                guard newRank.isFinite else { return nil }
+                repairs.append((dayPeers[i], newRank))
+            }
+        }
+        guard rank.isFinite else { return nil }
+        return CalendarTaskDropPlan(source: source, docIndex: sourceDocIdx, day: normalizedDay, rank: rank, repairs: repairs)
+
+    }
+
+    /// True only when a drop changed the order or the day. UI feedback follows this result.
+    /// A missing/deleted row is not the same operation as dropping at the end of a day.
+    @discardableResult
+    public func reorderOrRescheduleTask(sourceBlockId: String, targetBlockId: String?, targetDay: Date) -> Bool {
+        guard let plan = taskDropPlan(sourceBlockId: sourceBlockId, targetBlockId: targetBlockId, targetDay: targetDay)
+        else { return false }
+        let (source, sourceDocIdx, normalizedDay, newSortOrder) = (plan.source, plan.docIndex, plan.day, plan.rank)
+        let sourceIndex = documents[sourceDocIdx].blocks.firstIndex { $0.id == sourceBlockId && $0.isTask }
+        if sourceIndex == nil && documents[sourceDocIdx].isHiddenTaskDocument { return false }
+        if !plan.repairs.isEmpty {
+            // Stage every touched block before publishing any change. One save per repaired document,
+            // no completion/reschedule feedback for the stationary neighbours.
+            var repairsByDoc: [Int: [Block]] = [:]
+            for repair in plan.repairs {
+                guard let index = documentIndex(for: repair.item.documentId) else { return false }
+                var blocks = repairsByDoc.removeValue(forKey: index) ?? documents[index].blocks
+                guard Self.mutateBlockRecursive(in: &blocks, id: repair.item.block.id, { $0.sortOrder = repair.rank })
+                else { return false }
+                repairsByDoc[index] = blocks
+            }
+            for (index, blocks) in repairsByDoc {
+                documents[index].blocks = blocks
+                documents[index].updatedAt = max(Date(), documents[index].updatedAt.addingTimeInterval(0.005))
+                persistAndReindex(documents[index], fastSync: true)
+            }
         }
 
-        // Compute fractional CRDT sortOrder midpoint so reordering syncs identically across devices
-        let newSortOrder: Double
-        if let targetBlockId, sourceBlockId != targetBlockId,
-           let tIdx = dayPeers.firstIndex(where: { $0.block.id == targetBlockId }) {
-            if tIdx == 0 {
-                newSortOrder = dayPeers[0].block.effectiveSortOrder - 1024.0
-            } else {
-                let prevOrder = dayPeers[tIdx - 1].block.effectiveSortOrder
-                let nextOrder = dayPeers[tIdx].block.effectiveSortOrder
-                newSortOrder = (prevOrder + nextOrder) / 2.0
+        guard let sourceBlockIdx = sourceIndex else {
+            // Inline nested document tasks keep their hierarchy; only their calendar rank/day changes.
+            guard !documents[sourceDocIdx].isHiddenTaskDocument else { return false }
+            updateBlock(in: source.documentId, blockId: sourceBlockId) { block in
+                var metadata = block.task ?? TaskMetadata(isInbox: false)
+                metadata.scheduleDate = normalizedDay
+                block.task = metadata
+                block.sortOrder = newSortOrder
             }
-        } else if let lastPeer = dayPeers.last {
-            newSortOrder = lastPeer.block.effectiveSortOrder + 1024.0
-        } else {
-            newSortOrder = Date().timeIntervalSince1970
+            return true
         }
 
         let now = Date()
@@ -3372,7 +3639,7 @@ public final class WorkspaceStore {
                 let title = sourceDoc.blocks[sourceBlockIdx].content
                 moveTaskBlock(blockId: sourceBlockId, fromDocId: sourceDoc.id, toDay: normalizedDay, newSortOrder: newSortOrder)
                 onTaskMutatedForLiveSync?(title.isEmpty ? "Task rescheduled" : title)
-                return
+                return true
             }
         }
 
@@ -3381,7 +3648,7 @@ public final class WorkspaceStore {
         meta.scheduleDate = normalizedDay
         block.task = meta
         block.sortOrder = newSortOrder
-        block.updatedAt = now
+        block.updatedAt = max(now, block.updatedAt.addingTimeInterval(0.005))
         documents[sourceDocIdx].blocks[sourceBlockIdx] = block
 
         if documents[sourceDocIdx].isHiddenTaskDocument {
@@ -3389,12 +3656,14 @@ public final class WorkspaceStore {
         } else if let targetBlockId, sourceBlockId != targetBlockId,
                   let targetBlockIdx = documents[sourceDocIdx].blocks.firstIndex(where: { $0.id == targetBlockId }) {
             let moved = documents[sourceDocIdx].blocks.remove(at: sourceBlockIdx)
-            documents[sourceDocIdx].blocks.insert(moved, at: min(targetBlockIdx, documents[sourceDocIdx].blocks.count))
+            let destination = targetBlockIdx - (sourceBlockIdx < targetBlockIdx ? 1 : 0)
+            documents[sourceDocIdx].blocks.insert(moved, at: destination)
         }
 
-        documents[sourceDocIdx].updatedAt = now
+        documents[sourceDocIdx].updatedAt = max(now, block.updatedAt)
         persistAndReindex(documents[sourceDocIdx], fastSync: true)
         onTaskMutatedForLiveSync?(block.content.isEmpty ? "Task rescheduled" : block.content)
+        return true
     }
 
     public func toggleSidebarSection(_ type: SidebarSectionType) {
@@ -3960,6 +4229,7 @@ public final class WorkspaceStore {
 
             if !batchNewDocs.isEmpty {
                 documents.insert(contentsOf: batchNewDocs.reversed(), at: 0)
+                for doc in batchNewDocs { captureCreatedAchievement(for: doc) }
             }
         }
 
@@ -4078,6 +4348,9 @@ public final class WorkspaceStore {
                 updatedAt: importNow
             )
             documents[targetIdx].blocks.append(blk)
+            if task.state == .completed && !documents[targetIdx].isLocked && !documents[targetIdx].isTrashed {
+                captureAchievement("tasks", identity: blk.id, at: task.checkedDate ?? importNow)
+            }
             documents[targetIdx].updatedAt = max(importNow, documents[targetIdx].updatedAt.addingTimeInterval(0.001))
             dirtyDocIds.insert(targetDocId)
             countTask(task.state)
@@ -4257,7 +4530,16 @@ public final class WorkspaceStore {
         }
     }
 
+    private func captureCreatedAchievement(for doc: RoweDocument) {
+        if hasLoadedFromDisk, !knownAchievementDocumentIDs.contains(doc.id),
+           let metric = RoweAchievementLedger.primaryMetric(for: doc) {
+            knownAchievementDocumentIDs.insert(doc.id)
+            captureAchievement(metric, identity: doc.id, at: doc.createdAt)
+        }
+    }
+
     private func persistAndReindex(_ doc: RoweDocument, fastSync: Bool = false) {
+        captureCreatedAchievement(for: doc)
         dirtyDocumentIds.insert(doc.id)
         let newVer = (dirtyDocumentVersions[doc.id] ?? 0) &+ 1
         dirtyDocumentVersions[doc.id] = newVer
@@ -4468,7 +4750,9 @@ public final class WorkspaceStore {
                             guard let self else { return }
                             self.lastSSEActivityAt = Date()
                             SyncDiagnosticLogger.shared.log("SSE", "event type=\(evt.type) docId=\(evt.docId?.prefix(8) ?? "batch") dirtyCount=\(self.dirtyDocumentIds.count) isSyncing=\(self.isSyncing)")
-                            if evt.type == "focus.updated" {
+                            if evt.type == "achievements.updated" {
+                                self.scheduleAchievementSync()
+                            } else if evt.type == "focus.updated" {
                                 if self.focusBehavior.isEnabled {
                                     Task { await self.pullFocusStateFromBackend() }
                                 }
@@ -4836,6 +5120,7 @@ public final class WorkspaceStore {
     /// O(1) fast downsync for single-document SSE `doc.updated` notifications — fetches only the changed document,
     /// verifies server watermark safety so no sibling edits are ever skipped, decodes off-main, and indexes incrementally.
     private func fetchAndMergeSingleDocument(docId: String, serverTimeMs: Int64) async {
+        let requestedScope = achievementScope
         guard authSession != nil, !isSyncing else {
             needsFollowUpSync = true
             needsFollowUpPull = true
@@ -4874,7 +5159,7 @@ public final class WorkspaceStore {
                 [remoteDoc],
                 localDirtyIds: dirtyDocumentIds,
                 forceFullPull: false,
-                predecodedEnvelopes: predecoded
+                predecodedEnvelopes: predecoded, achievementOwnerScope: requestedScope
             )
             // Only advance the global watermark when the server proves zero other documents changed since currentWatermark.
             if resp.watermarkSafe == true {
@@ -4920,6 +5205,7 @@ public final class WorkspaceStore {
     /// Coalesced delta sync: uses 1-RTT OCC-protected push-only fast path with server watermark proof when SSE is live,
     /// conditional ETag/304 delta pulls, off-main JSON encoding/decoding, O(1) single-doc SSE downsync, and full CRDT reconciliation on ⌘R.
     public func syncWithBackend(forceFullPull: Bool = false, pullRequested: Bool = true) async {
+        let requestedScope = achievementScope
         flushPendingTextEdit()
         guard authSession != nil else { return }
         if isSyncing {
@@ -5008,7 +5294,7 @@ public final class WorkspaceStore {
                         pulled.documents,
                         localDirtyIds: localDirtyBeforePull,
                         forceFullPull: forceFullPull,
-                        predecodedEnvelopes: predecoded
+                        predecodedEnvelopes: predecoded, achievementOwnerScope: requestedScope
                     )
                     if isFirstFullSync {
                         let localOnlyIds = Set(documents.map(\.id)).subtracting(pulledRemoteIds)
@@ -5122,7 +5408,7 @@ public final class WorkspaceStore {
                         let docIdsBeforeMerge = Set(documents.map(\.id))
                         let mayAffectTasks = conflicts.contains(where: { isLikelyTaskRemoteDoc($0) })
                         let tasksBefore = mayAffectTasks ? allTasks().map(\.block) : []
-                        let mergedConflicts = mergeRemoteDocuments(conflicts, localDirtyIds: pendingIds.union(dirtyDocumentIds), forceFullPull: false, predecodedEnvelopes: predecodedConflicts)
+                        let mergedConflicts = mergeRemoteDocuments(conflicts, localDirtyIds: pendingIds.union(dirtyDocumentIds), forceFullPull: false, predecodedEnvelopes: predecodedConflicts, achievementOwnerScope: requestedScope)
                         for c in conflicts {
                             conflictIds.insert(c.id)
                             dirtyDocumentIds.insert(c.id)
@@ -5147,7 +5433,7 @@ public final class WorkspaceStore {
                         let docIdsBeforeMerge = Set(documents.map(\.id))
                         let mayAffectTasks = remoteUpdates.contains(where: { isLikelyTaskRemoteDoc($0) })
                         let tasksBefore = mayAffectTasks ? allTasks().map(\.block) : []
-                        let mergedRemote = mergeRemoteDocuments(remoteUpdates, localDirtyIds: dirtyDocumentIds, forceFullPull: false, predecodedEnvelopes: predecodedUpdates)
+                        let mergedRemote = mergeRemoteDocuments(remoteUpdates, localDirtyIds: dirtyDocumentIds, forceFullPull: false, predecodedEnvelopes: predecodedUpdates, achievementOwnerScope: requestedScope)
                         if mergedRemote {
                             let delIds = Set(remoteUpdates.filter { $0.deletedAt != nil }.map(\.id))
                             let updIds = Set(remoteUpdates.map(\.id)).subtracting(delIds)
@@ -5186,6 +5472,9 @@ public final class WorkspaceStore {
                 lastSyncServerTimeMs = max(lastSyncServerTimeMs, pulledServerTime)
             }
 
+            if forceFullPull || isFirstFullSync || (pullRequested && achievementSyncError != nil) {
+                scheduleAchievementSync()
+            }
             let shouldCheckVault = forceFullPull || self.vaultEnvelope == nil
             let shouldSyncConnections = forceFullPull || !self.connections.allSatisfy(\.isSyncedWithServer)
             if shouldCheckVault || forceFullPull || shouldSyncConnections {
@@ -5337,8 +5626,14 @@ public final class WorkspaceStore {
         _ remoteDocs: [SyncDocumentDTO],
         localDirtyIds: Set<String>,
         forceFullPull: Bool = false,
-        predecodedEnvelopes: [String: SyncDocumentPayloadEnvelope]? = nil
+        predecodedEnvelopes: [String: SyncDocumentPayloadEnvelope]? = nil,
+        achievementOwnerScope: String? = nil
     ) -> Bool {
+        // Previously retained A documents are not evidence for B, even if main sync
+        // re-uploads them and the server echoes them. Only backfill genuinely new downloads.
+        let unseenRemoteIDs = Set(remoteDocs.lazy.filter {
+            $0.deletedAt == nil && !self.knownAchievementDocumentIDs.contains($0.id) && self.document(for: $0.id) == nil
+        }.map(\.id))
         let decoder: JSONDecoder? = predecodedEnvelopes == nil ? Self.makeFractionalISO8601Decoder() : nil
         var mergedAny = false
         for r in remoteDocs {
@@ -5783,6 +6078,17 @@ public final class WorkspaceStore {
             deduplicateInboxAndSeedDocuments()
             reconcileCrossDayTasks()
             rolloverOverduePendingTasksToToday()
+        }
+        knownAchievementDocumentIDs.formUnion(unseenRemoteIDs)
+        if mergedAny && hasLoadedFromDisk && !unseenRemoteIDs.isEmpty,
+           let scope = achievementOwnerScope, scope == achievementScope {
+            let restored = unseenRemoteIDs.compactMap { document(for: $0) }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                await self.collectAchievements(from: restored, scope: scope, announce: false)
+                guard self.achievementScope == scope else { return }
+                self.schedulePersistence()
+            }
         }
         return mergedAny
     }
@@ -6545,6 +6851,7 @@ public final class WorkspaceStore {
             dirtyDocumentIds: Array(dirtyDocumentIds),
             pendingRemoteDeleteIds: Array(pendingRemoteDeleteIds),
             focusBehavior: focusBehavior,
+            achievementLedgers: achievementLedgers,
             savedTabs: tabs,
             savedActiveTabId: activeTabId,
             savedLeftSidebarVisible: isLeftSidebarVisible

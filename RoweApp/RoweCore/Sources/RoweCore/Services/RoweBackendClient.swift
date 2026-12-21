@@ -524,6 +524,42 @@ public actor RoweBackendClient {
         return env.updatedAt
     }
 
+    public func communityBoard(serverURL: String, accessToken: String, period: RoweBoardPeriod, offset: Int) async throws -> RoweBoardPage {
+        try await request(serverURL: serverURL, path: "/api/v1/leaderboard?period=\(period.rawValue)&offset=\(offset)",
+                          method: "GET", bearer: accessToken, body: Optional<String>.none)
+    }
+
+    public func joinCommunityBoard(serverURL: String, accessToken: String, alias: String) async throws {
+        struct Joining: Encodable { let alias: String; let consent: Bool }
+        let result: RoweBoardMembership = try await request(serverURL: serverURL, path: "/api/v1/leaderboard/membership",
+            method: "PUT", bearer: accessToken, body: Joining(alias: alias, consent: true))
+        guard result.joined else { throw BackendError.decodingFailed }
+    }
+
+    public func setBoardBadgeSharing(serverURL: String, accessToken: String, share: Bool) async throws {
+        struct Choice: Encodable { let share: Bool }
+        struct Result: Decodable { let sharesWornBadge: Bool }
+        let result: Result = try await request(serverURL: serverURL, path: "/api/v1/leaderboard/badge-sharing",
+            method: "PUT", bearer: accessToken, body: Choice(share: share))
+        guard result.sharesWornBadge == share else { throw BackendError.decodingFailed }
+    }
+
+    public func leaveCommunityBoard(serverURL: String, accessToken: String) async throws {
+        let result: RoweBoardMembership = try await request(serverURL: serverURL, path: "/api/v1/leaderboard/membership",
+            method: "DELETE", bearer: accessToken, body: Optional<String>.none)
+        guard !result.joined else { throw BackendError.decodingFailed }
+    }
+
+    public func getAchievements(serverURL: String, accessToken: String) async throws -> RoweAchievementLedger {
+        try await request(serverURL: serverURL, path: "/api/v1/achievements", method: "GET",
+                          bearer: accessToken, body: Optional<String>.none)
+    }
+
+    public func mergeAchievements(serverURL: String, accessToken: String, ledger: RoweAchievementLedger, deviceId: String) async throws -> RoweAchievementLedger {
+        try await request(serverURL: serverURL, path: "/api/v1/achievements", method: "PUT",
+                          bearer: accessToken, deviceId: deviceId, body: ledger)
+    }
+
     // MARK: - Folders & Server-Backed Connections Sync
 
     public struct SyncFolderDTO: Codable, Sendable {

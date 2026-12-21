@@ -522,6 +522,7 @@ final class IOSExpandableSearchCoordinator {
     /// shrinks, tucks up, and fades out instead of popping out of the view tree on frame 1.
     var isVisible: Bool = false
 
+    @ObservationIgnored private var collapseGeneration = 0
     @ObservationIgnored private var hideTask: Task<Void, Never>?
 
     private init() {}
@@ -540,6 +541,7 @@ final class IOSExpandableSearchCoordinator {
 
     func updatePullProgress(_ rawProgress: CGFloat) {
         guard !isExpanded else { return }
+        if rawProgress > 0.001 && !isPulling { collapseGeneration += 1 }
         if rawProgress > 0.001 {
             hideTask?.cancel()
             hideTask = nil
@@ -574,6 +576,7 @@ final class IOSExpandableSearchCoordinator {
     }
 
     func expand(store: WorkspaceStore, reduceMotion: Bool) {
+        collapseGeneration += 1
         hideTask?.cancel()
         hideTask = nil
         let wasVisible = isVisible
@@ -602,16 +605,23 @@ final class IOSExpandableSearchCoordinator {
         }
     }
 
-    func collapse(store: WorkspaceStore, reduceMotion: Bool) {
+    func collapse(store: WorkspaceStore, reduceMotion: Bool, onCollapsed: (() -> Void)? = nil) {
+        guard isExpanded || isPulling || progress > 0.005 else { return }
+        hideTask?.cancel()
+        hideTask = nil
         isPulling = false
-        withAnimation(Self.collapseAnimation(reduceMotion: reduceMotion)) {
+        collapseGeneration += 1
+        let generation = collapseGeneration
+        withAnimation(Self.collapseAnimation(reduceMotion: reduceMotion), completionCriteria: .removed) {
             isExpanded = false
             progress = 0
+        } completion: { [weak self] in
+            guard let self, self.collapseGeneration == generation,
+                  !self.isExpanded, !self.isPulling, self.progress == 0 else { return }
+            self.isVisible = false
+            onCollapsed?()
         }
-        if store.isQuickOpenPresented {
-            store.isQuickOpenPresented = false
-        }
-        scheduleHide(after: reduceMotion ? 0.18 : 0.36)
+        if store.isQuickOpenPresented { store.isQuickOpenPresented = false }
     }
 
     private func scheduleHide(after seconds: Double) {
@@ -965,5 +975,71 @@ struct IOSProgressiveBlurEdge: View {
         }
         .frame(height: height)
         .allowsHitTesting(false)
+    }
+}
+
+// MARK: - Connected presentation
+/// Use the native interruptible spring for whole sheets/covers. Matching an interior
+/// child to the complete source snapshot distorts photos and type. Don't add a
+/// second spring to the destination. Programmatic opens need not have a source.
+struct IOSConnectedPresentationZoom: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    let sourceID: String?
+    let namespace: Namespace.ID
+    let reduceMotion: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if let sourceID, !reduceMotion, !systemReduceMotion {
+            content.navigationTransition(.zoom(sourceID: sourceID, in: namespace))
+        } else {
+            content
+        }
+    }
+}
+
+// A tap is evidence for a source only during its synchronous navigation callback.
+// Nested routes, other tabs, keyboard opens and restored paths cannot reuse it.
+@MainActor
+final class IOSDocumentTapContext {
+    var source: (id: String, key: String)?
+    func route(for id: String) -> IOSRoute {
+        guard let source, source.id == id else { return .document(id) }
+        return .cardDocument(id, source: source.key)
+    }
+}
+
+struct IOSDocumentCardLink {
+    let namespace: Namespace.ID
+    let context: IOSDocumentTapContext
+
+    @MainActor func route(for id: String) -> IOSRoute { context.route(for: id) }
+    @MainActor func open(_ id: String, scope: UUID, eligible: Bool, action: () -> Void) {
+        guard eligible else { action(); return }
+        context.source = (id, Self.key(id, scope))
+        defer { context.source = nil }
+        action()
+    }
+    static func key(_ id: String, _ scope: UUID) -> String { "\(scope.uuidString)/\(id)" }
+}
+
+private enum IOSDocumentCardLinkKey: EnvironmentKey {
+    static var defaultValue: IOSDocumentCardLink? { nil }
+}
+extension EnvironmentValues {
+    var documentCardLink: IOSDocumentCardLink? {
+        get { self[IOSDocumentCardLinkKey.self] }
+        set { self[IOSDocumentCardLinkKey.self] = newValue }
+    }
+}
+
+struct IOSDocumentCardSource: ViewModifier {
+    @Environment(\.documentCardLink) private var link
+    let id: String
+    let scope: UUID
+    func body(content: Content) -> some View {
+        if let link {
+            content.matchedTransitionSource(id: IOSDocumentCardLink.key(id, scope), in: link.namespace)
+        } else { content }
     }
 }

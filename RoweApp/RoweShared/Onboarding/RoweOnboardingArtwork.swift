@@ -1,4 +1,5 @@
 import SwiftUI
+import RoweCore
 
 // MARK: - Bespoke GlassGlow Vector Shapes (Shared between Onboarding & Settings)
 
@@ -334,154 +335,187 @@ public struct RoweEmptyStateArtwork: View {
     }
 }
 
-// MARK: - Playful Cursor-Following Onboarding Mascot ("Rowe Dots")
+// MARK: - A desk note from Bloub
 
-public enum RoweMascotMood: Equatable, Sendable {
-    case curious
-    case excited
-    case secretive
-    case hopeful
-    case helper
-    case celebrating
-    case shyPassword
-}
+/// One companion for the entire tour, outside the changing slides. Its voice
+/// and interaction state are local so a boop doesn't redraw the import gallery.
+struct BloubDeskNote: View {
+    typealias Chapter = OnboardingCompanion.Scene
+    let chapter: Chapter
+    let settings: AppSettings
+    let calm: Bool
+    @State private var guide = OnboardingCompanion()
+    @State private var press = 0
+    @State private var reaction = BloubReactionPayload(state: .idle, expression: .neutral)
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiate
 
-/// Isolated observable cursor state so 30Hz mouse tracking only redraws the mascot,
-/// never the surrounding onboarding slides or Craft import gallery.
-@MainActor
-@Observable
-public final class OnboardingCursorState {
-    public var normalized: CGPoint = .zero
-    public init() {}
-}
+    private var privateMoment: Bool { chapter == .privacy }
+    private var canGreet: Bool { !privateMoment && chapter != .farewell }
+    private var copy: String { guide.scene == chapter ? guide.line : chapter.line }
 
-/// Native SwiftUI Bloub onboarding mascot (powered by @meowsora/bloub) replacing the legacy dots orb.
-/// Supports all 15 Bloub states and 16 expressions, interactive taps, hover tracking, and password privacy mode.
-public struct RoweOnboardingMascotView: View {
-    @Environment(\.colorScheme) private var colorScheme
-    public var mood: RoweMascotMood
-    public var cursorNormalized: CGPoint
-    public var cursorState: OnboardingCursorState?
-    public var size: CGFloat
-    public var reduceAnimations: Bool
-    public var stateOverride: BloubStateId?
-    public var expressionOverride: BloubExpressionId?
-    public var shape: BloubShapeId
-    public var style: BloubRenderStyle
-    public var accentColor: Color?
-
-    @State private var tapOverrideState: BloubStateId?
-    @State private var tapOverrideExpression: BloubExpressionId?
-    @State private var tapResetTask: Task<Void, Never>?
-    @State private var tapIndex: Int = 0
-
-    public init(
-        mood: RoweMascotMood = .curious,
-        cursorNormalized: CGPoint = .zero,
-        cursorState: OnboardingCursorState? = nil,
-        size: CGFloat = 86,
-        reduceAnimations: Bool = false,
-        stateOverride: BloubStateId? = nil,
-        expressionOverride: BloubExpressionId? = nil,
-        shape: BloubShapeId = .circle,
-        style: BloubRenderStyle = .plush,
-        accentColor: Color? = nil
-    ) {
-        self.mood = mood
-        self.cursorNormalized = cursorNormalized
-        self.cursorState = cursorState
-        self.size = size
-        self.reduceAnimations = reduceAnimations
-        self.stateOverride = stateOverride
-        self.expressionOverride = expressionOverride
-        self.shape = shape
-        self.style = style
-        self.accentColor = accentColor
-    }
-
-    private var mappedStateAndExpression: (BloubStateId, BloubExpressionId) {
-        if let s = tapOverrideState, let e = tapOverrideExpression {
-            return (s, e)
-        }
-        if let s = stateOverride {
-            return (s, expressionOverride ?? defaultExpression(for: mood))
-        }
-        switch mood {
-        case .curious:
-            return (.idle, expressionOverride ?? .curious)
-        case .excited:
-            return (.wide, expressionOverride ?? .excited)
-        case .secretive:
-            return (.wink, expressionOverride ?? .wary)
-        case .hopeful:
-            return (.swirl, expressionOverride ?? .attentive)
-        case .helper:
-            return (.play, expressionOverride ?? .happy)
-        case .celebrating:
-            return (.orbit, expressionOverride ?? .proud)
-        case .shyPassword:
-            return (.idle, .shy)
+    private var expression: BloubExpressionId {
+        switch chapter {
+        case .welcome, .register: return .happy
+        case .documents, .importMac, .importPhone: return .curious
+        case .vault: return .wary
+        case .importDone, .farewell: return .proud
+        case .importBusy: return .excited
+        case .privacy: return .shy
+        default: return .attentive
         }
     }
 
-    private func defaultExpression(for mood: RoweMascotMood) -> BloubExpressionId {
-        switch mood {
-        case .curious: return .curious
-        case .excited: return .excited
-        case .secretive: return .wary
-        case .hopeful: return .attentive
-        case .helper: return .happy
-        case .celebrating: return .proud
-        case .shyPassword: return .shy
+    private var seal: String {
+        switch chapter {
+        case .welcome: return "envelope.open"
+        case .documents: return "doc.text"
+        case .vault, .privacy: return "lock"
+        case .permissions, .permissionsReady: return "switch.2"
+        case .importMac, .importPhone, .importBusy, .importDone: return "shippingbox"
+        case .signIn, .register: return "person.crop.circle"
+        case .farewell: return "paperplane"
         }
     }
 
-    private var resolvedColor: Color {
-        if let accentColor { return accentColor }
-        return colorScheme == .dark
-            ? Color(red: 0.62, green: 0.56, blue: 0.96)
-            : Color(red: 0.48, green: 0.40, blue: 0.92)
-    }
-
-    public var body: some View {
-        let pair = mappedStateAndExpression
-        BloubMascotView(
-            state: pair.0,
-            expression: pair.1,
-            shape: shape,
-            style: style,
-            plushTransition: .pop,
-            color: resolvedColor,
-            size: size * 1.28,
-            reducedMotion: reduceAnimations,
-            interactive: true
-        ) {
-            triggerPlayfulTap()
+    private var ink: Color {
+        switch chapter {
+        case .documents: return .orange
+        case .vault, .privacy: return .indigo
+        case .permissions, .permissionsReady: return .teal
+        case .importMac, .importPhone, .importBusy, .importDone: return .blue
+        default: return .purple
         }
     }
 
-    private func triggerPlayfulTap() {
-        let reactions: [(BloubStateId, BloubExpressionId)] = [
-            (.wink, .laughing),
-            (.burst, .excited),
-            (.swirl, .happy),
-            (.comet, .proud),
-            (.play, .excited),
-            (.egg, .curious),
-            (.hexagon, .attentive),
-            (.notify, .surprised),
-            (.orbit, .proud),
-        ]
-        let pick = reactions[tapIndex % reactions.count]
-        tapIndex += 1
-        tapOverrideState = pick.0
-        tapOverrideExpression = pick.1
-        tapResetTask?.cancel()
-        tapResetTask = Task {
-            try? await Task.sleep(for: .seconds(2.2))
-            guard !Task.isCancelled else { return }
-            tapOverrideState = nil
-            tapOverrideExpression = nil
+    private var letter: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 5) {
+                Image(systemName: seal)
+                    .accessibilityHidden(true)
+                Text("FROM BLOUB")
+                    .tracking(1.1)
+            }
+            .font(.caption2.weight(.bold))
+            .foregroundStyle(.secondary)
+            Text(copy)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+            if chapter == .welcome {
+                #if os(macOS)
+                Text("Click to say hello. Press and hold to pet.")
+                    .font(.caption).foregroundStyle(.secondary)
+                #else
+                Text("Tap to say hello. Touch and hold to pet.")
+                    .font(.caption).foregroundStyle(.secondary)
+                #endif
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var character: some View {
+        let size: CGFloat = chapter == .welcome ? 78 : 52
+        return ZStack {
+            Circle().fill(ink.opacity(0.10))
+            BloubMascotView(
+                state: chapter == .farewell ? .play : .idle, expression: expression, shape: settings.mascotShape,
+                style: settings.mascotStyle, plushTransition: settings.mascotPlushTransition,
+                color: .accentColor, size: size, frozenAt: privateMoment ? 0.35 : nil,
+                reducedMotion: calm, interactive: canGreet,
+                companionReaction: canGreet ? reaction : nil,
+                onTap: { greet(.tap) }
+            )
+            .onCompanionPet { greet(.pet) }
+            if privateMoment {
+                // Hide behind a book. Only the focused field is known, never its value.
+                Image(systemName: "book.fill")
+                    .font(.system(size: size * 0.54, weight: .bold))
+                    .foregroundStyle(.primary, .background)
+                    .rotationEffect(.degrees(-8))
+                    .offset(y: size * 0.09)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
+        .frame(width: size, height: size)
+        .overlay(alignment: .bottomTrailing) { postmark }
+    }
+
+    private func greet(_ greeting: OnboardingCompanion.Greeting) {
+        guard canGreet else { return }
+        guide.visit(chapter)
+        guide.greet(greeting)
+        press &+= 1
+    }
+
+    private struct InkPress {
+        var scale = 1.0
+        var angle = -9.0
+    }
+
+    /// A tiny rubber stamp prints into the paper. No looping effect, clock,
+    /// delayed dismissal or second Canvas; it moves only on a deliberate greeting.
+    @ViewBuilder private var postmark: some View {
+        let mark = canGreet && guide.scene == chapter ? guide.mark : nil
+        let symbol: String = switch mark {
+        case .paw: "pawprint.fill"
+        case .star: "star.fill"
+        case .heart: "heart.fill"
+        case nil: "pawprint.fill"
+        }
+        let stamp = Image(systemName: symbol)
+            .font(.system(size: 10, weight: .bold))
+            .foregroundStyle(.primary)
+            .frame(width: 22, height: 22)
+            .background(.background, in: Circle())
+            .overlay { Circle().strokeBorder(ink, style: StrokeStyle(lineWidth: 1.5, dash: [2, 1])) }
+            .opacity(mark == nil ? 0 : 1)
+            .accessibilityHidden(true).allowsHitTesting(false)
+        if calm {
+            stamp.rotationEffect(.degrees(-9))
+        } else {
+            stamp.keyframeAnimator(initialValue: InkPress(), trigger: press) { view, pose in
+                view.scaleEffect(CGFloat(pose.scale)).rotationEffect(.degrees(pose.angle))
+            } keyframes: { _ in
+                KeyframeTrack(\.scale) {
+                    LinearKeyframe(1.28, duration: 0.07)
+                    CubicKeyframe(0.85, duration: 0.07)
+                    CubicKeyframe(1.0, duration: 0.14)
+                }
+                KeyframeTrack(\.angle) {
+                    LinearKeyframe(-19, duration: 0.07)
+                    CubicKeyframe(-5, duration: 0.07)
+                    CubicKeyframe(-9, duration: 0.14)
+                }
+            }
+        }
+    }
+
+    var body: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
+        layout {
+            character
+            letter
+        }
+        .padding(.vertical, 9)
+        .padding(.horizontal, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            RoundedRectangle(cornerRadius: 18, style: .continuous).fill(ink.opacity(0.055))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(differentiate ? 0.4 : 0.13),
+                                      style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                }
+        }
+        .frame(maxWidth: 480)
+        .padding(.horizontal, 22)
+        .onChange(of: chapter, initial: true) { _, arrived in
+            guide.visit(arrived)
+            reaction = BloubReactionPayload(state: .idle, expression: expression, cue: arrived.cue)
         }
     }
 }

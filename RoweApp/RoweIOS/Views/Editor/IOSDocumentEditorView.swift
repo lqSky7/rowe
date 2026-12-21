@@ -1,5 +1,4 @@
 import PhotosUI
-import Portal
 import SwiftUI
 import UIKit
 import RoweCore
@@ -9,12 +8,19 @@ private struct IOSTableCellCoord: Hashable {
     let col: Int
 }
 
+private struct IOSDocumentImagePresentation: Identifiable {
+    let id: String
+    let base64: String
+    let thumbnailPixels: Int
+}
+
 struct IOSDocumentEditorView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var appColorScheme
     @Environment(\.scenePhase) private var scenePhase
     @Bindable var store: WorkspaceStore
     let document: RoweDocument
+    var ownsNativeZoom = false
     var onOpenDocument: ((String) -> Void)? = nil
 
     private final class IOSScrollStateBox {
@@ -33,6 +39,9 @@ struct IOSDocumentEditorView: View {
     @State private var showInsertSheet = false
     @State private var showInsertMenu = false
     @State private var showTOCSheet = false
+    @State private var tocSelectionAfterDismissal: String?
+    @State private var readingJumpID: String?
+    @AccessibilityFocusState private var accessibilityHeadingID: String?
     @State private var showColorSheet = false
     @State private var showFindBar = false
     @State private var findQuery: String = ""
@@ -51,10 +60,8 @@ struct IOSDocumentEditorView: View {
     @State private var expandKeyboardPhotoPicker = false
     @State private var showDocInlineCamera = false
     @State private var showVoiceRecorder = false
-    @State private var previewImageBase64: String? = nil
-    @State private var previewImageBlockId: String? = nil
-    @State private var pinchDismissProgress: CGFloat = 0.0
-    @State private var didTriggerPinchDismissHaptic: Bool = false
+    @State private var voiceRecordingTarget: VoiceCaptureDestination?
+    @State private var previewImage: IOSDocumentImagePresentation?
     @Namespace private var imageSharedNS
     @FocusState private var isTitleFocused: Bool
     @FocusState private var isFindFieldFocused: Bool
@@ -63,8 +70,9 @@ struct IOSDocumentEditorView: View {
         store.visibleBlocks(in: document.id)
     }
 
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     private var reduceMotion: Bool {
-        store.settings.reduceAnimations
+        systemReduceMotion || store.settings.reduceAnimations
     }
 
     private var insertMenuMorphSpring: Animation {
@@ -115,77 +123,22 @@ struct IOSDocumentEditorView: View {
     }
 
     var body: some View {
-        let p = pinchDismissProgress
-        let isPinchingOutOfDoc = p > 0.004
-        let docScaleX = 1.0 - p * 0.42
-        let docScaleY = 1.0 - p * 0.52
-        let docRadius = p * 38.0
-
         ZStack {
-            if isPinchingOutOfDoc {
-                Color.black
-                    .opacity(Double(min(0.96, p * 1.15)))
-                    .ignoresSafeArea()
+            documentBackdrop.ignoresSafeArea()
+            if document.isLocked && !store.isDocumentUnlocked(document.id) {
+                lockedCoverView.transition(.opacity)
+            } else {
+                editorScrollBody.transition(.opacity)
             }
-
-            ZStack {
-                documentBackdrop
-                    .ignoresSafeArea()
-
-                if document.isLocked && !store.isDocumentUnlocked(document.id) {
-                    lockedCoverView
-                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
-                } else {
-                    editorScrollBody
-                        .transition(.opacity.combined(with: .scale(scale: 0.985)))
-                }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: docRadius, style: .continuous))
-            .scaleEffect(x: docScaleX, y: docScaleY, anchor: .center)
-            .shadow(color: .black.opacity(isPinchingOutOfDoc ? 0.52 : 0), radius: 28, y: 12)
         }
+        // Native zoom owns the continuous gesture and its cancellation. Keep the
+        // old pinch shortcut only for entries that did not come from a card.
         .simultaneousGesture(
-            MagnifyGesture(minimumScaleDelta: 0.012)
-                .onChanged { value in
-                    guard store.settings.crazyAllDocsView || store.settings.crazyClassView else { return }
-                    let mag = value.magnification
-                    guard mag < 0.992 else {
-                        if pinchDismissProgress != 0 {
-                            var tx = Transaction()
-                            tx.disablesAnimations = true
-                            withTransaction(tx) {
-                                pinchDismissProgress = 0
-                            }
-                        }
-                        return
-                    }
-                    let next = CrazyAccordionPinchPhysics.pinchInProgress(for: mag)
-                    var tx = Transaction()
-                    tx.disablesAnimations = true
-                    withTransaction(tx) {
-                        pinchDismissProgress = next
-                    }
-                    if next >= 0.44 && !didTriggerPinchDismissHaptic {
-                        didTriggerPinchDismissHaptic = true
-                        IOSHaptics.shared.snap()
-                    }
-                }
-                .onEnded { value in
-                    guard store.settings.crazyAllDocsView || store.settings.crazyClassView else { return }
-                    let shouldDismiss = value.magnification <= 0.80 || pinchDismissProgress >= 0.44
-                    didTriggerPinchDismissHaptic = false
-                    if shouldDismiss {
-                        CrazyStackTransitionCoordinator.shared.requestBloomOnAppear()
-                        withAnimation(.easeOut(duration: 0.14)) {
-                            pinchDismissProgress = 1.0
-                        }
-                        dismiss()
-                    } else {
-                        withAnimation(CrazyAccordionPinchPhysics.settleSpring) {
-                            pinchDismissProgress = 0.0
-                        }
-                    }
-                }
+            MagnifyGesture(minimumScaleDelta: 0.012).onEnded { value in
+                if !ownsNativeZoom, !reduceMotion, value.magnification <= 0.80,
+                   store.settings.crazyAllDocsView || store.settings.crazyClassView { dismiss() }
+            },
+            including: ownsNativeZoom ? .none : .all
         )
         .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: store.isDocumentUnlocked(document.id))
         .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: showFindBar)
@@ -231,21 +184,24 @@ struct IOSDocumentEditorView: View {
                 preferredHeight: $styleSheetHeight,
                 selectedDetent: $styleSheetDetent
             )
-            .navigationTransition(.zoom(sourceID: "editor-style", in: editorSheetNS))
+            .roweNavigationZoom(sourceID: "editor-style", in: editorSheetNS, appReduceMotion: store.settings.reduceAnimations)
             .presentationDetents(IOSStyleGallerySheet.allDetents, selection: $styleSheetDetent)
             .presentationDragIndicator(.visible)
             .presentationCornerRadius(28)
         }
         .sheet(isPresented: $showInsertSheet) {
             insertContentSheet
-                .navigationTransition(.zoom(sourceID: "editor-insert", in: editorSheetNS))
+                .roweNavigationZoom(sourceID: "editor-insert", in: editorSheetNS, appReduceMotion: store.settings.reduceAnimations)
                 .presentationDetents([.height(472), .large])
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(28)
         }
-        .sheet(isPresented: $showTOCSheet) {
+        .sheet(isPresented: $showTOCSheet, onDismiss: {
+            readingJumpID = tocSelectionAfterDismissal
+            tocSelectionAfterDismissal = nil
+        }) {
             tocSheet
-                .navigationTransition(.zoom(sourceID: "editor-toc", in: editorSheetNS))
+                .roweNavigationZoom(sourceID: "editor-toc", in: editorSheetNS, appReduceMotion: store.settings.reduceAnimations)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(28)
@@ -306,17 +262,11 @@ struct IOSDocumentEditorView: View {
         .onChange(of: showPhotoPopover) { _, open in
             if open && showInsertMenu { showInsertMenu = false }
         }
-        .fullScreenCover(isPresented: Binding(get: { previewImageBase64 != nil }, set: { if !$0 { previewImageBase64 = nil; previewImageBlockId = nil } })) {
-            if let b64 = previewImageBase64 {
-                IOSDocumentPhotoViewer(
-                    base64: b64,
-                    sharedId: previewImageBlockId.map { "doc-img-\($0)" },
-                    sharedNamespace: imageSharedNS
-                ) {
-                    previewImageBase64 = nil
-                    previewImageBlockId = nil
-                }
-            }
+        .fullScreenCover(item: $previewImage) { route in
+            IOSDocumentPhotoViewer(route: route) { previewImage = nil }
+                .modifier(IOSConnectedPresentationZoom(
+                    sourceID: "doc-img-\(route.id)", namespace: imageSharedNS, reduceMotion: reduceMotion
+                ))
         }
         .onAppear {
             decodeCustomBackdropIfNeeded()
@@ -848,8 +798,10 @@ struct IOSDocumentEditorView: View {
                                             updateSlashTrigger(for: text, blockId: block.id)
                                         },
                                         onPreviewImage: { b64 in
-                                            previewImageBlockId = block.id
-                                            previewImageBase64 = b64
+                                            previewImage = IOSDocumentImagePresentation(
+                                                id: block.id, base64: b64,
+                                                thumbnailPixels: store.settings.largeDocumentImages ? 1600 : 960
+                                            )
                                         },
                                         onOpenSubdocument: { childId in
                                             navigateToDocument(childId)
@@ -858,6 +810,7 @@ struct IOSDocumentEditorView: View {
                                     )
                                     .equatable()
                                     .id(block.id)
+                                    .accessibilityFocused($accessibilityHeadingID, equals: block.id)
                                 }
                             }
 
@@ -932,6 +885,16 @@ struct IOSDocumentEditorView: View {
             .scrollDismissesKeyboard(.interactively)
             .iosEditorNoScrollEdgeEffect()
             .iosPullDownToSearch(isPresented: $store.isQuickOpenPresented, reduceMotion: reduceMotion)
+            .onChange(of: readingJumpID) { _, target in
+                guard let target else { return }
+                readingJumpID = nil
+                guard visibleBlocks.contains(where: { $0.id == target }) else { return }
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
+                    proxy.scrollTo(target, anchor: .top)
+                } completion: {
+                    if UIAccessibility.isVoiceOverRunning { accessibilityHeadingID = target }
+                }
+            }
             .onChange(of: pendingScrollBlockId) { _, target in
                 guard let target else { return }
                 withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
@@ -1136,7 +1099,9 @@ struct IOSDocumentEditorView: View {
                 stripTrailingSlash()
                 IOSKeyboard.dismiss()
                 withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
-                    showVoiceRecorder = true
+                    if let target = store.voiceDestination(for: document.id) {
+                        voiceRecordingTarget = target; showVoiceRecorder = true
+                    }
                 }
             },
             IOSSlashCommandItem(id: "code", title: "Code Block", icon: "chevron.left.forwardslash.chevron.right", keywords: "code snippet") {
@@ -1301,21 +1266,20 @@ struct IOSDocumentEditorView: View {
     @ViewBuilder
     private var editorBottomChrome: some View {
         ZStack(alignment: .bottom) {
-            if showVoiceRecorder {
+            if showVoiceRecorder, let target = voiceRecordingTarget, store.voiceDestination(for: document.id) == target {
                 RoweCompactVoiceRecorderView(
-                    onSave: { clip in
-                        IOSHaptics.shared.tap()
-                        let b = store.insertVoiceBlock(
-                            in: document.id,
+                    store: store, target: target,
+                    reduceMotion: reduceMotion,
+                    onSave: { clip, bound in
+                        guard bound.documentID == document.id, let b = store.insertCapturedVoice(bound,
                             after: store.activeBlockId ?? visibleBlocks.last?.id,
-                            audioBase64: clip.base64,
-                            durationSeconds: clip.durationSeconds,
-                            waveformSamples: clip.waveformSamples
-                        )
+                            base64: clip.base64, duration: clip.durationSeconds, samples: clip.waveformSamples) else { return false }
+                        IOSHaptics.shared.tap()
                         withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
                             showVoiceRecorder = false
                         }
                         pendingScrollBlockId = b.id
+                        return true
                     },
                     onCancel: {
                         withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
@@ -1431,7 +1395,9 @@ struct IOSDocumentEditorView: View {
                             IOSHaptics.shared.tap()
                             IOSKeyboard.dismiss()
                             withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
-                                showVoiceRecorder = true
+                                if let target = store.voiceDestination(for: document.id) {
+                                    voiceRecordingTarget = target; showVoiceRecorder = true
+                                }
                             }
                         } label: {
                             RoweIcon("mic.fill", size: 16, weight: .medium)
@@ -1609,7 +1575,9 @@ struct IOSDocumentEditorView: View {
                     IOSHaptics.shared.tap()
                     IOSKeyboard.dismiss()
                     withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
-                        showVoiceRecorder = true
+                        if let target = store.voiceDestination(for: document.id) {
+                            voiceRecordingTarget = target; showVoiceRecorder = true
+                        }
                     }
                 } label: {
                     RoweIcon("waveform", size: 15, weight: .medium)
@@ -2376,10 +2344,13 @@ struct IOSDocumentEditorView: View {
 
         return Button {
             IOSHaptics.shared.tap()
+            // Reading navigation must not become a caret request.
+            tocSelectionAfterDismissal = h.id
+            focusedBlockId = nil
+            retiringFocusedBlockId = nil
+            isTitleFocused = false
+            store.caretRequest = nil
             showTOCSheet = false
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                pendingScrollBlockId = h.id
-            }
         } label: {
             HStack(spacing: 10) {
                 if level > 0 {
@@ -3107,13 +3078,13 @@ private struct IOSBlockRowView: View, Equatable {
             if let b64 = block.imageBase64, !b64.isEmpty {
                 IOSCachedDocumentImageView(
                     blockId: block.id,
+                    imageNamespace: imageSharedNamespace,
                     base64: b64,
                     largeDocumentImages: largeDocumentImages,
                     pageInkColor: pageInkColor,
                     onPreview: { onPreviewImage(b64) },
                     onDelete: { store.deleteBlock(in: documentId, blockId: block.id) }
                 )
-                .sharedElementSource(id: "doc-img-\(block.id)", in: imageSharedNamespace)
             } else {
                 HStack(spacing: 8) {
                     RoweIcon("photo", size: 15)
@@ -4816,6 +4787,7 @@ private struct IOSTabBarDismissRevealBridge: UIViewControllerRepresentable {
 /// Off-main-thread cached image renderer for document image blocks.
 private struct IOSCachedDocumentImageView: View {
     let blockId: String
+    let imageNamespace: Namespace.ID
     let base64: String
     let largeDocumentImages: Bool
     let pageInkColor: Color
@@ -4848,6 +4820,7 @@ private struct IOSCachedDocumentImageView: View {
                             RoundedRectangle(cornerRadius: 14, style: .continuous)
                                 .strokeBorder(pageInkColor.opacity(0.10), lineWidth: 0.75)
                         )
+                        .matchedTransitionSource(id: "doc-img-\(blockId)", in: imageNamespace)
                         .onTapGesture {
                             IOSHaptics.shared.tap()
                             onPreview()
@@ -4921,10 +4894,10 @@ private struct IOSCachedDocumentImageView: View {
 
 /// Full-screen interactive document photo viewer with pinch/double-tap zoom, pan, Copy Image, and Save to Photos.
 private struct IOSDocumentPhotoViewer: View {
-    let base64: String
-    let sharedId: String?
-    let sharedNamespace: Namespace.ID
+    let route: IOSDocumentImagePresentation
     let onDismiss: () -> Void
+
+    private var base64: String { route.base64 }
 
     @State private var decodedImage: UIImage?
     @State private var scale: CGFloat = 1.0
@@ -4934,29 +4907,26 @@ private struct IOSDocumentPhotoViewer: View {
     @State private var didCopy: Bool = false
     @State private var didSave: Bool = false
 
-    private var cacheId: String { "doc-preview-\(base64.count)-\(base64.prefix(16))" }
+    private var cacheId: String { "doc-preview-\(route.id)-\(base64.count)-\(base64.prefix(16))" }
 
     var body: some View {
-        let resolvedImage: UIImage? = decodedImage ?? PinDecodedImageCache.shared.cachedCGImage(id: cacheId, maxPixel: 2048).map { UIImage(cgImage: $0) }
+        let resolvedImage = decodedImage ?? PinDecodedImageCache.shared.cachedCGImage(id: cacheId, maxPixel: 2048).map { UIImage(cgImage: $0) }
+        // Show the very same decoded thumbnail on the first frame; upgrade it in
+        // place when the full-size decode finishes. Never animate a spinner into a photo.
+        let thumbnailID = "doc-img-\(route.id)-\(route.thumbnailPixels)-\(base64.count)-\(base64.prefix(16))"
+        let displayImage = resolvedImage ?? PinDecodedImageCache.shared.cachedCGImage(id: thumbnailID, maxPixel: route.thumbnailPixels).map { UIImage(cgImage: $0) }
 
         GeometryReader { geo in
             ZStack {
                 Color.black.ignoresSafeArea()
 
-                if let image = resolvedImage {
-                    let photoView = Image(uiImage: image)
+                if let image = displayImage {
+                    Image(uiImage: image)
                         .resizable()
                         .aspectRatio(contentMode: .fit)
                         .scaleEffect(scale)
                         .offset(offset)
                         .frame(width: geo.size.width, height: geo.size.height)
-                    Group {
-                        if let sharedId {
-                            photoView.sharedElementDestination(id: sharedId, in: sharedNamespace)
-                        } else {
-                            photoView
-                        }
-                    }
                         .gesture(
                             MagnifyGesture()
                                 .onChanged { value in
