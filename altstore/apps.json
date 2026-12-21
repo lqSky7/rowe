@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.104",
+          "buildVersion": "100",
+          "date": "2026-12-21",
+          "localizedDescription": "Rowe 1.0.104: private achievements and opt-in community leaderboard; interactive Bloub mascot and onboarding; connected document, pinboard, badge and whole-app motion; task reorder, search, habit, audio and performance improvements. Both native app builds and all final QA checks passed.",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.104/Rowe-1.0.104.ipa",
+          "size": 48103275,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.103",
           "buildVersion": "99",
           "date": "2026-12-20",
