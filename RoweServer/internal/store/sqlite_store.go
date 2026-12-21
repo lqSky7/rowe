@@ -116,6 +116,10 @@ func (s *SQLiteStore) migrate() error {
 			PRIMARY KEY (user_id, id),
 			FOREIGN KEY (user_id, id) REFERENCES documents(user_id, id) ON DELETE CASCADE
 		);`,
+		`CREATE TABLE IF NOT EXISTS achievement_ledgers (
+			user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+			ledger_json TEXT NOT NULL
+		);`,
 		`CREATE TABLE IF NOT EXISTS focus_states (
 			user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
 			state_json TEXT NOT NULL DEFAULT '',
