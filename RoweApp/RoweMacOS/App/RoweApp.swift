@@ -4,6 +4,8 @@ import RoweCore
 
 @main
 struct RoweApp: App {
+    @Environment(\.accessibilityReduceMotion) private var systemMotionReduced
+    private var macMotionReduced: Bool { systemMotionReduced || store.settings.reduceAnimations }
     @State private var store = WorkspaceStore()
 
     var body: some Scene {
@@ -30,7 +32,7 @@ struct RoweApp: App {
 
                 Button("New Task") {
                     HapticsManager.shared.tap()
-                    withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                    withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
                         store.activeTaskEditor = .create(defaultDate: Calendar.current.startOfDay(for: Date()))
                     }
                 }
@@ -38,7 +40,7 @@ struct RoweApp: App {
 
                 Button("New Task on Calendar") {
                     HapticsManager.shared.tap()
-                    withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                    withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
                         if store.currentDestination == .pinboard {
                             store.isPinComposerPresented.toggle()
                         } else if store.activeTaskEditor != nil {
@@ -82,7 +84,7 @@ struct RoweApp: App {
             CommandMenu("Navigate") {
                 Button("Global Search") {
                     HapticsManager.shared.tap()
-                    withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                    withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
                         store.isQuickOpenPresented.toggle()
                     }
                 }
@@ -90,7 +92,7 @@ struct RoweApp: App {
 
                 Button("Quick Open") {
                     HapticsManager.shared.tap()
-                    withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                    withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
                         store.isQuickOpenPresented.toggle()
                     }
                 }
@@ -118,7 +120,7 @@ struct RoweApp: App {
             CommandMenu("View") {
                 Button("Toggle Left Sidebar") {
                     HapticsManager.shared.toggle()
-                    withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                    withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
                         store.toggleLeftSidebar()
                     }
                 }
@@ -126,7 +128,7 @@ struct RoweApp: App {
 
                 Button("Focus Mode") {
                     HapticsManager.shared.toggle()
-                    withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                    withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
                         store.isFocusMode.toggle()
                     }
                 }

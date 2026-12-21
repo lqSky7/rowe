@@ -14,6 +14,7 @@ private enum MacHabitExpansionMode: Equatable {
 /// - Click the circular control to mark done instantly; click-and-hold (0.38s) to smoothly morph open an inline quick-note field.
 /// - Click the card body to smoothly morph open connected Edit / Delete controls.
 struct MacHabitCardView: View {
+    @RoweMacReducedMotion private var macMotionReduced
     @Environment(\.colorScheme) private var colorScheme
     @Bindable var store: WorkspaceStore
     let habitDoc: RoweDocument
@@ -50,7 +51,7 @@ struct MacHabitCardView: View {
     }
 
     private var reduceMotion: Bool {
-        store.settings.reduceAnimations
+        macMotionReduced
     }
 
     private var useLiquidGlass: Bool {

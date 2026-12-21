@@ -4,11 +4,12 @@ import RoweCore
 /// Clean open-documents switcher shown in the Workspace Sidebar only when multiple tabs/documents are open.
 /// Uses fixed 30pt row heights so hovering to reveal the close button never shifts rows below.
 struct SidebarTabsSection: View {
+    @RoweMacReducedMotion private var macMotionReduced
     @Bindable var store: WorkspaceStore
     @State private var hoveredTabId: String?
 
     private var reduceMotion: Bool {
-        store.settings.reduceAnimations
+        macMotionReduced
     }
 
     var body: some View {

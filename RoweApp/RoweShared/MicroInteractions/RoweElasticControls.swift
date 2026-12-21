@@ -138,6 +138,8 @@ public struct RoweInkDropletAccentPicker: View {
 /// Engraved horizontal vernier scale ruler with Gaussian wave-magnified ticks
 /// around the active thumb/hover position and haptic detents on 5% steps.
 public struct RoweVernierScaleRuler: View {
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    private var reduced: Bool { systemReduceMotion || reduceMotion }
     @Binding public var scale: Double
     public var accentColor: Color
     public var reduceMotion: Bool
@@ -145,8 +147,12 @@ public struct RoweVernierScaleRuler: View {
 
     @Namespace private var presetNS
     @State private var hoverFraction: CGFloat? = nil
-    @State private var isDragging = false
-    @State private var lastDetentStep: Int = 0
+    @GestureState private var dragPreview: Double?
+    @GestureState private var gestureIsActive = false
+    @State private var lastPreviewValue: Double?
+    private var isDragging: Bool { gestureIsActive }
+    private var displayedScale: Double { dragPreview ?? scale }
+
 
     private let minScale: Double = 0.85
     private let maxScale: Double = 1.35
@@ -166,23 +172,27 @@ public struct RoweVernierScaleRuler: View {
     }
 
     private var currentFraction: CGFloat {
-        CGFloat((scale - minScale) / (maxScale - minScale))
+        CGFloat((displayedScale - minScale) / (maxScale - minScale))
     }
 
     public var body: some View {
         VStack(spacing: 12) {
             HStack(spacing: 12) {
-                Text("Aa")
-                    .font(.system(size: 16 * CGFloat(scale), weight: .semibold, design: .rounded))
-                    .foregroundStyle(accentColor)
-                    .frame(width: 38, height: 28)
-                    .animation(RoweMotion.pillGlide(reduceMotion: reduceMotion), value: scale)
+                VStack(spacing: 0) {
+                    Text("Aa")
+                        .font(.system(size: 15 * CGFloat(displayedScale), weight: .semibold, design: .rounded))
+                    Text("\(Int((displayedScale * 100).rounded()))%")
+                        .font(.system(size: 10, weight: .medium).monospacedDigit())
+                }
+                .foregroundStyle(accentColor)
+                .frame(width: 45, height: 36)
+                .accessibilityHidden(true)
 
                 GeometryReader { geo in
                     let w = max(1, geo.size.width)
-                    let activeFrac = hoverFraction ?? currentFraction
+                    let activeFrac = isDragging ? currentFraction : (hoverFraction ?? currentFraction)
                     let thumbX = w * currentFraction
-                    let thumbW: CGFloat = isDragging ? 18 : 14
+                    let thumbW: CGFloat = isDragging && !reduced ? 16 : 14
 
                     ZStack(alignment: .leading) {
                         HStack(spacing: 0) {
@@ -190,7 +200,7 @@ public struct RoweVernierScaleRuler: View {
                                 let tickFrac = CGFloat(idx) / CGFloat(tickCount - 1)
                                 let isMajor = idx % 2 == 0
                                 let dist = abs(tickFrac - activeFrac)
-                                let wave = reduceMotion ? 0 : exp(-pow(dist / 0.11, 2))
+                                let wave = reduced ? 0 : exp(-pow(dist / 0.11, 2))
                                 let baseH: CGFloat = isMajor ? 14 : 8
                                 let h = baseH + wave * 11
                                 let opacity = min(1.0, (isMajor ? 0.42 : 0.22) + Double(wave) * 0.42)
@@ -203,7 +213,7 @@ public struct RoweVernierScaleRuler: View {
                         }
                         .frame(height: 30)
                         .animation(
-                            reduceMotion ? .easeOut(duration: 0.10) : .interactiveSpring(response: 0.22, dampingFraction: 0.80),
+                            isDragging || reduced ? nil : .interactiveSpring(response: 0.22, dampingFraction: 0.80),
                             value: activeFrac
                         )
 
@@ -214,7 +224,7 @@ public struct RoweVernierScaleRuler: View {
                             .shadow(color: .black.opacity(0.20), radius: 4, y: 1.5)
                             .frame(width: thumbW, height: 24)
                             .offset(x: min(max(0, thumbX - thumbW * 0.5), w - thumbW))
-                            .animation(RoweMotion.pillGlide(reduceMotion: reduceMotion), value: isDragging)
+                            .animation(RoweMotion.pillGlide(reduceMotion: reduced), value: isDragging)
                     }
                     .frame(height: 34)
                     .contentShape(Rectangle())
@@ -230,36 +240,52 @@ public struct RoweVernierScaleRuler: View {
                     #endif
                     .gesture(
                         DragGesture(minimumDistance: 0)
+                            .updating($gestureIsActive) { _, active, _ in active = true }
+                            .updating($dragPreview) { value, preview, transaction in
+                                transaction.animation = nil
+                                preview = RoweDesktopMotion.scale(at: Double(value.location.x / w), snapped: false)
+                            }
                             .onChanged { value in
-                                isDragging = true
-                                let frac = min(1, max(0, value.location.x / w))
-                                hoverFraction = frac
-                                let raw = minScale + Double(frac) * (maxScale - minScale)
-                                let snapped = (raw * 20).rounded() / 20
-                                let stepInt = Int(round(snapped * 100))
-                                if stepInt != lastDetentStep {
-                                    lastDetentStep = stepInt
+                                let snapped = RoweDesktopMotion.scale(at: Double(value.location.x / w), snapped: true)
+                                if let previous = lastPreviewValue, previous != snapped {
                                     RoweMicroFeedback.detent(enabled: hapticEnabled)
                                 }
-                                scale = min(max(snapped, minScale), maxScale)
+                                lastPreviewValue = snapped
                             }
-                            .onEnded { _ in
-                                isDragging = false
+                            .onEnded { value in
+                                // Only now can the window change scale. Its track geometry stays fixed throughout the drag.
+                                let result = RoweDesktopMotion.scale(at: Double(value.location.x / w), snapped: true)
+                                if result != scale { scale = result }
+                                lastPreviewValue = nil
                                 hoverFraction = nil
                             }
                     )
                 }
                 .frame(height: 34)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Interface scale")
+                .accessibilityValue("\(Int((displayedScale * 100).rounded())) percent")
+                .accessibilityAdjustableAction { direction in
+                    let delta: Double
+                    switch direction {
+                    case .increment: delta = 0.05
+                    case .decrement: delta = -0.05
+                    @unknown default: return
+                    }
+                    let committed = min(maxScale, max(minScale, (scale * 20).rounded() / 20 + delta))
+                    if scale != committed { scale = committed }
+                }
+            }
+            .onChange(of: isDragging) { _, active in
+                if !active { lastPreviewValue = nil; hoverFraction = nil }
             }
 
             HStack(spacing: 8) {
                 ForEach(presets, id: \.self) { preset in
-                    let isSelected = abs(scale - preset) < 0.01
+                    let isSelected = abs(displayedScale - preset) < 0.01
                     Button {
                         RoweMicroFeedback.tap(enabled: hapticEnabled)
-                        withAnimation(RoweMotion.elasticBouncy(reduceMotion: reduceMotion)) {
-                            scale = preset
-                        }
+                        if scale != preset { scale = preset }
                     } label: {
                         Text("\(Int(round(preset * 100)))%")
                             .font(.system(size: 12, weight: isSelected ? .semibold : .medium).monospacedDigit())

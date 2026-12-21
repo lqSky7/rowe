@@ -7,7 +7,9 @@ import RoweCore
 /// 280/400pt caps across 640/880pt breakpoints).
 struct CraftWindowShell: View {
     @Environment(\.colorScheme) private var systemColorScheme
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Bindable var store: WorkspaceStore
+    private var shellReducedMotion: Bool { store.settings.reduceAnimations || systemReduceMotion }
     @State private var inspectorTab: InspectorTab = .info
     @State private var documentSidebarTab: DocumentSidebarTab = .toc
     @State private var scrollTargetBlockId: String?
@@ -84,7 +86,7 @@ struct CraftWindowShell: View {
                         }
                     }
                     .animation(
-                        store.settings.reduceAnimations ? .linear(duration: 0.08) : .easeInOut(duration: 0.18),
+                        shellReducedMotion ? .linear(duration: 0.08) : .easeInOut(duration: 0.18),
                         value: store.currentDestination
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -92,6 +94,7 @@ struct CraftWindowShell: View {
                     .background(
                         MacSyncCaptureAnchor { view in
                             downsyncWaveCoordinator.captureAnchorView = view
+                            taskFlightCoordinator.windowAnchor = view
                         }
                     )
                     .zIndex(1)
@@ -116,7 +119,7 @@ struct CraftWindowShell: View {
                 // Floating glass sidebar-reopen button aligned dead-level with top bar buttons
                 if !sidebarShown && !store.isFocusMode {
                     GlassCircleButton(systemImage: "sidebar.left", helpText: "Show Sidebar (⌘[)", size: 32) {
-                        withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                        withAnimation(CraftTheme.craftSpring(reduceMotion: shellReducedMotion)) {
                             store.toggleLeftSidebar()
                         }
                     }
@@ -130,7 +133,7 @@ struct CraftWindowShell: View {
                     Color.black.opacity(0.18)
                         .ignoresSafeArea()
                         .onTapGesture {
-                            withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                            withAnimation(CraftTheme.craftSpring(reduceMotion: shellReducedMotion)) {
                                 store.isQuickOpenPresented = false
                             }
                         }
@@ -151,19 +154,17 @@ struct CraftWindowShell: View {
                     TaskEditorPopover(
                         store: store,
                         request: taskRequest,
-                        onCommitTaskForFlight: { committedItem, textFieldFrame, cardFrame in
-                            var noAnim = Transaction()
-                            noAnim.disablesAnimations = true
-                            withTransaction(noAnim) {
-                                store.activeTaskEditor = nil
-                            }
+                        onCommitTaskForFlight: { committedItem, _, cardFrame in
                             taskFlightCoordinator.launchSettleToRow(
-                                item: committedItem,
-                                accentColor: resolvedAccentColor,
-                                isDarkMode: isDarkAppearance,
-                                textFieldFrame: textFieldFrame,
-                                composerCardFrame: cardFrame
-                            )
+                                item: committedItem, accentColor: resolvedAccentColor,
+                                isDarkMode: isDarkAppearance, composerCardFrame: cardFrame
+                            ) { connected in
+                                guard store.activeTaskEditor == taskRequest else { return false }
+                                var transaction = Transaction(animation: connected ? nil : .easeOut(duration: 0.12))
+                                transaction.disablesAnimations = connected
+                                withTransaction(transaction) { store.activeTaskEditor = nil }
+                                return true
+                            }
                         }
                     ) {
                         taskFlightCoordinator.clearEditingState()
@@ -171,7 +172,7 @@ struct CraftWindowShell: View {
                     }
                     .offset(x: 44, y: -56)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .transition(.roweUnblur)
+                    .transition(.opacity)
                 }
 
                 // Optical Metal Liquid Glass Bubble flight overlay (matching iOS behavior)
@@ -181,13 +182,13 @@ struct CraftWindowShell: View {
                     Color.black.opacity(0.22)
                         .ignoresSafeArea()
                         .onTapGesture {
-                            withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                            withAnimation(CraftTheme.craftSpring(reduceMotion: shellReducedMotion)) {
                                 store.activeHabitEditor = nil
                             }
                         }
 
                     MacHabitEditorPopover(store: store, request: habitRequest) {
-                        withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                        withAnimation(CraftTheme.craftSpring(reduceMotion: shellReducedMotion)) {
                             store.activeHabitEditor = nil
                         }
                     }
@@ -201,7 +202,7 @@ struct CraftWindowShell: View {
                         .onTapGesture { store.isLoginSheetPresented = false }
 
                     LoginModalView(store: store) {
-                        withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                        withAnimation(CraftTheme.craftSpring(reduceMotion: shellReducedMotion)) {
                             store.isLoginSheetPresented = false
                         }
                     }
@@ -215,7 +216,7 @@ struct CraftWindowShell: View {
                         .onTapGesture { store.pinPromptRequest = nil }
 
                     PinLockSheet(store: store, request: pinReq) {
-                        withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                        withAnimation(CraftTheme.craftSpring(reduceMotion: shellReducedMotion)) {
                             store.pinPromptRequest = nil
                         }
                     }
@@ -227,12 +228,12 @@ struct CraftWindowShell: View {
                     RoweOnboardingView(
                         store: store,
                         onSignInRequested: {
-                            withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                            withAnimation(CraftTheme.craftSpring(reduceMotion: shellReducedMotion)) {
                                 store.isLoginSheetPresented = true
                             }
                         },
                         onFinish: {
-                            withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                            withAnimation(CraftTheme.craftSpring(reduceMotion: shellReducedMotion)) {
                                 showOnboarding = false
                             }
                         }
@@ -241,15 +242,35 @@ struct CraftWindowShell: View {
                     .transition(.opacity)
                 }
             }
+            .overlayPreferenceValue(MacFlightAnchors.self) { anchors in
+                if store.activeTaskEditor != nil || taskFlightCoordinator.needsGeometry {
+                    GeometryReader { proxy in
+                        let frames = anchors.mapValues { proxy[$0] }
+                        Color.clear.onChange(of: frames, initial: true) { _, value in
+                            taskFlightCoordinator.updateVisibleAnchors(value, viewport: CGRect(origin: .zero, size: proxy.size))
+                        }
+                        .onChange(of: proxy.size) { _, size in
+                            taskFlightCoordinator.updateVisibleAnchors(frames, viewport: CGRect(origin: .zero, size: size))
+                        }
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+            }
             .coordinateSpace(name: "macWindowSpace")
             .frame(width: scaledWidth, height: scaledHeight)
             .scaleEffect(uiScale, anchor: .topLeading)
         }
         .tint(resolvedAccentColor)
         .environment(\.roweAccentColor, resolvedAccentColor)
+        .environment(\.roweAppReduceMotion, store.settings.reduceAnimations)
         .environment(\.roweIconPack, store.settings.iconPack)
         .toggleStyle(SwitchToggleStyle(tint: Color(hex: store.settings.accentColor.toggleTintHex(isDark: isDarkAppearance))))
+        .onChange(of: shellReducedMotion) { _, reduced in
+            if reduced { taskFlightCoordinator.cancelFlight(finishPendingSave: true); downsyncWaveCoordinator.reset() }
+        }
         .onChange(of: store.activeTaskEditor) { _, newReq in
+            if newReq != nil { taskFlightCoordinator.cancelFlight() }
             if case .edit(let item) = newReq {
                 taskFlightCoordinator.activeEditingBlockId = item.block.id
             } else {
@@ -263,7 +284,7 @@ struct CraftWindowShell: View {
             if loaded {
                 applyAppAppearance(store.settings.appearanceMode)
                 if !store.settings.hasCompletedOnboarding {
-                    withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                    withAnimation(CraftTheme.craftSpring(reduceMotion: shellReducedMotion)) {
                         showOnboarding = true
                     }
                 }
@@ -274,7 +295,7 @@ struct CraftWindowShell: View {
             store.navigate(to: .settings)
         })
         .onChange(of: store.settings.hasCompletedOnboarding) { _, completed in
-            withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+            withAnimation(CraftTheme.craftSpring(reduceMotion: shellReducedMotion)) {
                 showOnboarding = !completed
             }
         }
@@ -291,7 +312,7 @@ struct CraftWindowShell: View {
         .onChange(of: store.manualSyncWaveId) { _, _ in
             guard store.isSignedIn,
                   !showOnboarding,
-                  !store.settings.reduceAnimations,
+                  !shellReducedMotion,
                   store.settings.crazySyncAnimation,
                   taskFlightCoordinator.activeFlight == nil else { return }
             downsyncWaveCoordinator.beginConverging(isDarkMode: isDarkAppearance)
@@ -303,7 +324,7 @@ struct CraftWindowShell: View {
         }
         .onChange(of: store.downsyncWaveId) { _, _ in
             guard !showOnboarding,
-                  !store.settings.reduceAnimations,
+                  !shellReducedMotion,
                   store.settings.crazySyncAnimation,
                   taskFlightCoordinator.activeFlight == nil else { return }
             let isCalendar = store.currentDestination == .calendar
@@ -350,6 +371,7 @@ struct CraftWindowShell: View {
             store.flushPendingSyncImmediately()
         }
         .onDisappear {
+            taskFlightCoordinator.cancelFlight()
             if let m = globalKeyMonitor {
                 NSEvent.removeMonitor(m)
                 globalKeyMonitor = nil
@@ -391,73 +413,13 @@ struct CraftWindowShell: View {
     private var leftSidebarContent: some View {
         if case .document(let docId) = store.currentDestination,
            let doc = store.document(for: docId) {
-            Group {
-                if sidebarPage == 0 {
-                    WorkspaceSidebarView(store: store, flightCoordinator: taskFlightCoordinator)
-                        .transition(.move(edge: .leading).combined(with: .opacity))
-                } else {
-                    DocumentSidebarView(
-                        store: store,
-                        document: doc,
-                        selectedTab: $documentSidebarTab,
-                        onScrollToBlock: { blockId in
-                            scrollTargetBlockId = blockId
-                        }
-                    )
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
+            MacDocumentSidebarPager(page: $sidebarPage, reduceMotion: shellReducedMotion) {
+                WorkspaceSidebarView(store: store, flightCoordinator: taskFlightCoordinator)
+            } document: {
+                DocumentSidebarView(store: store, document: doc, selectedTab: $documentSidebarTab) {
+                    scrollTargetBlockId = $0
                 }
             }
-            .animation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations), value: sidebarPage)
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                HStack(spacing: 9) {
-                    ForEach(0..<2, id: \.self) { idx in
-                        Circle()
-                            .fill(sidebarPage == idx ? Color.primary.opacity(0.88) : Color.primary.opacity(0.28))
-                            .frame(width: 7, height: 7)
-                            .scaleEffect(sidebarPage == idx ? 1.15 : 1.0)
-                            .onTapGesture {
-                                HapticsManager.shared.tap()
-                                withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
-                                    sidebarPage = idx
-                                }
-                            }
-                    }
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .roweGlassCapsule(interactive: true)
-                .contentShape(Capsule())
-                .onTapGesture {
-                    HapticsManager.shared.tap()
-                    withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
-                        sidebarPage = (sidebarPage == 0) ? 1 : 0
-                    }
-                }
-                .padding(.top, 6)
-                .padding(.bottom, 10)
-                .frame(maxWidth: .infinity)
-                .help("Two-finger swipe or click to switch between Workspace & Document Sidebar")
-            }
-            .background(
-                SidebarTwoFingerSwipeMonitor(
-                    onSwipeToWorkspace: {
-                        guard sidebarPage != 0 else { return }
-                        HapticsManager.shared.tap()
-                        withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
-                            sidebarPage = 0
-                        }
-                    },
-                    onSwipeToDocument: {
-                        guard sidebarPage != 1 else { return }
-                        HapticsManager.shared.tap()
-                        withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
-                            sidebarPage = 1
-                        }
-                    }
-                )
-                .allowsHitTesting(false)
-            )
-            .clipped()
         } else {
             WorkspaceSidebarView(store: store, flightCoordinator: taskFlightCoordinator)
         }
@@ -548,14 +510,14 @@ struct CraftWindowShell: View {
             let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
             if mods == .command, (event.keyCode == 33 || event.charactersIgnoringModifiers == "[") {
                 HapticsManager.shared.toggle()
-                withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                withAnimation(CraftTheme.craftSpring(reduceMotion: shellReducedMotion)) {
                     store.toggleLeftSidebar()
                 }
                 return nil
             }
             if mods == .command, (event.keyCode == 37 || event.charactersIgnoringModifiers?.lowercased() == "l") {
                 HapticsManager.shared.tap()
-                withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                withAnimation(CraftTheme.craftSpring(reduceMotion: shellReducedMotion)) {
                     if store.currentDestination == .pinboard {
                         store.isPinComposerPresented.toggle()
                     } else if store.activeTaskEditor != nil {
@@ -577,96 +539,170 @@ struct CraftWindowShell: View {
     }
 }
 
-/// Captures native macOS two-finger horizontal trackpad swipes over the sidebar
-/// without interfering with vertical scrolling or momentum bounce.
+/// Drag is one-to-one; only release runs a short spring. Keeping the presentation
+/// position in the release model lets a second gesture catch a moving page.
+private struct MacDocumentSidebarPager<Workspace: View, Document: View>: View {
+    @Binding var page: Int
+    let reduceMotion: Bool
+    @ViewBuilder var workspace: () -> Workspace
+    @ViewBuilder var document: () -> Document
+    @State private var dragOrigin: Double?
+    @State private var dragPosition: Double?
+    @State private var release: Release?
+
+    struct Release: Equatable {
+        let start: Date
+        let from, to, velocity: Double
+    }
+
+    private func position(at date: Date) -> Double {
+        if let dragPosition { return dragPosition }
+        guard let release else { return Double(page) }
+        return RoweDesktopMotion.spring(from: release.from, to: release.to, velocity: release.velocity,
+                                        elapsed: date.timeIntervalSince(release.start))
+    }
+
+    private func settle(_ destination: Int, velocity: Double = 0) {
+        let now = Date()
+        let from = position(at: now)
+        dragOrigin = nil
+        dragPosition = nil
+        if page != destination { HapticsManager.shared.tap() }
+        page = destination
+        release = !reduceMotion && abs(from - Double(destination)) > 0.001
+            ? Release(start: now, from: from, to: Double(destination), velocity: velocity) : nil
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let width = max(1, proxy.size.width)
+            TimelineView(.animation(paused: release == nil)) { timeline in
+                let p = reduceMotion ? Double(page) : position(at: timeline.date)
+                let moving = !reduceMotion && (release != nil || dragPosition != nil)
+                ZStack(alignment: .topLeading) {
+                    if page == 0 || moving {
+                        workspace()
+                            .frame(width: width)
+                            .offset(x: -width * CGFloat(p))
+                            .allowsHitTesting(page == 0 && !moving)
+                            .accessibilityHidden(page != 0)
+                    }
+                    if page == 1 || moving {
+                        document()
+                            .frame(width: width)
+                            .offset(x: width * CGFloat(1 - p))
+                            .allowsHitTesting(page == 1 && !moving)
+                            .accessibilityHidden(page != 1)
+                    }
+                }
+                .frame(width: width, height: proxy.size.height, alignment: .topLeading)
+                .clipped()
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    HStack(spacing: 0) {
+                        ForEach(0..<2, id: \.self) { idx in
+                            Button { settle(idx) } label: {
+                                Circle().fill(Color.primary.opacity(0.28))
+                                    .frame(width: 7, height: 7)
+                                    .frame(width: 34, height: 30)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(idx == 0 ? "Workspace sidebar" : "Document sidebar")
+                            .accessibilityAddTraits(page == idx ? .isSelected : [])
+                        }
+                    }
+                    .overlay(alignment: .leading) {
+                        Circle().fill(.primary).frame(width: 7, height: 7)
+                            .offset(x: 13.5 + CGFloat(p) * 34).allowsHitTesting(false).accessibilityHidden(true)
+                    }
+                    .roweGlassCapsule(interactive: true)
+                    .padding(.bottom, 8)
+                    .frame(maxWidth: .infinity)
+                }
+            }
+            .background(SidebarTwoFingerSwipeMonitor(changed: { delta in
+                if dragOrigin == nil {
+                    dragOrigin = position(at: Date())
+                    release = nil
+                }
+                dragPosition = RoweDesktopMotion.pageProgress(from: dragOrigin ?? Double(page),
+                                                              translation: Double(delta), width: Double(width))
+            }, ended: { velocity, cancelled in
+                guard let p = dragPosition else { return }
+                let next = RoweDesktopMotion.landingPage(start: page, progress: p, velocity: Double(velocity),
+                                                         width: Double(width), cancelled: cancelled)
+                settle(next, velocity: -Double(velocity / width))
+            }))
+        }
+        .task(id: release?.start) {
+            guard let current = release else { return }
+            try? await Task.sleep(for: .milliseconds(420))
+            guard !Task.isCancelled, release == current else { return }
+            release = nil
+        }
+        .onChange(of: reduceMotion) { _, _ in release = nil; dragPosition = nil; dragOrigin = nil }
+    }
+}
+
+/// Only claim a precise, horizontal gesture that *began* over this sidebar. A
+/// vertical gesture and its momentum stay with the underlying document outline.
 private struct SidebarTwoFingerSwipeMonitor: NSViewRepresentable {
-    var onSwipeToWorkspace: () -> Void
-    var onSwipeToDocument: () -> Void
+    var changed: (CGFloat) -> Void
+    var ended: (CGFloat, Bool) -> Void
+    func makeNSView(context: Context) -> SwipeView { SwipeView() }
+    func updateNSView(_ view: SwipeView, context: Context) { view.changed = changed; view.ended = ended }
+    static func dismantleNSView(_ view: SwipeView, coordinator: ()) { view.detach() }
 
-    func makeNSView(context: Context) -> SwipeCatcherView {
-        let view = SwipeCatcherView()
-        view.onSwipeToWorkspace = onSwipeToWorkspace
-        view.onSwipeToDocument = onSwipeToDocument
-        return view
-    }
-
-    func updateNSView(_ nsView: SwipeCatcherView, context: Context) {
-        nsView.onSwipeToWorkspace = onSwipeToWorkspace
-        nsView.onSwipeToDocument = onSwipeToDocument
-    }
-
-    static func dismantleNSView(_ nsView: SwipeCatcherView, coordinator: ()) {
-        nsView.teardownMonitor()
-    }
-
-    final class SwipeCatcherView: NSView {
-        var onSwipeToWorkspace: (() -> Void)?
-        var onSwipeToDocument: (() -> Void)?
+    final class SwipeView: NSView {
+        var changed: ((CGFloat) -> Void)?
+        var ended: ((CGFloat, Bool) -> Void)?
+        private enum Axis { case idle, deciding, horizontal, vertical }
+        private var axis = Axis.idle
+        private var dx: CGFloat = 0, dy: CGFloat = 0, velocity: CGFloat = 0
+        private var prev: TimeInterval = 0
         private var monitor: Any?
-        private var accumulatedX: CGFloat = 0
-        private var didTriggerThisGesture = false
-        private var lastTriggerUptime: TimeInterval = 0
 
-        /// Never intercept clicks, hovers, or drags — only measure bounds for the scrollWheel monitor.
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            if window != nil, monitor == nil {
-                monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-                    self?.handleScroll(event)
-                    return event
-                }
-            } else if window == nil {
-                teardownMonitor()
+            detach()
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+                self?.consume(event) == true ? nil : event
             }
         }
 
-        func teardownMonitor() {
-            if let m = monitor {
-                NSEvent.removeMonitor(m)
-                monitor = nil
-            }
+        func detach() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+            axis = .idle
         }
 
-        private func handleScroll(_ event: NSEvent) {
-            guard event.window === self.window else { return }
-
-            // Always reset gesture state even if fingers lifted outside sidebar bounds.
-            if event.phase == .began {
-                accumulatedX = 0
-                didTriggerThisGesture = false
-            } else if event.phase == .ended || event.phase == .cancelled {
-                accumulatedX = 0
-                didTriggerThisGesture = false
-                return
+        private func consume(_ event: NSEvent) -> Bool {
+            guard event.window === window, event.hasPreciseScrollingDeltas, event.momentumPhase.isEmpty else { return false }
+            if event.phase.contains(.began) {
+                let inside = bounds.contains(convert(event.locationInWindow, from: nil))
+                axis = inside ? .deciding : .idle
+                dx = 0; dy = 0; velocity = 0; prev = event.timestamp
             }
-
-            let localPoint = convert(event.locationInWindow, from: nil)
-            guard bounds.contains(localPoint) else { return }
-
-            // Ignore inertia/momentum phase so a single swipe never double-flips.
-            guard event.momentumPhase.isEmpty, !didTriggerThisGesture else { return }
-            let now = ProcessInfo.processInfo.systemUptime
-            guard now - lastTriggerUptime > 0.35 else { return }
-
-            let dx = event.scrollingDeltaX
-            let dy = event.scrollingDeltaY
-            guard abs(dx) > abs(dy) * 1.15 else { return }
-
-            accumulatedX += dx
-            let threshold: CGFloat = 20
-            if accumulatedX >= threshold {
-                didTriggerThisGesture = true
-                lastTriggerUptime = now
-                accumulatedX = 0
-                onSwipeToWorkspace?()
-            } else if accumulatedX <= -threshold {
-                didTriggerThisGesture = true
-                lastTriggerUptime = now
-                accumulatedX = 0
-                onSwipeToDocument?()
+            guard axis != .idle else { return false }
+            if event.phase.contains(.ended) || event.phase.contains(.cancelled) {
+                let captured = axis == .horizontal
+                if captured { ended?(event.timestamp - prev < 0.09 ? velocity : 0, event.phase.contains(.cancelled)) }
+                axis = .idle
+                return captured
             }
+            let x = event.scrollingDeltaX, y = event.scrollingDeltaY
+            dx += x; dy += y
+            if axis == .deciding && max(abs(dx), abs(dy)) >= 4 {
+                axis = abs(dx) > abs(dy) * 1.2 ? .horizontal : .vertical
+            }
+            let dt = event.timestamp - prev
+            if dt > 0.0001 && dt < 0.12 { velocity = 0.4 * velocity + 0.6 * x / CGFloat(dt) }
+            prev = event.timestamp
+            guard axis == .horizontal else { return false }
+            changed?(dx)
+            return true
         }
     }
 }

@@ -2,6 +2,7 @@ import SwiftUI
 import RoweCore
 
 struct SharedWithMeView: View {
+    @RoweMacReducedMotion private var macMotionReduced
     @Bindable var store: WorkspaceStore
 
     var body: some View {
@@ -11,7 +12,7 @@ struct SharedWithMeView: View {
                 title: "Shared with Me",
                 subtitle: count == 0 ? "No shared documents" : "\(count) \(count == 1 ? "document" : "documents")",
                 isSidebarVisible: store.isLeftSidebarVisible,
-                reduceMotion: store.settings.reduceAnimations
+                reduceMotion: macMotionReduced
             )
 
             if store.sharedDocuments.isEmpty {
@@ -23,7 +24,7 @@ struct SharedWithMeView: View {
                         subtitleHeadline: "Collaborations appear here.",
                         message: "Documents shared with you by collaborators will show up here automatically.",
                         actionTitle: "Browse All Docs",
-                        isPaused: store.settings.reduceAnimations
+                        isPaused: macMotionReduced
                     ) {
                         store.navigate(to: .allDocs)
                     }

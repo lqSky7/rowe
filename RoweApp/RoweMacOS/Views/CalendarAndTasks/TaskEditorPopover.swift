@@ -184,6 +184,8 @@ private final class TaskInputNSTextView: NSTextView {
 }
 
 struct TaskEditorPopover: View {
+    @RoweMacReducedMotion private var reducedMotion
+    @State private var creationSubmitted = false
     @Environment(\.colorScheme) private var colorScheme
     @Bindable var store: WorkspaceStore
     let request: TaskEditorRequest
@@ -352,7 +354,7 @@ struct TaskEditorPopover: View {
                     HStack(spacing: 6) {
                         ForEach(Array(attachedImages.enumerated()), id: \.offset) { idx, b64 in
                             TaskImageChip(index: idx + 1, base64: b64, interactive: false) {
-                                withAnimation(CraftTheme.microSpring(reduceMotion: store.settings.reduceAnimations)) {
+                                withAnimation(CraftTheme.microSpring(reduceMotion: reducedMotion)) {
                                     attachedImages.remove(at: idx)
                                     if existingItem != nil { persistExistingChanges() }
                                 }
@@ -444,7 +446,7 @@ struct TaskEditorPopover: View {
                 Button {
                     HapticsManager.shared.tap()
                     didManuallyTogglePin = true
-                    withAnimation(CraftTheme.microSpring(reduceMotion: store.settings.reduceAnimations)) {
+                    withAnimation(CraftTheme.microSpring(reduceMotion: reducedMotion)) {
                         isPinned.toggle()
                     }
                     if existingItem != nil { persistExistingChanges() }
@@ -516,7 +518,7 @@ struct TaskEditorPopover: View {
     private func attachImage(_ image: NSImage) {
         guard let b64 = TaskImageEncoder.encodeToBase64(image) else { return }
         HapticsManager.shared.tap()
-        withAnimation(CraftTheme.microSpring(reduceMotion: store.settings.reduceAnimations)) {
+        withAnimation(CraftTheme.microSpring(reduceMotion: reducedMotion)) {
             attachedImages.append(b64)
             if existingItem != nil { persistExistingChanges() }
         }
@@ -605,6 +607,8 @@ struct TaskEditorPopover: View {
         } else {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty || !attachedImages.isEmpty {
+                guard !creationSubmitted else { return }
+                creationSubmitted = true
                 let created = store.addInboxTask(
                     title: trimmed.isEmpty ? "Image Task" : trimmed,
                     scheduleDate: scheduleDate,
@@ -620,7 +624,7 @@ struct TaskEditorPopover: View {
                         blk.task?.applyStateTransition(to: taskState)
                     }
                 }
-                if !store.settings.reduceAnimations && store.settings.crazyTaskComposeAnimation, let onCommitTaskForFlight {
+                if !reducedMotion && store.settings.crazyTaskComposeAnimation, let onCommitTaskForFlight {
                     onCommitTaskForFlight(created, textFieldFrame, popoverFrame)
                     return
                 }

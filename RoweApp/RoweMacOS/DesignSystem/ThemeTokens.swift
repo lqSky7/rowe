@@ -1,6 +1,25 @@
 import SwiftUI
 import RoweCore
 
+private struct RoweAppReduceMotionKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var roweAppReduceMotion: Bool {
+        get { self[RoweAppReduceMotionKey.self] }
+        set { self[RoweAppReduceMotionKey.self] = newValue }
+    }
+}
+
+/// Observe both switches live without persisting the OS preference as an app setting.
+@propertyWrapper
+struct RoweMacReducedMotion: DynamicProperty {
+    @Environment(\.accessibilityReduceMotion) private var system
+    @Environment(\.roweAppReduceMotion) private var app
+    var wrappedValue: Bool { app || system }
+}
+
 enum CraftTheme {
     // Recovered PageStyles/default.css metrics (Spec 06)
     static let bodyFontSize: CGFloat = 15
@@ -78,6 +97,7 @@ extension AnyTransition {
 
 /// Subtle tactile spring press feedback for glass buttons & interactive pills.
 struct RowePressScaleButtonStyle: ButtonStyle {
+    @RoweMacReducedMotion private var reduceMotion
     let pressedScale: CGFloat
 
     init(pressedScale: CGFloat = 0.93) {
@@ -86,8 +106,9 @@ struct RowePressScaleButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? pressedScale : 1.0)
-            .animation(.spring(response: 0.2, dampingFraction: 0.72), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? pressedScale : 1.0)
+            .opacity(configuration.isPressed && reduceMotion ? 0.76 : 1)
+            .animation(reduceMotion ? nil : .spring(response: 0.2, dampingFraction: 0.72), value: configuration.isPressed)
     }
 }
 

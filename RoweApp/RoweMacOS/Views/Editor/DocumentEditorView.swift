@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 import RoweCore
 
 struct DocumentEditorView: View {
+    @RoweMacReducedMotion private var macMotionReduced
     @Environment(\.colorScheme) private var appColorScheme
     @Bindable var store: WorkspaceStore
     let document: RoweDocument
@@ -44,7 +45,7 @@ struct DocumentEditorView: View {
     }
 
     private var reduceMotion: Bool {
-        store.settings.reduceAnimations
+        macMotionReduced
     }
 
     private var paperColorScheme: ColorScheme {

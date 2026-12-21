@@ -5,6 +5,7 @@ import RoweCore
 /// Completely overhauled macOS Connections view matching the pure two-card editorial layout:
 /// a serene spotlight switcher card paired with a dominant atmospheric gradient card.
 struct ConnectionsView: View {
+    @RoweMacReducedMotion private var macMotionReduced
     @Environment(\.colorScheme) private var colorScheme
     @Bindable var store: WorkspaceStore
 
@@ -31,7 +32,7 @@ struct ConnectionsView: View {
     }
 
     private var reduceMotion: Bool {
-        store.settings.reduceAnimations
+        macMotionReduced
     }
 
     private var isDark: Bool {

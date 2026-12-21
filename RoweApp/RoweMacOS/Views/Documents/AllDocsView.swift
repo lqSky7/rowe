@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 import SwiftUI
 import RoweCore
 
@@ -14,6 +15,10 @@ struct AllDocsView: View {
     @State private var isSearchExpanded: Bool = false
     @State private var hoveredDocId: String?
     @State private var dropTargetDocId: String?
+    @State private var dropTargetAfter = false
+    @State private var gapPredecessor: String?
+    @State private var gapSuccessor: String?
+    @RoweMacReducedMotion private var reducedReorderMotion
     @State private var isSelectModeActive: Bool = false
     @State private var selectedDocIds: Set<String> = []
     @State private var selectionAnchorDocId: String? = nil
@@ -62,7 +67,7 @@ struct AllDocsView: View {
         Binding(
             get: { viewStyle },
             set: { newStyle in
-                withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                withAnimation(CraftTheme.craftSpring(reduceMotion: reducedReorderMotion)) {
                     store.updateSettings { $0.allDocsViewStyleRaw = newStyle.rawValue }
                 }
             }
@@ -197,7 +202,7 @@ struct AllDocsView: View {
                             .transition(.roweUnblur)
                     }
                 }
-                .animation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations), value: !selectedDocIds.isEmpty || isSelectModeActive)
+                .animation(CraftTheme.craftSpring(reduceMotion: reducedReorderMotion), value: !selectedDocIds.isEmpty || isSelectModeActive)
             }
         }
         .onAppear { installKeyMonitor() }
@@ -280,15 +285,24 @@ struct AllDocsView: View {
         return "doc:" + ids.joined(separator: ",")
     }
 
-    private func handleDocDrop(items: [String], onto targetDoc: RoweDocument, in docs: [RoweDocument]) -> Bool {
+    private func documentDragProvider(for id: String) -> NSItemProvider {
+        let payload = dragPayload(for: id)
+        // Sidebar/folder drops already consume the text representation. Only Rowe
+        // drags advertise the process-local type used for reordering the library.
+        let provider = NSItemProvider(object: payload as NSString)
+        provider.registerDataRepresentation(forTypeIdentifier: UTType.roweDocumentReorder.identifier, visibility: .ownProcess) { complete in
+            complete(Data(payload.utf8), nil)
+            return nil
+        }
+        return provider
+    }
+
+    private func handleDocDrop(items: [String], onto targetDoc: RoweDocument, in docs: [RoweDocument], placeAfter: Bool) -> Bool {
         guard !isTrashMode, let raw = items.first, raw.hasPrefix("doc:") else { return false }
         let movingIds = raw.dropFirst("doc:".count).split(separator: ",").map(String.init)
         guard !movingIds.isEmpty, !movingIds.contains(targetDoc.id) else { return false }
-        let firstIdx = docs.firstIndex(where: { $0.id == movingIds[0] }) ?? 0
-        let targetIdx = docs.firstIndex(where: { $0.id == targetDoc.id }) ?? 0
-        let placeAfter = firstIdx < targetIdx
         HapticsManager.shared.boundarySnap()
-        withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+        withAnimation(reducedReorderMotion ? nil : .spring(response: 0.25, dampingFraction: 0.9)) {
             store.reorderDocuments(
                 movingIds: movingIds,
                 targetId: targetDoc.id,
@@ -297,6 +311,29 @@ struct AllDocsView: View {
             )
         }
         return true
+    }
+
+    private func dropDelegate(for doc: RoweDocument, in docs: [RoweDocument], horizontal: Bool) -> MacDocumentDrop {
+        let frame = docFrames[doc.id] ?? .zero
+        return MacDocumentDrop(horizontal: horizontal, extent: horizontal ? frame.width : frame.height,
+                               enabled: !isTrashMode) { edge in
+            if let after = edge {
+                guard dropTargetDocId != doc.id || dropTargetAfter != after else { return }
+                dropTargetDocId = doc.id
+                dropTargetAfter = after
+                if !horizontal, let i = docs.firstIndex(where: { $0.id == doc.id }) {
+                    let gap = i + (after ? 1 : 0)
+                    gapPredecessor = gap > 0 ? docs[gap - 1].id : nil
+                    gapSuccessor = gap < docs.count ? docs[gap].id : nil
+                }
+            } else if dropTargetDocId == doc.id {
+                dropTargetDocId = nil
+                gapPredecessor = nil
+                gapSuccessor = nil
+            }
+        } commit: { raw, after in
+            _ = handleDocDrop(items: [raw], onto: doc, in: docs, placeAfter: after)
+        }
     }
 
     private func beginRename(_ doc: RoweDocument) {
@@ -334,13 +371,13 @@ struct AllDocsView: View {
             if mods == [.command, .option], selectedDocIds.count == 1, let onlyId = selectedDocIds.first, !isTrashMode {
                 if event.keyCode == 126 || event.keyCode == 123 { // Up or Left
                     HapticsManager.shared.tap()
-                    withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                    withAnimation(CraftTheme.craftSpring(reduceMotion: reducedReorderMotion)) {
                         store.moveDocumentByOffset(docId: onlyId, delta: -1, in: docs)
                     }
                     return nil
                 } else if event.keyCode == 125 || event.keyCode == 124 { // Down or Right
                     HapticsManager.shared.tap()
-                    withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                    withAnimation(CraftTheme.craftSpring(reduceMotion: reducedReorderMotion)) {
                         store.moveDocumentByOffset(docId: onlyId, delta: 1, in: docs)
                     }
                     return nil
@@ -386,7 +423,7 @@ struct AllDocsView: View {
             title: filterTitle,
             subtitle: subtitleText,
             isSidebarVisible: store.isLeftSidebarVisible,
-            reduceMotion: store.settings.reduceAnimations,
+            reduceMotion: reducedReorderMotion,
             leading: {
                 if !isTrashMode {
                     GlassCircleButton(systemImage: "plus", helpText: "New Document (⌘N)") {
@@ -466,7 +503,7 @@ struct AllDocsView: View {
                         title: order == .manual ? "Custom (Drag Order)" : order.rawValue,
                         isSelected: sortOrder == order
                     ) {
-                        withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                        withAnimation(CraftTheme.craftSpring(reduceMotion: reducedReorderMotion)) {
                             store.updateSettings { $0.allDocsSortOrderRaw = order.rawValue }
                         }
                     }
@@ -474,7 +511,7 @@ struct AllDocsView: View {
             )
 
             GlassCircleButton(systemImage: "magnifyingglass", helpText: "Filter Documents") {
-                withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                withAnimation(CraftTheme.craftSpring(reduceMotion: reducedReorderMotion)) {
                     isSearchExpanded.toggle()
                 }
             }
@@ -624,7 +661,11 @@ struct AllDocsView: View {
         .padding(.horizontal, 22)
         .padding(.vertical, 10)
         .background(isSelected ? selectedAccent.opacity(0.14) : (isHovered ? Color.primary.opacity(0.04) : Color.clear))
-        .overlay(alignment: .top) {
+        // Only the two neighboring row surfaces make room. Layout and drop geometry stay still.
+        .offset(y: reducedReorderMotion ? 0 : (gapPredecessor == doc.id ? -2 : (gapSuccessor == doc.id ? 2 : 0)))
+        .animation(reducedReorderMotion ? nil : .easeOut(duration: 0.10), value: gapPredecessor)
+        .animation(reducedReorderMotion ? nil : .easeOut(duration: 0.10), value: gapSuccessor)
+        .overlay(alignment: dropTargetAfter ? .bottom : .top) {
             if isDropTarget {
                 Capsule()
                     .fill(selectedAccent)
@@ -639,14 +680,10 @@ struct AllDocsView: View {
         .onTapGesture {
             handleDocumentClick(doc, in: docs)
         }
-        .draggable(dragPayload(for: doc.id)) {
+        .onDrag({ documentDragProvider(for: doc.id) }) {
             dragPreviewBadge(for: doc)
         }
-        .dropDestination(for: String.self) { items, _ in
-            handleDocDrop(items: items, onto: doc, in: docs)
-        } isTargeted: { targeted in
-            dropTargetDocId = targeted ? doc.id : (dropTargetDocId == doc.id ? nil : dropTargetDocId)
-        }
+        .onDrop(of: [.roweDocumentReorder], delegate: dropDelegate(for: doc, in: docs, horizontal: false))
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("allDocsCanvas")) } action: { docFrames[doc.id] = $0 }
         .onHover { hovering in
             hoveredDocId = hovering ? doc.id : (hoveredDocId == doc.id ? nil : hoveredDocId)
@@ -777,11 +814,13 @@ struct AllDocsView: View {
                 }
                 .padding(8)
             }
-            .scaleEffect(isDropTarget ? 1.02 : 1.0)
+            .overlay(alignment: dropTargetAfter ? .trailing : .leading) {
+                if isDropTarget { Capsule().fill(selectedAccent).frame(width: 2.5).padding(.vertical, 6) }
+            }
             .shadow(color: .black.opacity(isSelected ? 0.15 : 0.08), radius: 6, y: 2)
-            .animation(CraftTheme.hoverEase(reduceMotion: store.settings.reduceAnimations), value: isHovered)
-            .animation(CraftTheme.hoverEase(reduceMotion: store.settings.reduceAnimations), value: isSelected)
-            .animation(CraftTheme.hoverEase(reduceMotion: store.settings.reduceAnimations), value: isDropTarget)
+            .animation(CraftTheme.hoverEase(reduceMotion: reducedReorderMotion), value: isHovered)
+            .animation(CraftTheme.hoverEase(reduceMotion: reducedReorderMotion), value: isSelected)
+            .animation(CraftTheme.hoverEase(reduceMotion: reducedReorderMotion), value: isDropTarget)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(doc.displayTitle)
@@ -809,14 +848,10 @@ struct AllDocsView: View {
         .onTapGesture {
             handleDocumentClick(doc, in: docs)
         }
-        .draggable(dragPayload(for: doc.id)) {
+        .onDrag({ documentDragProvider(for: doc.id) }) {
             dragPreviewBadge(for: doc)
         }
-        .dropDestination(for: String.self) { items, _ in
-            handleDocDrop(items: items, onto: doc, in: docs)
-        } isTargeted: { targeted in
-            dropTargetDocId = targeted ? doc.id : (dropTargetDocId == doc.id ? nil : dropTargetDocId)
-        }
+        .onDrop(of: [.roweDocumentReorder], delegate: dropDelegate(for: doc, in: docs, horizontal: true))
         .onHover { hovering in
             hoveredDocId = hovering ? doc.id : (hoveredDocId == doc.id ? nil : hoveredDocId)
         }
@@ -1116,7 +1151,7 @@ struct AllDocsView: View {
                         HStack(spacing: 4) {
                             Button {
                                 HapticsManager.shared.tap()
-                                withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                                withAnimation(CraftTheme.craftSpring(reduceMotion: reducedReorderMotion)) {
                                     store.moveDocumentByOffset(docId: onlyId, delta: -1, in: docs)
                                 }
                             } label: {
@@ -1130,7 +1165,7 @@ struct AllDocsView: View {
 
                             Button {
                                 HapticsManager.shared.tap()
-                                withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                                withAnimation(CraftTheme.craftSpring(reduceMotion: reducedReorderMotion)) {
                                     store.moveDocumentByOffset(docId: onlyId, delta: 1, in: docs)
                                 }
                             } label: {
@@ -1224,7 +1259,7 @@ struct AllDocsView: View {
                     subtitleHeadline: "Try a different keyword.",
                     message: "No documents matched \"\(searchText)\" in \(filterTitle).",
                     actionTitle: "Clear Filter",
-                    isPaused: store.settings.reduceAnimations
+                    isPaused: reducedReorderMotion
                 ) {
                     searchText = ""
                 }
@@ -1234,7 +1269,7 @@ struct AllDocsView: View {
                     title: "Trash is empty.",
                     subtitleHeadline: "Nothing to clean up.",
                     message: "Deleted documents stay here until you restore or remove them.",
-                    isPaused: store.settings.reduceAnimations
+                    isPaused: reducedReorderMotion
                 )
             } else {
                 RoweIsometricEmptyStateView(
@@ -1243,7 +1278,7 @@ struct AllDocsView: View {
                     subtitleHeadline: "Start your first one.",
                     message: "Create a document to organize notes, tables, and tasks in one place.",
                     actionTitle: "Create Document",
-                    isPaused: store.settings.reduceAnimations
+                    isPaused: reducedReorderMotion
                 ) {
                     store.createDocument(folderId: folderId)
                 }
@@ -1251,5 +1286,42 @@ struct AllDocsView: View {
             Spacer()
         }
         .frame(maxWidth: .infinity)
+    }
+}
+
+private extension UTType {
+    static let roweDocumentReorder = UTType(exportedAs: "app.rowe.document-reorder", conformingTo: .data)
+}
+
+/// Render and commit the same gap from the pointer, not from the source row's index.
+@MainActor
+private struct MacDocumentDrop: @preconcurrency DropDelegate {
+    let horizontal: Bool
+    let extent: CGFloat
+    let enabled: Bool
+    let preview: @MainActor (Bool?) -> Void
+    let commit: @MainActor @Sendable (String, Bool) -> Void
+
+    private func edge(_ info: DropInfo) -> Bool {
+        RoweDesktopMotion.insertsAfter(pointer: horizontal ? info.location.x : info.location.y, extent: extent)
+    }
+
+    func validateDrop(info: DropInfo) -> Bool { enabled && extent > 0 && info.hasItemsConforming(to: [.roweDocumentReorder]) }
+    func dropEntered(info: DropInfo) { preview(edge(info)) }
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        preview(edge(info))
+        return DropProposal(operation: .move)
+    }
+    func dropExited(info: DropInfo) { preview(nil) }
+    func performDrop(info: DropInfo) -> Bool {
+        let after = edge(info)
+        preview(nil)
+        guard enabled, let provider = info.itemProviders(for: [.roweDocumentReorder]).first else { return false }
+        let commit = self.commit
+        _ = provider.loadDataRepresentation(forTypeIdentifier: UTType.roweDocumentReorder.identifier) { data, _ in
+            guard let data, let raw = String(data: data, encoding: .utf8), raw.hasPrefix("doc:") else { return }
+            Task { @MainActor in commit(raw, after) }
+        }
+        return true
     }
 }

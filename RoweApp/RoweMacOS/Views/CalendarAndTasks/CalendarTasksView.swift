@@ -2,6 +2,7 @@ import SwiftUI
 import RoweCore
 
 struct CalendarTasksView: View {
+    @RoweMacReducedMotion private var macMotionReduced
     @Environment(\.colorScheme) private var colorScheme
     @Bindable var store: WorkspaceStore
     var flightCoordinator: MacTaskFlightCoordinator? = nil
@@ -22,7 +23,7 @@ struct CalendarTasksView: View {
     private let calendar = Calendar.current
 
     private var reduceMotion: Bool {
-        store.settings.reduceAnimations
+        macMotionReduced
     }
 
     private var selectedAccent: Color {
@@ -107,6 +108,7 @@ struct CalendarTasksView: View {
                 .padding(.bottom, 48)
                 .frame(maxWidth: .infinity)
             }
+            .macFlightAnchor(.tasksViewport)
         }
     }
 
@@ -560,11 +562,7 @@ struct CalendarTasksView: View {
                     handleTaskStateChange(item: item, newState: newState, day: day)
                 }
                 .opacity(hideCheckboxForFlight ? 0 : 1)
-                .onGeometryChange(for: CGRect.self) { proxy in
-                    proxy.frame(in: .named("macWindowSpace"))
-                } action: { frame in
-                    flightCoordinator?.reportCheckboxFrame(frame, for: item.block.id)
-                }
+                .macFlightAnchor(.checkbox(item.block.id))
 
                 // Keep .draggable strictly on the title/badges area so micro-movements while clicking
                 // TaskCheckboxControl never get swallowed as cancelled drags.

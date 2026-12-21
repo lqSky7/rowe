@@ -140,7 +140,7 @@ struct PinboardView: View {
                                                 isSelected: isPicked,
                                                 resolvedAccent: resolvedAccent,
                                                 onAccentForeground: onAccentForeground,
-                                                reduceMotion: store.settings.reduceAnimations,
+                                                reduceMotion: reduceDetailMotion,
                                                 onTap: {
                                                     handlePinClick(doc, in: pins)
                                                 },
@@ -176,7 +176,7 @@ struct PinboardView: View {
                                 .padding(.top, 14)
                                 .padding(.bottom, 120)
                                 .animation(
-                                    store.settings.reduceAnimations ? .easeInOut(duration: 0.14) : .spring(response: 0.40, dampingFraction: 0.82),
+                                    reduceDetailMotion ? .easeInOut(duration: 0.14) : .spring(response: 0.40, dampingFraction: 0.82),
                                     value: layoutAnimationKey
                                 )
 
@@ -243,14 +243,14 @@ struct PinboardView: View {
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                 }
-                .animation(.spring(response: 0.30, dampingFraction: 0.84), value: !selectedPinIds.isEmpty)
+                .animation(reduceDetailMotion ? nil : .spring(response: 0.30, dampingFraction: 0.84), value: !selectedPinIds.isEmpty)
 
                 // Clean Task-Style Centered Pin Composer Popover
                 if store.isPinComposerPresented {
                     Color.black.opacity(0.2)
                         .ignoresSafeArea()
                         .onTapGesture {
-                            withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                            withAnimation(CraftTheme.craftSpring(reduceMotion: reduceDetailMotion)) {
                                 store.isPinComposerPresented = false
                             }
                         }
@@ -261,7 +261,7 @@ struct PinboardView: View {
                         resolvedAccent: resolvedAccent,
                         onAccentForeground: onAccentForeground,
                         onClose: {
-                            withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                            withAnimation(CraftTheme.craftSpring(reduceMotion: reduceDetailMotion)) {
                                 store.isPinComposerPresented = false
                             }
                         }
@@ -387,7 +387,7 @@ struct PinboardView: View {
     }
 
     private func exitSelectionMode() {
-        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+        withAnimation(reduceDetailMotion ? nil : .spring(response: 0.28, dampingFraction: 0.84)) {
             selectedPinIds.removeAll()
             selectionAnchorPinId = nil
             showBatchTagField = false
@@ -463,7 +463,7 @@ struct PinboardView: View {
             .roweGlassCapsule(interactive: true)
 
             GlassPillButton("Add Pin", systemImage: "plus", tint: resolvedAccent) {
-                withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                withAnimation(CraftTheme.craftSpring(reduceMotion: reduceDetailMotion)) {
                     store.isPinComposerPresented = true
                 }
             }
@@ -549,7 +549,7 @@ struct PinboardView: View {
                     tint: showBatchTagField ? resolvedAccent : .primary
                 ) {
                     HapticsManager.shared.tap()
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                    withAnimation(reduceDetailMotion ? nil : .spring(response: 0.28, dampingFraction: 0.84)) {
                         showBatchTagField.toggle()
                     }
                 }
@@ -613,7 +613,7 @@ struct PinboardView: View {
         HapticsManager.shared.tap()
         store.addPinTag(ids: selectedPinIds, tag: cleaned)
         batchTagDraft = ""
-        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+        withAnimation(reduceDetailMotion ? nil : .spring(response: 0.28, dampingFraction: 0.84)) {
             showBatchTagField = false
         }
     }
@@ -668,7 +668,7 @@ struct PinboardView: View {
     }
 
     private func showUndoToast(for pinIds: [String]) {
-        withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
+        withAnimation(reduceDetailMotion ? nil : .spring(response: 0.30, dampingFraction: 0.84)) {
             recentlyDeletedPinIds = pinIds
         }
         Task { @MainActor in
@@ -697,7 +697,7 @@ struct PinboardView: View {
                             let isActive = selectedTag == entry.tag
                             Button {
                                 HapticsManager.shared.toggle()
-                                withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                                withAnimation(reduceDetailMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82)) {
                                     selectedTag = isActive ? nil : entry.tag
                                 }
                             } label: {
@@ -737,7 +737,7 @@ struct PinboardView: View {
                 subtitleHeadline: "Try clearing a filter or tag.",
                 message: "Nothing on your Pinboard matched the active filter.",
                 actionTitle: "Reset Filters",
-                isPaused: store.settings.reduceAnimations
+                isPaused: reduceDetailMotion
             ) {
                 selectedFilter = .all
                 selectedTag = nil
@@ -750,9 +750,9 @@ struct PinboardView: View {
                 subtitleHeadline: "Click or drag up the bottom bubble to pin.",
                 message: "Drop images, paste (⌘V), or type a quick thought. Everything auto-tags on device and stays searchable.",
                 actionTitle: "Open Pin Bubble",
-                isPaused: store.settings.reduceAnimations
+                isPaused: reduceDetailMotion
             ) {
-                withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                withAnimation(CraftTheme.craftSpring(reduceMotion: reduceDetailMotion)) {
                     store.isPinComposerPresented = true
                 }
             }
@@ -818,7 +818,7 @@ struct PinboardView: View {
                     return nil
                 }
                 if store.isPinComposerPresented {
-                    withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                    withAnimation(CraftTheme.craftSpring(reduceMotion: reduceDetailMotion)) {
                         store.isPinComposerPresented = false
                     }
                     return nil
@@ -845,7 +845,7 @@ struct PinboardView: View {
                 return nil
             }
             if mods == .command && key == "n" && !store.isPinComposerPresented && activeDetailPinId == nil {
-                withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                withAnimation(CraftTheme.craftSpring(reduceMotion: reduceDetailMotion)) {
                     store.isPinComposerPresented = true
                 }
                 return nil
@@ -1137,9 +1137,9 @@ private struct MacPinMasonryCard: View, Equatable {
             }
         }
         .shadow(color: .black.opacity(isHovered ? 0.16 : 0.06), radius: isHovered ? 14 : 6, y: isHovered ? 5 : 2)
-        .scaleEffect(isSelected ? 0.985 : (isHovered ? 1.01 : 1.0))
+        .scaleEffect(reduceMotion ? 1 : (isSelected ? 0.985 : (isHovered ? 1.01 : 1.0)))
         .animation(.easeOut(duration: 0.14), value: isHovered)
-        .animation(.spring(response: 0.24, dampingFraction: 0.82), value: isSelected)
+        .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.82), value: isSelected)
         .animation(reduceMotion ? .easeInOut(duration: 0.16) : .spring(response: 0.42, dampingFraction: 0.80), value: pin.effectiveTags)
         .onHover { isHovered = $0 }
         .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))

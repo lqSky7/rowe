@@ -16,6 +16,7 @@ enum InfoSubTab: String, CaseIterable {
 }
 
 struct RightInspectorView: View {
+    @RoweMacReducedMotion private var macMotionReduced
     @Bindable var store: WorkspaceStore
     let document: RoweDocument
     @Binding var selectedTab: InspectorTab
@@ -443,7 +444,7 @@ struct RightInspectorView: View {
             get: { document.style.isWidePage },
             set: { newVal in
                 HapticsManager.shared.toggle()
-                withAnimation(store.settings.reduceAnimations ? .easeInOut(duration: 0.14) : .spring(response: 0.38, dampingFraction: 0.8)) {
+                withAnimation(macMotionReduced ? .easeInOut(duration: 0.14) : .spring(response: 0.38, dampingFraction: 0.8)) {
                     store.updateDocumentStyle(docId: document.id) { $0.isWidePage = newVal }
                 }
             }
