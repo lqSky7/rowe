@@ -87,7 +87,7 @@ struct CraftWindowShell: View {
 
                         // Workspace-wide full-rainbow sync wave scoped strictly to the content pane
                         // so the live NSVisualEffectView sidebar never turns gray or loses vibrancy
-                        if !showOnboarding {
+                        if !showOnboarding && !connected {
                             MacDownsyncWaveOverlay(
                                 waveCoordinator: downsyncWaveCoordinator,
                                 flightCoordinator: taskFlightCoordinator
@@ -100,11 +100,11 @@ struct CraftWindowShell: View {
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Color(nsColor: .controlBackgroundColor).opacity(0.65))
-                    .background(
-                        MacSyncCaptureAnchor { view in
-                            downsyncWaveCoordinator.captureAnchorView = view
+                    .background {
+                        if !connected {
+                            MacSyncCaptureAnchor { downsyncWaveCoordinator.captureAnchorView = $0 }
                         }
-                    )
+                    }
                     .zIndex(1)
                 }
                 .ignoresSafeArea(edges: .top)
@@ -120,6 +120,12 @@ struct CraftWindowShell: View {
                             .id(trip.document)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .background(Color(nsColor: .controlBackgroundColor))
+                            .background { MacSyncCaptureAnchor { downsyncWaveCoordinator.captureAnchorView = $0 } }
+                            .overlay {
+                                if !showOnboarding {
+                                    MacDownsyncWaveOverlay(waveCoordinator: downsyncWaveCoordinator, flightCoordinator: taskFlightCoordinator)
+                                }
+                            }
                             .onExitCommand {
                                 guard !(NSApp.keyWindow?.firstResponder is NSText),
                                       store.selectedBlockIds.isEmpty, !store.isQuickOpenPresented,
@@ -133,6 +139,12 @@ struct CraftWindowShell: View {
                 .frame(width: scaledWidth, height: scaledHeight)
                 .allowsHitTesting(connected)
                 .animation(docSpring, value: connected)
+                // Outside the animating subtree: a previous frame containing
+                // readable content must not finish flying after a lock/delete.
+                .opacity(retained ? 1 : 0)
+                .transaction { t in
+                    if !retained { t.animation = nil; t.disablesAnimations = true }
+                }
                 .onChange(of: store.currentDestination) { _, route in
                     guard let trip = docFlight.trip else { return }
                     if trip.presents(route, in: store.activeTabId) { return }
@@ -564,7 +576,10 @@ struct CraftWindowShell: View {
 
     private func documentTransition(tile: AnyView, size: CGSize) -> AnyTransition {
         guard !systemDocumentReduceMotion, !store.settings.reduceAnimations,
-              let origin = docFlight.liveOrigin?() else { return .opacity }
+              let trip = docFlight.trip, let geometry = docFlight.geometry else { return .opacity }
+        let returning = !trip.presents(store.currentDestination, in: store.activeTabId)
+        guard let origin = geometry.resolve(returning: returning, current: returning ? docFlight.liveOrigin?() : nil,
+                                            eligible: docFlight.retains(store)) else { return .opacity }
         return .modifier(active: MacDocumentPortal(progress: 0, origin: origin, size: size, tile: tile),
                          identity: MacDocumentPortal(progress: 1, origin: origin, size: size, tile: tile))
     }
@@ -735,28 +750,36 @@ private struct SidebarTwoFingerSwipeMonitor: NSViewRepresentable {
 // The session belongs to one shell, not the workspace/store shared between windows.
 @MainActor @Observable
 final class MacDocumentCardFlight {
+    private(set) var owner: DocumentFlightOwner?
     private(set) var generation = 0
     var shown = false
     private(set) var trip: DocumentCardTrip?
     private(set) var tile: AnyView?
-    private(set) var liveOrigin: (() -> PinFlightOrigin?)?
+    private(set) var geometry: DocumentFlightGeometry?
+    private(set) var liveOrigin: (@MainActor () -> PinFlightOrigin?)?
     var hiddenID: String? { trip?.document }
 
+    static func owner(for store: WorkspaceStore) -> DocumentFlightOwner {
+        DocumentFlightOwner(server: store.serverURL, sessionServer: store.authSession?.serverURL, user: store.authSession?.user.id)
+    }
+
     func retains(_ store: WorkspaceStore) -> Bool {
-        guard let trip, trip.retains(store.currentDestination, in: store.activeTabId),
+        guard owner == Self.owner(for: store), let trip, trip.retains(store.currentDestination, in: store.activeTabId),
               let doc = store.document(for: trip.document) else { return false }
         return !doc.isLocked && !doc.isTrashed
     }
 
-    func begin(_ trip: DocumentCardTrip, tile: AnyView,
-               resolve: @escaping () -> PinFlightOrigin?) {
+    func begin(_ trip: DocumentCardTrip, owner: DocumentFlightOwner, tile: AnyView, tapped: PinFlightOrigin,
+               resolve: @escaping @MainActor () -> PinFlightOrigin?) {
         generation += 1
+        self.owner = owner
         self.shown = true
         self.trip = trip
         self.tile = tile
+        self.geometry = DocumentFlightGeometry(tapped: tapped)
         self.liveOrigin = resolve
     }
-    func end() { shown = false; trip = nil; tile = nil; liveOrigin = nil }
+    func end() { owner = nil; shown = false; trip = nil; tile = nil; geometry = nil; liveOrigin = nil }
 }
 private enum MacDocumentCardFlightKey: EnvironmentKey {
     static var defaultValue: MacDocumentCardFlight? { nil }
@@ -788,6 +811,7 @@ private struct MacDocumentPortal: AnimatableModifier {
         let alpha = Double(1 - mix * mix * (3 - 2 * mix))
         let radius: CGFloat = 14 * factor * max(0, 1 - progress)
         return content
+            .opacity(1 - alpha) // transparent list rows must not expose editor text on frame zero
             .overlay {
                 if progress < 0.70 {
                     tile.frame(width: origin.card.width, height: origin.card.height)

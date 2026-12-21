@@ -281,6 +281,11 @@ struct IOSCrazyAllDocsStackView: View {
                 }
             }
         }
+        .onDisappear {
+            pinchingDocId = nil
+            pinchProgress = 0
+            lastFocusHapticId = nil
+        }
         .onAppear {
             if focusedDocId == nil {
                 focusedDocId = docs.count >= 3 ? docs[1].id : docs.first?.id
@@ -580,10 +585,9 @@ struct IOSCrazyAllDocsStackView: View {
     }
 
     private func launchDocumentWithAccordionZoom(_ doc: RoweDocument) {
-        guard !isTrashMode else { return }
+        guard !isTrashMode else { pinchingDocId = nil; pinchProgress = 0; return }
         IOSHaptics.shared.snap()
-        pinchingDocId = nil
-        pinchProgress = 0
+        // Keep a live pinch pose until UIKit has captured its real source.
         if let cardLink {
             cardLink.open(doc.id, scope: cardScope, eligible: !doc.isLocked) { onOpenDoc(doc.id) }
         } else { onOpenDoc(doc.id) }

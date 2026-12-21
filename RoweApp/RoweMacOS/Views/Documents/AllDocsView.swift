@@ -300,10 +300,12 @@ struct AllDocsView: View {
         selectionAnchorDocId = doc.id
         if !isTrashMode {
             if !systemReduceMotion, !store.settings.reduceAnimations, let cardFlight, let preview,
-               origin(for: doc.id) != nil,
+               let tapped = origin(for: doc.id),
                let trip = DocumentCardTrip(document: doc.id, tab: store.activeTabId, library: store.currentDestination, locked: doc.isLocked) {
-                cardFlight.begin(trip, tile: preview) {
+                let revision = DocumentPreviewRevision(doc)
+                cardFlight.begin(trip, owner: MacDocumentCardFlight.owner(for: store), tile: preview, tapped: tapped) {
                     guard let current = store.document(for: doc.id), !current.isLocked, !current.isTrashed,
+                          DocumentPreviewRevision(current) == revision,
                           visibleByStyle[viewStyle.rawValue]?.contains(doc.id) == true else { return nil }
                     return origin(for: doc.id)
                 }

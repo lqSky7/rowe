@@ -32,3 +32,48 @@ public struct DocumentCardTrip: Equatable, Sendable {
         return ordered.first { visible.contains($0) && selected.contains($0) } ?? ordered.first(where: visible.contains)
     }
 }
+
+/// Opening may update lastViewedAt and resort the library in the *same* run
+/// loop. Freeze the frame sampled at the tap for that leg. On return, require
+/// the current visible source: a cached frame must never stand in for one.
+public struct DocumentFlightGeometry: Sendable {
+    public let tapped: PinFlightOrigin
+    public init(tapped: PinFlightOrigin) { self.tapped = tapped }
+    public func resolve(returning: Bool, current: PinFlightOrigin?, eligible: Bool) -> PinFlightOrigin? {
+        guard eligible else { return nil }
+        return returning ? current : tapped
+    }
+}
+
+/// Snapshot ownership is never a server credential. Store only the boundaries
+/// needed to reject a different account, backend or signed-out library.
+public struct DocumentFlightOwner: Equatable, Sendable {
+    public let server: String
+    public let sessionServer: String?
+    public let user: String?
+    public init(server: String, sessionServer: String?, user: String?) {
+        self.server = server
+        self.sessionServer = sessionServer
+        self.user = user
+    }
+}
+
+public struct DocumentPreviewRevision: Equatable, Sendable {
+    private let id: String
+    private let space: String
+    private let folder: String?
+    private let title: String
+    private let modified: Date
+    private let style: DocumentStyle
+    private let starred: Bool
+
+    public init(_ document: RoweDocument) {
+        id = document.id
+        space = document.spaceId
+        folder = document.folderId
+        title = document.title
+        modified = document.updatedAt
+        style = document.style
+        starred = document.isStarred
+    }
+}
