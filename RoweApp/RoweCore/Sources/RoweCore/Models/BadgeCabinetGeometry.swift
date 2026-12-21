@@ -21,6 +21,17 @@ public enum BadgeCabinetGeometry {
         flightFraction((phase - 0.70) / 0.30)
     }
 
+    /// The compositor flight and real filmstrip crossfade at the measured
+    /// endpoint. Offscreen thumbnails never appear as phantom stickers in the
+    /// closed tray; tray-only badges fade out rather than flying into the text.
+    public static func projectedStickerOpacity(phase: CGFloat, reveal: CGFloat,
+                                               sourceVisible: Bool, hasHero: Bool) -> CGFloat {
+        let t = flightFraction(phase)
+        let source: CGFloat = sourceVisible ? 1 : 0
+        let destination: CGFloat = hasHero ? 1 : 0
+        return (source + (destination - source) * t) * (1 - max(0, min(1, reveal)))
+    }
+
     public static func settledOpen(open: Bool, dy: CGFloat, projected: CGFloat, travel: CGFloat) -> Bool {
         let d = open ? dy : -dy, estimate = open ? projected : -projected
         let threshold = min(112, max(1, travel) * 0.36)

@@ -48,6 +48,7 @@ struct RoweAchievementsDestination: View {
                 )
             }
         }
+        .environment(\.roweAchievementReducedMotion, systemReduceMotion || store.settings.reduceAnimations)
     }
 
     @MainActor private func refresh() async {

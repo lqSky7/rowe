@@ -30,6 +30,38 @@ final class BadgeCabinetGeometryTests: XCTestCase {
         }
     }
 
+    func testCachedProjectionHandoffNeverDimsTheSameSticker() {
+        for i in 0...100 {
+            let phase = CGFloat(i) / 100
+            let reveal = G.detailsFraction(phase)
+            let opacity = G.projectedStickerOpacity(phase: phase, reveal: reveal,
+                                                    sourceVisible: true, hasHero: true)
+            XCTAssertEqual(opacity + reveal, 1, accuracy: 0.0001)
+            XCTAssertGreaterThanOrEqual(opacity, 0)
+        }
+        XCTAssertEqual(G.projectedStickerOpacity(phase: 0, reveal: 0, sourceVisible: false, hasHero: true), 0)
+        XCTAssertEqual(G.projectedStickerOpacity(phase: 1, reveal: 1, sourceVisible: true, hasHero: false), 0)
+        XCTAssertEqual(G.projectedStickerOpacity(phase: 0, reveal: 0, sourceVisible: true, hasHero: false), 1)
+        XCTAssertLessThan(G.projectedStickerOpacity(phase: 0.5, reveal: 0, sourceVisible: true, hasHero: false), 1)
+    }
+
+    func testFixedTextureTransformMatchesBothMeasuredEndpoints() {
+        let canonical: CGFloat = 180
+        let source = CGRect(x: 93, y: 84, width: 52, height: 52)
+        for height: CGFloat in [178, 218] {
+            let film = CGRect(x: 14, y: 146, width: 331, height: height)
+            for i in 0...20 {
+                let phase = CGFloat(i) / 20
+                let flight = G.flight(source: source, film: film, item: 2, selected: 2,
+                                      count: 15, phase: phase, reduced: false)
+                let scale = flight.box.width / canonical
+                XCTAssertEqual(canonical * scale, flight.box.height, accuracy: 0.0001)
+                XCTAssertEqual(flight.box.width, flight.box.height, accuracy: 0.0001)
+                XCTAssertGreaterThan(scale, 0)
+            }
+        }
+    }
+
     func testCancelledDragFlingReversalAndClose() {
         XCTAssertFalse(G.settledOpen(open: false, dy: -6, projected: -450, travel: 600))
         XCTAssertFalse(G.settledOpen(open: false, dy: -30, projected: -40, travel: 600))

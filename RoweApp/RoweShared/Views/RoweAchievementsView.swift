@@ -95,6 +95,17 @@ extension View {
     }
 }
 
+private struct RoweAchievementMotionKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var roweAchievementReducedMotion: Bool {
+        get { self[RoweAchievementMotionKey.self] }
+        set { self[RoweAchievementMotionKey.self] = newValue }
+    }
+}
+
 enum RoweAchievementPillRole {
     case primary
     case secondary
@@ -107,7 +118,9 @@ struct RoweAchievementGlassPillStyle: ButtonStyle {
     var fullWidth: Bool = false
 
     @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.roweAchievementReducedMotion) private var appReduceMotion
+    private var reduceMotion: Bool { systemReduceMotion || appReduceMotion }
 
     func makeBody(configuration: Configuration) -> some View {
         let minHeight: CGFloat = compact ? 36 : (fullWidth ? 47 : 40)
@@ -147,7 +160,9 @@ struct RoweAchievementGlassCircleButton: View {
     let action: () -> Void
 
     @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.roweAchievementReducedMotion) private var appReduceMotion
+    private var reduceMotion: Bool { systemReduceMotion || appReduceMotion }
 
     var body: some View {
         Button {
@@ -168,7 +183,9 @@ struct RoweAchievementGlassCircleButton: View {
 }
 
 private struct RoweAchievementCirclePressStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.roweAchievementReducedMotion) private var appReduceMotion
+    private var reduceMotion: Bool { systemReduceMotion || appReduceMotion }
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -296,6 +313,7 @@ struct RoweAchievementsView: View {
                 }
             }
         }
+        .environment(\.roweAchievementReducedMotion, reduceMotion)
         .onChange(of: achievements.map(\.id)) { _, ids in
             if ids.isEmpty {
                 studioOpen = false
@@ -307,7 +325,7 @@ struct RoweAchievementsView: View {
     }
 }
 
-// MARK: - 120fps GPU-Translated Pull-Up Badge Cabinet
+// MARK: - Fixed-layout, connected pull-up badge cabinet
 
 /// Isolated pull-up sheet view so interactive drags never invalidate the background
 /// Achievements ScrollView or Community Leaderboard, and never resize layout frames
@@ -324,9 +342,11 @@ private struct RoweBadgeCabinetPanel: View {
     let onEquip: (String?) -> Void
 
     @Environment(\.colorScheme) private var scheme
-    @State private var dragOffset: CGFloat = 0
-    @State private var isDragging: Bool = false
+    @GestureState(resetTransaction: Transaction(animation: .spring(response: 0.34, dampingFraction: 0.86)))
+    private var dragOffset: CGFloat = 0
     @State private var gallery: Bool = false
+    @State private var closeRevision = 0
+    private var isDragging: Bool { dragOffset != 0 }
 
     private var earned: Int { achievements.filter(\.isUnlocked).count }
     private var paper: Color { scheme == .dark ? Color(white: 0.105) : Color(white: 0.995) }
@@ -345,39 +365,28 @@ private struct RoweBadgeCabinetPanel: View {
             travel: travel,
             reduced: reduceMotion
         )
-        let reveal = isDragging ? BadgeCabinetGeometry.detailsFraction(phase) : (studioOpen ? 1 : 0)
+        let reveal = BadgeCabinetGeometry.detailsFraction(phase)
+        let useFlight = !reduceMotion && !gallery
         let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
         let bottomInset: CGFloat = 6
 
         let dragGesture = DragGesture(minimumDistance: 6, coordinateSpace: .global)
-            .onChanged { value in
+            .updating($dragOffset) { value, offset, transaction in
                 guard abs(value.translation.height) > abs(value.translation.width) else { return }
-                if !isDragging { isDragging = true }
-                dragOffset = value.translation.height
+                transaction.animation = nil
+                offset = value.translation.height
             }
             .onEnded { value in
-                guard isDragging else { return }
+                guard abs(value.translation.height) > abs(value.translation.width) else { return }
                 let next = BadgeCabinetGeometry.settledOpen(
                     open: studioOpen,
                     dy: value.translation.height,
                     projected: value.predictedEndTranslation.height,
                     travel: travel
                 )
-                if next != studioOpen {
-                    RoweMicroFeedback.detent(enabled: !reduceMotion)
-                }
-                withAnimation(settleSpring) {
-                    dragOffset = 0
-                    isDragging = false
-                    if next {
-                        selectedID = selected.id
-                        gallery = false
-                        studioOpen = true
-                    } else {
-                        studioOpen = false
-                        gallery = false
-                    }
-                }
+                guard next != studioOpen else { return }
+                RoweMicroFeedback.detent(enabled: !reduceMotion)
+                settle(open: next, id: next ? selected.id : nil)
             }
 
         ZStack(alignment: .bottom) {
@@ -396,38 +405,47 @@ private struct RoweBadgeCabinetPanel: View {
                     Capsule()
                         .fill(.secondary.opacity(0.38))
                         .frame(width: 38, height: 4.5)
-                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .frame(maxWidth: .infinity, minHeight: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(studioOpen ? "Close badges" : "Open badges")
                 .highPriorityGesture(dragGesture)
 
+                // Both endpoints retain their fixed layout and scroll offsets. Only
+                // the surface offset, opacity, and cached sticker transforms depend
+                // on the live drag. No panel/card frame is resized per gesture tick.
                 ZStack(alignment: .top) {
-                    if !studioOpen || isDragging {
-                        shelfTray(dragGesture: dragGesture)
-                            .opacity(Double(1 - reveal))
-                            .allowsHitTesting(!studioOpen && !isDragging)
-                            .accessibilityHidden(studioOpen)
-                    }
-                    if studioOpen || isDragging {
-                        RoweBadgeStudio(
-                            badges: achievements,
-                            selected: selected,
-                            equippedBadgeID: equippedBadgeID,
-                            gallery: $gallery,
-                            select: { selectedID = $0 },
-                            equip: onEquip,
-                            close: dismiss,
-                            reduceMotion: reduceMotion
+                    shelfTray(dragGesture: dragGesture, projectsArtwork: useFlight)
+                        .opacity(Double(1 - reveal))
+                        .allowsHitTesting(!studioOpen && !isDragging)
+                        .accessibilityHidden(studioOpen)
+                    RoweBadgeStudio(
+                        badges: achievements,
+                        selected: selected,
+                        equippedBadgeID: equippedBadgeID,
+                        gallery: $gallery,
+                        closeRevision: closeRevision,
+                        select: { selectedID = $0 },
+                        equip: onEquip,
+                        close: dismiss,
+                        reduceMotion: reduceMotion
+                    )
+                    .opacity(Double(reveal))
+                    .allowsHitTesting(studioOpen && !isDragging)
+                    .accessibilityAddTraits(.isModal)
+                    .accessibilityHidden(!studioOpen)
+                }
+                .frame(width: panelWidth, height: max(1, full - 44), alignment: .top)
+                .overlayPreferenceValue(RoweCabinetAnchorKey.self) { anchors in
+                    if useFlight {
+                        RoweCabinetStickerFlight(
+                            badges: achievements, selectedID: selected.id,
+                            equippedBadgeID: equippedBadgeID, anchors: anchors,
+                            phase: phase, reveal: reveal
                         )
-                        .opacity(Double(reveal))
-                        .allowsHitTesting(studioOpen && !isDragging)
-                        .accessibilityAddTraits(.isModal)
-                        .accessibilityHidden(!studioOpen)
                     }
                 }
-                .frame(width: panelWidth, height: max(1, full - 36), alignment: .top)
             }
             .frame(width: panelWidth, height: full, alignment: .top)
             .background {
@@ -458,9 +476,12 @@ private struct RoweBadgeCabinetPanel: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         .clipped()
+        .onChange(of: studioOpen) { _, open in
+            if open { gallery = false }
+        }
     }
 
-    private func shelfTray<G: Gesture>(dragGesture: G) -> some View {
+    private func shelfTray<G: Gesture>(dragGesture: G, projectsArtwork: Bool) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Button { present(selected.id) } label: {
                 HStack(spacing: 8) {
@@ -475,7 +496,7 @@ private struct RoweBadgeCabinetPanel: View {
                         .foregroundStyle(.secondary)
                 }
                 .padding(.horizontal, 17)
-                .frame(minHeight: 40)
+                .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -485,17 +506,23 @@ private struct RoweBadgeCabinetPanel: View {
                 HStack(spacing: 10) {
                     ForEach(achievements) { badge in
                         Button { present(badge.id) } label: {
-                            RoweAchievementArtwork(badgeID: badge.id, size: 52, isUnlocked: badge.isUnlocked)
-                                .overlay(alignment: .bottomTrailing) {
-                                    if badge.id == equippedBadgeID {
-                                        Image(systemName: "checkmark.circle.fill")
-                                            .font(.caption)
-                                            .symbolRenderingMode(.palette)
-                                            .foregroundStyle(.white, .black)
-                                    }
+                            Group {
+                                if projectsArtwork {
+                                    Color.clear
+                                } else {
+                                    RoweAchievementArtwork(badgeID: badge.id, size: 52, isUnlocked: badge.isUnlocked)
+                                        .overlay(alignment: .bottomTrailing) {
+                                            if badge.id == equippedBadgeID {
+                                                RoweCabinetWearMark()
+                                            }
+                                        }
                                 }
-                                .frame(width: 52, height: 52)
-                                .contentShape(Rectangle())
+                            }
+                            .frame(width: 52, height: 52)
+                            .contentShape(Rectangle())
+                            .anchorPreference(key: RoweCabinetAnchorKey.self, value: .bounds) {
+                                [.thumb(badge.id): $0]
+                            }
                         }
                         .buttonStyle(RoweAchievementCirclePressStyle())
                         .accessibilityLabel(badge.title)
@@ -506,6 +533,7 @@ private struct RoweBadgeCabinetPanel: View {
                 .padding(.bottom, 8)
             }
             .scrollIndicators(.hidden)
+            .anchorPreference(key: RoweCabinetAnchorKey.self, value: .bounds) { [.tray: $0] }
 
             Spacer(minLength: 0)
         }
@@ -514,23 +542,143 @@ private struct RoweBadgeCabinetPanel: View {
     private func present(_ id: String?) {
         guard let id, achievements.contains(where: { $0.id == id }) else { return }
         RoweMicroFeedback.tap(enabled: !reduceMotion)
-        withAnimation(settleSpring) {
-            dragOffset = 0
-            isDragging = false
-            selectedID = id
-            gallery = false
-            studioOpen = true
-        }
+        settle(open: true, id: id)
     }
 
     private func dismiss() {
         RoweMicroFeedback.tap(enabled: !reduceMotion)
-        withAnimation(settleSpring) {
-            dragOffset = 0
-            isDragging = false
-            studioOpen = false
-            gallery = false
+        settle(open: false, id: nil)
+    }
+
+    private func settle(open: Bool, id: String?) {
+        if open {
+            withAnimation(settleSpring) {
+                if let id { selectedID = id }
+                gallery = false
+                studioOpen = true
+            }
+        } else {
+            // Keep a gallery alive through its actual dismissal instead of swapping
+            // it to the carousel mid-flight. Clear it only if we're still closed.
+            withAnimation(settleSpring, completionCriteria: .logicallyComplete) {
+                studioOpen = false
+            } completion: {
+                if !studioOpen {
+                    gallery = false
+                    closeRevision &+= 1
+                }
+            }
         }
+    }
+}
+
+private enum RoweCabinetAnchor: Hashable, Sendable {
+    case thumb(String), tray, filmstrip, filmViewport
+}
+
+private struct RoweCabinetAnchorKey: PreferenceKey {
+    static var defaultValue: [RoweCabinetAnchor: Anchor<CGRect>] { [:] }
+    static func reduce(value: inout [RoweCabinetAnchor: Anchor<CGRect>], nextValue: () -> [RoweCabinetAnchor: Anchor<CGRect>]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
+}
+
+private struct RoweCabinetWearMark: View {
+    var body: some View {
+        Image(systemName: "checkmark.circle.fill")
+            .font(.caption)
+            .symbolRenderingMode(.palette)
+            .foregroundStyle(.white, .black)
+            .accessibilityHidden(true)
+    }
+}
+
+/// The flight is one lightweight compositor layer. Endpoints are measured in the
+/// fixed panel layout, not invented from header height or rebuilt as the finger moves.
+/// Each image keeps one canonical detailed cache key and one square transform.
+private struct RoweCabinetStickerFlight: View {
+    let badges: [RoweAchievementProgress]
+    let selectedID: String
+    let equippedBadgeID: String?
+    let anchors: [RoweCabinetAnchor: Anchor<CGRect>]
+    let phase: CGFloat
+    let reveal: CGFloat
+
+    private let canonical: CGFloat = 180
+
+    var body: some View {
+        GeometryReader { geo in
+            let chosen = badges.firstIndex { $0.id == selectedID } ?? 0
+            let viewport = anchors[.filmViewport].map { geo[$0] }
+            let measuredFilm = anchors[.filmstrip].map { geo[$0] }
+            // A deeply scrolled / invisible carousel is not a valid flight target.
+            let film = measuredFilm.flatMap { rect in
+                (viewport?.intersects(rect) ?? true) ? rect : nil
+            }
+            let tray = anchors[.tray].map { geo[$0] } ?? CGRect(origin: .zero, size: geo.size)
+            ZStack(alignment: .topLeading) {
+                ForEach(Array(badges.enumerated()), id: \.element.id) { index, badge in
+                    if let anchor = anchors[.thumb(badge.id)] {
+                        let source = geo[anchor]
+                        let sourceVisible = source.intersects(tray)
+                        let nearHero = abs(index - chosen) <= 2
+                        // Keep the same set across the animation, even when the
+                        // old or new endpoint is clipped. Spring never inserts a
+                        // different bitmap half-way through a flight.
+                        if sourceVisible || nearHero {
+                            let target = BadgeCabinetGeometry.flight(
+                                source: source, film: film, item: index,
+                                selected: chosen, count: badges.count,
+                                phase: phase, reduced: false
+                            )
+                            let opacity = BadgeCabinetGeometry.projectedStickerOpacity(
+                                phase: phase, reveal: reveal,
+                                sourceVisible: sourceVisible, hasHero: nearHero && film != nil
+                            )
+                            RoweAchievementArtwork(badgeID: badge.id, size: canonical, isUnlocked: badge.isUnlocked)
+                                .scaleEffect(target.box.width / canonical)
+                                .rotationEffect(.degrees(Double(target.angle)))
+                                .overlay(alignment: .bottomTrailing) {
+                                    // The checkmark belongs to the real thumbnail,
+                                    // not to the larger carousel medallion.
+                                    if badge.id == equippedBadgeID {
+                                        RoweCabinetWearMark()
+                                            .offset(x: (canonical - target.box.width) / -2,
+                                                    y: (canonical - target.box.width) / -2)
+                                            .opacity(Double(1 - BadgeCabinetGeometry.flightFraction(phase)))
+                                    }
+                                }
+                                .position(x: target.box.midX, y: target.box.midY)
+                                .opacity(Double(opacity))
+                                .zIndex(Double(target.box.width))
+                        }
+                    }
+                }
+            }
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Gallery/filmstrip morphs share the selected sticker's identity, not its whole
+/// layout. Fixed-size raster art is transformed uniformly inside a square frame.
+private struct RoweCabinetHeroSticker: View {
+    let badge: RoweAchievementProgress
+    let size: CGFloat
+    let namespace: Namespace.ID
+    let reduceMotion: Bool
+
+    private var image: some View {
+        RoweAchievementArtwork(badgeID: badge.id, size: 180, isUnlocked: badge.isUnlocked)
+            .scaleEffect(max(1, size) / 180)
+            .frame(width: max(1, size), height: max(1, size))
+    }
+
+    @ViewBuilder var body: some View {
+        if reduceMotion { image }
+        else { image.matchedGeometryEffect(id: "badge-hero." + badge.id, in: namespace) }
     }
 }
 
@@ -541,6 +689,7 @@ private struct RoweBadgeStudio: View {
     let selected: RoweAchievementProgress
     let equippedBadgeID: String?
     @Binding var gallery: Bool
+    let closeRevision: Int
     let select: (String) -> Void
     let equip: (String?) -> Void
     let close: () -> Void
@@ -548,6 +697,7 @@ private struct RoweBadgeStudio: View {
 
     @Environment(\.dynamicTypeSize) private var dynamicType
     @State private var showHow = false
+    @Namespace private var galleryHero
 
     private var earned: Int { badges.filter(\.isUnlocked).count }
     private var worn: RoweAchievementProgress? {
@@ -608,83 +758,94 @@ private struct RoweBadgeStudio: View {
             if gallery {
                 album
             } else {
-                ScrollView {
-                    VStack(spacing: 10) {
-                        BadgeFilmstrip(
-                            badges: badges,
-                            index: index,
-                            reduceMotion: reduceMotion,
-                            select: change
-                        )
-                        .frame(height: dynamicType.isAccessibilitySize ? 178 : 218)
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(spacing: 10) {
+                            BadgeFilmstrip(
+                                badges: badges,
+                                index: index,
+                                reduceMotion: reduceMotion,
+                                namespace: galleryHero,
+                                select: change
+                            )
+                            .frame(height: dynamicType.isAccessibilitySize ? 178 : 218)
+                            .anchorPreference(key: RoweCabinetAnchorKey.self, value: .bounds) { [.filmstrip: $0] }
+                            .id("rowe-badge-filmstrip")
 
-                        HStack(spacing: 12) {
-                            RoweAchievementGlassCircleButton(
-                                systemImage: "chevron.left",
-                                label: "Previous badge",
-                                size: 40,
-                                iconSize: 14
-                            ) {
-                                change(index - 1)
-                            }
-                            .disabled(index == 0)
-
-                            Text("\(index + 1) / \(badges.count)")
-                                .font(.caption.monospacedDigit().weight(.medium))
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
-                                .roweAchievementGlassCapsule(interactive: false)
-
-                            RoweAchievementGlassCircleButton(
-                                systemImage: "chevron.right",
-                                label: "Next badge",
-                                size: 40,
-                                iconSize: 14
-                            ) {
-                                change(index + 1)
-                            }
-                            .disabled(index + 1 >= badges.count)
-                        }
-
-                        ZStack {
-                            VStack(spacing: 8) {
-                                Text(selected.title)
-                                    .font(.system(.largeTitle, design: .rounded, weight: .heavy))
-                                    .multilineTextAlignment(.center)
-                                Text(selected.detail)
-                                    .font(.body)
-                                    .foregroundStyle(.secondary)
-                                    .multilineTextAlignment(.center)
-                                if selected.isUnlocked, let date = selected.unlockedAt {
-                                    Text(date, format: .dateTime.weekday(.abbreviated).day().month(.abbreviated).year())
-                                        .font(.subheadline.weight(.semibold))
-                                } else if !selected.isUnlocked {
-                                    ghostProgress
+                            HStack(spacing: 12) {
+                                RoweAchievementGlassCircleButton(
+                                    systemImage: "chevron.left",
+                                    label: "Previous badge",
+                                    size: 40,
+                                    iconSize: 14
+                                ) {
+                                    change(index - 1)
                                 }
-                            }
-                            .id(selected.id)
-                            .transition(.opacity)
-                        }
-                        .frame(minHeight: dynamicType.isAccessibilitySize ? 0 : 122, alignment: .top)
-                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: selected.id)
+                                .disabled(index == 0)
 
-                        if showHow {
-                            let remaining = max(0, selected.target - selected.current)
-                            Label("\(remaining) more to earn this badge", systemImage: "flag.checkered")
-                                .font(.subheadline.weight(.medium))
-                                .multilineTextAlignment(.center)
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 12)
-                                .frame(maxWidth: 360)
-                                .roweAchievementGlassRoundedRect(radius: 16, interactive: false)
+                                Text("\(index + 1) / \(badges.count)")
+                                    .font(.caption.monospacedDigit().weight(.medium))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .roweAchievementGlassCapsule(interactive: false)
+
+                                RoweAchievementGlassCircleButton(
+                                    systemImage: "chevron.right",
+                                    label: "Next badge",
+                                    size: 40,
+                                    iconSize: 14
+                                ) {
+                                    change(index + 1)
+                                }
+                                .disabled(index + 1 >= badges.count)
+                            }
+
+                            ZStack {
+                                VStack(spacing: 8) {
+                                    Text(selected.title)
+                                        .font(.system(.largeTitle, design: .rounded, weight: .heavy))
+                                        .multilineTextAlignment(.center)
+                                    Text(selected.detail)
+                                        .font(.body)
+                                        .foregroundStyle(.secondary)
+                                        .multilineTextAlignment(.center)
+                                    if selected.isUnlocked, let date = selected.unlockedAt {
+                                        Text(date, format: .dateTime.weekday(.abbreviated).day().month(.abbreviated).year())
+                                            .font(.subheadline.weight(.semibold))
+                                    } else if !selected.isUnlocked {
+                                        ghostProgress
+                                    }
+                                }
+                                .id(selected.id)
+                                .transition(.opacity)
+                            }
+                            .frame(minHeight: dynamicType.isAccessibilitySize ? 0 : 122, alignment: .top)
+                            .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: selected.id)
+
+                            if showHow {
+                                let remaining = max(0, selected.target - selected.current)
+                                Label("\(remaining) more to earn this badge", systemImage: "flag.checkered")
+                                    .font(.subheadline.weight(.medium))
+                                    .multilineTextAlignment(.center)
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 12)
+                                    .frame(maxWidth: 360)
+                                    .roweAchievementGlassRoundedRect(radius: 16, interactive: false)
+                            }
                         }
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 12)
+                        .frame(maxWidth: .infinity)
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 12)
-                    .frame(maxWidth: .infinity)
+                    .scrollBounceBehavior(.basedOnSize)
+                    .anchorPreference(key: RoweCabinetAnchorKey.self, value: .bounds) { [.filmViewport: $0] }
+                    .onChange(of: closeRevision) { _, _ in
+                        var transaction = Transaction()
+                        transaction.disablesAnimations = true
+                        withTransaction(transaction) { proxy.scrollTo("rowe-badge-filmstrip", anchor: .top) }
+                    }
                 }
-                .scrollBounceBehavior(.basedOnSize)
 
                 actions
                     .padding(.horizontal, 20)
@@ -692,6 +853,7 @@ private struct RoweBadgeStudio: View {
             }
         }
         .onChange(of: selected.id) { _, _ in showHow = false }
+        .onChange(of: closeRevision) { _, _ in showHow = false }
         .accessibilityAction(.escape, close)
     }
 
@@ -769,7 +931,7 @@ private struct RoweBadgeStudio: View {
                     ForEach(badges) { badge in
                         Button { pickFromAlbum(badge) } label: {
                             HStack(spacing: 12) {
-                                RoweAchievementArtwork(badgeID: badge.id, size: 55, isUnlocked: badge.isUnlocked)
+                                RoweCabinetHeroSticker(badge: badge, size: 55, namespace: galleryHero, reduceMotion: reduceMotion)
                                 VStack(alignment: .leading) {
                                     Text(badge.title).font(.headline)
                                     Text(status(badge)).font(.caption).foregroundStyle(.secondary)
@@ -791,7 +953,7 @@ private struct RoweBadgeStudio: View {
                         Button { pickFromAlbum(badge) } label: {
                             GeometryReader { cell in
                                 let side = BadgeCabinetGeometry.squareSide(cell.size.width, cell.size.height)
-                                RoweAchievementArtwork(badgeID: badge.id, size: side, isUnlocked: badge.isUnlocked)
+                                RoweCabinetHeroSticker(badge: badge, size: side, namespace: galleryHero, reduceMotion: reduceMotion)
                                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                             }
                             .padding(4)
@@ -872,9 +1034,11 @@ private struct BadgeFilmstrip: View {
     let badges: [RoweAchievementProgress]
     let index: Int
     let reduceMotion: Bool
+    let namespace: Namespace.ID
     let select: (Int) -> Void
 
-    @State private var drag: CGFloat = 0
+    @GestureState(resetTransaction: Transaction(animation: .spring(response: 0.31, dampingFraction: 0.86)))
+    private var drag: CGFloat = 0
 
     var body: some View {
         GeometryReader { geo in
@@ -894,7 +1058,7 @@ private struct BadgeFilmstrip: View {
                             reduced: reduceMotion
                         )
                         Button { select(i) } label: {
-                            RoweAchievementArtwork(badgeID: badge.id, size: size, isUnlocked: badge.isUnlocked)
+                            RoweCabinetHeroSticker(badge: badge, size: size, namespace: namespace, reduceMotion: reduceMotion)
                                 .scaleEffect(pose.scale)
                                 .rotationEffect(.degrees(Double(pose.angle)))
                                 .contentShape(Rectangle())
@@ -911,21 +1075,17 @@ private struct BadgeFilmstrip: View {
             .clipped()
             .simultaneousGesture(
                 DragGesture(minimumDistance: 9)
-                    .onChanged { v in
+                    .updating($drag) { v, state, transaction in
                         guard abs(v.translation.width) > abs(v.translation.height) else { return }
-                        drag = v.translation.width
+                        transaction.animation = nil
+                        state = v.translation.width
                     }
                     .onEnded { v in
+                        guard abs(v.translation.width) > abs(v.translation.height) else { return }
                         let travel = abs(v.predictedEndTranslation.width) > abs(v.translation.width)
-                            ? v.predictedEndTranslation.width
-                            : v.translation.width
-                        let shouldStep = abs(v.translation.width) > abs(v.translation.height) && abs(travel) > pitch * 0.16
-                        let targetIndex = shouldStep ? index + (travel < 0 ? 1 : -1) : index
-                        withAnimation(reduceMotion ? nil : .spring(response: 0.31, dampingFraction: 0.86)) {
-                            drag = 0
-                        }
-                        if targetIndex != index {
-                            select(targetIndex)
+                            ? v.predictedEndTranslation.width : v.translation.width
+                        if abs(travel) > pitch * 0.16 {
+                            select(index + (travel < 0 ? 1 : -1))
                         }
                     }
             )
