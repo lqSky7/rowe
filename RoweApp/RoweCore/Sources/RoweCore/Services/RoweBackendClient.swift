@@ -524,6 +524,16 @@ public actor RoweBackendClient {
         return env.updatedAt
     }
 
+    public func getAchievements(serverURL: String, accessToken: String) async throws -> RoweAchievementLedger {
+        try await request(serverURL: serverURL, path: "/api/v1/achievements", method: "GET",
+                          bearer: accessToken, body: Optional<String>.none)
+    }
+
+    public func mergeAchievements(serverURL: String, accessToken: String, ledger: RoweAchievementLedger, deviceId: String) async throws -> RoweAchievementLedger {
+        try await request(serverURL: serverURL, path: "/api/v1/achievements", method: "PUT",
+                          bearer: accessToken, deviceId: deviceId, body: ledger)
+    }
+
     // MARK: - Folders & Server-Backed Connections Sync
 
     public struct SyncFolderDTO: Codable, Sendable {

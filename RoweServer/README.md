@@ -32,3 +32,22 @@ go run ./cmd/server
 ```bash
 go test -v ./...
 ```
+
+### Private achievements
+
+The iOS and macOS clients track 1/5/15 milestones for writing, completed tasks,
+pins, habit check-ins, and classes. Stable badge IDs and dated evidence support
+offline progress, earned dates, and wearing one earned badge at a time. Existing
+workspace snapshots upgrade locally; locked documents, trash and preference
+records do not seed achievements. Deleting an earned item's source doesn't revoke it.
+
+Authenticated `GET /api/v1/achievements` returns **only the caller’s** journal.
+`PUT` merges the caller's journal atomically; it is not replacement. Its version-1
+shape is `{"evidence":{"notes":{"<64 lowercase hex digest>":1700000000000}},"wear":{"badgeId":"notes.1","changedAt":1700000000001}}`.
+Send the full bounded evidence with a wear choice; use a null badge ID to take it
+off. Omit wear when not known. The bearer token determines the account; no user
+ID or content belongs in the payload. Writes are limited to 64 KiB; each allowed
+metric keeps its first 50 IDs by (time, ID), retaining the earliest observation
+of duplicate IDs. Retrying or reconnecting cannot double-count work. Changes
+emit a private `achievements.updated` sync signal. This is private, client-observed
+progress, **not** trusted data for a public score, leaderboard, or authorization.

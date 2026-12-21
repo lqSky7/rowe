@@ -66,6 +66,10 @@ type Store interface {
 	GetDocument(ctx context.Context, userID, docID string) (*model.SyncDocument, error)
 	DeleteDocument(ctx context.Context, userID, docID string) error
 
+	// Private per-user achievement journal (bounded union, not last-writer-wins).
+	GetAchievements(context.Context, string) (model.AchievementLedger, error)
+	MergeAchievements(context.Context, string, model.AchievementLedger) (model.AchievementLedger, bool, error)
+
 	// Adaptive Focus Behavioral State
 	GetFocusState(ctx context.Context, userID string) (string, int64, error)
 	UpsertFocusState(ctx context.Context, userID, stateJSON string, updatedAt int64) (int64, error)

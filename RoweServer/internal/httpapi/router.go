@@ -95,6 +95,8 @@ func NewRouter(st store.Store, cfg config.Config) http.Handler {
 	mux.Handle("GET /api/v1/sync/events", requireAuth(http.HandlerFunc(syncH.Events)))
 	mux.Handle("GET /api/v1/sync/pull", requireAuth(http.HandlerFunc(syncH.Pull)))
 	mux.Handle("POST /api/v1/sync/push", requireAuth(http.HandlerFunc(syncH.Push)))
+	mux.Handle("GET /api/v1/achievements", requireAuth(http.HandlerFunc(syncH.GetAchievements)))
+	mux.Handle("PUT /api/v1/achievements", requireAuth(http.HandlerFunc(syncH.MergeAchievements)))
 	mux.Handle("GET /api/v1/focus/state", requireAuth(http.HandlerFunc(syncH.GetFocusState)))
 	mux.Handle("PUT /api/v1/focus/state", requireAuth(http.HandlerFunc(syncH.PutFocusState)))
 	mux.Handle("GET /api/v1/documents/{id}", requireAuth(http.HandlerFunc(syncH.GetDocument)))
