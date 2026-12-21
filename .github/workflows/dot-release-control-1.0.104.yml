@@ -1,0 +1,49 @@
+name: One-time reviewed Rowe 1.0.104 release dispatch
+on:
+  push:
+    branches: ['dot/rowe-release-control-1.0.104']
+    paths: ['.github/workflows/dot-release-control-1.0.104.yml']
+permissions:
+  contents: read
+  actions: write
+concurrency:
+  group: dot-rowe-release-control-1-0-104
+  cancel-in-progress: false
+jobs:
+  dispatch:
+    if: github.run_attempt == 1 && github.repository == 'lqSky7/rowe'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: lqSky7/rowe
+      EXPECTED_SHA: '24c153bb5260447156ec542fb3498edd0521185c'
+      EXPECTED_TREE: '6401b0b169e323bdf831ce87d5e593cb5012c561'
+      EXPECTED_VERSION: '1.0.104'
+      EXPECTED_BUILD: '100'
+      BACKEND_RUN: '50835071495'
+      NOTES: 'Rowe 1.0.104: private achievements and opt-in community leaderboard; interactive Bloub mascot and onboarding; connected document, pinboard, badge and whole-app motion; task reorder, search, habit, audio and performance improvements. Both native app builds and all final QA checks passed.'
+    steps:
+      - name: Verify reviewed product and successful backend deployment, then dispatch once
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$REPO/git/ref/heads/main" --jq .object.sha)" = "$EXPECTED_SHA"
+          test "$(gh api "repos/$REPO/git/commits/$EXPECTED_SHA" --jq .tree.sha)" = "$EXPECTED_TREE"
+          gh api "repos/$REPO/contents/RoweApp/RoweIOS/Info.plist?ref=$EXPECTED_SHA" --jq .content | base64 -d > "$RUNNER_TEMP/release-info.plist"
+          python3 - "$RUNNER_TEMP/release-info.plist" "$EXPECTED_VERSION" "$EXPECTED_BUILD" <<'PY'
+          import plistlib, sys
+          with open(sys.argv[1], 'rb') as f: p = plistlib.load(f)
+          assert p['CFBundleShortVersionString'] == sys.argv[2]
+          assert str(p['CFBundleVersion']) == sys.argv[3]
+          PY
+          gh api "repos/$REPO/actions/runs/$BACKEND_RUN" > "$RUNNER_TEMP/backend-run.json"
+          jq -e --arg sha "$EXPECTED_SHA" '.name == "Deploy Backend" and .head_sha == $sha and .head_branch == "main" and .status == "completed" and .conclusion == "success"' "$RUNNER_TEMP/backend-run.json" >/dev/null
+          for prefix in ios macos; do
+            tag="refs/tags/${prefix}-v${EXPECTED_VERSION}"
+            test "$(gh api "repos/$REPO/git/matching-refs/tags/${prefix}-v${EXPECTED_VERSION}" --jq ". | map(select(.ref == \"$tag\")) | length")" = '0'
+          done
+          test "$(gh api "repos/$REPO/actions/workflows/release-ios.yml/runs?event=workflow_dispatch&head_sha=$EXPECTED_SHA&per_page=100" --jq .total_count)" = '0'
+          test "$(gh api "repos/$REPO/git/ref/heads/main" --jq .object.sha)" = "$EXPECTED_SHA"
+          gh workflow run release-ios.yml --repo "$REPO" --ref main -f notes="$NOTES" -f runner=xcode-27 -f macos_runner=macos-latest
+          echo 'Dispatched the existing iOS and macOS release workflow for the verified main commit.'
