@@ -1480,6 +1480,7 @@ public final class WorkspaceStore {
                 authorName: space.authorName
             )
             documents.insert(copy, at: 0)
+            captureCreatedAchievement(for: copy)
             dirtyDocumentIds.insert(copy.id)
             dirtyDocumentVersions[copy.id, default: 0] &+= 1
             pendingReindexDocIds.insert(copy.id)
@@ -4099,6 +4100,7 @@ public final class WorkspaceStore {
 
             if !batchNewDocs.isEmpty {
                 documents.insert(contentsOf: batchNewDocs.reversed(), at: 0)
+                for doc in batchNewDocs { captureCreatedAchievement(for: doc) }
             }
         }
 
@@ -4399,12 +4401,16 @@ public final class WorkspaceStore {
         }
     }
 
-    private func persistAndReindex(_ doc: RoweDocument, fastSync: Bool = false) {
+    private func captureCreatedAchievement(for doc: RoweDocument) {
         if hasLoadedFromDisk, !knownAchievementDocumentIDs.contains(doc.id),
            let metric = RoweAchievementLedger.primaryMetric(for: doc) {
             knownAchievementDocumentIDs.insert(doc.id)
             captureAchievement(metric, identity: doc.id, at: doc.createdAt)
         }
+    }
+
+    private func persistAndReindex(_ doc: RoweDocument, fastSync: Bool = false) {
+        captureCreatedAchievement(for: doc)
         dirtyDocumentIds.insert(doc.id)
         let newVer = (dirtyDocumentVersions[doc.id] ?? 0) &+ 1
         dirtyDocumentVersions[doc.id] = newVer
