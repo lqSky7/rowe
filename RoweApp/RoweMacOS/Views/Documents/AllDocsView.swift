@@ -4,6 +4,13 @@ import RoweCore
 
 struct AllDocsView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.documentCardFlight) private var cardFlight
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @State private var viewport = MacDocumentViewport()
+    @State private var layoutFocus: String?
+    @State private var visibleByStyle: [String: Set<String>] = [:]
+    @State private var visibleFocus: String?
+    @Namespace private var layoutNamespace
     @Bindable var store: WorkspaceStore
     let filterTitle: String
     let folderId: String?
@@ -62,11 +69,24 @@ struct AllDocsView: View {
         Binding(
             get: { viewStyle },
             set: { newStyle in
-                withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                guard newStyle != viewStyle else { return }
+                layoutFocus = currentLayoutAnchor
+                withAnimation(systemReduceMotion || store.settings.reduceAnimations ? nil : .spring(duration: 0.32, bounce: 0.09)) {
                     store.updateSettings { $0.allDocsViewStyleRaw = newStyle.rawValue }
                 }
             }
         )
+    }
+
+    // Marquee rectangles live in scroll content coordinates; flight/visibility
+    // live in the window's own (possibly user-scaled) logical coordinates.
+    private func origin(for id: String) -> PinFlightOrigin? {
+        guard let frame = docFrames[id], let canvas = viewport.canvas, let clip = viewport.clip else { return nil }
+        return PinFlightOrigin(card: frame.offsetBy(dx: canvas.minX, dy: canvas.minY), viewport: clip)
+    }
+
+    private var currentLayoutAnchor: String? {
+        DocumentCardTrip.anchor(ordered: filteredDocuments.map(\.id), visible: visibleByStyle[viewStyle.rawValue] ?? [], selected: selectedDocIds, recent: selectionAnchorDocId)
     }
 
     private var filteredDocuments: [RoweDocument] {
@@ -128,6 +148,7 @@ struct AllDocsView: View {
                 emptyState
             } else {
                 ZStack(alignment: .bottom) {
+                    ScrollViewReader { reader in
                     ScrollView {
                         ZStack(alignment: .topLeading) {
                             Group {
@@ -157,6 +178,7 @@ struct AllDocsView: View {
                                     .allowsHitTesting(false)
                             }
                         }
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("macWindowSpace")) } action: { viewport.canvas = $0 }
                         .coordinateSpace(name: "allDocsCanvas")
                         .contentShape(Rectangle())
                         .onTapGesture {
@@ -189,6 +211,19 @@ struct AllDocsView: View {
                                     marqueeInitialSelection = []
                                 }
                         )
+                    }
+
+                    .onScrollPhaseChange { _, phase in if phase == .interacting { layoutFocus = nil } }
+                    .onChange(of: visibleByStyle[viewStyle.rawValue]) { _, visible in
+                        visibleFocus = DocumentCardTrip.anchor(ordered: docs.map(\.id), visible: visible ?? [], selected: selectedDocIds, recent: selectionAnchorDocId)
+                    }
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("macWindowSpace")) } action: { viewport.clip = $0 }
+                    .onChange(of: viewStyle) { _, _ in
+                        guard let id = layoutFocus else { return }
+                        var placement = Transaction()
+                        placement.disablesAnimations = true
+                        withTransaction(placement) { reader.scrollTo(id, anchor: .top) }
+                    }
                     }
 
                     if !selectedDocIds.isEmpty || isSelectModeActive {
@@ -235,7 +270,7 @@ struct AllDocsView: View {
         isSelectModeActive = false
     }
 
-    private func handleDocumentClick(_ doc: RoweDocument, in docs: [RoweDocument], forceToggle: Bool = false) {
+    private func handleDocumentClick(_ doc: RoweDocument, in docs: [RoweDocument], forceToggle: Bool = false, preview: AnyView? = nil) {
         HapticsManager.shared.tap()
         let flags = NSEvent.modifierFlags
 
@@ -264,6 +299,15 @@ struct AllDocsView: View {
 
         selectionAnchorDocId = doc.id
         if !isTrashMode {
+            if !systemReduceMotion, !store.settings.reduceAnimations, let cardFlight, let preview,
+               origin(for: doc.id) != nil,
+               let trip = DocumentCardTrip(document: doc.id, tab: store.activeTabId, library: store.currentDestination, locked: doc.isLocked) {
+                cardFlight.begin(trip, tile: preview) {
+                    guard let current = store.document(for: doc.id), !current.isLocked, !current.isTrashed,
+                          visibleByStyle[viewStyle.rawValue]?.contains(doc.id) == true else { return nil }
+                    return origin(for: doc.id)
+                }
+            }
             store.navigate(to: .document(doc.id))
         } else {
             selectedDocIds.insert(doc.id)
@@ -307,6 +351,7 @@ struct AllDocsView: View {
     private func installKeyMonitor() {
         removeKeyMonitor()
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            if case .document = store.currentDestination { return event } // Retained underneath the editor.
             guard !store.isQuickOpenPresented, store.activeTaskEditor == nil,
                   store.pinPromptRequest == nil, !store.isLoginSheetPresented,
                   renamingDocId == nil else {
@@ -551,7 +596,7 @@ struct AllDocsView: View {
         let isDropTarget = dropTargetDocId == doc.id
         let showCheckbox = isSelectModeActive || !selectedDocIds.isEmpty || isHovered
 
-        return HStack(spacing: 12) {
+        let tile = HStack(spacing: 12) {
             Button {
                 handleDocumentClick(doc, in: docs, forceToggle: true)
             } label: {
@@ -571,6 +616,8 @@ struct AllDocsView: View {
             }
 
             documentMiniThumbnail(doc)
+                .modifier(DocumentLayoutFocus(id: doc.id, focused: layoutFocus ?? visibleFocus, namespace: layoutNamespace,
+                                              reduced: systemReduceMotion || store.settings.reduceAnimations))
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
@@ -635,9 +682,16 @@ struct AllDocsView: View {
         .overlay(alignment: .bottom) {
             Divider().opacity(0.25).padding(.horizontal, 28)
         }
+        return tile
+            .opacity(cardFlight?.hiddenID == doc.id ? 0 : 1)
+            .id(doc.id)
+            .onScrollVisibilityChange(threshold: 0.15) { [style = viewStyle.rawValue] visible in
+                if visible { visibleByStyle[style, default: []].insert(doc.id) }
+                else { visibleByStyle[style]?.remove(doc.id) }
+            }
         .contentShape(Rectangle())
         .onTapGesture {
-            handleDocumentClick(doc, in: docs)
+            handleDocumentClick(doc, in: docs, preview: AnyView(tile))
         }
         .draggable(dragPayload(for: doc.id)) {
             dragPreviewBadge(for: doc)
@@ -676,7 +730,7 @@ struct AllDocsView: View {
         let coverName = resolvedCoverArtworkName(for: doc)
         let showSelectBadge = isSelected || isSelectModeActive || !selectedDocIds.isEmpty || isHovered
 
-        return VStack(alignment: .leading, spacing: 8) {
+        let tile = VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 0) {
                 if let coverName, isGallery || doc.style.coverImageName != nil {
                     CraftCoverArtwork(artworkName: coverName)
@@ -777,6 +831,8 @@ struct AllDocsView: View {
                 }
                 .padding(8)
             }
+            .modifier(DocumentLayoutFocus(id: doc.id, focused: layoutFocus ?? visibleFocus, namespace: layoutNamespace,
+                                              reduced: systemReduceMotion || store.settings.reduceAnimations))
             .scaleEffect(isDropTarget ? 1.02 : 1.0)
             .shadow(color: .black.opacity(isSelected ? 0.15 : 0.08), radius: 6, y: 2)
             .animation(CraftTheme.hoverEase(reduceMotion: store.settings.reduceAnimations), value: isHovered)
@@ -805,9 +861,16 @@ struct AllDocsView: View {
             }
             .padding(.horizontal, 2)
         }
+        return tile
+            .opacity(cardFlight?.hiddenID == doc.id ? 0 : 1)
+            .id(doc.id)
+            .onScrollVisibilityChange(threshold: 0.15) { [style = viewStyle.rawValue] visible in
+                if visible { visibleByStyle[style, default: []].insert(doc.id) }
+                else { visibleByStyle[style]?.remove(doc.id) }
+            }
         .contentShape(Rectangle())
         .onTapGesture {
-            handleDocumentClick(doc, in: docs)
+            handleDocumentClick(doc, in: docs, preview: AnyView(tile))
         }
         .draggable(dragPayload(for: doc.id)) {
             dragPreviewBadge(for: doc)
@@ -1252,4 +1315,10 @@ struct AllDocsView: View {
         }
         .frame(maxWidth: .infinity)
     }
+}
+
+@MainActor
+private final class MacDocumentViewport {
+    var canvas: CGRect?
+    var clip: CGRect?
 }

@@ -528,3 +528,26 @@ public struct RoweAnimatedThemePicker: View {
         }
     }
 }
+
+/// Only the surviving visible thumbnail participates in a layout change. Position
+/// is shared; glyph, artwork and text keep their original aspect and final metrics.
+private enum DocumentReplicaKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    var documentIsFlyingReplica: Bool {
+        get { self[DocumentReplicaKey.self] }
+        set { self[DocumentReplicaKey.self] = newValue }
+    }
+}
+
+struct DocumentLayoutFocus: ViewModifier {
+    @Environment(\.documentIsFlyingReplica) private var replica
+    let id: String
+    let focused: String?
+    let namespace: Namespace.ID
+    let reduced: Bool
+    func body(content: Content) -> some View {
+        if !replica, !reduced, id == focused {
+            content.matchedGeometryEffect(id: id, in: namespace, properties: .position)
+        } else { content }
+    }
+}

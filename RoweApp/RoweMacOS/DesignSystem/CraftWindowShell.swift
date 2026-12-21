@@ -6,6 +6,9 @@ import RoweCore
 /// canvas space) and Craft's tiered resizable left sidebar (200pt min, 152-200pt snap,
 /// 280/400pt caps across 640/880pt breakpoints).
 struct CraftWindowShell: View {
+    @Environment(\.accessibilityReduceMotion) private var systemDocumentReduceMotion
+    @State private var docFlight = MacDocumentCardFlight()
+
     @Environment(\.colorScheme) private var systemColorScheme
     @Bindable var store: WorkspaceStore
     @State private var inspectorTab: InspectorTab = .info
@@ -62,16 +65,24 @@ struct CraftWindowShell: View {
                     return false
                 }()
 
+                let retained = docFlight.retains(store)
+                let connected = retained && docFlight.shown
+                let libraryRoute = retained ? (docFlight.trip?.library ?? store.currentDestination) : store.currentDestination
+                let docSpring: Animation = (systemDocumentReduceMotion || store.settings.reduceAnimations)
+                    ? .easeOut(duration: 0.12) : .spring(duration: 0.43, bounce: 0.11)
+
                 HStack(spacing: 0) {
-                    if sidebarShown && !isDocumentDest {
+                    if sidebarShown && isDocumentDest && retained {
+                        Color.clear.frame(width: appliedSidebarWidth)
+                    } else if sidebarShown && !isDocumentDest {
                         leftSidebarPane(width: appliedSidebarWidth, containerWidth: containerWidth)
                             .zIndex(2)
                             .ignoresSafeArea(edges: .top)
                     }
 
                     ZStack {
-                        mainContentRouter
-                            .id(store.currentDestination)
+                        mainContentRouter(for: libraryRoute)
+                            .id(libraryRoute)
                             .transition(.opacity)
 
                         // Workspace-wide full-rainbow sync wave scoped strictly to the content pane
@@ -85,7 +96,7 @@ struct CraftWindowShell: View {
                     }
                     .animation(
                         store.settings.reduceAnimations ? .linear(duration: 0.08) : .easeInOut(duration: 0.18),
-                        value: store.currentDestination
+                        value: libraryRoute
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Color(nsColor: .controlBackgroundColor).opacity(0.65))
@@ -97,6 +108,47 @@ struct CraftWindowShell: View {
                     .zIndex(1)
                 }
                 .ignoresSafeArea(edges: .top)
+
+                .allowsHitTesting(!connected)
+                .accessibilityHidden(connected)
+
+                // The library remains mounted at its original width, including its
+                // sidebar slot. The editor occupies the final window size throughout.
+                ZStack {
+                    if connected, let trip = docFlight.trip, let tile = docFlight.tile {
+                        mainContentRouter(for: .document(trip.document))
+                            .id(trip.document)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(Color(nsColor: .controlBackgroundColor))
+                            .onExitCommand {
+                                guard !(NSApp.keyWindow?.firstResponder is NSText),
+                                      store.selectedBlockIds.isEmpty, !store.isQuickOpenPresented,
+                                      store.pinPromptRequest == nil, !store.isLoginSheetPresented,
+                                      store.activeTaskEditor == nil, store.canGoBack else { return }
+                                store.goBack()
+                            }
+                            .transition(documentTransition(tile: tile, size: CGSize(width: scaledWidth, height: scaledHeight)))
+                    }
+                }
+                .frame(width: scaledWidth, height: scaledHeight)
+                .allowsHitTesting(connected)
+                .animation(docSpring, value: connected)
+                .onChange(of: store.currentDestination) { _, route in
+                    guard let trip = docFlight.trip else { return }
+                    if trip.presents(route, in: store.activeTabId) { return }
+                    if route == trip.library, trip.tab == store.activeTabId {
+                        let generation = docFlight.generation
+                        withAnimation(docSpring, completionCriteria: .removed) {
+                            docFlight.shown = false
+                        } completion: {
+                            if docFlight.generation == generation, !docFlight.shown { docFlight.end() }
+                        }
+                    } else { docFlight.end() }
+                }
+                .onChange(of: store.activeTabId) { _, _ in docFlight.end() }
+                .onChange(of: retained) { _, valid in
+                    if !valid, docFlight.trip != nil { docFlight.end() }
+                }
 
                 // In Document views, float the left sidebar as a GPU-composited glass drawer so
                 // opening/closing it NEVER resizes or re-lays out large documents.
@@ -245,6 +297,8 @@ struct CraftWindowShell: View {
             .frame(width: scaledWidth, height: scaledHeight)
             .scaleEffect(uiScale, anchor: .topLeading)
         }
+        .onDisappear { docFlight.end() }
+        .environment(\.documentCardFlight, docFlight)
         .tint(resolvedAccentColor)
         .environment(\.roweAccentColor, resolvedAccentColor)
         .environment(\.roweIconPack, store.settings.iconPack)
@@ -464,8 +518,8 @@ struct CraftWindowShell: View {
     }
 
     @ViewBuilder
-    private var mainContentRouter: some View {
-        switch store.currentDestination {
+    private func mainContentRouter(for destination: WorkspaceDestination) -> some View {
+        switch destination {
         case .allDocs:
             AllDocsView(store: store, filterTitle: "All Docs")
         case .classes:
@@ -506,6 +560,13 @@ struct CraftWindowShell: View {
                 AllDocsView(store: store, filterTitle: "All Docs")
             }
         }
+    }
+
+    private func documentTransition(tile: AnyView, size: CGSize) -> AnyTransition {
+        guard !systemDocumentReduceMotion, !store.settings.reduceAnimations,
+              let origin = docFlight.liveOrigin?() else { return .opacity }
+        return .modifier(active: MacDocumentPortal(progress: 0, origin: origin, size: size, tile: tile),
+                         identity: MacDocumentPortal(progress: 1, origin: origin, size: size, tile: tile))
     }
 
     /// Mirrors Craft's recovered LukiSplitViewController width tiering:
@@ -668,5 +729,81 @@ private struct SidebarTwoFingerSwipeMonitor: NSViewRepresentable {
                 onSwipeToDocument?()
             }
         }
+    }
+}
+
+// The session belongs to one shell, not the workspace/store shared between windows.
+@MainActor @Observable
+final class MacDocumentCardFlight {
+    private(set) var generation = 0
+    var shown = false
+    private(set) var trip: DocumentCardTrip?
+    private(set) var tile: AnyView?
+    private(set) var liveOrigin: (() -> PinFlightOrigin?)?
+    var hiddenID: String? { trip?.document }
+
+    func retains(_ store: WorkspaceStore) -> Bool {
+        guard let trip, trip.retains(store.currentDestination, in: store.activeTabId),
+              let doc = store.document(for: trip.document) else { return false }
+        return !doc.isLocked && !doc.isTrashed
+    }
+
+    func begin(_ trip: DocumentCardTrip, tile: AnyView,
+               resolve: @escaping () -> PinFlightOrigin?) {
+        generation += 1
+        self.shown = true
+        self.trip = trip
+        self.tile = tile
+        self.liveOrigin = resolve
+    }
+    func end() { shown = false; trip = nil; tile = nil; liveOrigin = nil }
+}
+private enum MacDocumentCardFlightKey: EnvironmentKey {
+    static var defaultValue: MacDocumentCardFlight? { nil }
+}
+extension EnvironmentValues {
+    var documentCardFlight: MacDocumentCardFlight? {
+        get { self[MacDocumentCardFlightKey.self] }
+        set { self[MacDocumentCardFlightKey.self] = newValue }
+    }
+}
+
+private struct MacDocumentPortal: AnimatableModifier {
+    var progress: CGFloat
+    let origin: PinFlightOrigin
+    let size: CGSize
+    let tile: AnyView
+
+    nonisolated var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+    func body(content: Content) -> some View {
+        let pose = origin.pose(for: size, in: size, progress: progress)
+        let aperture = origin.aperture(in: CGRect(origin: .zero, size: size), progress: progress).rect
+        let factor: CGFloat = 1 / origin.scale(for: size)
+        let center = CGPoint(x: size.width / 2 + (origin.card.midX - origin.visible.midX) * factor,
+                             y: size.height / 2 + (origin.card.midY - origin.visible.midY) * factor)
+        let mix: CGFloat = min(1, max(0, (progress - 0.12) / 0.58))
+        let alpha = Double(1 - mix * mix * (3 - 2 * mix))
+        let radius: CGFloat = 14 * factor * max(0, 1 - progress)
+        return content
+            .overlay {
+                if progress < 0.70 {
+                    tile.frame(width: origin.card.width, height: origin.card.height)
+                        .scaleEffect(factor)
+                        .position(center)
+                        .environment(\.documentIsFlyingReplica, true)
+                        .opacity(alpha)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .mask {
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .frame(width: aperture.width, height: aperture.height)
+            }
+            .scaleEffect(pose.scale, anchor: .topLeading)
+            .offset(x: pose.translation.x, y: pose.translation.y)
     }
 }

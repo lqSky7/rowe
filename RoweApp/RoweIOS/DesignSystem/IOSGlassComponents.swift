@@ -987,3 +987,49 @@ struct IOSConnectedPresentationZoom: ViewModifier {
         }
     }
 }
+
+// A tap is evidence for a source only during its synchronous navigation callback.
+// Nested routes, other tabs, keyboard opens and restored paths cannot reuse it.
+@MainActor
+final class IOSDocumentTapContext {
+    var source: (id: String, key: String)?
+    func route(for id: String) -> IOSRoute {
+        guard let source, source.id == id else { return .document(id) }
+        return .cardDocument(id, source: source.key)
+    }
+}
+
+struct IOSDocumentCardLink {
+    let namespace: Namespace.ID
+    let context: IOSDocumentTapContext
+
+    @MainActor func route(for id: String) -> IOSRoute { context.route(for: id) }
+    @MainActor func open(_ id: String, scope: UUID, eligible: Bool, action: () -> Void) {
+        guard eligible else { action(); return }
+        context.source = (id, Self.key(id, scope))
+        defer { context.source = nil }
+        action()
+    }
+    static func key(_ id: String, _ scope: UUID) -> String { "\(scope.uuidString)/\(id)" }
+}
+
+private enum IOSDocumentCardLinkKey: EnvironmentKey {
+    static var defaultValue: IOSDocumentCardLink? { nil }
+}
+extension EnvironmentValues {
+    var documentCardLink: IOSDocumentCardLink? {
+        get { self[IOSDocumentCardLinkKey.self] }
+        set { self[IOSDocumentCardLinkKey.self] = newValue }
+    }
+}
+
+struct IOSDocumentCardSource: ViewModifier {
+    @Environment(\.documentCardLink) private var link
+    let id: String
+    let scope: UUID
+    func body(content: Content) -> some View {
+        if let link {
+            content.matchedTransitionSource(id: IOSDocumentCardLink.key(id, scope), in: link.namespace)
+        } else { content }
+    }
+}

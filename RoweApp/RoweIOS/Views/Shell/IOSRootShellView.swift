@@ -33,10 +33,24 @@ enum IOSTab: Int, CaseIterable, Hashable {
 enum IOSRoute: Hashable, Codable {
     case allDocs(folderId: String?, title: String, isTrash: Bool, initialSearch: String? = nil)
     case document(String)
+    case cardDocument(String, source: String)
     case settings
     case achievements
     case connections
     case sharedWithMe
+}
+
+private extension IOSRoute {
+    var documentIdentity: String? {
+        switch self {
+        case .document(let id), .cardDocument(let id, _): id
+        default: nil
+        }
+    }
+    var documentSourceID: String? {
+        if case .cardDocument(_, let source) = self { return source }
+        return nil
+    }
 }
 
 private enum IOSNavigationPersistence {
@@ -68,7 +82,11 @@ private enum IOSNavigationPersistence {
               let decoded = try? JSONDecoder().decode([IOSRoute].self, from: data) else {
             return []
         }
-        return decoded
+        // A previous window's namespace cannot be a source in this one.
+        return decoded.map { route in
+            if case .cardDocument(let id, _) = route { return .document(id) }
+            return route
+        }
     }
 
     static func savePath(_ path: [IOSRoute], for tab: IOSTab) {
@@ -196,7 +214,7 @@ struct IOSRootShellView: View {
     }
 
     private var isInsideDocument: Bool {
-        if case .document = activePath.last { return true }
+        if activePath.last?.documentIdentity != nil { return true }
         return false
     }
 
@@ -247,7 +265,7 @@ struct IOSRootShellView: View {
         func sanitize(_ path: [IOSRoute]) -> [IOSRoute] {
             path.filter { route in
                 switch route {
-                case .document(let id):
+                case .document(let id), .cardDocument(let id, _):
                     return validDocIds.contains(id)
                 case .allDocs(let folderId, _, _, _):
                     if let folderId { return validFolderIds.contains(folderId) }
@@ -1240,6 +1258,7 @@ private final class IOSTabShellBridge {
 
 private struct IOSRouteDestinationView: View {
     @Bindable var store: WorkspaceStore
+    @Environment(\.documentCardLink) private var documentCardLink
     let route: IOSRoute
     @Binding var path: [IOSRoute]
     let zoomNS: Namespace.ID
@@ -1256,18 +1275,19 @@ private struct IOSRouteDestinationView: View {
                 isTrashMode: isTrash,
                 zoomNamespace: zoomNS,
                 initialSearchText: initialSearch ?? "",
-                onOpenDoc: { id in path.append(.document(id)) }
+                onOpenDoc: { id in if path.last?.documentIdentity != id { path.append(documentCardLink?.route(for: id) ?? .document(id)) } }
             )
-            .navigationTransition(.zoom(sourceID: srcId, in: zoomNS))
-        case .document(let docId):
+            .modifier(IOSConnectedPresentationZoom(sourceID: srcId, namespace: zoomNS, reduceMotion: store.settings.reduceAnimations))
+        case .document(let docId), .cardDocument(let docId, _):
             Group {
                 if let doc = store.document(for: docId) {
                     IOSDocumentEditorView(
                         store: store,
                         document: doc,
+                        ownsNativeZoom: route.documentSourceID != nil && !doc.isLocked,
                         onOpenDocument: { targetId in
                             store.navigate(to: .document(targetId))
-                            if let existingIdx = path.lastIndex(of: .document(targetId)) {
+                            if let existingIdx = path.lastIndex(where: { $0.documentIdentity == targetId }) {
                                 path = Array(path.prefix(existingIdx + 1))
                             } else {
                                 path.append(.document(targetId))
@@ -1289,7 +1309,7 @@ private struct IOSRouteDestinationView: View {
                     )
                 }
             }
-            .navigationTransition(.zoom(sourceID: "doc-\(docId)", in: zoomNS))
+            .modifier(IOSConnectedPresentationZoom(sourceID: store.document(for: docId)?.isLocked == false ? route.documentSourceID : nil, namespace: zoomNS, reduceMotion: store.settings.reduceAnimations))
         case .settings:
             IOSSettingsView(store: store, onReplayOnboarding: { bridge.onReplayOnboarding() })
                 .navigationTransition(.zoom(sourceID: "settings-avatar", in: zoomNS))
@@ -1313,6 +1333,7 @@ private struct IOSHomeTabRoot: View {
     @Bindable var store: WorkspaceStore
     @Binding var path: [IOSRoute]
     let bridge: IOSTabShellBridge
+    @State private var docTap = IOSDocumentTapContext()
     @Namespace private var zoomNS
 
     var body: some View {
@@ -1320,7 +1341,7 @@ private struct IOSHomeTabRoot: View {
             IOSHomeView(
                 store: store,
                 zoomNamespace: zoomNS,
-                onOpenDoc: { id in path.append(.document(id)) },
+                onOpenDoc: { id in if path.last?.documentIdentity != id { path.append(docTap.route(for: id)) } },
                 onOpenAllDocs: { folderId, title, isTrash in
                     path.append(.allDocs(folderId: folderId, title: title, isTrash: isTrash))
                 },
@@ -1333,6 +1354,7 @@ private struct IOSHomeTabRoot: View {
                 IOSRouteDestinationView(store: store, route: route, path: $path, zoomNS: zoomNS, bridge: bridge)
             }
         }
+        .environment(\.documentCardLink, IOSDocumentCardLink(namespace: zoomNS, context: docTap))
     }
 }
 
@@ -1340,6 +1362,7 @@ private struct IOSClassesTabRoot: View {
     @Bindable var store: WorkspaceStore
     @Binding var path: [IOSRoute]
     let bridge: IOSTabShellBridge
+    @State private var docTap = IOSDocumentTapContext()
     @Namespace private var zoomNS
 
     var body: some View {
@@ -1347,7 +1370,7 @@ private struct IOSClassesTabRoot: View {
             IOSClassesView(
                 store: store,
                 zoomNamespace: zoomNS,
-                onOpenDoc: { id in path.append(.document(id)) },
+                onOpenDoc: { id in if path.last?.documentIdentity != id { path.append(docTap.route(for: id)) } },
                 onOpenSettings: { path.append(.settings) },
                 onCreateClass: { bridge.onCreateClass() }
             )
@@ -1355,6 +1378,7 @@ private struct IOSClassesTabRoot: View {
                 IOSRouteDestinationView(store: store, route: route, path: $path, zoomNS: zoomNS, bridge: bridge)
             }
         }
+        .environment(\.documentCardLink, IOSDocumentCardLink(namespace: zoomNS, context: docTap))
     }
 }
 
@@ -1363,6 +1387,7 @@ private struct IOSPinboardTabRoot: View {
     @Binding var path: [IOSRoute]
     let pinBubbleCoordinator: IOSPinBubbleCoordinator
     let bridge: IOSTabShellBridge
+    @State private var docTap = IOSDocumentTapContext()
     @Namespace private var zoomNS
 
     var body: some View {
@@ -1371,7 +1396,7 @@ private struct IOSPinboardTabRoot: View {
                 store: store,
                 zoomNamespace: zoomNS,
                 bubbleCoordinator: pinBubbleCoordinator,
-                onOpenDoc: { id in path.append(.document(id)) },
+                onOpenDoc: { id in if path.last?.documentIdentity != id { path.append(docTap.route(for: id)) } },
                 onOpenSettings: { path.append(.settings) },
                 onOpenComposer: { bridge.onOpenPinComposer() }
             )
@@ -1379,6 +1404,7 @@ private struct IOSPinboardTabRoot: View {
                 IOSRouteDestinationView(store: store, route: route, path: $path, zoomNS: zoomNS, bridge: bridge)
             }
         }
+        .environment(\.documentCardLink, IOSDocumentCardLink(namespace: zoomNS, context: docTap))
     }
 }
 
@@ -1388,6 +1414,7 @@ private struct IOSCalendarTabRoot: View {
     let flightCoordinator: IOSTaskFlightCoordinator
     let downsyncWaveCoordinator: IOSDownsyncWaveCoordinator
     let bridge: IOSTabShellBridge
+    @State private var docTap = IOSDocumentTapContext()
     @Namespace private var zoomNS
 
     var body: some View {
@@ -1406,6 +1433,7 @@ private struct IOSCalendarTabRoot: View {
                 IOSRouteDestinationView(store: store, route: route, path: $path, zoomNS: zoomNS, bridge: bridge)
             }
         }
+        .environment(\.documentCardLink, IOSDocumentCardLink(namespace: zoomNS, context: docTap))
     }
 }
 
@@ -1413,6 +1441,7 @@ private struct IOSEventsTabRoot: View {
     @Bindable var store: WorkspaceStore
     @Binding var path: [IOSRoute]
     let bridge: IOSTabShellBridge
+    @State private var docTap = IOSDocumentTapContext()
     @Namespace private var zoomNS
 
     var body: some View {
@@ -1426,6 +1455,7 @@ private struct IOSEventsTabRoot: View {
                 IOSRouteDestinationView(store: store, route: route, path: $path, zoomNS: zoomNS, bridge: bridge)
             }
         }
+        .environment(\.documentCardLink, IOSDocumentCardLink(namespace: zoomNS, context: docTap))
     }
 }
 

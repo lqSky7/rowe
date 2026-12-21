@@ -20,6 +20,7 @@ struct IOSDocumentEditorView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Bindable var store: WorkspaceStore
     let document: RoweDocument
+    var ownsNativeZoom = false
     var onOpenDocument: ((String) -> Void)? = nil
 
     private final class IOSScrollStateBox {
@@ -57,8 +58,6 @@ struct IOSDocumentEditorView: View {
     @State private var showDocInlineCamera = false
     @State private var showVoiceRecorder = false
     @State private var previewImage: IOSDocumentImagePresentation?
-    @State private var pinchDismissProgress: CGFloat = 0.0
-    @State private var didTriggerPinchDismissHaptic: Bool = false
     @Namespace private var imageSharedNS
     @FocusState private var isTitleFocused: Bool
     @FocusState private var isFindFieldFocused: Bool
@@ -120,76 +119,22 @@ struct IOSDocumentEditorView: View {
     }
 
     var body: some View {
-        let p = pinchDismissProgress
-        let isPinchingOutOfDoc = p > 0.004
-        let docScale = 1.0 - p * 0.46
-        let docRadius = p * 38.0
-
         ZStack {
-            if isPinchingOutOfDoc {
-                Color.black
-                    .opacity(Double(min(0.96, p * 1.15)))
-                    .ignoresSafeArea()
+            documentBackdrop.ignoresSafeArea()
+            if document.isLocked && !store.isDocumentUnlocked(document.id) {
+                lockedCoverView.transition(.opacity)
+            } else {
+                editorScrollBody.transition(.opacity)
             }
-
-            ZStack {
-                documentBackdrop
-                    .ignoresSafeArea()
-
-                if document.isLocked && !store.isDocumentUnlocked(document.id) {
-                    lockedCoverView
-                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
-                } else {
-                    editorScrollBody
-                        .transition(.opacity.combined(with: .scale(scale: 0.985)))
-                }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: docRadius, style: .continuous))
-            .scaleEffect(docScale)
-            .shadow(color: .black.opacity(isPinchingOutOfDoc ? 0.52 : 0), radius: 28, y: 12)
         }
+        // Native zoom owns the continuous gesture and its cancellation. Keep the
+        // old pinch shortcut only for entries that did not come from a card.
         .simultaneousGesture(
-            MagnifyGesture(minimumScaleDelta: 0.012)
-                .onChanged { value in
-                    guard store.settings.crazyAllDocsView || store.settings.crazyClassView else { return }
-                    let mag = value.magnification
-                    guard mag < 0.992 else {
-                        if pinchDismissProgress != 0 {
-                            var tx = Transaction()
-                            tx.disablesAnimations = true
-                            withTransaction(tx) {
-                                pinchDismissProgress = 0
-                            }
-                        }
-                        return
-                    }
-                    let next = CrazyAccordionPinchPhysics.pinchInProgress(for: mag)
-                    var tx = Transaction()
-                    tx.disablesAnimations = true
-                    withTransaction(tx) {
-                        pinchDismissProgress = next
-                    }
-                    if next >= 0.44 && !didTriggerPinchDismissHaptic {
-                        didTriggerPinchDismissHaptic = true
-                        IOSHaptics.shared.snap()
-                    }
-                }
-                .onEnded { value in
-                    guard store.settings.crazyAllDocsView || store.settings.crazyClassView else { return }
-                    let shouldDismiss = value.magnification <= 0.80 || pinchDismissProgress >= 0.44
-                    didTriggerPinchDismissHaptic = false
-                    if shouldDismiss {
-                        CrazyStackTransitionCoordinator.shared.requestBloomOnAppear()
-                        withAnimation(.easeOut(duration: 0.14)) {
-                            pinchDismissProgress = 1.0
-                        }
-                        dismiss()
-                    } else {
-                        withAnimation(CrazyAccordionPinchPhysics.settleSpring) {
-                            pinchDismissProgress = 0.0
-                        }
-                    }
-                }
+            MagnifyGesture(minimumScaleDelta: 0.012).onEnded { value in
+                if !ownsNativeZoom, !reduceMotion, value.magnification <= 0.80,
+                   store.settings.crazyAllDocsView || store.settings.crazyClassView { dismiss() }
+            },
+            including: ownsNativeZoom ? .none : .all
         )
         .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: store.isDocumentUnlocked(document.id))
         .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: showFindBar)
