@@ -1487,18 +1487,21 @@ struct DocumentEditorView: View {
                 .transition(.roweUnblur)
             } else if isVoiceRecorderOpen {
                 RoweCompactVoiceRecorderView(
+                    reduceMotion: reduceMotion,
                     onSave: { clip in
                         HapticsManager.shared.tap()
-                        _ = store.insertVoiceBlock(
+                        let b = store.insertVoiceBlock(
                             in: document.id,
                             after: voiceTargetBlockId ?? store.activeBlockId ?? visibleBlocks.last?.id,
                             audioBase64: clip.base64,
                             durationSeconds: clip.durationSeconds,
                             waveformSamples: clip.waveformSamples
                         )
+                        guard store.document(for: document.id)?.blocks.contains(where: { $0.id == b.id }) == true else { return false }
                         withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
                             isVoiceRecorderOpen = false
                         }
+                        return true
                     },
                     onCancel: {
                         withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {

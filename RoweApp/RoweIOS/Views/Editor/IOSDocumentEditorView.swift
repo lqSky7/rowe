@@ -1303,6 +1303,7 @@ struct IOSDocumentEditorView: View {
         ZStack(alignment: .bottom) {
             if showVoiceRecorder {
                 RoweCompactVoiceRecorderView(
+                    reduceMotion: reduceMotion,
                     onSave: { clip in
                         IOSHaptics.shared.tap()
                         let b = store.insertVoiceBlock(
@@ -1312,10 +1313,12 @@ struct IOSDocumentEditorView: View {
                             durationSeconds: clip.durationSeconds,
                             waveformSamples: clip.waveformSamples
                         )
+                        guard store.document(for: document.id)?.blocks.contains(where: { $0.id == b.id }) == true else { return false }
                         withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
                             showVoiceRecorder = false
                         }
                         pendingScrollBlockId = b.id
+                        return true
                     },
                     onCancel: {
                         withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
