@@ -11,7 +11,7 @@ struct RoweAchievementArtwork: View {
 
     var body: some View {
         let finish = finish
-        let medallion = RoweSealShape(lobes: finish.lobes, depth: finish.depth, phase: finish.phase)
+        let medallion = RoweStickerContour(motif: finish.motif, tier: finish.tier)
         ZStack {
             // A real contour, rather than a square icon tile. The white edge reads as a sticker.
             medallion.fill(.white)
@@ -19,19 +19,19 @@ struct RoweAchievementArtwork: View {
                 LinearGradient(colors: [finish.light, finish.body, finish.ink], startPoint: .topLeading, endPoint: .bottomTrailing)
             )
             medallion.inset(by: size * 0.069).strokeBorder(.white.opacity(0.82), lineWidth: max(1, size * 0.009))
-            Circle()
-                .fill(RadialGradient(colors: [finish.light, finish.body], center: .topLeading, startRadius: 0, endRadius: size * 0.82))
-                .frame(width: size * 0.73, height: size * 0.73)
-            if size > 42 {
-                Circle().strokeBorder(finish.ink.opacity(0.39), style: StrokeStyle(lineWidth: size * 0.012, lineCap: .round, dash: [size * 0.021, size * 0.036]))
-                    .frame(width: size * 0.78, height: size * 0.78)
+            // Etched costume detail follows the silhouette, not a common circle.
+            medallion.inset(by: size * 0.105)
+                .strokeBorder(finish.ink.opacity(0.26), lineWidth: max(0.7, size * 0.009))
+            if size >= 64 {
+                ArtSeam(motif: finish.motif).stroke(finish.ink.opacity(0.48),
+                    style: StrokeStyle(lineWidth: size * 0.019, lineCap: .round, lineJoin: .round))
             }
             // Actual app mascot geometry, not an emoji or a raster copy of the reference.
             BloubMascotView(state: finish.pose, expression: finish.expression, shape: finish.shape, style: .plush,
                             color: finish.ink, size: size * 0.68, frozenAt: finish.pose.previewPoseTime,
                             reducedMotion: true, interactive: false)
                 .rotationEffect(.degrees(finish.tilt))
-                .offset(y: -size * 0.015)
+                .offset(x: finish.faceX * size, y: finish.faceY * size)
                 .allowsHitTesting(false)
             if size >= 52 {
                 // Little enamel tabs make later milestones recognisable even without colour.
@@ -45,14 +45,14 @@ struct RoweAchievementArtwork: View {
                     }
                     .rotationEffect(.degrees(12)).offset(x: -size * 0.20, y: size * 0.33)
                 }
-                Image(systemName: finish.symbol)
-                    .font(.system(size: size * 0.104, weight: .black, design: .rounded))
+                Image(systemName: finish.prop)
+                    .font(.system(size: size * 0.145, weight: .black, design: .rounded))
                     .foregroundStyle(finish.ink)
-                    .frame(width: size * 0.235, height: size * 0.19)
+                    .frame(width: size * 0.25, height: size * 0.23)
                     .background(.white.opacity(0.96), in: Capsule())
                     .overlay(Capsule().strokeBorder(finish.ink.opacity(0.24), lineWidth: 0.9))
                     .rotationEffect(.degrees(-9))
-                    .offset(x: size * 0.25, y: size * 0.27)
+                    .offset(x: size * 0.23, y: size * 0.25)
                 FourPointGlint().fill(.white)
                     .frame(width: size * 0.09, height: size * 0.13)
                     .offset(x: -size * 0.27, y: -size * 0.26)
@@ -75,13 +75,13 @@ struct RoweBadgeFinish {
     let light: Color
     let body: Color
     let ink: Color
-    let symbol: String
+    let motif: RoweStickerMotif
+    let prop: String
+    let faceX: CGFloat
+    let faceY: CGFloat
     let shape: BloubShapeId
     let pose: BloubStateId
     let expression: BloubExpressionId
-    let lobes: Int
-    let depth: CGFloat
-    let phase: CGFloat
     let tilt: Double
     let tier: Int
 
@@ -94,38 +94,45 @@ struct RoweBadgeFinish {
         let colors: (String, String, String)
         switch category {
         case "notes", "writing":
-            colors = ("FFF2A8", "FFBC55", "A54B0C"); symbol = "pencil"; shape = .pebble
-            pose = [.thinking, .wink, .orbit][tier]; lobes = 11
+            colors = ("FFF2A8", "FFBC55", "A54B0C"); motif = .paper; shape = .pebble
+            prop = ["pencil", "bookmark.fill", "text.book.closed.fill"][tier]; faceX = -0.015; faceY = 0.018
+            pose = [.thinking, .wink, .orbit][tier]
         case "tasks":
-            colors = ("E7FF9D", "AAE975", "397B46"); symbol = "checkmark"; shape = .squircle
-            pose = [.wide, .play, .burst][tier]; lobes = 7
+            colors = ("E7FF9D", "AAE975", "397B46"); motif = .task; shape = .squircle
+            prop = ["checkmark", "checkmark.shield.fill", "crown.fill"][tier]; faceX = 0; faceY = 0.01
+            pose = [.wide, .play, .burst][tier]
         case "pins", "pinboard":
-            colors = ("FFE1F1", "FF80B7", "9C306F"); symbol = "pin.fill"; shape = .droplet
-            pose = [.wink, .notify, .swirl][tier]; lobes = 9
+            colors = ("FFE1F1", "FF80B7", "9C306F"); motif = .pin; shape = .droplet
+            prop = ["pin.fill", "flag.fill", "camera.fill"][tier]; faceX = 0; faceY = -0.038
+            pose = [.wink, .notify, .swirl][tier]
         case "habits":
-            colors = ("C0FDFA", "79D9E6", "286B8A"); symbol = "flame.fill"; shape = .cloud
-            pose = [.idle, .wide, .comet][tier]; lobes = 6
+            colors = ("C0FDFA", "79D9E6", "286B8A"); motif = .habit; shape = .cloud
+            prop = ["leaf.fill", "flame.fill", "sun.max.fill"][tier]; faceX = 0; faceY = 0.035
+            pose = [.idle, .wide, .comet][tier]
         case "classes":
-            colors = ("E6DEFF", "B39DF9", "6247A8"); symbol = "graduationcap.fill"; shape = .diamond
-            pose = [.thinking, .orbit, .burst][tier]; lobes = 8
+            colors = ("E6DEFF", "B39DF9", "6247A8"); motif = .classroom; shape = .diamond
+            prop = ["graduationcap.fill", "building.columns.fill", "book.fill"][tier]; faceX = 0; faceY = 0.025
+            pose = [.thinking, .orbit, .burst][tier]
         default:
-            colors = ("FFE7AD", "F6B360", "A75C1F"); symbol = "star.fill"; shape = .circle
-            pose = .wink; lobes = 10
+            colors = ("FFE7AD", "F6B360", "A75C1F"); motif = .habit; shape = .circle
+            prop = "star.fill"; faceX = 0; faceY = 0
+            pose = .wink
         }
         light = Color(roweMicroHex: colors.0)
         body = Color(roweMicroHex: colors.1)
         ink = Color(roweMicroHex: colors.2)
         expression = [.curious, .happy, .proud][tier]
-        depth = [0.055, 0.085, 0.11][tier]
-        phase = [.pi / 2, .pi / 4, .pi][tier]
         tilt = [-7, 6, -4][tier]
     }
 }
 
-private struct RoweSealShape: InsettableShape {
-    let lobes: Int
-    let depth: CGFloat
-    let phase: CGFloat
+enum RoweStickerMotif { case paper, task, pin, habit, classroom }
+
+/// Original die-cut paths. The outline alone identifies the theme at thumbnail
+/// scale; tiers change the object, not merely its tint. Coordinates are 0...100.
+private struct RoweStickerContour: InsettableShape {
+    let motif: RoweStickerMotif
+    let tier: Int
     var insetAmount: CGFloat = 0
 
     func inset(by amount: CGFloat) -> Self {
@@ -134,18 +141,62 @@ private struct RoweSealShape: InsettableShape {
         return copy
     }
 
+    private var outline: [(CGFloat, CGFloat)] {
+        switch (motif, tier) {
+        case (.paper, 0): return [(12,7),(64,4),(92,31),(88,92),(9,97),(5,21)]
+        case (.paper, 1): return [(15,8),(79,3),(89,13),(92,97),(60,83),(22,98),(9,23)]
+        case (.paper, _): return [(9,6),(84,4),(95,14),(94,28),(85,32),(87,74),(96,80),(92,95),(18,96),(6,87),(6,74),(14,69),(13,27),(3,20)]
+        case (.task, 0): return [(8,20),(87,9),(97,23),(92,40),(84,46),(93,54),(96,74),(86,84),(11,95),(3,79),(11,65),(4,59),(2,35)]
+        case (.task, 1): return [(8,20),(45,4),(57,4),(94,18),(89,63),(76,82),(50,98),(27,86),(13,71),(6,43)]
+        case (.task, _): return [(3,21),(28,38),(49,3),(68,36),(95,14),(88,85),(78,94),(21,94),(12,86)]
+        case (.pin, 0): return [(8,23),(24,8),(45,3),(70,6),(87,19),(95,39),(91,60),(73,78),(47,99),(31,77),(13,61),(4,42)]
+        case (.pin, 1): return [(12,8),(24,6),(31,14),(63,7),(93,20),(75,46),(94,62),(64,71),(34,65),(31,91),(24,97),(14,93),(7,21)]
+        case (.pin, _): return [(7,24),(26,22),(34,8),(63,7),(73,20),(91,23),(97,35),(96,81),(85,93),(15,93),(4,83),(3,40)]
+        case (.habit, 0): return [(7,62),(10,30),(34,18),(57,22),(76,6),(97,3),(92,39),(79,56),(81,73),(70,91),(51,98),(26,94),(11,81)]
+        case (.habit, 1): return [(5,64),(12,42),(27,26),(28,43),(48,22),(60,2),(76,22),(79,39),(89,29),(96,55),(94,76),(80,92),(58,98),(31,96),(14,84)]
+        case (.habit, _): return [(51,1),(62,14),(80,7),(84,25),(98,31),(90,46),(99,60),(82,70),(82,89),(63,88),(51,99),(39,88),(20,94),(18,76),(2,67),(10,50),(2,37),(18,28),(19,10),(39,15)]
+        case (.classroom, 0): return [(1,34),(48,8),(57,8),(97,32),(94,66),(88,75),(80,67),(84,49),(78,51),(77,76),(53,92),(27,83),(18,73),(17,49)]
+        case (.classroom, 1): return [(5,30),(47,5),(55,5),(96,29),(91,38),(86,39),(84,77),(94,82),(92,93),(8,94),(5,84),(15,77),(15,40),(5,40)]
+        case (.classroom, _): return [(4,14),(25,7),(49,18),(75,5),(95,12),(97,83),(75,86),(53,97),(30,89),(7,92)]
+        }
+    }
+
     func path(in rect: CGRect) -> Path {
-        let r = max(0, min(rect.width, rect.height) / 2 - insetAmount)
+        let box = rect.insetBy(dx: insetAmount, dy: insetAmount)
+        let p = outline.map { CGPoint(x: box.minX + box.width * $0.0 / 100, y: box.minY + box.height * $0.1 / 100) }
+        guard !p.isEmpty else { return Path() }
+        func mix(_ a: CGPoint, _ b: CGPoint, _ t: CGFloat) -> CGPoint {
+            CGPoint(x: a.x + t * (b.x-a.x), y: a.y + t * (b.y-a.y))
+        }
         var path = Path()
-        for i in 0...168 {
-            let theta = 2 * CGFloat.pi * CGFloat(i) / 168
-            let wave = 0.5 + 0.5 * cos(CGFloat(lobes) * theta + phase)
-            let radius = r * (1 - depth + depth * wave)
-            let point = CGPoint(x: rect.midX + cos(theta) * radius, y: rect.midY + sin(theta) * radius)
-            if i == 0 { path.move(to: point) } else { path.addLine(to: point) }
+        for i in p.indices {
+            let a = p[(i + p.count - 1) % p.count], b = p[i], c = p[(i+1) % p.count]
+            let enter = mix(b, a, 0.23), exit = mix(b, c, 0.23)
+            if i == 0 { path.move(to: enter) } else { path.addLine(to: enter) }
+            path.addQuadCurve(to: exit, control: b)
         }
         path.closeSubpath()
         return path
+    }
+}
+
+private struct ArtSeam: Shape {
+    let motif: RoweStickerMotif
+    func path(in rect: CGRect) -> Path {
+        let points: [(CGFloat, CGFloat)]
+        switch motif {
+        case .paper: points = [(0.63,0.12),(0.65,0.32),(0.85,0.31)]
+        case .task: points = [(0.23,0.69),(0.31,0.76),(0.48,0.61)]
+        case .pin: points = [(0.26,0.22),(0.39,0.16),(0.50,0.16)]
+        case .habit: points = [(0.55,0.30),(0.66,0.23),(0.72,0.16)]
+        case .classroom: points = [(0.18,0.37),(0.49,0.50),(0.83,0.36)]
+        }
+        var p = Path()
+        for (i, pt) in points.enumerated() {
+            let v = CGPoint(x: rect.minX + rect.width * pt.0, y: rect.minY + rect.height * pt.1)
+            if i == 0 { p.move(to: v) } else { p.addLine(to: v) }
+        }
+        return p
     }
 }
 
