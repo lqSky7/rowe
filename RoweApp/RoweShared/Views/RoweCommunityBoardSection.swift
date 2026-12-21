@@ -39,66 +39,147 @@ struct RoweCommunityBoardSection<PrivateShelf: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             if joined != true { privateShelf() }
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .center) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("COMMUNITY").font(.caption2.bold()).tracking(1.6).foregroundStyle(.secondary)
-                        Text("Leaderboard").font(.system(.largeTitle, design: .rounded, weight: .bold))
+                        Text("COMMUNITY")
+                            .font(.caption2.bold())
+                            .tracking(1.6)
+                            .foregroundStyle(.secondary)
+                        Text("Leaderboard")
+                            .font(.system(.largeTitle, design: .rounded, weight: .bold))
                     }
                     Spacer()
-                    Button { reload() } label: {
-                        Image(systemName: "arrow.clockwise").frame(minWidth: 44, minHeight: 44)
-                    }.buttonStyle(.plain).disabled(busy).accessibilityLabel("Refresh leaderboard")
+                    RoweAchievementGlassCircleButton(
+                        systemImage: "arrow.clockwise",
+                        label: "Refresh leaderboard",
+                        size: 42,
+                        iconSize: 15
+                    ) {
+                        reload()
+                    }
+                    .disabled(busy)
                 }
+
                 if joined == true, phase == .active, let me = page?.me {
                     Text("You’re #\(me.rank) · \(me.activeDays) active days this \(period.rawValue)")
-                        .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.secondary)
                 }
+
                 if let message {
-                    Text(message).font(.callout).foregroundStyle(.secondary)
-                    Button(uncertainLeave ? "Retry leaving" : "Retry loading") {
-                        if uncertainLeave { changeMembership(joining: false) } else { reload() }
-                    }.disabled(busy)
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(message)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                        Button {
+                            if uncertainLeave { changeMembership(joining: false) } else { reload() }
+                        } label: {
+                            Label(
+                                uncertainLeave ? "Retry leaving" : "Retry loading",
+                                systemImage: "arrow.clockwise"
+                            )
+                        }
+                        .buttonStyle(RoweAchievementGlassPillStyle(role: .secondary, compact: true))
+                        .disabled(busy)
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .roweAchievementGlassRoundedRect(radius: 16, interactive: false)
                 }
+
                 if joined == true {
                     rankedContent
                     if let sharing = page?.sharesWornBadge {
                         DisclosureGroup("Badge privacy") {
-                            VStack(alignment: .leading, spacing: 6) {
+                            VStack(alignment: .leading, spacing: 10) {
                                 Text("Off by default. When on, other participants can see the one badge you are wearing, including its achievement and tier. Changing or taking it off updates your podium after it syncs. No badge history is shared.")
-                                    .font(.footnote).foregroundStyle(.secondary)
-                                Toggle("Show my currently worn badge", isOn: Binding(get: { sharing }, set: { updateBadgeSharing($0) }))
-                                    .disabled(busy)
-                            }.padding(.vertical, 6)
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                                Toggle(
+                                    "Show my currently worn badge",
+                                    isOn: Binding(get: { sharing }, set: { updateBadgeSharing($0) })
+                                )
+                                .disabled(busy)
+                            }
+                            .padding(.top, 8)
                         }
+                        .font(.subheadline.weight(.semibold))
+                        .padding(14)
+                        .roweAchievementGlassRoundedRect(radius: 16, interactive: false)
                     }
-                    Button("Leave leaderboard", role: .destructive) { confirmingLeave = true }
-                        .disabled(busy)
-                        .confirmationDialog("Leave the leaderboard?", isPresented: $confirmingLeave) {
-                            Button("Leave and delete my scores", role: .destructive) { changeMembership(joining: false) }
-                            Button("Cancel", role: .cancel) {}
-                        } message: {
-                            Text("Your alias and all leaderboard days will be removed. Your private badges stay yours.")
-                        }
+
+                    Button(role: .destructive) {
+                        confirmingLeave = true
+                    } label: {
+                        Label("Leave leaderboard", systemImage: "rectangle.portrait.and.arrow.right")
+                    }
+                    .buttonStyle(RoweAchievementGlassPillStyle(role: .destructive, compact: true))
+                    .disabled(busy)
+                    .confirmationDialog("Leave the leaderboard?", isPresented: $confirmingLeave) {
+                        Button("Leave and delete my scores", role: .destructive) { changeMembership(joining: false) }
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text("Your alias and all leaderboard days will be removed. Your private badges stay yours.")
+                    }
                 } else if joined == false {
                     Text("Your badge shelf is private. Join only if you want to compare active days with other participants on this server.")
-                        .font(.subheadline).foregroundStyle(.secondary)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+
                     if editing {
-                        TextField("Choose a public alias", text: $alias).textFieldStyle(.roundedBorder)
-                            .autocorrectionDisabled()
-                        Text("3–24 letters or numbers. You can also use - or _ between them. Pick something other than your name or email.")
-                            .font(.footnote).foregroundStyle(.secondary)
-                        Text("Members see only your alias, rank and number of active days. A day counts after a changed document syncs, at most once per UTC day after joining. Your worn badge is hidden unless you separately turn on badge sharing. No notes, badge history or profile details are shared. Leave any time to delete your scores.")
-                            .font(.callout)
-                        Toggle("Share my alias and active days with participants", isOn: $consent)
-                        HStack {
-                            Button("Join and share") { changeMembership(joining: true) }
-                                .buttonStyle(.borderedProminent)
+                        VStack(alignment: .leading, spacing: 12) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("PUBLIC ALIAS")
+                                    .font(.caption2.bold())
+                                    .tracking(1.2)
+                                    .foregroundStyle(.secondary)
+                                TextField("Choose a public alias", text: $alias)
+                                    .autocorrectionDisabled()
+                                    .roweAchievementGlassInput(cornerRadius: 14)
+                                Text("3–24 letters or numbers. You can also use - or _ between them. Pick something other than your name or email.")
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                            }
+
+                            Divider().opacity(0.4)
+
+                            Text("Members see only your alias, rank and number of active days. A day counts after a changed document syncs, at most once per UTC day after joining. Your worn badge is hidden unless you separately turn on badge sharing. No notes, badge history or profile details are shared. Leave any time to delete your scores.")
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+
+                            Toggle("Share my alias and active days with participants", isOn: $consent)
+                                .font(.subheadline.weight(.medium))
+                                .padding(.vertical, 4)
+
+                            HStack(spacing: 10) {
+                                Button {
+                                    changeMembership(joining: true)
+                                } label: {
+                                    Label("Join and share", systemImage: "checkmark")
+                                }
+                                .buttonStyle(RoweAchievementGlassPillStyle(role: .primary))
                                 .disabled(!consent || !Self.validAlias(alias) || busy)
-                            Button("Cancel") { editing = false; alias = ""; consent = false }.disabled(busy)
+
+                                Button("Cancel") {
+                                    editing = false
+                                    alias = ""
+                                    consent = false
+                                }
+                                .buttonStyle(RoweAchievementGlassPillStyle(role: .secondary))
+                                .disabled(busy)
+                            }
+                            .padding(.top, 2)
                         }
+                        .padding(14)
+                        .roweAchievementGlassRoundedRect(radius: 18, interactive: false)
                     } else {
-                        Button("Choose a leaderboard alias") { editing = true }.buttonStyle(.bordered)
+                        Button {
+                            editing = true
+                        } label: {
+                            Label("Choose a leaderboard alias", systemImage: "person.badge.plus")
+                        }
+                        .buttonStyle(RoweAchievementGlassPillStyle(role: .primary))
                     }
                 } else if message == nil {
                     ProgressView("Checking participation…").font(.footnote)
@@ -106,7 +187,7 @@ struct RoweCommunityBoardSection<PrivateShelf: View>: View {
             }
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .roweAchievementGlassRoundedRect(radius: 22, interactive: false)
         }
         .task(id: request) { await load(request) }
         .onChange(of: joined) { _, value in participationChanged(value == true) }
@@ -116,15 +197,31 @@ struct RoweCommunityBoardSection<PrivateShelf: View>: View {
     }
 
     @ViewBuilder private var rankedContent: some View {
-        Text("Active days · One per UTC day with a synced edit").font(.footnote).foregroundStyle(.secondary)
-        Picker("Leaderboard period", selection: Binding(get: { period }, set: {
-            period = $0; centerOnSelf = true; offset = 0; page = nil
-        })) {
+        Text("Active days · One per UTC day with a synced edit")
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+        Picker(
+            "Leaderboard period",
+            selection: Binding(
+                get: { period },
+                set: {
+                    period = $0
+                    centerOnSelf = true
+                    offset = 0
+                    page = nil
+                }
+            )
+        ) {
             ForEach(RoweBoardPeriod.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
-        }.pickerStyle(.segmented).frame(maxWidth: 280).disabled(busy)
+        }
+        .pickerStyle(.segmented)
+        .frame(maxWidth: 280)
+        .disabled(busy)
+
         if phase == .active, let page, page.period == period, page.offset == offset {
             Text("From \(page.startUTC) until \(page.endUTC) (exclusive), UTC")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.caption)
+                .foregroundStyle(.secondary)
             if !page.rows.isEmpty {
                 podium(page.rows)
                     .transition(quietMotion ? .identity : .opacity.combined(with: .offset(y: 4)))
@@ -133,32 +230,65 @@ struct RoweCommunityBoardSection<PrivateShelf: View>: View {
                 Text("Your alias: \(me.alias)")
                     .font(.subheadline.weight(.bold))
                 if page.meOffset != offset, page.meOffset <= 100_000 {
-                    Button("Show my place on the podium") { centerOnSelf = false; offset = page.meOffset; self.page = nil }
+                    Button {
+                        centerOnSelf = false
+                        offset = page.meOffset
+                        self.page = nil
+                    } label: {
+                        Label("Show my place on the podium", systemImage: "scope")
+                    }
+                    .buttonStyle(RoweAchievementGlassPillStyle(role: .secondary, compact: true))
                 }
                 if me.activeDays == 0 {
                     Text("No synced edits yet this period. Your next synced change will count.")
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
             }
             ForEach(page.rows, id: \.alias) { row in
                 HStack(spacing: 10) {
                     Text("#\(row.rank)").monospacedDigit().foregroundStyle(.secondary)
                     Text(row.alias).fontWeight(row.isMe ? .bold : .regular)
-                    if row.isMe { Text("YOU").font(.caption2.bold()).foregroundStyle(.secondary) }
+                    if row.isMe {
+                        Text("YOU")
+                            .font(.caption2.bold())
+                            .foregroundStyle(.secondary)
+                    }
                     Spacer(minLength: 4)
                     Text("\(row.activeDays)").monospacedDigit().fontWeight(.semibold)
                 }
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Rank \(row.rank), \(row.alias)\(row.isMe ? ", you" : ""), \(row.activeDays) active days")
+                .accessibilityLabel(
+                    "Rank \(row.rank), \(row.alias)\(row.isMe ? ", you" : ""), \(row.activeDays) active days"
+                )
                 Divider()
             }
             if offset > 0 || page.hasMore {
                 HStack {
-                    Button("Previous") { centerOnSelf = false; offset = max(0, offset - RoweBoardPage.size); self.page = nil }
-                        .disabled(offset == 0 || busy)
+                    Button {
+                        centerOnSelf = false
+                        offset = max(0, offset - RoweBoardPage.size)
+                        self.page = nil
+                    } label: {
+                        Label("Previous", systemImage: "chevron.left")
+                    }
+                    .buttonStyle(RoweAchievementGlassPillStyle(role: .secondary, compact: true))
+                    .disabled(offset == 0 || busy)
+
                     Spacer()
-                    Button("Next") { centerOnSelf = false; offset += RoweBoardPage.size; self.page = nil }
-                        .disabled(!page.hasMore || busy)
+
+                    Button {
+                        centerOnSelf = false
+                        offset += RoweBoardPage.size
+                        self.page = nil
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text("Next")
+                            Image(systemName: "chevron.right")
+                        }
+                    }
+                    .buttonStyle(RoweAchievementGlassPillStyle(role: .secondary, compact: true))
+                    .disabled(!page.hasMore || busy)
                 }
             }
         } else if message == nil {
@@ -182,15 +312,21 @@ struct RoweCommunityBoardSection<PrivateShelf: View>: View {
             .task(id: rows) {
                 await Task.yield()
                 guard !Task.isCancelled else { return }
-                if let focus = rows.first(where: \.isMe) ?? rows.first { proxy.scrollTo(focus.alias, anchor: .center) }
+                if let focus = rows.first(where: \.isMe) ?? rows.first {
+                    proxy.scrollTo(focus.alias, anchor: .center)
+                }
             }
         }
         .accessibilityHidden(true) // The same ranks and exact counts are read in the list.
     }
 
     private func column(_ row: RoweBoardRow, maximum: Int) -> some View {
-        let colors = [Color(red: 0.84, green: 0.79, blue: 0.99), Color(red: 0.71, green: 0.88, blue: 0.99),
-                      Color(red: 1, green: 0.82, blue: 0.74), Color(red: 0.98, green: 0.77, blue: 0.87)]
+        let colors = [
+            Color(red: 0.84, green: 0.79, blue: 0.99),
+            Color(red: 0.71, green: 0.88, blue: 0.99),
+            Color(red: 1, green: 0.82, blue: 0.74),
+            Color(red: 0.98, green: 0.77, blue: 0.87)
+        ]
         let index = (max(1, row.rank) - 1) % colors.count
         let fill = row.isMe ? Color(red: 0.74, green: 0.96, blue: 0.37) : colors[index]
         let poses: [BloubStateId] = [.wink, .wide, .play, .thinking]
@@ -200,35 +336,61 @@ struct RoweCommunityBoardSection<PrivateShelf: View>: View {
                 if let id = row.wornBadgeId {
                     RoweAchievementArtwork(badgeID: id, size: row.isMe ? 60 : 52, isUnlocked: true)
                 } else {
-                    BloubMascotView(state: pose, expression: row.isMe ? .proud : .happy, color: fill,
-                                    size: row.isMe ? 60 : 52, frozenAt: pose.previewPoseTime, reducedMotion: true, interactive: false)
+                    BloubMascotView(
+                        state: pose,
+                        expression: row.isMe ? .proud : .happy,
+                        color: fill,
+                        size: row.isMe ? 60 : 52,
+                        frozenAt: pose.previewPoseTime,
+                        reducedMotion: true,
+                        interactive: false
+                    )
                 }
-            }.allowsHitTesting(false).zIndex(1)
+            }
+            .allowsHitTesting(false)
+            .zIndex(1)
+
             VStack(spacing: 4) {
                 Text(row.isMe ? "You" : row.alias)
-                    .font(.caption.weight(.bold)).lineLimit(2).multilineTextAlignment(.center)
-                    .padding(.horizontal, 6).padding(.vertical, 3)
+                    .font(.caption.weight(.bold))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
                     .foregroundStyle(row.isMe ? Color.white : Color.black)
                     .background(row.isMe ? Color.black : Color.white.opacity(0.9), in: Capsule())
                 Text("#\(row.rank)").font(.system(.title2, design: .rounded, weight: .bold))
                 Text("\(row.activeDays) days").font(.caption.weight(.semibold))
                 Spacer(minLength: 0)
             }
-            .padding(.top, 5).padding(.horizontal, 3)
+            .padding(.top, 5)
+            .padding(.horizontal, 3)
             .foregroundStyle(.black)
             .frame(maxWidth: .infinity)
             .frame(height: 88 + 64 * CGFloat(row.activeDays) / CGFloat(maximum))
-            .background(LinearGradient(colors: [fill, fill.opacity(0.50), fill.opacity(0.12)], startPoint: .top, endPoint: .bottom),
-                        in: UnevenRoundedRectangle(topLeadingRadius: 18, topTrailingRadius: 18))
+            .background(
+                LinearGradient(
+                    colors: [fill, fill.opacity(0.50), fill.opacity(0.12)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                ),
+                in: UnevenRoundedRectangle(topLeadingRadius: 18, topTrailingRadius: 18)
+            )
         }
         .frame(width: row.isMe ? 96 : 88)
     }
 
     private static func validAlias(_ value: String) -> Bool {
-        value.range(of: #"^[A-Za-z0-9][A-Za-z0-9_-]{1,22}[A-Za-z0-9]$"#, options: .regularExpression) == value.startIndex..<value.endIndex
+        value.range(of: #"^[A-Za-z0-9][A-Za-z0-9_-]{1,22}[A-Za-z0-9]$"#, options: .regularExpression)
+            == value.startIndex..<value.endIndex
     }
 
-    private func reload() { page = nil; centerOnSelf = true; offset = 0; revision += 1 }
+    private func reload() {
+        page = nil
+        centerOnSelf = true
+        offset = 0
+        revision += 1
+    }
 
     @MainActor private func load(_ key: Request) async {
         guard key.active, !busy else { return }
@@ -239,7 +401,9 @@ struct RoweCommunityBoardSection<PrivateShelf: View>: View {
             if response.joined, centerOnSelf, response.meOffset != offset, response.meOffset <= 100_000 {
                 // Fetch the viewer's real page first, rather than leaving them offstage
                 // in large communities or centering on a fabricated “you” point.
-                centerOnSelf = false; page = nil; offset = response.meOffset
+                centerOnSelf = false
+                page = nil
+                offset = response.meOffset
                 return
             }
             centerOnSelf = false
@@ -251,20 +415,25 @@ struct RoweCommunityBoardSection<PrivateShelf: View>: View {
         } catch {
             guard !Task.isCancelled, key == request, !busy else { return }
             page = nil
-            message = uncertainLeave ? "Leaving has not been confirmed. Your listing may still be visible." :
-                "Couldn’t load this server’s leaderboard. Your private badges aren’t affected."
+            message = uncertainLeave
+                ? "Leaving has not been confirmed. Your listing may still be visible."
+                : "Couldn’t load this server’s leaderboard. Your private badges aren’t affected."
         }
     }
 
     @MainActor private func updateBadgeSharing(_ share: Bool) {
         guard joined == true, !busy else { return }
-        busy = true; revision += 1
+        busy = true
+        revision += 1
         Task { @MainActor in
             do {
                 try await store.setBoardBadgeSharing(scope: scope, share: share)
-                busy = false; message = nil; reload()
+                busy = false
+                message = nil
+                reload()
             } catch {
-                busy = false; page = nil
+                busy = false
+                page = nil
                 message = "Badge visibility wasn't confirmed. Reload your settings before assuming the badge is hidden."
             }
         }
@@ -272,17 +441,26 @@ struct RoweCommunityBoardSection<PrivateShelf: View>: View {
 
     @MainActor private func changeMembership(joining: Bool) {
         guard !busy, !joining || (consent && Self.validAlias(alias)) else { return }
-        busy = true; revision += 1
+        busy = true
+        revision += 1
         let chosen = alias
         Task { @MainActor in
             do {
                 if joining { try await store.joinCommunityBoard(scope: scope, alias: chosen) }
                 else { try await store.leaveCommunityBoard(scope: scope) }
-                joined = joining; uncertainLeave = false; page = nil; message = nil
-                editing = false; consent = false; alias = ""; offset = 0
-                busy = false; reload()
+                joined = joining
+                uncertainLeave = false
+                page = nil
+                message = nil
+                editing = false
+                consent = false
+                alias = ""
+                offset = 0
+                busy = false
+                reload()
             } catch {
-                busy = false; page = nil
+                busy = false
+                page = nil
                 if joining {
                     // A missing response doesn't prove the join failed. Re-read before claiming privacy.
                     joined = nil

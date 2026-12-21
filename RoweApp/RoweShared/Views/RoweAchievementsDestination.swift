@@ -23,16 +23,19 @@ struct RoweAchievementsDestination: View {
                 .id(AccountScope(server: store.authSession?.serverURL, user: store.authSession?.user.id))
                 .safeAreaInset(edge: .top, spacing: 0) {
                     if store.isSignedIn, let message = store.achievementSyncError {
-                        HStack(spacing: 8) {
+                        HStack(spacing: 10) {
                             Image(systemName: "icloud.slash").accessibilityHidden(true)
                             Text(message).font(.footnote).frame(maxWidth: .infinity, alignment: .leading)
                             Button("Retry") { Task { await refresh() } }
+                                .buttonStyle(RoweAchievementGlassPillStyle(role: .secondary, compact: true))
                                 .disabled(refreshInProgress)
                                 .accessibilityLabel("Retry badge sync")
                         }
-                        .padding(.horizontal)
-                        .padding(.vertical, 8)
-                        .background(.regularMaterial)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .roweAchievementGlassRoundedRect(radius: 18, interactive: false)
+                        .padding(.horizontal, 12)
+                        .padding(.top, 6)
                     }
                 }
                 .refreshable { await refresh() }
@@ -138,8 +141,7 @@ struct RoweAchievementUnlockNotice: ViewModifier {
                         .accessibilityLabel("Dismiss achievement")
                     }
                     .buttonStyle(.plain)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                    .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
+                    .roweAchievementGlassRoundedRect(radius: 20, interactive: true)
                     .padding(.horizontal, 12)
                     .padding(.top, 6)
                     .transition(.opacity)

@@ -1,8 +1,80 @@
 import SwiftUI
 
-/// A die-cut Rowe collectible: baked poses keep a full shelf of mascots inexpensive.
-/// All geometry is drawn at the requested size, including the tiny "worn" avatar.
+/// In-memory GPU texture cache for deterministic die-cut achievement badges.
+/// Rendering each badge once into a crisp 2x `CGImage` eliminates per-frame vector
+/// `BloubMascotView` Canvas draws and offscreen shadow passes during sheet drags and scrolls.
+@MainActor
+private final class RoweAchievementArtworkCache {
+    static let shared = RoweAchievementArtworkCache()
+
+    private final class Box: NSObject {
+        let image: CGImage
+        init(_ image: CGImage) { self.image = image }
+    }
+
+    private let cache: NSCache<NSString, Box> = {
+        let c = NSCache<NSString, Box>()
+        c.countLimit = 64
+        return c
+    }()
+
+    static let compactCanonicalSize: CGFloat = 48
+    static let compactPadding: CGFloat = 4
+    static let detailedCanonicalSize: CGFloat = 180
+    static let detailedPadding: CGFloat = 10
+
+    func image(badgeID: String, isUnlocked: Bool, compact: Bool) -> CGImage? {
+        let key = "\(badgeID)|\(isUnlocked ? 1 : 0)|\(compact ? 0 : 1)" as NSString
+        if let hit = cache.object(forKey: key) {
+            return hit.image
+        }
+        let canonical = compact ? Self.compactCanonicalSize : Self.detailedCanonicalSize
+        let pad = compact ? Self.compactPadding : Self.detailedPadding
+        let view = RoweAchievementVectorArtwork(badgeID: badgeID, size: canonical, isUnlocked: isUnlocked)
+            .padding(pad)
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 2.0
+        guard let cg = renderer.cgImage else { return nil }
+        cache.setObject(Box(cg), forKey: key)
+        return cg
+    }
+}
+
+/// A die-cut Rowe collectible: cached as a crisp 2x texture so dragging the badge
+/// cabinet, swiping the carousel, and scrolling the sticker book stay locked at 120fps.
 struct RoweAchievementArtwork: View {
+    let badgeID: String
+    let size: CGFloat
+    let isUnlocked: Bool
+
+    var body: some View {
+        let compact = size < 52
+        if let cg = RoweAchievementArtworkCache.shared.image(
+            badgeID: badgeID,
+            isUnlocked: isUnlocked,
+            compact: compact
+        ) {
+            let canonical = compact
+                ? RoweAchievementArtworkCache.compactCanonicalSize
+                : RoweAchievementArtworkCache.detailedCanonicalSize
+            let pad = compact
+                ? RoweAchievementArtworkCache.compactPadding
+                : RoweAchievementArtworkCache.detailedPadding
+            let ratio = (canonical + pad * 2) / canonical
+            Image(decorative: cg, scale: 2.0)
+                .resizable()
+                .interpolation(.high)
+                .aspectRatio(contentMode: .fit)
+                .frame(width: size * ratio, height: size * ratio)
+                .frame(width: size, height: size)
+                .accessibilityHidden(true)
+        } else {
+            RoweAchievementVectorArtwork(badgeID: badgeID, size: size, isUnlocked: isUnlocked)
+        }
+    }
+}
+
+private struct RoweAchievementVectorArtwork: View {
     let badgeID: String
     let size: CGFloat
     let isUnlocked: Bool
