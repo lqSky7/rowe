@@ -44,7 +44,7 @@ jobs:
         id: stack
         env:
           REVIEWED_HEADS: |-
-            15a648d3060d311d1c9506fb96ac827a4d027a85
+            a70ea226b15c5445d8cc03ad16564bfcca30527b
         run: |
           set -euo pipefail
           git switch --detach
@@ -61,7 +61,7 @@ jobs:
           git diff --quiet && git diff --cached --quiet
           git rm -q --cached -- "$harness"
           product_tree="$(git write-tree)"
-          test "$product_tree" = "24c4818120bce86bbecce8639284b7886e320a0b" || { echo "Candidate tree mismatch: $product_tree" >&2; exit 1; }
+          test "$product_tree" = "6401b0b169e323bdf831ce87d5e593cb5012c561" || { echo "Candidate tree mismatch: $product_tree" >&2; exit 1; }
           echo "Verified product tree (excluding only the QA workflow): $product_tree"
           echo "Product tree (excluding only the QA workflow): \`$product_tree\`" >> "$GITHUB_STEP_SUMMARY"
           git restore --staged -- "$harness"
@@ -71,6 +71,9 @@ jobs:
         with:
           go-version-file: RoweServer/go.mod
           cache: false
+      - name: Verify effective Reduce Motion on all macOS shell modals
+        if: matrix.suite == 'Go tests'
+        run: python3 RoweApp/Tests/test_macos_modal_motion.py -v
       - name: Teams popup behavioral tests
         if: matrix.suite == 'Go tests'
         run: node --test RoweTeamsExtension/tests/popup-sync.test.cjs
