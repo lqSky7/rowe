@@ -129,6 +129,13 @@ struct WorkspaceSidebarView: View {
                         .padding(.vertical, 6)
                         .padding(.horizontal, 8)
 
+                    sidebarActionRow(
+                        title: "Achievements", icon: "rosette",
+                        isSelected: store.currentDestination == .settings && store.selectedSettingsSectionId == SettingsCategory.achievements.rawValue
+                    ) {
+                        store.selectedSettingsSectionId = SettingsCategory.achievements.rawValue
+                        store.navigate(to: .settings)
+                    }
                     sidebarActionRow(title: "Connections", icon: "cloud", isSelected: store.currentDestination == .connections) {
                         store.navigate(to: .connections)
                     }

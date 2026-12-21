@@ -95,6 +95,11 @@ func NewRouter(st store.Store, cfg config.Config) http.Handler {
 	mux.Handle("GET /api/v1/sync/events", requireAuth(http.HandlerFunc(syncH.Events)))
 	mux.Handle("GET /api/v1/sync/pull", requireAuth(http.HandlerFunc(syncH.Pull)))
 	mux.Handle("POST /api/v1/sync/push", requireAuth(http.HandlerFunc(syncH.Push)))
+	mux.Handle("GET /api/v1/leaderboard", requireAuth(http.HandlerFunc(syncH.Leaderboard)))
+	mux.Handle("PUT /api/v1/leaderboard/membership", requireAuth(http.HandlerFunc(syncH.JoinLeaderboard)))
+	mux.Handle("PUT /api/v1/leaderboard/badge-sharing", requireAuth(http.HandlerFunc(syncH.SetBoardBadgeSharing)))
+	// Removing an existing listing remains possible if account cloud eligibility changes.
+	mux.Handle("DELETE /api/v1/leaderboard/membership", baseAuth(http.HandlerFunc(syncH.LeaveLeaderboard)))
 	mux.Handle("GET /api/v1/achievements", requireAuth(http.HandlerFunc(syncH.GetAchievements)))
 	mux.Handle("PUT /api/v1/achievements", requireAuth(http.HandlerFunc(syncH.MergeAchievements)))
 	mux.Handle("GET /api/v1/focus/state", requireAuth(http.HandlerFunc(syncH.GetFocusState)))

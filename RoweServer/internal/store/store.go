@@ -70,6 +70,12 @@ type Store interface {
 	GetAchievements(context.Context, string) (model.AchievementLedger, error)
 	MergeAchievements(context.Context, string, model.AchievementLedger) (model.AchievementLedger, bool, error)
 
+	// Opt-in community board. Only the authenticated account controls its membership.
+	Board(context.Context, string, string, int, time.Time) (model.BoardPage, error)
+	SetBoardBadgeSharing(context.Context, string, bool) error
+	JoinBoard(context.Context, string, string) error
+	LeaveBoard(context.Context, string) error
+
 	// Adaptive Focus Behavioral State
 	GetFocusState(ctx context.Context, userID string) (string, int64, error)
 	UpsertFocusState(ctx context.Context, userID, stateJSON string, updatedAt int64) (int64, error)

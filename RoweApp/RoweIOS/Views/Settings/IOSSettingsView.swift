@@ -16,6 +16,9 @@ struct IOSSettingsView: View {
                 VStack(spacing: 10) {
                     ZStack(alignment: .bottomTrailing) {
                         IOSSpaceAvatar(space: store.space, size: 88, cornerRadius: 24)
+                            .overlay(alignment: .topTrailing) {
+                                RoweWornAchievementMark(store: store).offset(x: 6, y: -4)
+                            }
                         Text(store.isSignedIn ? "Synced" : "Local")
                             .font(.system(size: 11, weight: .bold))
                             .foregroundStyle(.black)
@@ -37,6 +40,9 @@ struct IOSSettingsView: View {
             Section("Space Settings") {
                 NavigationLink { IOSSpaceStatsView(store: store) } label: {
                     settingsRowLabel("Stats", icon: "chart.pie")
+                }
+                NavigationLink(value: IOSRoute.achievements) {
+                    settingsRowLabel("Achievements", icon: "rosette")
                 }
                 NavigationLink { IOSSpaceDetailView(store: store) } label: {
                     settingsRowLabel("Space Settings", icon: "gearshape")

@@ -34,6 +34,7 @@ enum IOSRoute: Hashable, Codable {
     case allDocs(folderId: String?, title: String, isTrash: Bool, initialSearch: String? = nil)
     case document(String)
     case settings
+    case achievements
     case connections
     case sharedWithMe
 }
@@ -205,7 +206,7 @@ struct IOSRootShellView: View {
     }
 
     private var shouldHideBottomControls: Bool {
-        isInsideDocument || isInsideSettings || store.isQuickOpenPresented
+        isInsideDocument || isInsideSettings || activePath.last == .achievements || store.isQuickOpenPresented
     }
 
     private var activeFolderIdForCreation: String? {
@@ -219,7 +220,7 @@ struct IOSRootShellView: View {
         if selectedTab == .events { return true }
         guard selectedTab == .home, let last = activePath.last else { return false }
         switch last {
-        case .connections, .sharedWithMe:
+        case .achievements, .connections, .sharedWithMe:
             return true
         case .allDocs(_, _, let isTrash, _):
             return isTrash
@@ -265,6 +266,10 @@ struct IOSRootShellView: View {
 
     var body: some View {
         shellWithSyncObservers
+            .modifier(RoweAchievementUnlockNotice(store: store, enabled: !showOnboarding) {
+                selectedTab = .home
+                if homePath.last != .achievements { homePath.append(.achievements) }
+            })
     }
 
     private var shellWithModals: some View {
@@ -1288,6 +1293,10 @@ private struct IOSRouteDestinationView: View {
         case .settings:
             IOSSettingsView(store: store, onReplayOnboarding: { bridge.onReplayOnboarding() })
                 .navigationTransition(.zoom(sourceID: "settings-avatar", in: zoomNS))
+        case .achievements:
+            RoweAchievementsDestination(store: store)
+                .navigationTitle("Achievements")
+                .navigationBarTitleDisplayMode(.inline)
         case .connections:
             IOSConnectionsView(store: store)
                 .navigationTransition(.zoom(sourceID: "row-connections", in: zoomNS))
@@ -1316,6 +1325,7 @@ private struct IOSHomeTabRoot: View {
                     path.append(.allDocs(folderId: folderId, title: title, isTrash: isTrash))
                 },
                 onOpenSettings: { path.append(.settings) },
+                onOpenAchievements: { path.append(.achievements) },
                 onOpenConnections: { path.append(.connections) },
                 onOpenShared: { path.append(.sharedWithMe) }
             )
@@ -2063,8 +2073,12 @@ private struct IOSQuickOpenView: View {
                 onNavigateRoute(.connections, .home)
             case .sharedDocument:
                 onNavigateRoute(.sharedWithMe, .home)
-            case .settingsSection:
-                onNavigateRoute(.settings, nil)
+            case .settingsSection(let sectionID):
+                if sectionID == "Achievements" {
+                    onNavigateRoute(.achievements, .home)
+                } else {
+                    onNavigateRoute(.settings, nil)
+                }
             }
         case .recentDoc(let doc):
             onNavigateRoute(.document(doc.id), nil)

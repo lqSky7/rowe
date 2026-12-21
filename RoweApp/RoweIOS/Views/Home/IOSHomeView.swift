@@ -28,6 +28,7 @@ struct IOSHomeView: View {
     var onOpenDoc: (String) -> Void
     var onOpenAllDocs: (String?, String, Bool) -> Void
     var onOpenSettings: @MainActor () -> Void
+    var onOpenAchievements: () -> Void
     var onOpenConnections: () -> Void
     var onOpenShared: () -> Void
 
@@ -151,6 +152,10 @@ struct IOSHomeView: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
+                    Button("Achievements", systemImage: "rosette") {
+                        onOpenAchievements()
+                    }
+                    Divider()
                     Button("New Document", systemImage: "doc.badge.plus") {
                         let folderId: String? = {
                             if case .folder(let fid) = crazyScope, isCrazyHome { return fid }
@@ -601,6 +606,10 @@ struct IOSHomeView: View {
                             onOpenAllDocs(nil, "All Docs", false)
                         }
                         .matchedTransitionSource(id: "row-alldocs", in: zoomNamespace)
+                        Divider().opacity(0.25).padding(.leading, 50)
+                        homeRow(icon: "rosette", title: "Achievements", count: store.achievements.filter(\.isUnlocked).count) {
+                            onOpenAchievements()
+                        }
                         Divider().opacity(0.25).padding(.leading, 50)
                         homeRow(icon: "cloud", title: "Connections", count: store.connections.count) {
                             onOpenConnections()
