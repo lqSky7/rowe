@@ -1,0 +1,67 @@
+name: Rowe isolated stack QA
+
+# This file lives ONLY on the QA branch. No main/release/deploy event, manual
+# dispatch, pull_request_target, self-hosted runner, or uploaded artifacts.
+on:
+  push:
+    branches: ['dot/rowe-qa-achievements']
+    paths: ['.github/workflows/rowe-achievements-qa.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rowe-isolated-achievements-qa
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    if: github.repository == 'lqSky7/rowe' && github.event.repository.private == false
+    runs-on: macos-26
+    timeout-minutes: 65
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+    steps:
+      - name: Check out QA harness
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Assemble reviewed PR heads in this disposable checkout only
+        id: stack
+        env:
+          REVIEWED_HEADS: |-
+            169753d464472e2b4a726876f8415f38d919f4a4
+            b5a2b1dc62e841616a1b615b1314612b2da6bb74
+            79bd06080278baffa7f0c5ef34b377f495ae876e
+            766a8d701a56e94beeccdf88267c737473f6fa0b
+            cfe84fb50c5888201f8d7f9c5b18265aa9eea4ea
+        run: |
+          set -euo pipefail
+          git switch --detach
+          while read -r sha; do
+            [[ "$sha" =~ ^[a-f0-9]{40}$ ]] || { echo "Invalid commit SHA"; exit 1; }
+            git fetch --no-tags https://github.com/lqSky7/rowe.git "$sha"
+            test "$(git rev-parse FETCH_HEAD)" = "$sha"
+            echo "Integrating $(git log -1 --format='%H %s' "$sha")"
+            git -c user.name='Disposable QA' -c user.email='qa@localhost' merge --no-ff --no-edit --no-gpg-sign "$sha"
+          done <<< "$REVIEWED_HEADS"
+          xcodebuild -version
+          swift --version
+      - name: RoweServer tests
+        if: ${{ !cancelled() && steps.stack.outcome == 'success' }}
+        working-directory: RoweServer
+        run: go test -count=1 ./...
+      - name: RoweCore Swift tests
+        if: ${{ !cancelled() && steps.stack.outcome == 'success' }}
+        working-directory: RoweApp/RoweCore
+        run: swift test --jobs 3
+      - name: Build macOS app (build only; no installation or publishing)
+        if: ${{ !cancelled() && steps.stack.outcome == 'success' }}
+        working-directory: RoweApp
+        run: bash ./install.sh --build-only
+      - name: Build unsigned iOS app (generic device; no simulator)
+        if: ${{ !cancelled() && steps.stack.outcome == 'success' }}
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then brew install xcodegen; fi
+          bash ./scripts/build-ipa.sh release
