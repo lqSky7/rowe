@@ -72,6 +72,7 @@ type Store interface {
 
 	// Opt-in community board. Only the authenticated account controls its membership.
 	Board(context.Context, string, string, int, time.Time) (model.BoardPage, error)
+	SetBoardBadgeSharing(context.Context, string, bool) error
 	JoinBoard(context.Context, string, string) error
 	LeaveBoard(context.Context, string) error
 

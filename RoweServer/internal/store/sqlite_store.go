@@ -120,6 +120,10 @@ func (s *SQLiteStore) migrate() error {
             user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
             alias TEXT NOT NULL COLLATE NOCASE UNIQUE
         );`,
+		`CREATE TABLE IF NOT EXISTS leaderboard_badge_shares (
+            user_id TEXT PRIMARY KEY REFERENCES leaderboard_members(user_id) ON DELETE CASCADE,
+            badge_id TEXT
+        );`,
 		`CREATE TABLE IF NOT EXISTS leaderboard_days (
             user_id TEXT NOT NULL REFERENCES leaderboard_members(user_id) ON DELETE CASCADE,
             day TEXT NOT NULL, PRIMARY KEY(user_id,day)

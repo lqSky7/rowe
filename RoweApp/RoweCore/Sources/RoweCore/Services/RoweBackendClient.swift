@@ -536,6 +536,14 @@ public actor RoweBackendClient {
         guard result.joined else { throw BackendError.decodingFailed }
     }
 
+    public func setBoardBadgeSharing(serverURL: String, accessToken: String, share: Bool) async throws {
+        struct Choice: Encodable { let share: Bool }
+        struct Result: Decodable { let sharesWornBadge: Bool }
+        let result: Result = try await request(serverURL: serverURL, path: "/api/v1/leaderboard/badge-sharing",
+            method: "PUT", bearer: accessToken, body: Choice(share: share))
+        guard result.sharesWornBadge == share else { throw BackendError.decodingFailed }
+    }
+
     public func leaveCommunityBoard(serverURL: String, accessToken: String) async throws {
         let result: RoweBoardMembership = try await request(serverURL: serverURL, path: "/api/v1/leaderboard/membership",
             method: "DELETE", bearer: accessToken, body: Optional<String>.none)

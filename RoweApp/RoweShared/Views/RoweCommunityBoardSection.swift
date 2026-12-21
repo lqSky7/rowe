@@ -62,6 +62,16 @@ struct RoweCommunityBoardSection<PrivateShelf: View>: View {
                 }
                 if joined == true {
                     rankedContent
+                    if let sharing = page?.sharesWornBadge {
+                        DisclosureGroup("Badge privacy") {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Off by default. When on, other participants can see the one badge you are wearing, including its achievement and tier. Changing or taking it off updates your podium after it syncs. No badge history is shared.")
+                                    .font(.footnote).foregroundStyle(.secondary)
+                                Toggle("Show my currently worn badge", isOn: Binding(get: { sharing }, set: { updateBadgeSharing($0) }))
+                                    .disabled(busy)
+                            }.padding(.vertical, 6)
+                        }
+                    }
                     Button("Leave leaderboard", role: .destructive) { confirmingLeave = true }
                         .disabled(busy)
                         .confirmationDialog("Leave the leaderboard?", isPresented: $confirmingLeave) {
@@ -78,7 +88,7 @@ struct RoweCommunityBoardSection<PrivateShelf: View>: View {
                             .autocorrectionDisabled()
                         Text("3–24 letters or numbers. You can also use - or _ between them. Pick something other than your name or email.")
                             .font(.footnote).foregroundStyle(.secondary)
-                        Text("Members see only your alias, rank and number of active days. A day counts after a changed document syncs, at most once per UTC day after joining. No notes, badge history or profile details are shared. Leave any time to delete your scores.")
+                        Text("Members see only your alias, rank and number of active days. A day counts after a changed document syncs, at most once per UTC day after joining. Your worn badge is hidden unless you separately turn on badge sharing. No notes, badge history or profile details are shared. Leave any time to delete your scores.")
                             .font(.callout)
                         Toggle("Share my alias and active days with participants", isOn: $consent)
                         HStack {
@@ -157,7 +167,7 @@ struct RoweCommunityBoardSection<PrivateShelf: View>: View {
     }
 
     private func podium(_ rows: [RoweBoardRow]) -> some View {
-        // Generic Bloub silhouettes only. Nothing is loaded from another account's avatar or cabinet.
+        // Generic Bloub unless this member separately shares their one validated worn badge.
         ScrollViewReader { proxy in
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .bottom, spacing: 8) {
@@ -186,9 +196,14 @@ struct RoweCommunityBoardSection<PrivateShelf: View>: View {
         let poses: [BloubStateId] = [.wink, .wide, .play, .thinking]
         let pose = poses[index]
         return VStack(spacing: -4) {
-            BloubMascotView(state: pose, expression: row.isMe ? .proud : .happy, color: fill,
-                            size: row.isMe ? 60 : 52, frozenAt: pose.previewPoseTime, reducedMotion: true, interactive: false)
-                .allowsHitTesting(false).zIndex(1)
+            Group {
+                if let id = row.wornBadgeId {
+                    RoweAchievementArtwork(badgeID: id, size: row.isMe ? 60 : 52, isUnlocked: true)
+                } else {
+                    BloubMascotView(state: pose, expression: row.isMe ? .proud : .happy, color: fill,
+                                    size: row.isMe ? 60 : 52, frozenAt: pose.previewPoseTime, reducedMotion: true, interactive: false)
+                }
+            }.allowsHitTesting(false).zIndex(1)
             VStack(spacing: 4) {
                 Text(row.isMe ? "You" : row.alias)
                     .font(.caption.weight(.bold)).lineLimit(2).multilineTextAlignment(.center)
@@ -238,6 +253,20 @@ struct RoweCommunityBoardSection<PrivateShelf: View>: View {
             page = nil
             message = uncertainLeave ? "Leaving has not been confirmed. Your listing may still be visible." :
                 "Couldn’t load this server’s leaderboard. Your private badges aren’t affected."
+        }
+    }
+
+    @MainActor private func updateBadgeSharing(_ share: Bool) {
+        guard joined == true, !busy else { return }
+        busy = true; revision += 1
+        Task { @MainActor in
+            do {
+                try await store.setBoardBadgeSharing(scope: scope, share: share)
+                busy = false; message = nil; reload()
+            } catch {
+                busy = false; page = nil
+                message = "Badge visibility wasn't confirmed. Reload your settings before assuming the badge is hidden."
+            }
         }
     }
 

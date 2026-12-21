@@ -373,6 +373,12 @@ public final class WorkspaceStore {
         }
     }
 
+    public func setBoardBadgeSharing(scope: RoweBoardScope, share: Bool) async throws {
+        try await onBoardAccount(scope) { session in
+            try await self.backendClient.setBoardBadgeSharing(serverURL: session.serverURL, accessToken: session.accessToken, share: share)
+        }
+    }
+
     public func leaveCommunityBoard(scope: RoweBoardScope) async throws {
         try await onBoardAccount(scope) { session in
             try await self.backendClient.leaveCommunityBoard(serverURL: session.serverURL, accessToken: session.accessToken)

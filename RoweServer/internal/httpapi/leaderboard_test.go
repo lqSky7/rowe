@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -35,7 +36,7 @@ func TestCommunityBoardHTTP(t *testing.T) {
 		if err := json.Unmarshal(r.Body.Bytes(), &p); err != nil {
 			t.Fatal(err)
 		}
-		for _, text := range []string{"Secret Real Name", "example.com", "super-secret", "userId", "evidence", "deviceId", "earnedAt"} {
+		for _, text := range []string{"Secret Real Name", "example.com", "super-secret", "userId", "evidence", "deviceId", "earnedAt", "changedAt", fmt.Sprintf("%064x", 1), fmt.Sprintf("%064x", 2)} {
 			if strings.Contains(r.Body.String(), text) {
 				t.Fatalf("private field appeared: %s", text)
 			}
@@ -93,6 +94,72 @@ func TestCommunityBoardHTTP(t *testing.T) {
 	if p := read(c); p.Joined || len(p.Rows) != 0 || p.Me != nil || p.HasMore {
 		t.Fatal("an outsider read member data")
 	}
+	const sharePath = board + "/badge-sharing"
+	share := func(token string, data any, status int) {
+		t.Helper()
+		r := doJSON(t, h, "PUT", sharePath, token, data)
+		if r.Code != status {
+			t.Fatalf("visibility expected %d got %d %s", status, r.Code, r.Body.String())
+		}
+	}
+	share("", map[string]bool{"share": true}, 401)
+	share(c, map[string]bool{"share": true}, 403)
+	share(a, map[string]any{"share": true, "wornBadgeId": "notes.15"}, 400)
+	if p := read(c); p.Joined {
+		t.Fatal("badge setting implicitly enrolled a nonmember")
+	}
+	id := "notes.1"
+	ledger := model.AchievementLedger{Evidence: map[string]map[string]int64{"notes": {fmt.Sprintf("%064x", 1): 100}}, Wear: &model.AchievementWear{BadgeID: &id, ChangedAt: 200}}
+	wear := func() {
+		t.Helper()
+		if r := doJSON(t, h, "PUT", "/api/v1/achievements", a, ledger); r.Code != 200 {
+			t.Fatalf("wear: %d %s", r.Code, r.Body.String())
+		}
+	}
+	visible := func(expected string) {
+		t.Helper()
+		p := read(b)
+		if p.SharesWornBadge {
+			t.Fatal("another user's settings leaked into the viewer's controls")
+		}
+		for _, r := range p.Rows {
+			if r.Alias == "BlueFox" {
+				if r.WornBadgeID != expected {
+					t.Fatalf("unexpected badge: %q vs %q", r.WornBadgeID, expected)
+				}
+				return
+			}
+		}
+		t.Fatal("missing participant")
+	}
+	wear()
+	visible("")
+	share(a, map[string]bool{"share": true}, 200)
+	visible("notes.1")
+	if !read(a).SharesWornBadge {
+		t.Fatal("missing own opt-in")
+	}
+	ledger.Wear = &model.AchievementWear{ChangedAt: 300}
+	wear()
+	visible("")
+	ledger.Wear = &model.AchievementWear{BadgeID: &id, ChangedAt: 400}
+	wear()
+	visible("notes.1")
+	second := "pins.1"
+	ledger.Evidence["pins"] = map[string]int64{fmt.Sprintf("%064x", 2): 450}
+	ledger.Wear = &model.AchievementWear{BadgeID: &second, ChangedAt: 500}
+	wear()
+	visible("pins.1")
+	locked := "pins.15"
+	ledger.Wear = &model.AchievementWear{BadgeID: &locked, ChangedAt: 600}
+	if r := doJSON(t, h, "PUT", "/api/v1/achievements", a, ledger); r.Code != 400 {
+		t.Fatalf("locked badge accepted: %d", r.Code)
+	}
+	visible("pins.1")
+	share(a, map[string]bool{"share": false}, 200)
+	visible("")
+	// Turn back on then leave; a rejoin must start hidden even if still privately wearing it.
+	share(a, map[string]bool{"share": true}, 200)
 	for i := 0; i < 2; i++ {
 		if r := doJSON(t, h, "DELETE", membership, a, nil); r.Code != 200 {
 			t.Fatalf("leave %d", r.Code)
@@ -103,7 +170,7 @@ func TestCommunityBoardHTTP(t *testing.T) {
 	}
 	push(a, "super-secret-after-leave")
 	join(a, "BlueFox")
-	if p := read(a); p.Me.ActiveDays != 0 {
+	if p := read(a); p.Me.ActiveDays != 0 || p.Me.WornBadgeID != "" || p.SharesWornBadge {
 		t.Fatal("rejoin recovered old scores")
 	}
 }
