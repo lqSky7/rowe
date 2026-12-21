@@ -148,7 +148,8 @@ public struct DailyTaskSummaryHeader: View {
                     color: resolvedMascotColor,
                     size: round(ringSize * 1.12),
                     reducedMotion: reduceMotion,
-                    interactive: true
+                    interactive: true,
+                    companionReaction: reaction
                 ) {
                     if remainingCount == 0 && totalCount > 0 {
                         reactionBus.triggerTasks(state: .orbit, expression: .proud, caption: "All done!", duration: 2.6)

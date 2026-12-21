@@ -399,7 +399,8 @@ struct WorkspaceSidebarView: View {
                     color: mascotColor,
                     size: 36,
                     reducedMotion: store.settings.reduceAnimations,
-                    interactive: true
+                    interactive: true,
+                    companionReaction: reaction
                 ) {
                     HapticsManager.shared.tap()
                     _ = RoweMascotReactionBus.shared.reactSidebarTap()

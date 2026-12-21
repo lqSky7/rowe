@@ -9,6 +9,7 @@ struct RoweApp: App {
     var body: some Scene {
         WindowGroup("Rowe") {
             CraftWindowShell(store: store)
+                .modifier(RoweMascotActivityScope(store: store))
                 .frame(minWidth: 900, minHeight: 620)
                 .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
         }

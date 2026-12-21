@@ -1237,7 +1237,8 @@ private struct IOSSettingsMascotToolbarBadge: View {
             color: mascotColor,
             size: 30,
             reducedMotion: store.settings.reduceAnimations,
-            interactive: true
+            interactive: true,
+            companionReaction: reaction
         ) {
             IOSHaptics.shared.tap()
             let pick = RoweMascotReactionBus.shared.reactSidebarTap()
