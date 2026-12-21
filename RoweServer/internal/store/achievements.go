@@ -34,7 +34,11 @@ func (s *SQLiteStore) MergeAchievements(_ context.Context, userID string, incomi
 		if e != nil {
 			return e
 		}
-		return s.db.execLocked("INSERT INTO achievement_ledgers(user_id,ledger_json) VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET ledger_json=excluded.ledger_json", userID, string(raw))
+		if e := s.db.execLocked("INSERT INTO achievement_ledgers(user_id,ledger_json) VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET ledger_json=excluded.ledger_json", userID, string(raw)); e != nil {
+			return e
+		}
+		// Update only an existing consented projection. Never creates membership or a share.
+		return s.db.execLocked("UPDATE leaderboard_badge_shares SET badge_id=? WHERE user_id=?", publicWearID(result), userID)
 	})
 	return
 }
