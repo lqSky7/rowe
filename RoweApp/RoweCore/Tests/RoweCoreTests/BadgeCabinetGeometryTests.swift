@@ -51,6 +51,19 @@ final class BadgeCabinetGeometryTests: XCTestCase {
         }
     }
 
+    func testGalleryHitTargetsDoNotOverlapAtPhoneOrDesktopWidths() {
+        for width: CGFloat in [240, 264, 300, 320, 375, 430, 550, 644] {
+            let boxes = (0..<15).map { G.bookSlot(index: $0, width: width) }
+            for (i, box) in boxes.enumerated() {
+                XCTAssertGreaterThanOrEqual(box.width, 44)
+                XCTAssertEqual(box.width, box.height)
+                XCTAssertGreaterThanOrEqual(box.minX, 0)
+                XCTAssertLessThanOrEqual(box.maxX, width)
+                for other in boxes.dropFirst(i + 1) { XCTAssertFalse(box.intersects(other)) }
+            }
+        }
+    }
+
     func testReducedMotionIsStaticAndSwipeStillSelects() {
         XCTAssertEqual(G.phase(open: true, drag: 30, travel: 200, reduced: true), 1)
         for i in 0..<3 {

@@ -27,6 +27,21 @@ public enum BadgeCabinetGeometry {
         max(1, min(width, height))
     }
 
+    /// Non-overlapping hit rectangles for the irregular book. The spaces between
+    /// neighboring targets are intentional, including across mirrored spreads.
+    public static func bookSlot(index: Int, width: CGFloat) -> CGRect {
+        let placements: [(x: CGFloat, y: CGFloat, side: CGFloat)] = [
+            (0.15, 0.15, 0.23), (0.83, 0.16, 0.25), (0.49, 0.46, 0.40),
+            (0.15, 0.79, 0.23), (0.84, 0.78, 0.255)
+        ]
+        let i = max(0, index), w = max(1, width)
+        let slot = placements[i % 5], spread = i / 5
+        let x = spread.isMultiple(of: 2) ? slot.x : 1 - slot.x
+        let side = max(44, min(w * slot.side, 215))
+        return CGRect(x: x * w - side / 2, y: (CGFloat(spread) * 0.98 + slot.y) * w - side / 2,
+                      width: side, height: side)
+    }
+
     public struct Pose {
         public let x, y, scale, angle: CGFloat
     }

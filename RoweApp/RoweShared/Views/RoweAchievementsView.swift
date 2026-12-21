@@ -455,16 +455,10 @@ private struct RoweBadgeStudio: View {
 /// five-sticker spread has its own hero and margins; alternate spreads mirror.
 /// Child sizes stay square, targets stay >=44pt, and reading order follows the ledger.
 private struct StickerBookLayout: Layout {
-    private static let placements: [(x: CGFloat, y: CGFloat, side: CGFloat)] = [
-        (0.17, 0.17, 0.25), (0.76, 0.17, 0.27), (0.47, 0.44, 0.43),
-        (0.18, 0.72, 0.25), (0.80, 0.71, 0.28)
-    ]
     static func tilt(_ index: Int) -> Double { [-8.0, 6, -3, 10, -6][index % 5] }
-    private func info(at i: Int, width: CGFloat) -> (point: CGPoint, side: CGFloat) {
-        let slot = Self.placements[i % 5], spread = i / 5
-        let x = spread.isMultiple(of: 2) ? slot.x : 1 - slot.x
-        let side = max(44, min(width * slot.side, 215))
-        return (CGPoint(x: x * width, y: (CGFloat(spread) * 0.88 + slot.y) * width), side)
+    private func info(at index: Int, width: CGFloat) -> (point: CGPoint, side: CGFloat) {
+        let box = BadgeCabinetGeometry.bookSlot(index: index, width: width)
+        return (CGPoint(x: box.midX, y: box.midY), box.width)
     }
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = max(1, proposal.width ?? 320)
