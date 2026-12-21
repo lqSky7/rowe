@@ -46,6 +46,7 @@ struct RoweBadgePodiumTests {
         #expect(rows["year"]?.map(\.category) == ["Archive", "Habits", "Writing"])
         let empty = RoweBadgePodium.periods(for: [], now: now, calendar: calendar)
         #expect(empty.count == 3)
-        #expect(empty.values.allSatisfy(\.isEmpty))
+        let allEmpty = empty.values.allSatisfy { $0.isEmpty }
+        #expect(allEmpty)
     }
 }
