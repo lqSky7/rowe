@@ -473,6 +473,7 @@ public struct BloubMascotView: View {
     @Environment(\.bloubRoom) private var room
     @State private var choreography = MascotChoreography()
     @State private var wakingFace: BloubFrame?
+    @State private var quietCuddle = false
     @State private var engine: BloubBotEngine
     @State private var originUptime = ProcessInfo.processInfo.systemUptime
     @State private var transitionStartedAt: Double = -10
@@ -567,6 +568,7 @@ public struct BloubMascotView: View {
         .onChange(of: isLiveCompanion ? room?.sequence : nil) { _, _ in
             if let room { receive(room.input) }
         }
+        .onChange(of: calm) { _, _ in quietCuddle = false }
         .onChange(of: scenePhase) { _, phase in
             // No activity queue or catch-up animations from a background window.
             if phase == .active { resetPerformance() }
@@ -635,11 +637,21 @@ public struct BloubMascotView: View {
     private func still(at time: Double) -> some View {
         // Sample from this pose's local origin, not the live engine's transition time.
         let still = BloubBotEngine(initial: state, shape: shape, expression: expression)
-        return canvasView(at: time, frame: still.sample(now: time), pose: .init(), stationary: true)
+        var pose = MascotChoreography.Pose()
+        if isLiveCompanion && calm && scenePhase == .active && quietCuddle {
+            // A steady blush acknowledges a pet without starting a timeline or timer.
+            pose.cheeks = 1
+            pose.eyelid = 0.52
+        }
+        return canvasView(at: time, frame: still.sample(now: time), pose: pose, stationary: true)
     }
 
     private func receive(_ cue: MascotChoreography.Input) {
-        guard isLiveCompanion, !calm, scenePhase == .active else { return }
+        guard isLiveCompanion, scenePhase == .active else { return }
+        guard !calm else {
+            if quietCuddle { quietCuddle = false }
+            return
+        }
         let now = elapsedNow
         let wasWaking = choreography.sample(at: now).beat == .wake
         choreography.receive(cue, at: now)
@@ -653,20 +665,23 @@ public struct BloubMascotView: View {
     private func resetPerformance() {
         choreography = MascotChoreography(at: elapsedNow)
         wakingFace = nil
+        quietCuddle = false
         isHovered = false
         engine.setLook(nil, now: elapsedNow, morph: 0.01)
     }
 
     private func pet(hold: Bool) {
         guard interactive, frozenAt == nil, scenePhase == .active else { return }
-        if !calm {
+        if calm {
+            quietCuddle = hold
+        } else {
             receive(hold ? .cuddle : .tap)
             engine.triggerBlink(now: elapsedNow)
             tapBounceAt = elapsedNow
         }
         // An ordinary tap retains its original context-specific action/haptic.
         // A hold plays only the cuddle, not a second tap or a surprise navigation.
-        if !hold || !isLiveCompanion || calm { onTap?() }
+        if !hold { onTap?() }
     }
 
     private func canvasView(at t: Double, frame: BloubFrame, pose: MascotChoreography.Pose, stationary: Bool = false) -> some View {
