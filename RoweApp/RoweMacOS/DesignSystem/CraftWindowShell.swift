@@ -10,6 +10,7 @@ struct CraftWindowShell: View {
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Bindable var store: WorkspaceStore
     private var shellReducedMotion: Bool { store.settings.reduceAnimations || systemReduceMotion }
+    private var modalTransition: AnyTransition { shellReducedMotion ? .opacity : .roweConvergeUnblur }
     @State private var inspectorTab: InspectorTab = .info
     @State private var documentSidebarTab: DocumentSidebarTab = .toc
     @State private var scrollTargetBlockId: String?
@@ -140,7 +141,7 @@ struct CraftWindowShell: View {
 
                     QuickOpenPanel(store: store)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .transition(.roweConvergeUnblur)
+                        .transition(modalTransition)
                 }
 
                 if let taskRequest = store.activeTaskEditor {
@@ -207,7 +208,7 @@ struct CraftWindowShell: View {
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .transition(.roweConvergeUnblur)
+                    .transition(modalTransition)
                 }
 
                 if let pinReq = store.pinPromptRequest {
@@ -221,7 +222,7 @@ struct CraftWindowShell: View {
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .transition(.roweConvergeUnblur)
+                    .transition(modalTransition)
                 }
 
                 if showOnboarding {
