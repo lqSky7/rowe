@@ -339,6 +339,12 @@ public final class WorkspaceStore {
         }
     }
 
+    /// Explicit retry from the shelf, without starting a full document sync.
+    public func refreshAchievements() async {
+        achievementSyncTask?.cancel()
+        await syncAchievementJournal(scope: achievementScope)
+    }
+
     private func syncAchievementJournal(scope: String) async {
         guard isSignedIn, scope == achievementScope else { return }
         let local = achievementLedger
