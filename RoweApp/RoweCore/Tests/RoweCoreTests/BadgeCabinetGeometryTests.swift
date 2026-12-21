@@ -21,6 +21,9 @@ final class BadgeCabinetGeometryTests: XCTestCase {
         XCTAssertEqual(samples, samples.sorted())
         XCTAssertEqual(samples.first, 0)
         XCTAssertEqual(samples.last, 1)
+        XCTAssertEqual(G.detailsFraction(0.65), 0)
+        XCTAssertEqual(G.detailsFraction(0.85), 0.5, accuracy: 0.001)
+        XCTAssertEqual(G.detailsFraction(1), 1, accuracy: 0.001)
         for i in 0...10 {
             let p = CGFloat(i) / 10
             XCTAssertEqual(G.flightFraction(p), 1 - G.flightFraction(1 - p), accuracy: 0.001)

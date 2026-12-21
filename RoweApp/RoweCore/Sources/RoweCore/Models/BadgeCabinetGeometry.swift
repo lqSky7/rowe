@@ -15,6 +15,12 @@ public enum BadgeCabinetGeometry {
         return t * t * (3 - 2 * t)
     }
 
+    /// Controls and detailed copy fade in near the end, and follow the same
+    /// curve in reverse when an expanded sheet is slowly dragged down.
+    public static func detailsFraction(_ phase: CGFloat) -> CGFloat {
+        flightFraction((phase - 0.70) / 0.30)
+    }
+
     public static func settledOpen(open: Bool, dy: CGFloat, projected: CGFloat, travel: CGFloat) -> Bool {
         let d = open ? dy : -dy, estimate = open ? projected : -projected
         let threshold = min(112, max(1, travel) * 0.36)

@@ -126,7 +126,7 @@ struct RoweBadgeFinish {
     }
 }
 
-enum RoweStickerMotif { case paper, task, pin, habit, classroom }
+enum RoweStickerMotif: Int, CaseIterable, Sendable { case paper, task, pin, habit, classroom }
 
 /// Original die-cut paths. The outline alone identifies the theme at thumbnail
 /// scale; tiers change the object, not merely its tint. Coordinates are 0...100.
@@ -161,9 +161,21 @@ private struct RoweStickerContour: InsettableShape {
         }
     }
 
+    // Build the fifteen original contours once rather than allocating points and
+    // rebuilding every curve for every border at every fractional drag size.
+    private static let unitContours: [Path] = RoweStickerMotif.allCases.flatMap { motif in
+        (0..<3).map { tier in RoweStickerContour(motif: motif, tier: tier).unitPath() }
+    }
+
     func path(in rect: CGRect) -> Path {
         let box = rect.insetBy(dx: insetAmount, dy: insetAmount)
-        let p = outline.map { CGPoint(x: box.minX + box.width * $0.0 / 100, y: box.minY + box.height * $0.1 / 100) }
+        let transform = CGAffineTransform(a: max(0, box.width), b: 0, c: 0, d: max(0, box.height),
+                                          tx: box.minX, ty: box.minY)
+        return Self.unitContours[motif.rawValue * 3 + min(max(0, tier), 2)].applying(transform)
+    }
+
+    private func unitPath() -> Path {
+        let p = outline.map { CGPoint(x: $0.0 / 100, y: $0.1 / 100) }
         guard !p.isEmpty else { return Path() }
         func mix(_ a: CGPoint, _ b: CGPoint, _ t: CGFloat) -> CGPoint {
             CGPoint(x: a.x + t * (b.x-a.x), y: a.y + t * (b.y-a.y))

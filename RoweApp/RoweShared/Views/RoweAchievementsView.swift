@@ -30,7 +30,9 @@ struct RoweAchievementsView: View {
 
     private var earned: Int { achievements.filter(\.isUnlocked).count }
     private var selected: RoweAchievementProgress? {
-        achievements.first { $0.id == selectedID } ?? achievements.first
+        achievements.first { $0.id == selectedID }
+            ?? achievements.first { $0.id == equippedBadgeID && $0.isUnlocked }
+            ?? achievements.first
     }
     private var paper: Color { scheme == .dark ? Color(white: 0.095) : .white }
     private var canvas: Color { scheme == .dark ? Color(white: 0.065) : Color(white: 0.975) }
@@ -77,7 +79,7 @@ struct RoweAchievementsView: View {
                         .padding(.horizontal, width > 600 ? 32 : 20)
                         .padding(.vertical, width > 600 ? 28 : 20)
                     }
-                    if !achievements.isEmpty { Color.clear.frame(height: min(146, geo.size.height * 0.38)) }
+                    if !achievements.isEmpty { Color.clear.frame(height: min(146, geo.size.height * 0.67)) }
                 }
                 .frame(maxWidth: width)
                 .allowsHitTesting(!studioOpen)
@@ -94,7 +96,7 @@ struct RoweAchievementsView: View {
     }
 
     private func cabinetPanel(selected: RoweAchievementProgress, width: CGFloat, height: CGFloat) -> some View {
-        let rest = min(146, height * 0.38)
+        let rest = min(146, height * 0.67)
         let full = max(rest, min(height - 10, 820))
         let travel = max(1, full - rest)
         let compact = max(1, width - (width > 600 ? 44 : 16))
@@ -103,6 +105,8 @@ struct RoweAchievementsView: View {
         let panelWidth = compact + (expanded - compact) * phase
         let panelHeight = rest + travel * phase
         let shape = RoundedRectangle(cornerRadius: 24 + 6 * phase, style: .continuous)
+        let tracking = !reduceMotion && !gallery && cabinetPull != 0
+        let reveal = tracking ? BadgeCabinetGeometry.detailsFraction(phase) : (studioOpen ? 1 : 0)
         return ZStack(alignment: .bottom) {
             Color.black.opacity(Double(phase) * (scheme == .dark ? 0.45 : 0.21))
                 .ignoresSafeArea().onTapGesture { dismiss() }
@@ -111,7 +115,7 @@ struct RoweAchievementsView: View {
             VStack(spacing: 0) {
                 // A persistent handle with keyboard, switch-control, and pointer equivalents.
                 Button {
-                    if studioOpen { dismiss() } else { present(equippedBadgeID ?? selected.id) }
+                    if studioOpen { dismiss() } else { present(selected.id) }
                 } label: {
                     Capsule().fill(.secondary.opacity(0.36)).frame(width: 37, height: 4)
                         .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
@@ -132,15 +136,28 @@ struct RoweAchievementsView: View {
                         else if !next && studioOpen { dismiss() }
                     })
 
-                if studioOpen && (gallery || reduceMotion || cabinetPull <= 0) {
-                    RoweBadgeStudio(badges: achievements, selected: selected, equippedBadgeID: equippedBadgeID,
-                                    gallery: $gallery, namespace: cabinet,
-                                    select: { selectedID = $0 }, equip: onEquip, close: dismiss, reduceMotion: reduceMotion)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                        .accessibilityAddTraits(.isModal)
-                } else {
-                    shelfTray(phase: phase, selected: selected)
+                ZStack(alignment: .top) {
+                    if !studioOpen || tracking {
+                        shelfTray(phase: phase, selected: selected)
+                            .opacity(Double(1 - reveal))
+                            .accessibilityHidden(studioOpen).allowsHitTesting(!studioOpen && !tracking)
+                    }
+                    if studioOpen || (tracking && reveal > 0) {
+                        RoweBadgeStudio(badges: achievements, selected: selected, equippedBadgeID: equippedBadgeID,
+                                        gallery: $gallery, namespace: cabinet,
+                                        select: { selectedID = $0 }, equip: onEquip, close: dismiss, reduceMotion: reduceMotion)
+                            // Preserve the expanded composition throughout the crossfade.
+                            // The outer surface clips it instead of squeezing its contents.
+                            .frame(width: max(1, panelWidth), height: max(1, full - 44), alignment: .top)
+                            .opacity(Double(reveal))
+                            .accessibilityAddTraits(.isModal)
+                            .accessibilityHidden(!studioOpen).allowsHitTesting(studioOpen && !tracking)
+                    }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                // Both presentations briefly exist during a drag: the live projection
+                // is authoritative then, never two matched-geometry sources per badge.
+                .environment(\.roweBadgeTracking, tracking)
             }
             .frame(width: max(1, panelWidth), height: max(1, panelHeight), alignment: .top)
             .background(shape.fill(paper))
@@ -156,7 +173,7 @@ struct RoweAchievementsView: View {
     private func shelfTray(phase: CGFloat, selected: RoweAchievementProgress) -> some View {
         let chosen = achievements.firstIndex { $0.id == selected.id } ?? 0
         return VStack(alignment: .leading, spacing: 2) {
-            Button { present(equippedBadgeID ?? selected.id) } label: {
+            Button { present(selected.id) } label: {
                 HStack {
                     Text("Badges").font(.system(.title3, design: .rounded, weight: .bold))
                     Spacer()
@@ -228,6 +245,16 @@ struct RoweAchievementsView: View {
     private func dismiss() { withAnimation(spring) { studioOpen = false } }
 }
 
+private struct BadgeTrackingKey: EnvironmentKey {
+    static let defaultValue = false
+}
+private extension EnvironmentValues {
+    var roweBadgeTracking: Bool {
+        get { self[BadgeTrackingKey.self] }
+        set { self[BadgeTrackingKey.self] = newValue }
+    }
+}
+
 private struct BadgeThumbAnchors: PreferenceKey {
     static var defaultValue: [String: Anchor<CGRect>] { [:] }
     static func reduce(value: inout [String: Anchor<CGRect>], nextValue: () -> [String: Anchor<CGRect>]) {
@@ -241,6 +268,7 @@ private struct FlightSticker: View {
     let badge: RoweAchievementProgress
     let namespace: Namespace.ID
     let reduceMotion: Bool
+    @Environment(\.roweBadgeTracking) private var tracking
     private var square: some View {
         GeometryReader { geo in
             let side = BadgeCabinetGeometry.squareSide(geo.size.width, geo.size.height)
@@ -249,7 +277,7 @@ private struct FlightSticker: View {
         }
     }
     @ViewBuilder var body: some View {
-        if reduceMotion { square }
+        if reduceMotion || tracking { square }
         else { square.matchedGeometryEffect(id: "sticker." + badge.id, in: namespace) }
     }
 }
@@ -496,7 +524,8 @@ private struct BadgeFilmstrip: View {
     let reduceMotion: Bool
     let namespace: Namespace.ID
     let select: (Int) -> Void
-    @GestureState private var drag: CGFloat = 0
+    @GestureState(resetTransaction: Transaction(animation: .spring(response: 0.31, dampingFraction: 0.86)))
+    private var drag: CGFloat = 0
 
     var body: some View {
         GeometryReader { geo in
