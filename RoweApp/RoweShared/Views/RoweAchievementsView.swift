@@ -1,5 +1,8 @@
 import SwiftUI
 import RoweCore
+import CoreTransferable
+import UniformTypeIdentifiers
+import ImageIO
 
 /// Read-only presentation of the real ledger. The caller owns persistence and sync.
 /// No unlocked state is inferred from drawings, positions or sample data.
@@ -281,7 +284,8 @@ private struct RoweBadgeStudio: View {
                     Label(wearing ? "Take it off" : "Wear it", systemImage: wearing ? "checkmark.seal.fill" : "medal.fill")
                         .frame(maxWidth: .infinity, minHeight: 47).contentShape(Capsule())
                 }.buttonStyle(AchievementPillStyle(primary: true))
-                ShareLink(item: "I earned the \(selected.title) badge in Rowe! \(selected.detail)") {
+                ShareLink(item: EarnedBadgeShare(id: selected.id, title: selected.title, detail: selected.detail),
+                          preview: SharePreview(selected.title, image: Image(systemName: "medal.fill"))) {
                     Label("Show a friend", systemImage: "square.and.arrow.up")
                         .frame(maxWidth: .infinity, minHeight: 44).contentShape(Capsule())
                 }.buttonStyle(AchievementPillStyle(primary: false))
@@ -509,5 +513,50 @@ private struct RoweActivityShelf: View {
         if s.contains("habit") || s.contains("focus") { return "habits.5" }
         if s.contains("class") { return "classes.1" }
         return id
+    }
+}
+
+
+/// Export only this earned medallion. No account identifier, workspace titles or ledger
+/// leave the app, and rendering happens only after the user opens the native share flow.
+private struct EarnedBadgeShare: Transferable, Sendable {
+    let id: String
+    let title: String
+    let detail: String
+    var caption: String { "I earned the " + title + " badge in Rowe! " + detail }
+
+    static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation(exportedContentType: .png) { item in
+            try await item.renderPNG()
+        }
+        ProxyRepresentation(exporting: \.caption)
+    }
+
+    @MainActor
+    private func renderPNG() throws -> Data {
+        let art = VStack(spacing: 12) {
+            Text("ROWE  /  ACHIEVEMENTS")
+                .font(.system(size: 12, weight: .bold, design: .rounded)).tracking(2.3)
+                .foregroundStyle(Color(white: 0.35))
+            RoweAchievementArtwork(badgeID: id, size: 196, isUnlocked: true)
+            Text(title).font(.system(size: 32, weight: .heavy, design: .rounded))
+                .foregroundStyle(Color.black).multilineTextAlignment(.center)
+            Text(detail).font(.system(size: 16)).foregroundStyle(Color(white: 0.27))
+                .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(32).frame(width: 420)
+        .background(LinearGradient(colors: [.white, RoweBadgeFinish(id: id).light.opacity(0.45)],
+                                   startPoint: .top, endPoint: .bottomTrailing))
+        .background(.white).environment(\.colorScheme, .light)
+        let renderer = ImageRenderer(content: art)
+        renderer.scale = 2
+        guard let image = renderer.cgImage else { throw CocoaError(.fileWriteUnknown) }
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(data as CFMutableData, UTType.png.identifier as CFString, 1, nil) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        CGImageDestinationAddImage(destination, image, nil)
+        guard CGImageDestinationFinalize(destination) else { throw CocoaError(.fileWriteUnknown) }
+        return data as Data
     }
 }
