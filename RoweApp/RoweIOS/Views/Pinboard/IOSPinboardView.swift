@@ -13,6 +13,14 @@ enum PinMediaFilter: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+private extension WorkspaceStore {
+    /// Trash retains pin metadata for undo. Only a pin still on the board can be
+    /// opened or edited, including when a delete arrives from another device.
+    func boardPinForPresentation(id: String) -> RoweDocument? {
+        documents.first { $0.id == id && $0.isPinboardItem && !$0.isTrashed && $0.pinMetadata != nil }
+    }
+}
+
 /// Immutable for the lifetime of a presentation, including its interactive dismissal.
 private struct IOSPinPresentation: Identifiable {
     let doc: RoweDocument
@@ -345,12 +353,12 @@ struct IOSPinboardView: View {
         .onAppear {
             store.backfillIncompleteLinkPreviewsIfNeeded()
         }
-        .onChange(of: presentedPin.map { route in store.documents.contains { $0.id == route.id && $0.isPinboardItem } }) { _, exists in
+        .onChange(of: presentedPin.map { route in store.boardPinForPresentation(id: route.id) != nil }) { _, exists in
             if exists == false { presentedPin = nil }
         }
         .onChange(of: store.highlightedPinId) { _, newId in
             if let newId {
-                if let doc = store.documents.first(where: { $0.id == newId && $0.isPinboardItem }) {
+                if let doc = store.boardPinForPresentation(id: newId) {
                     presentedPin = IOSPinPresentation(doc: doc, fromCard: false)
                 }
                 store.highlightedPinId = nil
@@ -1144,7 +1152,7 @@ private struct IOSPinDetailSheet: View {
     private var isDark: Bool { colorScheme == .dark }
 
     private var livePin: PinMetadata? {
-        store.documents.first(where: { $0.id == doc.id })?.pinMetadata
+        store.boardPinForPresentation(id: doc.id)?.pinMetadata
     }
 
     private var kindTitle: String {
