@@ -44,15 +44,9 @@ jobs:
         id: stack
         env:
           REVIEWED_HEADS: |-
-            169753d464472e2b4a726876f8415f38d919f4a4
-            b5a2b1dc62e841616a1b615b1314612b2da6bb74
-            f3ff84600864616582f7fd09541c598cd7b13e0b
-            01ad082ac370e56a4494974ff77ff63cf0982d97
-            9843e1cfc6e2b0006219c0f59c9e28402946201e
-            766a8d701a56e94beeccdf88267c737473f6fa0b
-            ba7e2eedddb33fe2258469abd81efa4a142e6f77
-            c1e33b1c1b906dae16359fcd4803e08250c89789
-            ec60df35faa9502503bb34df7aea1a024e8bee91
+            490897efdb33cdfe1109cc8e10086dc01607d4a8
+            8ef95fc2e1531accea874f243a00fd79817eeb79
+            6dbc803015277e9d0d03fd6ced501d700ee0570f
         run: |
           set -euo pipefail
           git switch --detach
@@ -78,6 +72,9 @@ jobs:
         with:
           go-version-file: RoweServer/go.mod
           cache: false
+      - name: Teams popup behavioral tests
+        if: matrix.suite == 'Go tests'
+        run: node --test RoweTeamsExtension/tests/popup-sync.test.cjs
       - name: Go suite with SQLite and CGO
         if: matrix.suite == 'Go tests'
         working-directory: RoweServer
@@ -105,6 +102,12 @@ jobs:
           swiftc -O -parse-as-library RoweApp/RoweShared/Artwork/BloubMascotEngine.swift \
             RoweApp/Tests/bloub_render_frames_test.swift -o "$RUNNER_TEMP/rowe-bloub-frames"
           "$RUNNER_TEMP/rowe-bloub-frames" --bench
+      - name: Voice capture/read and AVFoundation transport regression (silent)
+        if: matrix.suite == 'macOS build'
+        run: |
+          swiftc -O -parse-as-library RoweApp/RoweShared/Media/RoweVoiceTransport.swift \
+            RoweApp/Tests/voice_transport_test.swift -o "$RUNNER_TEMP/rowe-voice-test"
+          "$RUNNER_TEMP/rowe-voice-test"
       - name: Build macOS app (build only; no installation or publishing)
         if: matrix.suite == 'macOS build'
         working-directory: RoweApp
