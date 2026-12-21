@@ -72,6 +72,53 @@ final class RoweAchievementTests: XCTestCase {
     }
 
     @MainActor
+    func testRapidActionsSurviveUndoBeforeFirstFlush() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = WorkspaceStore(directoryURL: dir)
+        for _ in 0..<200 where !store.hasLoadedFromDisk { try await Task.sleep(for: .milliseconds(10)) }
+        let document = store.createDocument(title: "Tasks", openImmediately: false)
+        let block = try XCTUnwrap(document.blocks.first)
+        store.setTaskState(docId: document.id, blockId: block.id, state: .completed)
+        store.setTaskState(docId: document.id, blockId: block.id, state: .pending)
+        let day = Date()
+        let habit = store.createHabit(title: "Stretch")
+        store.toggleHabitCompletion(id: habit.id, on: day)
+        store.toggleHabitCompletion(id: habit.id, on: day)
+        let pin = store.createPin(text: "Remember this")
+        store.moveDocumentToTrash(docId: pin.id)
+        let klass = store.createClassDocument(title: "Art", openImmediately: false)
+        store.moveDocumentToTrash(docId: klass.id)
+        // No suspension or persistence flush happened between a positive action and its undo.
+        for id in ["tasks.1", "habits.1", "pins.1", "classes.1"] {
+            XCTAssertNotNil(store.achievements.first { $0.id == id }?.unlockedAt, id)
+        }
+        await store.flushPendingPersistenceNow()
+        XCTAssertEqual(store.achievements.filter { $0.id.hasSuffix(".1") && $0.isUnlocked }.count, 5)
+    }
+
+    @MainActor
+    func testEditingRetainedDocumentDoesNotSeedNextAccountsLedger() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = WorkspaceStore(directoryURL: dir)
+        for _ in 0..<200 where !store.hasLoadedFromDisk { try await Task.sleep(for: .milliseconds(10)) }
+        let doc = store.createDocument(title: "Account A", openImmediately: false)
+        let aTask = try XCTUnwrap(doc.blocks.first)
+        store.setTaskState(docId: doc.id, blockId: aTask.id, state: .completed)
+        let user = AuthUser(id: "b", email: "b@example.test", displayName: "B")
+        store.authSession = AuthSession(serverURL: "http://localhost:1", accessToken: "test", refreshToken: "test", user: user)
+        store.updateDocumentTitle(docId: doc.id, title: "Edited without completing anything")
+        await store.flushPendingPersistenceNow()
+        XCTAssertFalse(store.achievements.contains(where: { $0.isUnlocked }))
+        let bTask = store.insertBlock(in: doc.id, after: aTask.id)
+        store.setTaskState(docId: doc.id, blockId: bTask.id, state: .completed)
+        XCTAssertEqual(store.achievements.first { $0.id == "tasks.5" }?.current, 1)
+        XCTAssertNil(store.achievements.first { $0.id == "notes.1" }?.unlockedAt)
+        store.authSession = nil
+    }
+
+    @MainActor
     func testOfflineUnlockAndWornBadgeSurviveRelaunchWithoutReplay() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
