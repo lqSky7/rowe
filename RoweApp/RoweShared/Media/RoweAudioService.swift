@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import Observation
+import RoweCore
 import SwiftUI
 
 // MARK: - Cross-Platform Voice Recorder & Playable Audio Block Engine (iOS + macOS)
@@ -20,6 +21,20 @@ public final class RoweAudioRecorder {
     public var liveLevels: [Double] = Array(repeating: 0.14, count: 44)
     public var errorMessage: String?
 
+    public private(set) var isEncoding = false
+    private var permissionTask: Task<Void, Never>?
+    private var stoppedDuration = 0.0
+    private weak var workspace: WorkspaceStore?
+    private var origin: VoiceCaptureDestination?
+    private var editor: VoiceCaptureDestination?
+    private var lease = RoweCaptureLease()
+    private var canAccessDraft: Bool {
+        guard lease.attached, let workspace, let origin, let editor,
+              workspace.voiceDestination(for: editor.documentID) == editor else { return false }
+        return workspace.mayRecoverVoice(origin)
+    }
+    public var recoveryURL: URL? { !isRecording && !isEncoding && canAccessDraft ? recordingURL : nil }
+    public var canRetrySave: Bool { recoveryURL != nil && origin?.documentID == editor?.documentID }
     private var recorder: AVAudioRecorder?
     private var recordingURL: URL?
     private var meterTask: Task<Void, Never>?
@@ -27,10 +42,22 @@ public final class RoweAudioRecorder {
 
     public init() {}
 
-    public func startRecording() {
+    func enter(store: WorkspaceStore, target: VoiceCaptureDestination) {
+        guard store.voiceDestination(for: target.documentID) == target else { return }
+        lease.enter(); workspace = store; editor = target
+        guard !isEncoding, recordingURL == nil else { return }
+        if let draft = RoweVoiceRecovery.shared.claim(store: store, editor: target) {
+            origin = draft.target; recordingURL = draft.url
+            stoppedDuration = draft.seconds; capturedSamples = draft.samples
+            errorMessage = "An unsaved recording is available. Export it before quitting Rowe, or retry in the original note."
+            return
+        }
+        origin = target
         errorMessage = nil
-        Task { @MainActor in
+        permissionTask?.cancel()
+        permissionTask = Task { @MainActor in
             let granted = await requestMicrophonePermission()
+            guard !Task.isCancelled, self.lease.attached, store.voiceDestination(for: target.documentID) == target else { return }
             guard granted else {
                 self.errorMessage = "Microphone access is required to record voice notes."
                 return
@@ -98,12 +125,20 @@ public final class RoweAudioRecorder {
         do {
             let rec = try AVAudioRecorder(url: tmpURL, settings: settings)
             rec.isMeteringEnabled = true
+            guard rec.prepareToRecord() else { throw CocoaError(.fileWriteUnknown) }
+            var attributes: [FileAttributeKey: Any] = [.posixPermissions: 0o600]
+            #if os(iOS)
+            attributes[.protectionKey] = FileProtectionType.complete
+            #endif
+            try FileManager.default.setAttributes(attributes, ofItemAtPath: tmpURL.path)
             guard rec.record() else {
+                try? FileManager.default.removeItem(at: tmpURL)
                 errorMessage = "Could not start recording."
                 return
             }
             self.recorder = rec
             self.recordingURL = tmpURL
+            self.stoppedDuration = 0
             self.elapsedSeconds = 0
             self.capturedSamples = []
             self.liveLevels = Array(repeating: 0.14, count: 44)
@@ -113,8 +148,8 @@ public final class RoweAudioRecorder {
             meterTask?.cancel()
             meterTask = Task { @MainActor [weak self] in
                 while !Task.isCancelled {
-                    try? await Task.sleep(nanoseconds: 55_000_000)
-                    guard let self, let r = self.recorder else { break }
+                    try? await Task.sleep(nanoseconds: 125_000_000)
+                    guard !Task.isCancelled, let self, let r = self.recorder else { break }
                     if self.isPaused { continue }
                     guard r.isRecording else { break }
                     r.updateMeters()
@@ -129,38 +164,75 @@ public final class RoweAudioRecorder {
                 }
             }
         } catch {
+            try? FileManager.default.removeItem(at: tmpURL)
             errorMessage = "Audio recorder failed: \(error.localizedDescription)"
         }
     }
 
-    public func stopAndEncode() -> RecordedVoiceClip? {
-        meterTask?.cancel()
-        meterTask = nil
-        let duration = max(elapsedSeconds, recorder?.currentTime ?? 0)
-        recorder?.stop()
-        recorder = nil
-        isRecording = false
-        isPaused = false
-
-        #if os(iOS)
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        #endif
-
-        guard let url = recordingURL else { return nil }
-        defer {
-            try? FileManager.default.removeItem(at: url)
+    /// Keep the only source file until the editor has accepted the clip. A failed
+    /// read is retryable; leaving the UI while Stop is running does not cancel an accepted save.
+    func finish(retry: Bool = false, deliver: @MainActor @Sendable (RecordedVoiceClip, VoiceCaptureDestination) -> Bool) async {
+        guard lease.attached, !isEncoding, let url = recordingURL, let store = workspace, let origin, let editor else { return }
+        let bound: VoiceCaptureDestination
+        if retry {
+            guard let renewed = store.renewVoiceDestination(origin, editorID: editor.documentID) else { return }
+            bound = renewed
+        } else { bound = origin }
+        let generation = lease.generation
+        errorMessage = nil; isEncoding = true
+        defer { isEncoding = false }
+        stopCapture()
+        let samples = capturedSamples, seconds = max(0.4, stoppedDuration)
+        do {
+            let clip = try await Task.detached(priority: .userInitiated) {
+                let encoded = try RoweVoiceTransport.encodeCapture(at: url)
+                return RecordedVoiceClip(base64: encoded, durationSeconds: seconds,
+                    waveformSamples: Self.resampleWaveform(samples, targetCount: 40))
+            }.value
+            let accepted = lease.accept(generation, original: url) {
+                workspace === store && store.voiceDestination(for: editor.documentID) == editor
+                    && store.mayRecoverVoice(bound) && deliver(clip, bound)
+            }
+            guard accepted else { failedDelivery(); return }
             recordingURL = nil
+        } catch { failedDelivery() }
+    }
+
+    private func failedDelivery() {
+        errorMessage = "Recording not inserted. Retry in the original note or export the audio before quitting Rowe."
+        if !lease.attached || !canAccessDraft { handOff() }
+    }
+
+    private func stopCapture() {
+        if let recorder {
+            stoppedDuration = max(elapsedSeconds, recorder.currentTime)
+            meterTask?.cancel(); meterTask = nil
+            recorder.stop(); self.recorder = nil
+            isRecording = false; isPaused = false
+            #if os(iOS)
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            #endif
         }
-        guard let data = try? Data(contentsOf: url), !data.isEmpty else { return nil }
-        let downsampled = Self.resampleWaveform(capturedSamples, targetCount: 40)
-        return RecordedVoiceClip(
-            base64: data.base64EncodedString(),
-            durationSeconds: max(0.4, duration),
-            waveformSamples: downsampled
-        )
+    }
+
+    private func handOff() {
+        guard let workspace, let origin, let file = recordingURL else { return }
+        RoweVoiceRecovery.shared.retain(.init(store: workspace, target: origin, url: file,
+                                             seconds: stoppedDuration, samples: capturedSamples))
+        recordingURL = nil
+    }
+
+    public func leaveView() {
+        lease.leave(); permissionTask?.cancel()
+        // The suspended encoder will notice the invalid generation and hand off the
+        // same file. Never offer an in-flight file to a second recorder.
+        if !isEncoding { stopCapture(); handOff() }
     }
 
     public func cancel() {
+        guard !isEncoding else { return }
+        permissionTask?.cancel()
+        if recordingURL != nil && !canAccessDraft { stopCapture(); handOff(); return }
         meterTask?.cancel()
         meterTask = nil
         recorder?.stop()
@@ -176,7 +248,7 @@ public final class RoweAudioRecorder {
         #endif
     }
 
-    private static func resampleWaveform(_ samples: [Double], targetCount: Int) -> [Double] {
+    nonisolated private static func resampleWaveform(_ samples: [Double], targetCount: Int) -> [Double] {
         guard !samples.isEmpty else {
             return (0..<targetCount).map { idx in
                 0.22 + 0.35 * abs(sin(Double(idx) * 0.45))
@@ -209,87 +281,117 @@ public final class RoweAudioPlaybackManager {
     public var currentTime: Double = 0
     public var duration: Double = 0
 
-    private var player: AVAudioPlayer?
+    public private(set) var isPreparing = false
+    public private(set) var failedBlockId: String?
+    private let worker = RoweVoiceTransport()
+    private var epoch: UInt64 = 0
+    private var revision: UInt64 = 0
+    private var seekRevision: UInt64 = 0
+    private var wantsToPlay = false
+    private var pendingSeek: Double?
+    private var prepareTask: Task<Void, Never>?
+    private var command: Task<Void, Never>?
+    private var seekTask: Task<Void, Never>?
     private var progressTask: Task<Void, Never>?
 
     private init() {}
 
     public func togglePlayback(blockId: String, audioBase64: String, fallbackDuration: Double) {
-        if activeBlockId == blockId, let p = player {
-            if p.isPlaying {
-                p.pause()
-                isPlaying = false
-                progressTask?.cancel()
-            } else {
-                p.play()
-                isPlaying = true
-                startProgressLoop()
-            }
+        if activeBlockId == blockId {
+            if isPreparing { stop() } else { setPlaying(!wantsToPlay) }
             return
         }
-
         stop()
-        guard let data = Data(base64Encoded: audioBase64) else { return }
+        epoch &+= 1
+        let id = epoch
+        activeBlockId = blockId
+        duration = fallbackDuration.isFinite ? max(0, fallbackDuration) : 0
+        isPreparing = true
+        prepareTask = Task { [weak self, worker] in
+            do {
+                let value = try await worker.prepare(audioBase64, epoch: id)
+                guard !Task.isCancelled, let self, self.epoch == id else { return }
+                self.duration = value.duration
+                self.isPreparing = false
+                if let pending = self.pendingSeek {
+                    self.seek(blockId: blockId, fraction: pending)
+                }
+                self.setPlaying(true)
+            } catch {
+                guard !Task.isCancelled, let self, self.epoch == id else { return }
+                self.stop()
+                self.failedBlockId = blockId
+            }
+        }
+    }
 
-        #if os(iOS)
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
-        try? AVAudioSession.sharedInstance().setActive(true)
-        #endif
-
-        do {
-            let p = try AVAudioPlayer(data: data)
-            p.prepareToPlay()
-            self.player = p
-            self.activeBlockId = blockId
-            self.duration = p.duration > 0 ? p.duration : fallbackDuration
-            self.currentTime = 0
-            p.play()
-            self.isPlaying = true
-            startProgressLoop()
-        } catch {
-            stop()
+    private func setPlaying(_ play: Bool) {
+        let id = epoch
+        revision &+= 1
+        let order = revision
+        wantsToPlay = play
+        command?.cancel()
+        progressTask?.cancel()
+        command = Task { [weak self, worker] in
+            let state = await worker.setPlaying(play, epoch: id, revision: order)
+            guard !Task.isCancelled, let self, self.epoch == id, self.revision == order else { return }
+            guard let state else {
+                let failed = self.activeBlockId; self.stop(); self.failedBlockId = failed
+                return
+            }
+            self.isPlaying = state.playing
+            self.wantsToPlay = state.playing
+            if self.pendingSeek == nil { self.currentTime = state.elapsed }
+            if state.playing { self.startProgressLoop(id: id) }
         }
     }
 
     public func seek(blockId: String, fraction: Double) {
-        guard activeBlockId == blockId, let p = player, p.duration > 0 else { return }
-        let clamped = max(0, min(1, fraction))
-        p.currentTime = p.duration * clamped
-        currentTime = p.currentTime
+        guard activeBlockId == blockId, fraction.isFinite else { return }
+        let value = max(0, min(1, fraction))
+        pendingSeek = value
+        currentTime = value * duration
+        guard !isPreparing else { return }
+        let id = epoch
+        seekRevision &+= 1
+        let order = seekRevision
+        seekTask?.cancel()
+        seekTask = Task { [weak self, worker] in
+            let state = await worker.seek(value, epoch: id, revision: order)
+            guard !Task.isCancelled, let self, self.epoch == id, self.seekRevision == order else { return }
+            self.pendingSeek = nil
+            if let state { self.currentTime = state.elapsed }
+        }
     }
 
     public func stop() {
-        progressTask?.cancel()
-        progressTask = nil
-        player?.stop()
-        player = nil
-        activeBlockId = nil
-        isPlaying = false
-        currentTime = 0
-        duration = 0
+        epoch &+= 1
+        let cutoff = epoch
+        prepareTask?.cancel(); prepareTask = nil
+        command?.cancel(); command = nil
+        seekTask?.cancel(); seekTask = nil
+        progressTask?.cancel(); progressTask = nil
+        Task { [worker] in await worker.stop(through: cutoff) }
+        activeBlockId = nil; failedBlockId = nil
+        isPreparing = false; isPlaying = false; wantsToPlay = false
+        currentTime = 0; duration = 0; pendingSeek = nil
     }
 
-    private func startProgressLoop() {
+    private func startProgressLoop(id: UInt64) {
         progressTask?.cancel()
-        progressTask = Task { @MainActor [weak self] in
+        progressTask = Task { [weak self, worker] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 50_000_000)
-                guard let self, let p = self.player else { break }
-                if p.isPlaying {
-                    self.currentTime = p.currentTime
-                } else {
-                    self.isPlaying = false
-                    if p.currentTime >= max(0.1, p.duration - 0.08) {
-                        self.currentTime = 0
-                    }
-                    break
-                }
+                do { try await Task.sleep(for: .milliseconds(125)) } catch { return }
+                let state = await worker.state(epoch: id)
+                guard !Task.isCancelled, let self, let state, self.epoch == id else { return }
+                if self.pendingSeek == nil { self.currentTime = state.elapsed }
+                if !state.playing { self.isPlaying = false; self.wantsToPlay = false; return }
             }
         }
     }
 
     public static func formatDuration(_ seconds: Double) -> String {
-        let total = max(0, Int(seconds.rounded()))
+        let total = Int(seconds.isFinite ? min(315_360_000, max(0, seconds.rounded())) : 0)
         let mins = total / 60
         let secs = total % 60
         return String(format: "%02d:%02d", mins, secs)
@@ -337,7 +439,7 @@ public struct RoweVoiceBlockCard: View {
     }
 
     private var effectiveSamples: [Double] {
-        if !waveformSamples.isEmpty { return waveformSamples }
+        if !waveformSamples.isEmpty { return waveformSamples.count <= 64 ? waveformSamples : (0..<64).map { waveformSamples[$0 * (waveformSamples.count - 1) / 63] } }
         return (0..<36).map { idx in 0.22 + 0.56 * abs(sin(Double(idx) * 0.48 + 0.3)) }
     }
 
@@ -346,7 +448,15 @@ public struct RoweVoiceBlockCard: View {
         return (trimmed.isEmpty ? "VOICE NOTE" : trimmed).uppercased()
     }
 
+    private var preparing: Bool { isThisActive && playback.isPreparing }
+    private func toggleClip() {
+        guard let audioBase64, !audioBase64.isEmpty else { return }
+        playback.togglePlayback(blockId: blockId, audioBase64: audioBase64, fallbackDuration: durationSeconds)
+    }
+
     private var subtitleText: String {
+        if preparing { return "Preparing audio…" }
+        if playback.failedBlockId == blockId { return "Couldn’t play · Retry" }
         if isThisActive {
             return "\(RoweAudioPlaybackManager.formatDuration(playback.currentTime)) / \(RoweAudioPlaybackManager.formatDuration(playback.duration))"
         }
@@ -376,6 +486,9 @@ public struct RoweVoiceBlockCard: View {
     public var body: some View {
         ZStack(alignment: .leading) {
             capsuleBaseColor
+                .contentShape(Capsule())
+                .onTapGesture(perform: toggleClip)
+                .accessibilityHidden(true)
 
             // Right-edge optical light-flare / warm sunbeam refraction
             audioCardFlareBackdrop
@@ -413,10 +526,12 @@ public struct RoweVoiceBlockCard: View {
                             .tracking(0.4)
                             .foregroundStyle(secondaryTextColor)
 
-                        RoweMiniEqualizerBars(isAnimating: isThisPlaying, tint: equalizerTint)
+
                     }
                 }
                 .layoutPriority(1)
+                .contentShape(Rectangle())
+                .onTapGesture(perform: toggleClip)
 
                 #if os(macOS)
                 // Scrubbable hairline waveform fills the wider macOS document column cleanly
@@ -464,13 +579,14 @@ public struct RoweVoiceBlockCard: View {
                                     .strokeBorder(primaryTextColor.opacity(isDark ? 0.24 : 0.12), lineWidth: 0.85)
                             )
                             .frame(width: 38, height: 38)
-                        RoweIcon(isThisPlaying ? "pause.fill" : "play.fill", size: 13, weight: .bold)
+                        RoweIcon(preparing ? "xmark" : isThisPlaying ? "pause.fill" : "play.fill", size: 13, weight: .bold)
                             .foregroundStyle(primaryTextColor)
                             .offset(x: isThisPlaying ? 0 : 1)
                     }
                     .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(preparing ? "Cancel audio loading" : isThisPlaying ? "Pause voice note" : "Play voice note")
             }
             .padding(.leading, 24)
             .padding(.trailing, 16)
@@ -495,17 +611,17 @@ public struct RoweVoiceBlockCard: View {
             y: isDark ? 6 : 5
         )
         .contentShape(Capsule())
-        .onTapGesture {
-            guard let b64 = audioBase64, !b64.isEmpty else { return }
-            playback.togglePlayback(blockId: blockId, audioBase64: b64, fallbackDuration: durationSeconds)
-        }
+
         .contextMenu {
-            Button(isThisPlaying ? "Pause" : "Play", systemImage: isThisPlaying ? "pause.fill" : "play.fill") {
+            Button(preparing ? "Cancel loading" : isThisPlaying ? "Pause" : "Play", systemImage: preparing ? "xmark" : isThisPlaying ? "pause.fill" : "play.fill") {
                 guard let b64 = audioBase64, !b64.isEmpty else { return }
                 playback.togglePlayback(blockId: blockId, audioBase64: b64, fallbackDuration: durationSeconds)
             }
             if let onDelete {
-                Button("Delete Voice Note", systemImage: "trash", role: .destructive, action: onDelete)
+                Button("Delete Voice Note", systemImage: "trash", role: .destructive) {
+                    if isThisActive { playback.stop() }
+                    onDelete()
+                }
             }
         }
     }
@@ -583,27 +699,6 @@ public struct RoweVoiceBlockCard: View {
     }
 }
 
-private struct RoweMiniEqualizerBars: View {
-    let isAnimating: Bool
-    let tint: Color
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: !isAnimating)) { timeline in
-            let t = timeline.date.timeIntervalSinceReferenceDate
-            let h1: CGFloat = isAnimating ? 4 + 5.5 * abs(sin(t * 7.2)) : 4.5
-            let h2: CGFloat = isAnimating ? 4 + 6.5 * abs(sin(t * 7.2 + 1.4)) : 8.5
-            let h3: CGFloat = isAnimating ? 4 + 5.0 * abs(sin(t * 7.2 + 2.7)) : 6.0
-
-            HStack(alignment: .bottom, spacing: 1.8) {
-                Capsule().fill(tint).frame(width: 2.2, height: h1)
-                Capsule().fill(tint).frame(width: 2.2, height: h2)
-                Capsule().fill(tint).frame(width: 2.2, height: h3)
-            }
-            .frame(height: 11, alignment: .bottom)
-        }
-    }
-}
-
 // MARK: - Live Horizontal Liquid Glass Capsule Voice Recorder Pill
 
 private struct RoweVoiceGlassCapsuleModifier: ViewModifier {
@@ -638,13 +733,19 @@ private struct RoweVoiceGlassCapsuleModifier: ViewModifier {
 }
 
 public struct RoweCompactVoiceRecorderView: View {
-    public var onSave: (RecordedVoiceClip) -> Void
+    public var reduceMotion: Bool
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    public var onSave: @MainActor @Sendable (RecordedVoiceClip, VoiceCaptureDestination) -> Bool
+    public let store: WorkspaceStore
+    public let target: VoiceCaptureDestination
     public var onCancel: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var recorder = RoweAudioRecorder()
 
-    public init(onSave: @escaping (RecordedVoiceClip) -> Void, onCancel: @escaping () -> Void) {
+    public init(store: WorkspaceStore, target: VoiceCaptureDestination, reduceMotion: Bool = false, onSave: @escaping @MainActor @Sendable (RecordedVoiceClip, VoiceCaptureDestination) -> Bool, onCancel: @escaping () -> Void) {
+        self.store = store; self.target = target
+        self.reduceMotion = reduceMotion
         self.onSave = onSave
         self.onCancel = onCancel
     }
@@ -665,7 +766,11 @@ public struct RoweCompactVoiceRecorderView: View {
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(inkPrimary)
                     Spacer()
-                    Button("Close") {
+                    if let url = recorder.recoveryURL { ShareLink(item: url) { Text("Export") } }
+                    if recorder.canRetrySave {
+                        Button("Retry") { Task { await recorder.finish(retry: true, deliver: onSave) } }
+                    }
+                    Button(recorder.recoveryURL != nil ? "Discard" : "Close") {
                         recorder.cancel()
                         onCancel()
                     }
@@ -686,7 +791,7 @@ public struct RoweCompactVoiceRecorderView: View {
                                 .fill(Color.white)
                                 .frame(width: 4.5, height: 4.5)
                         }
-                        Text(recorder.isPaused ? "Paused" : "Live")
+                        Text(recorder.isEncoding ? "Saving" : recorder.isPaused ? "Paused" : "Live")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(inkPrimary)
                         Text(RoweAudioPlaybackManager.formatDuration(recorder.elapsedSeconds))
@@ -697,7 +802,7 @@ public struct RoweCompactVoiceRecorderView: View {
 
                     // High-density fine vertical waveform with soft edge fade
                     HStack(alignment: .center, spacing: 2) {
-                        let levels = recorder.liveLevels
+                        let levels = (systemReduceMotion || reduceMotion) ? Array(repeating: 0.3, count: 44) : recorder.liveLevels
                         ForEach(Array(levels.enumerated()), id: \.offset) { idx, lvl in
                             let centerDist = abs(Double(idx) / Double(max(1, levels.count - 1)) - 0.5) * 2.0
                             let edgeFade = max(0.18, 1.0 - pow(centerDist, 1.6) * 0.82)
@@ -708,7 +813,7 @@ public struct RoweCompactVoiceRecorderView: View {
                         }
                     }
                     .frame(maxWidth: .infinity, minHeight: 26, maxHeight: 26)
-                    .animation(.easeOut(duration: 0.06), value: recorder.liveLevels)
+
 
                     // Pause / Resume circle button
                     Button {
@@ -727,11 +832,7 @@ public struct RoweCompactVoiceRecorderView: View {
 
                     // Solid Stop & Insert pill
                     Button {
-                        if let clip = recorder.stopAndEncode() {
-                            onSave(clip)
-                        } else {
-                            onCancel()
-                        }
+                        Task { await recorder.finish(deliver: onSave) }
                     } label: {
                         HStack(spacing: 5) {
                             RoundedRectangle(cornerRadius: 2.5, style: .continuous)
@@ -763,6 +864,7 @@ public struct RoweCompactVoiceRecorderView: View {
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.secondary)
                 Button("Discard") {
+                    guard !recorder.isEncoding else { return }
                     recorder.cancel()
                     onCancel()
                 }
@@ -778,12 +880,9 @@ public struct RoweCompactVoiceRecorderView: View {
         .frame(minWidth: 316, maxWidth: 368)
         #endif
         .onAppear {
-            recorder.startRecording()
+            recorder.enter(store: store, target: target)
         }
-        .onDisappear {
-            if recorder.isRecording {
-                recorder.cancel()
-            }
-        }
+        .interactiveDismissDisabled(recorder.isEncoding || recorder.canRetrySave)
+        .onDisappear { recorder.leaveView() }
     }
 }

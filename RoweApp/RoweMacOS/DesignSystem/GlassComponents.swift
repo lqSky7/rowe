@@ -153,6 +153,7 @@ extension View {
 /// with instant press-and-hold lift (`minimumDistance: 0` + `.clear.interactive()` + scale)
 /// and smooth drag-scrubbing.
 struct LiquidGlassSegmentedControl<Item: Hashable>: View {
+    @RoweMacReducedMotion private var reduceMotion
     enum SegmentContent {
         case title(String)
         case symbol(String, accessibilityLabel: String?)
@@ -211,16 +212,16 @@ struct LiquidGlassSegmentedControl<Item: Hashable>: View {
                                                 in: Capsule()
                                             )
                                             .glassEffectID("liquidLens", in: lensNamespace)
-                                            .scaleEffect(isHolding ? 1.12 : 1.0)
+                                            .scaleEffect(isHolding && !reduceMotion ? 1.04 : 1.0)
                                             .shadow(color: .black.opacity(isHolding ? 0.25 : 0), radius: 8, y: 2)
-                                            .animation(.spring(response: 0.22, dampingFraction: 0.72), value: isHolding)
+                                            .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.72), value: isHolding)
                                     }
                                 }
                                 .accessibilityAddTraits(.isButton)
                                 .accessibilityAction {
                                     guard selection != item else { return }
                                     HapticsManager.shared.tap()
-                                    withAnimation(.spring(response: 0.28, dampingFraction: 0.76)) {
+                                    withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.76)) {
                                         selection = item
                                     }
                                 }
@@ -240,7 +241,7 @@ struct LiquidGlassSegmentedControl<Item: Hashable>: View {
                             let target = items[clampedIdx]
                             if target != selection {
                                 HapticsManager.shared.tap()
-                                withAnimation(.interactiveSpring(response: 0.22, dampingFraction: 0.80)) {
+                                withAnimation(reduceMotion ? nil : .interactiveSpring(response: 0.22, dampingFraction: 0.80)) {
                                     selection = target
                                 }
                             }
@@ -374,6 +375,7 @@ extension EnvironmentValues {
 /// Uses NSGlassEffectView + concentric corner radii (outer 14, padding 5, inner 9).
 /// Selection highlight and checkmark inherit `roweAccentColor`; popup item text stays `.primary`.
 struct RoweGlassMenuPicker<Item: Hashable>: View {
+    @RoweMacReducedMotion private var reduceMotion
     @Environment(\.roweAccentColor) private var roweAccentColor
 
     let items: [Item]
@@ -400,7 +402,7 @@ struct RoweGlassMenuPicker<Item: Hashable>: View {
     var body: some View {
         Button {
             HapticsManager.shared.tap()
-            withAnimation(.spring(response: 0.26, dampingFraction: 0.8)) {
+            withAnimation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.8)) {
                 isOpen.toggle()
             }
         } label: {
@@ -456,7 +458,7 @@ struct RoweGlassMenuPicker<Item: Hashable>: View {
                     }
                     .buttonStyle(.plain)
                     .onHover { hovering in
-                        withAnimation(RoweMotion.pillGlide(reduceMotion: false)) {
+                        withAnimation(reduceMotion ? nil : RoweMotion.pillGlide(reduceMotion: reduceMotion)) {
                             hoveredItem = hovering ? item : (hoveredItem == item ? nil : hoveredItem)
                         }
                     }
@@ -501,6 +503,7 @@ struct RoweGlassActionMenuItem: Identifiable {
 /// Replaces SwiftUI's default dropdown `Menu` while keeping popup item text `.primary`
 /// and tinting only the selection highlight and checkmark with `roweAccentColor`.
 struct RoweGlassActionMenu<Label: View>: View {
+    @RoweMacReducedMotion private var reduceMotion
     @Environment(\.roweAccentColor) private var roweAccentColor
 
     let items: [RoweGlassActionMenuItem]
@@ -528,7 +531,7 @@ struct RoweGlassActionMenu<Label: View>: View {
     var body: some View {
         Button {
             HapticsManager.shared.tap()
-            withAnimation(.spring(response: 0.26, dampingFraction: 0.8)) {
+            withAnimation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.8)) {
                 isOpen.toggle()
             }
         } label: {
@@ -576,7 +579,7 @@ struct RoweGlassActionMenu<Label: View>: View {
                     }
                     .buttonStyle(.plain)
                     .onHover { hovering in
-                        withAnimation(RoweMotion.pillGlide(reduceMotion: false)) {
+                        withAnimation(reduceMotion ? nil : RoweMotion.pillGlide(reduceMotion: reduceMotion)) {
                             hoveredId = hovering ? item.id : (hoveredId == item.id ? nil : hoveredId)
                         }
                         if hovering {
@@ -594,6 +597,7 @@ struct RoweGlassActionMenu<Label: View>: View {
 }
 
 struct RoweGlassCircleMenu: View {
+    @RoweMacReducedMotion private var reduceMotion
     @Environment(\.roweAccentColor) private var roweAccentColor
 
     let systemImage: String
@@ -662,7 +666,7 @@ struct RoweGlassCircleMenu: View {
                     }
                     .buttonStyle(.plain)
                     .onHover { hovering in
-                        withAnimation(RoweMotion.pillGlide(reduceMotion: false)) {
+                        withAnimation(reduceMotion ? nil : RoweMotion.pillGlide(reduceMotion: reduceMotion)) {
                             hoveredId = hovering ? item.id : (hoveredId == item.id ? nil : hoveredId)
                         }
                         if hovering {

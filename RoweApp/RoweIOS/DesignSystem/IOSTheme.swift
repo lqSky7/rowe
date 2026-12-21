@@ -635,7 +635,7 @@ final class IOSHaptics {
     }
 }
 
-/// Sweeping strikethrough animation matching macOS Rowe.
+/// Native glyph layout shared by the iOS and macOS task lists.
 struct AnimatedStrikethroughText: View {
     let text: String
     let isStruck: Bool
@@ -644,82 +644,19 @@ struct AnimatedStrikethroughText: View {
     let lineLimit: Int?
     let reduceMotion: Bool
 
-    @State private var strikeProgress: Double = 0
-    @State private var sweepTask: Task<Void, Never>?
-
-    init(
-        _ text: String,
-        isStruck: Bool,
-        strikeColor: Color = .secondary,
-        font: Font = .system(size: 16),
-        lineLimit: Int? = 1,
-        reduceMotion: Bool = false
-    ) {
+    init(_ text: String, isStruck: Bool, strikeColor: Color = .secondary,
+         font: Font = .system(size: 16), lineLimit: Int? = 1, reduceMotion: Bool = false) {
         self.text = text
         self.isStruck = isStruck
         self.strikeColor = strikeColor
         self.font = font
         self.lineLimit = lineLimit
         self.reduceMotion = reduceMotion
-        _strikeProgress = State(initialValue: isStruck ? 1.0 : 0.0)
-    }
-
-    private var renderedAttributed: AttributedString {
-        var attributed = AttributedString(text)
-        let total = text.count
-        guard total > 0, strikeProgress > 0 else { return attributed }
-        let struckChars = min(total, max(0, Int((Double(total) * strikeProgress).rounded())))
-        guard struckChars > 0 else { return attributed }
-        let start = attributed.startIndex
-        let end = attributed.index(start, offsetByCharacters: struckChars)
-        attributed[start..<end].strikethroughStyle = .single
-        attributed[start..<end].strikethroughColor = UIColor(strikeColor)
-        return attributed
     }
 
     var body: some View {
-        Text(renderedAttributed)
-            .font(font)
-            .foregroundStyle(isStruck ? .secondary : .primary)
-            .opacity(isStruck ? 0.58 : 1.0)
-            .lineLimit(lineLimit)
-            .truncationMode(.tail)
-            .contentTransition(.interpolate)
-            .animation(
-                reduceMotion ? .easeInOut(duration: 0.1) : .easeOut(duration: 0.22),
-                value: isStruck
-            )
-            .animation(
-                reduceMotion ? .easeInOut(duration: 0.12) : .spring(response: 0.34, dampingFraction: 0.84),
-                value: text
-            )
-            .onChange(of: isStruck) { _, newValue in
-                runSweep(to: newValue ? 1.0 : 0.0)
-            }
-            .onDisappear {
-                sweepTask?.cancel()
-            }
-    }
-
-    private func runSweep(to target: Double) {
-        sweepTask?.cancel()
-        if reduceMotion || text.isEmpty {
-            strikeProgress = target
-            return
-        }
-        let start = strikeProgress
-        let steps = 14
-        let stepNs: UInt64 = 15_000_000
-        sweepTask = Task { @MainActor in
-            for step in 1...steps {
-                try? await Task.sleep(nanoseconds: stepNs)
-                guard !Task.isCancelled else { return }
-                let t = Double(step) / Double(steps)
-                let eased = 1.0 - pow(1.0 - t, 3.0)
-                strikeProgress = start + (target - start) * eased
-            }
-            strikeProgress = target
-        }
+        RoweStruckTitle(text: text, isStruck: isStruck, strikeColor: strikeColor,
+                        font: font, lineLimit: lineLimit, appReduced: reduceMotion)
     }
 }
 
@@ -813,5 +750,42 @@ struct IOSDragToDismissModifier: ViewModifier {
 extension View {
     func iosDragToDismiss(onDismiss: @escaping () -> Void) -> some View {
         modifier(IOSDragToDismissModifier(onDismiss: onDismiss))
+    }
+}
+
+private struct RoweNavigationZoom<ID: Hashable>: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    let sourceID: ID
+    let namespace: Namespace.ID
+    let appReduceMotion: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if systemReduceMotion || appReduceMotion {
+            content
+        } else {
+            content.navigationTransition(.zoom(sourceID: sourceID, in: namespace))
+        }
+    }
+}
+
+extension View {
+    func roweNavigationZoom<ID: Hashable>(sourceID: ID, in namespace: Namespace.ID, appReduceMotion: Bool) -> some View {
+        modifier(RoweNavigationZoom(sourceID: sourceID, namespace: namespace, appReduceMotion: appReduceMotion))
+    }
+}
+
+/// Scoped to navigation mutations, not to controls and animations inside the screen.
+struct RoweReduceMotionPath<Path: Equatable>: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var systemReduced
+    let path: Path
+    let appReduced: Bool
+
+    func body(content: Content) -> some View {
+        content.transaction(value: path) { transaction in
+            guard appReduced || systemReduced else { return }
+            transaction.animation = nil
+            transaction.disablesAnimations = true
+        }
     }
 }

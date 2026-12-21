@@ -127,6 +127,8 @@ private struct CrazyCardTopFrame: Equatable {
 /// - Two-finger pinch-out (or tap on focal card) triggers a 3D depth accordion zoom where surrounding cards
 ///   narrow horizontally and recede behind the expanding document before opening.
 struct IOSCrazyAllDocsStackView: View {
+    @Environment(\.documentCardLink) private var cardLink
+    @State private var cardScope = UUID()
     @Environment(\.colorScheme) private var colorScheme
     @Bindable var store: WorkspaceStore
     let docs: [RoweDocument]
@@ -144,7 +146,6 @@ struct IOSCrazyAllDocsStackView: View {
     @State private var focusedDocId: String? = nil
     @State private var pinchingDocId: String? = nil
     @State private var pinchProgress: CGFloat = 0
-    @State private var isLaunchingDocId: String? = nil
     @State private var dynamicIslandSplit: (title: String, progress: CGFloat, tintHex: String)? = nil
     @State private var lastFocusHapticId: String? = nil
     @State private var isPinchingToOverview: Bool = false
@@ -154,7 +155,8 @@ struct IOSCrazyAllDocsStackView: View {
     @GestureState private var isOverviewPinchGestureActive: Bool = false
 
     private var isDark: Bool { colorScheme == .dark }
-    private var reduceMotion: Bool { store.settings.reduceAnimations }
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    private var reduceMotion: Bool { systemReduceMotion || store.settings.reduceAnimations }
 
     private var resolvedAccent: Color {
         Color(hex: store.settings.accentColor.resolvedHex(isDark: isDark))
@@ -169,11 +171,10 @@ struct IOSCrazyAllDocsStackView: View {
     }
 
     private var activeZoomDocId: String? {
-        isLaunchingDocId ?? pinchingDocId
+        pinchingDocId
     }
 
     private var activeZoomProgress: CGFloat {
-        if isLaunchingDocId != nil { return 1.0 }
         return pinchProgress
     }
 
@@ -233,7 +234,7 @@ struct IOSCrazyAllDocsStackView: View {
                     state = true
                 }
                 .onChanged { value in
-                    guard onPinchInProgress != nil, !isSelecting, isLaunchingDocId == nil, pinchingDocId == nil else { return }
+                    guard onPinchInProgress != nil, !isSelecting, pinchingDocId == nil else { return }
                     let mag = value.magnification
                     guard mag < 0.992 else {
                         if isPinchingToOverview {
@@ -279,6 +280,11 @@ struct IOSCrazyAllDocsStackView: View {
                     onPinchInEnded?(shouldZoomOut)
                 }
             }
+        }
+        .onDisappear {
+            pinchingDocId = nil
+            pinchProgress = 0
+            lastFocusHapticId = nil
         }
         .onAppear {
             if focusedDocId == nil {
@@ -377,6 +383,7 @@ struct IOSCrazyAllDocsStackView: View {
         zoomDirection: CGFloat,
         scrollProxy: ScrollViewProxy
     ) -> some View {
+        let edgeMotionReduced = reduceMotion
         let zoom = activeZoomProgress
         let isOtherDuringZoom = activeZoomDocId != nil && !isZoomTarget
         let cardHeight = baseHeight(for: tier)
@@ -425,11 +432,7 @@ struct IOSCrazyAllDocsStackView: View {
                 )
         )
         // Pure GPU compositor transforms (zero LazyVStack relayout, zero live Gaussian blur):
-        .scaleEffect(
-            x: isZoomTarget ? (1.0 + zoom * 0.08) : 1.0,
-            y: isZoomTarget ? (1.0 + zoom * 0.42) : (isOtherDuringZoom ? max(0.90, 1.0 - zoom * 0.08) : 1.0),
-            anchor: .center
-        )
+        .scaleEffect(reduceMotion ? 1 : (isZoomTarget ? 1 + zoom * 0.055 : 1))
         .offset(y: bloomOffsetY + (isOtherDuringZoom ? zoomDirection * zoom * 68 : 0))
         .opacity(isOtherDuringZoom ? max(0.16, 1.0 - zoom * 0.78) : 1.0)
         .zIndex(isZoomTarget ? 100 : Double(50 - min(index, 49)))
@@ -438,7 +441,7 @@ struct IOSCrazyAllDocsStackView: View {
             // Subtle top-edge compression as cards approach the Dynamic Island
             let topEdgeRatio = min(max((46 - frame.minY) / 76, 0), 1)
             let topScaleX = 1.0 - topEdgeRatio * 0.09
-            let topScaleY = 1.0 - topEdgeRatio * 0.14
+
             let topOpacity = 1.0 - topEdgeRatio * 0.55
 
             // Subtle bottom-edge softening
@@ -447,7 +450,7 @@ struct IOSCrazyAllDocsStackView: View {
             let bottomScaleX = 1.0 - bottomRatio * 0.04
 
             return content
-                .scaleEffect(x: topScaleX * bottomScaleX, y: topScaleY, anchor: .top)
+                .scaleEffect(edgeMotionReduced ? 1 : topScaleX * bottomScaleX, anchor: .top)
                 .opacity(topOpacity)
         }
         .onGeometryChange(for: CGFloat.self) { proxy in
@@ -464,6 +467,7 @@ struct IOSCrazyAllDocsStackView: View {
                 dynamicIslandSplit = nil
             }
         }
+        .modifier(IOSDocumentCardSource(id: doc.id, scope: cardScope))
         .contentShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
         .onTapGesture {
             if isSelecting {
@@ -491,7 +495,7 @@ struct IOSCrazyAllDocsStackView: View {
         .simultaneousGesture(
             MagnifyGesture(minimumScaleDelta: 0.012)
                 .onChanged { value in
-                    guard !isSelecting, isLaunchingDocId == nil, !isPinchingToOverview else { return }
+                    guard !isSelecting, !isPinchingToOverview else { return }
                     let mag = value.magnification
                     guard mag > 1.008 else { return }
                     let progress = CrazyAccordionPinchPhysics.pinchOutProgress(for: mag)
@@ -579,25 +583,15 @@ struct IOSCrazyAllDocsStackView: View {
             }
         }
         .animation(.spring(response: 0.40, dampingFraction: 0.84), value: focusedDocId)
-        .animation(.spring(response: 0.30, dampingFraction: 0.86), value: isLaunchingDocId)
     }
 
     private func launchDocumentWithAccordionZoom(_ doc: RoweDocument) {
-        guard isLaunchingDocId == nil else { return }
+        guard !isTrashMode else { pinchingDocId = nil; pinchProgress = 0; return }
         IOSHaptics.shared.snap()
-        focusedDocId = doc.id
-        withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
-            isLaunchingDocId = doc.id
-            pinchingDocId = nil
-            pinchProgress = 1.0
-        }
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 190_000_000)
-            onOpenDoc(doc.id)
-            try? await Task.sleep(nanoseconds: 250_000_000)
-            isLaunchingDocId = nil
-            pinchProgress = 0
-        }
+        // Keep a live pinch pose until UIKit has captured its real source.
+        if let cardLink {
+            cardLink.open(doc.id, scope: cardScope, eligible: !doc.isLocked) { onOpenDoc(doc.id) }
+        } else { onOpenDoc(doc.id) }
     }
 
     /// Left/right mini-pill fragments flanking the Dynamic Island as the topmost card scrolls past it.
@@ -1119,14 +1113,14 @@ struct IOSCrazyHomeSectionsStackView: View {
     @State private var focusedSectionId: String? = nil
     @State private var pinchingSectionId: String? = nil
     @State private var pinchProgress: CGFloat = 0
-    @State private var launchingSectionId: String? = nil
     @State private var dynamicIslandSplit: (title: String, progress: CGFloat, tintHex: String)? = nil
     @State private var lastFocusHapticId: String? = nil
     @State private var accordionSpread: CGFloat = 1.0
     @GestureState private var isPinchGestureActive: Bool = false
 
     private var isDark: Bool { colorScheme == .dark }
-    private var reduceMotion: Bool { store.settings.reduceAnimations }
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    private var reduceMotion: Bool { systemReduceMotion || store.settings.reduceAnimations }
 
     private var resolvedAccent: Color {
         Color(hex: store.settings.accentColor.resolvedHex(isDark: isDark))
@@ -1154,11 +1148,10 @@ struct IOSCrazyHomeSectionsStackView: View {
     }
 
     private var activeZoomId: String? {
-        launchingSectionId ?? pinchingSectionId
+        pinchingSectionId
     }
 
     private var activeZoomProgress: CGFloat {
-        if launchingSectionId != nil { return 1.0 }
         return pinchProgress
     }
 
@@ -1227,7 +1220,7 @@ struct IOSCrazyHomeSectionsStackView: View {
         .onChange(of: isPinchGestureActive) { wasActive, nowActive in
             guard wasActive && !nowActive else { return }
             DispatchQueue.main.async {
-                if let activeId = pinchingSectionId, launchingSectionId == nil {
+                if let activeId = pinchingSectionId, true {
                     let shouldOpen = pinchProgress >= 0.42
                     lastFocusHapticId = nil
                     if shouldOpen, let item = sections.first(where: { $0.id == activeId }) {
@@ -1348,6 +1341,7 @@ struct IOSCrazyHomeSectionsStackView: View {
         zoomDirection: CGFloat,
         scrollProxy: ScrollViewProxy
     ) -> some View {
+        let edgeMotionReduced = reduceMotion
         let zoom = activeZoomProgress
         let isOtherDuringZoom = activeZoomId != nil && !isZoomTarget
         let cardHeight = baseHeight(for: tier)
@@ -1394,11 +1388,7 @@ struct IOSCrazyHomeSectionsStackView: View {
                     lineWidth: 0.85
                 )
         )
-        .scaleEffect(
-            x: isZoomTarget ? (1.0 + zoom * 0.08) : 1.0,
-            y: isZoomTarget ? (1.0 + zoom * 0.42) : (isOtherDuringZoom ? max(0.90, 1.0 - zoom * 0.08) : 1.0),
-            anchor: .center
-        )
+        .scaleEffect(reduceMotion ? 1 : (isZoomTarget ? 1 + zoom * 0.055 : 1))
         .offset(y: bloomOffsetY + (isOtherDuringZoom ? zoomDirection * zoom * 68 : 0))
         .opacity(isOtherDuringZoom ? max(0.16, 1.0 - zoom * 0.78) : 1.0)
         .zIndex(isZoomTarget ? 100 : Double(50 - min(index, 49)))
@@ -1406,13 +1396,13 @@ struct IOSCrazyHomeSectionsStackView: View {
             let frame = proxy.frame(in: .named("crazySectionsScroll"))
             let topEdgeRatio = min(max((46 - frame.minY) / 76, 0), 1)
             let topScaleX = 1.0 - topEdgeRatio * 0.09
-            let topScaleY = 1.0 - topEdgeRatio * 0.14
+
             let topOpacity = 1.0 - topEdgeRatio * 0.55
             let bottomDist = frame.maxY - viewportHeight
             let bottomRatio = min(max(bottomDist / 160, 0), 1)
             let bottomScaleX = 1.0 - bottomRatio * 0.04
             return content
-                .scaleEffect(x: topScaleX * bottomScaleX, y: topScaleY, anchor: .top)
+                .scaleEffect(edgeMotionReduced ? 1 : topScaleX * bottomScaleX, anchor: .top)
                 .opacity(topOpacity)
         }
         .onGeometryChange(for: CGFloat.self) { proxy in
@@ -1447,7 +1437,6 @@ struct IOSCrazyHomeSectionsStackView: View {
                     state = true
                 }
                 .onChanged { value in
-                    guard launchingSectionId == nil else { return }
                     let mag = value.magnification
                     guard mag > 1.008 else { return }
                     let progress = CrazyAccordionPinchPhysics.pinchOutProgress(for: mag)
@@ -1506,25 +1495,13 @@ struct IOSCrazyHomeSectionsStackView: View {
             }
         }
         .animation(.spring(response: 0.40, dampingFraction: 0.84), value: focusedSectionId)
-        .animation(.spring(response: 0.30, dampingFraction: 0.86), value: launchingSectionId)
     }
 
     private func launchSectionWithAccordionZoom(_ item: CrazyHomeSectionItem) {
-        guard launchingSectionId == nil else { return }
         IOSHaptics.shared.snap()
-        focusedSectionId = item.id
-        withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
-            launchingSectionId = item.id
-            pinchingSectionId = nil
-            pinchProgress = 1.0
-        }
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 165_000_000)
-            onSelectSection(item)
-            try? await Task.sleep(nanoseconds: 220_000_000)
-            launchingSectionId = nil
-            pinchProgress = 0
-        }
+        pinchingSectionId = nil
+        pinchProgress = 0
+        onSelectSection(item)
     }
 
     private func dynamicIslandSplitOverlay(title: String, progress: CGFloat) -> some View {

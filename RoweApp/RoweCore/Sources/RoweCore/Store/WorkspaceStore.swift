@@ -208,9 +208,16 @@ public final class WorkspaceStore {
 
     // Auth & Coalesced Delta Cloud Sync
     public static let defaultServerURL = "https://rowe.traverses.dpdns.org"
-    public var serverURL: String = WorkspaceStore.defaultServerURL
+    /// Invalidates an in-flight capture even if an account or endpoint changes away and back.
+    public private(set) var voiceOwnerGeneration: UInt64 = 0
+    public var serverURL: String = WorkspaceStore.defaultServerURL {
+        didSet { if oldValue != serverURL { voiceOwnerGeneration &+= 1 } }
+    }
     public var authSession: AuthSession? {
         didSet {
+            if oldValue?.user.id != authSession?.user.id || oldValue?.serverURL != authSession?.serverURL {
+                voiceOwnerGeneration &+= 1
+            }
             if Self.achievementScope(oldValue) != Self.achievementScope(authSession) {
                 achievementSyncTask?.cancel()
                 latestAchievementUnlock = nil
@@ -3505,39 +3512,123 @@ public final class WorkspaceStore {
         schedulePersistence()
     }
 
-    public func reorderOrRescheduleTask(sourceBlockId: String, targetBlockId: String?, targetDay: Date) {
-        // Always locate the LIVE (non-tombstoned) block so repeated cross-day drags cut instead of copying
-        guard let sourceDocIdx = documents.firstIndex(where: { !$0.isTrashed && $0.blocks.contains(where: { $0.id == sourceBlockId && $0.deletedAt == nil }) }),
-              let sourceBlockIdx = documents[sourceDocIdx].blocks.firstIndex(where: { $0.id == sourceBlockId && $0.deletedAt == nil }) else {
-            return
-        }
+    /// Hover is advisory and never writes. Commit revalidates against the latest synced state.
+    public func canReorderOrRescheduleTask(sourceBlockId: String, targetBlockId: String?, targetDay: Date) -> Bool {
+        taskDropPlan(sourceBlockId: sourceBlockId, targetBlockId: targetBlockId, targetDay: targetDay) != nil
+    }
+
+    private struct CalendarTaskDropPlan {
+        let source: ResolvedTaskItem
+        let docIndex: Int
+        let day: Date
+        let rank: Double
+        let repairs: [(item: ResolvedTaskItem, rank: Double)]
+    }
+
+    private func taskDropPlan(sourceBlockId: String, targetBlockId: String?, targetDay: Date)
+        -> CalendarTaskDropPlan? {
+        guard !sourceBlockId.isEmpty, sourceBlockId != targetBlockId else { return nil }
 
         let cal = Calendar.current
         let normalizedDay = cal.startOfDay(for: targetDay)
-        let isToday = cal.isDateInToday(normalizedDay)
-        let dayPeers = allTasks().filter { item in
-            guard item.block.id != sourceBlockId else { return false }
-            if let sched = item.block.task?.scheduleDate {
-                return cal.isDate(sched, inSameDayAs: normalizedDay)
+        let today = cal.startOfDay(for: Date())
+        let tasks = allTasks()
+        guard let source = tasks.first(where: { $0.block.id == sourceBlockId }),
+              let sourceDocIdx = documentIndex(for: source.documentId) else { return nil }
+        // Work in the same visible partition as the day lists. Hidden completed or pinned
+        // rows between two pending tasks must not turn a visually unchanged drop into a save.
+        let pinned = source.block.task?.isEffectivelyPinned(on: normalizedDay) ?? false
+        let pending = (source.block.task?.state ?? .pending) == .pending
+        let peers = tasks.filter { item in
+            let isPending = (item.block.task?.state ?? .pending) == .pending
+            guard isPending == pending, (item.block.task?.isEffectivelyPinned(on: normalizedDay) ?? false) == pinned
+            else { return false }
+            let scheduled = item.block.task?.scheduleDate.map { cal.startOfDay(for: $0) } ?? today
+            let displayedDay = isPending ? max(scheduled, today) : scheduled
+            return displayedDay == normalizedDay
+        }
+        let sourceIndex = peers.firstIndex { $0.block.id == sourceBlockId }
+        let dayPeers = peers.filter { $0.block.id != sourceBlockId }
+        let insertion: Int
+        if let targetBlockId {
+            // Never turn a deleted target, or a drop into another group, into an append.
+            guard let index = dayPeers.firstIndex(where: { $0.block.id == targetBlockId }) else { return nil }
+            insertion = index
+        } else {
+            insertion = dayPeers.endIndex
+        }
+        guard sourceIndex != insertion else { return nil }
+
+        let rank: Double
+        var repairs: [(item: ResolvedTaskItem, rank: Double)] = []
+        if insertion == dayPeers.endIndex {
+            rank = dayPeers.last.map { $0.block.effectiveSortOrder + 1024 } ?? Date().timeIntervalSince1970
+        } else if insertion == 0 {
+            rank = dayPeers[0].block.effectiveSortOrder - 1024
+        } else {
+            let left = dayPeers[insertion - 1].block.effectiveSortOrder
+            // Equal ranks from offline clients or exhausted fractional precision need space.
+            // Spread only the smallest run to the right, keeping all IDs and visual order.
+            // Match the canonical order comparator's tolerance, not merely Double equality.
+            var end = insertion
+            var step: Double = 1024
+            while end < dayPeers.count {
+                let right = dayPeers[end].block.effectiveSortOrder
+                step = (right - left) / Double(end - insertion + 2)
+                let lastMoved = left + step * Double(end - insertion + 1)
+                if step.isFinite, left + step - left > 1e-9, right - lastMoved > 1e-9 { break }
+                end += 1
             }
-            return isToday
+            if end == dayPeers.count { step = max(1024, left.ulp * 4) }
+            rank = left + step
+            for i in insertion..<end {
+                let newRank = left + step * Double(i - insertion + 2)
+                guard newRank.isFinite else { return nil }
+                repairs.append((dayPeers[i], newRank))
+            }
+        }
+        guard rank.isFinite else { return nil }
+        return CalendarTaskDropPlan(source: source, docIndex: sourceDocIdx, day: normalizedDay, rank: rank, repairs: repairs)
+
+    }
+
+    /// True only when a drop changed the order or the day. UI feedback follows this result.
+    /// A missing/deleted row is not the same operation as dropping at the end of a day.
+    @discardableResult
+    public func reorderOrRescheduleTask(sourceBlockId: String, targetBlockId: String?, targetDay: Date) -> Bool {
+        guard let plan = taskDropPlan(sourceBlockId: sourceBlockId, targetBlockId: targetBlockId, targetDay: targetDay)
+        else { return false }
+        let (source, sourceDocIdx, normalizedDay, newSortOrder) = (plan.source, plan.docIndex, plan.day, plan.rank)
+        let sourceIndex = documents[sourceDocIdx].blocks.firstIndex { $0.id == sourceBlockId && $0.isTask }
+        if sourceIndex == nil && documents[sourceDocIdx].isHiddenTaskDocument { return false }
+        if !plan.repairs.isEmpty {
+            // Stage every touched block before publishing any change. One save per repaired document,
+            // no completion/reschedule feedback for the stationary neighbours.
+            var repairsByDoc: [Int: [Block]] = [:]
+            for repair in plan.repairs {
+                guard let index = documentIndex(for: repair.item.documentId) else { return false }
+                var blocks = repairsByDoc.removeValue(forKey: index) ?? documents[index].blocks
+                guard Self.mutateBlockRecursive(in: &blocks, id: repair.item.block.id, { $0.sortOrder = repair.rank })
+                else { return false }
+                repairsByDoc[index] = blocks
+            }
+            for (index, blocks) in repairsByDoc {
+                documents[index].blocks = blocks
+                documents[index].updatedAt = max(Date(), documents[index].updatedAt.addingTimeInterval(0.005))
+                persistAndReindex(documents[index], fastSync: true)
+            }
         }
 
-        // Compute fractional CRDT sortOrder midpoint so reordering syncs identically across devices
-        let newSortOrder: Double
-        if let targetBlockId, sourceBlockId != targetBlockId,
-           let tIdx = dayPeers.firstIndex(where: { $0.block.id == targetBlockId }) {
-            if tIdx == 0 {
-                newSortOrder = dayPeers[0].block.effectiveSortOrder - 1024.0
-            } else {
-                let prevOrder = dayPeers[tIdx - 1].block.effectiveSortOrder
-                let nextOrder = dayPeers[tIdx].block.effectiveSortOrder
-                newSortOrder = (prevOrder + nextOrder) / 2.0
+        guard let sourceBlockIdx = sourceIndex else {
+            // Inline nested document tasks keep their hierarchy; only their calendar rank/day changes.
+            guard !documents[sourceDocIdx].isHiddenTaskDocument else { return false }
+            updateBlock(in: source.documentId, blockId: sourceBlockId) { block in
+                var metadata = block.task ?? TaskMetadata(isInbox: false)
+                metadata.scheduleDate = normalizedDay
+                block.task = metadata
+                block.sortOrder = newSortOrder
             }
-        } else if let lastPeer = dayPeers.last {
-            newSortOrder = lastPeer.block.effectiveSortOrder + 1024.0
-        } else {
-            newSortOrder = Date().timeIntervalSince1970
+            return true
         }
 
         let now = Date()
@@ -3548,7 +3639,7 @@ public final class WorkspaceStore {
                 let title = sourceDoc.blocks[sourceBlockIdx].content
                 moveTaskBlock(blockId: sourceBlockId, fromDocId: sourceDoc.id, toDay: normalizedDay, newSortOrder: newSortOrder)
                 onTaskMutatedForLiveSync?(title.isEmpty ? "Task rescheduled" : title)
-                return
+                return true
             }
         }
 
@@ -3557,7 +3648,7 @@ public final class WorkspaceStore {
         meta.scheduleDate = normalizedDay
         block.task = meta
         block.sortOrder = newSortOrder
-        block.updatedAt = now
+        block.updatedAt = max(now, block.updatedAt.addingTimeInterval(0.005))
         documents[sourceDocIdx].blocks[sourceBlockIdx] = block
 
         if documents[sourceDocIdx].isHiddenTaskDocument {
@@ -3565,12 +3656,14 @@ public final class WorkspaceStore {
         } else if let targetBlockId, sourceBlockId != targetBlockId,
                   let targetBlockIdx = documents[sourceDocIdx].blocks.firstIndex(where: { $0.id == targetBlockId }) {
             let moved = documents[sourceDocIdx].blocks.remove(at: sourceBlockIdx)
-            documents[sourceDocIdx].blocks.insert(moved, at: min(targetBlockIdx, documents[sourceDocIdx].blocks.count))
+            let destination = targetBlockIdx - (sourceBlockIdx < targetBlockIdx ? 1 : 0)
+            documents[sourceDocIdx].blocks.insert(moved, at: destination)
         }
 
-        documents[sourceDocIdx].updatedAt = now
+        documents[sourceDocIdx].updatedAt = max(now, block.updatedAt)
         persistAndReindex(documents[sourceDocIdx], fastSync: true)
         onTaskMutatedForLiveSync?(block.content.isEmpty ? "Task rescheduled" : block.content)
+        return true
     }
 
     public func toggleSidebarSection(_ type: SidebarSectionType) {

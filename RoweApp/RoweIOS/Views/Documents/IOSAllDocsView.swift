@@ -32,6 +32,15 @@ private struct ConditionalDraggableModifier: ViewModifier {
 }
 
 struct IOSAllDocsView: View {
+    @Environment(\.documentCardLink) private var cardLink
+    @State private var listSourceScope = UUID()
+    @State private var gridSourceScope = UUID()
+    @State private var waterfallSourceScope = UUID()
+    private var cardScope: UUID {
+        switch displayStyle { case .list: listSourceScope; case .grid: gridSourceScope; case .waterfall: waterfallSourceScope }
+    }
+    @State private var layoutGeometry = IOSDocumentLayoutGeometry()
+    @State private var layoutAnchorY: CGFloat = 0
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @Bindable var store: WorkspaceStore
@@ -41,6 +50,14 @@ struct IOSAllDocsView: View {
     let zoomNamespace: Namespace.ID
     let initialSearchText: String
     var onOpenDoc: (String) -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Namespace private var layoutNamespace
+    @State private var visibleByStyle: [String: Set<String>] = [:]
+    @State private var layoutFocus: String?
+    @State private var visibleFocus: String?
+    @State private var lastOpened: String?
+    private var reduced: Bool { systemReduceMotion || store.settings.reduceAnimations }
 
     @State private var searchText: String
     @State private var isSelecting: Bool = false
@@ -316,6 +333,8 @@ struct IOSAllDocsView: View {
     }
 
     private func docsScrollContent(docs: [RoweDocument], isSearching: Bool) -> some View {
+        let style = displayStyle.rawValue
+        return ScrollViewReader { reader in
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 CollapsingHeader(
@@ -394,12 +413,26 @@ struct IOSAllDocsView: View {
                                             listRow(doc, in: docs)
                                             Divider().opacity(0.2).padding(.leading, 18)
                                         }
+                                        .id(doc.id)
+                                        .modifier(IOSFrontDocumentPosition(id: doc.id, focused: layoutFocus ?? visibleFocus, geometry: layoutGeometry))
+                                        .onScrollVisibilityChange(threshold: 0.15) { visible in
+                                            if visible { visibleByStyle[style, default: []].insert(doc.id) }
+                                            else { visibleByStyle[style]?.remove(doc.id) }
+                                        }
+                                        .transition(.identity)
                                     }
                                 }
                             case .grid:
                                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 16) {
                                     ForEach(sectionDocs) { doc in
                                         gridCard(doc, in: docs, height: 184)
+                                        .id(doc.id)
+                                        .modifier(IOSFrontDocumentPosition(id: doc.id, focused: layoutFocus ?? visibleFocus, geometry: layoutGeometry))
+                                        .onScrollVisibilityChange(threshold: 0.15) { visible in
+                                            if visible { visibleByStyle[style, default: []].insert(doc.id) }
+                                            else { visibleByStyle[style]?.remove(doc.id) }
+                                        }
+                                        .transition(.identity)
                                     }
                                 }
                                 .padding(.horizontal, 18)
@@ -407,6 +440,13 @@ struct IOSAllDocsView: View {
                                 LazyVStack(spacing: 16) {
                                     ForEach(sectionDocs) { doc in
                                         gridCard(doc, in: docs, height: 220)
+                                        .id(doc.id)
+                                        .modifier(IOSFrontDocumentPosition(id: doc.id, focused: layoutFocus ?? visibleFocus, geometry: layoutGeometry))
+                                        .onScrollVisibilityChange(threshold: 0.15) { visible in
+                                            if visible { visibleByStyle[style, default: []].insert(doc.id) }
+                                            else { visibleByStyle[style]?.remove(doc.id) }
+                                        }
+                                        .transition(.identity)
                                     }
                                 }
                                 .padding(.horizontal, 18)
@@ -415,10 +455,22 @@ struct IOSAllDocsView: View {
                     }
                 }
             }
-            .animation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations), value: displayStyle)
             .animation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations), value: isSelecting)
             .padding(.top, 6)
             .padding(.bottom, 100)
+        }
+        .coordinateSpace(name: "documentLibraryViewport")
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { layoutGeometry.viewport = CGRect(origin: .zero, size: $0) }
+        .onChange(of: displayStyle) { _, _ in
+            guard let id = layoutFocus else { return }
+            var t = Transaction()
+            t.disablesAnimations = true
+            withTransaction(t) { reader.scrollTo(id, anchor: UnitPoint(x: 0.5, y: layoutAnchorY)) }
+        }
+        .onScrollPhaseChange { _, phase in if phase == .interacting { layoutFocus = nil } }
+        .onChange(of: visibleByStyle[style]) { _, ids in
+            visibleFocus = DocumentCardTrip.anchor(ordered: docs.map(\.id), visible: ids ?? [], selected: selectedIds, recent: lastOpened)
+        }
         }
     }
 
@@ -457,9 +509,14 @@ struct IOSAllDocsView: View {
                         case .list: "list"
                         case .grid: "grid"
                         }
-                        store.updateSettings {
-                            $0.crazyAllDocsView = false
-                            $0.allDocsViewStyleRaw = rawValue
+                        layoutFocus = visibleFocus
+                        let oldFrame = layoutGeometry.id == layoutFocus ? layoutGeometry.frame : nil
+                        layoutAnchorY = DocumentCardTrip.viewportAnchor(item: oldFrame, viewport: layoutGeometry.viewport)
+                        withAnimation(reduced ? nil : .spring(duration: 0.32, bounce: 0.09)) {
+                            store.updateSettings {
+                                $0.crazyAllDocsView = false
+                                $0.allDocsViewStyleRaw = rawValue
+                            }
                         }
                     } label: {
                         Label(style.rawValue, systemImage: (!store.settings.crazyAllDocsView && displayStyle == style) ? "checkmark" : style.icon)
@@ -652,7 +709,9 @@ struct IOSAllDocsView: View {
         if isSelecting {
             if selectedIds.contains(doc.id) { selectedIds.remove(doc.id) } else { selectedIds.insert(doc.id) }
         } else if !isTrashMode {
-            onOpenDoc(doc.id)
+            lastOpened = doc.id
+            if let cardLink { cardLink.open(doc.id, scope: cardScope, eligible: !doc.isLocked) { onOpenDoc(doc.id) } }
+            else { onOpenDoc(doc.id) }
         } else {
             isSelecting = true
             selectedIds.insert(doc.id)
@@ -688,6 +747,21 @@ struct IOSAllDocsView: View {
         return true
     }
 
+    private func layoutThumbnail(_ doc: RoweDocument) -> some View {
+        ZStack {
+            if let name = doc.style.coverImageName, !doc.isLocked {
+                IOSCoverArtwork(artworkName: name)
+            } else {
+                RoundedRectangle(cornerRadius: 4).fill(Color.primary.opacity(0.08))
+                RoweIcon(doc.isLocked ? "lock.fill" : "doc.text", size: 12)
+            }
+        }
+        .frame(width: 23, height: 27)
+        .clipShape(RoundedRectangle(cornerRadius: 4))
+        .modifier(DocumentLayoutFocus(id: doc.id, focused: layoutFocus ?? visibleFocus, namespace: layoutNamespace, reduced: reduced))
+        .accessibilityHidden(true)
+    }
+
     private func gridCard(_ doc: RoweDocument, in docs: [RoweDocument], height: CGFloat) -> some View {
         let surface = doc.style.documentColorHex.map(Color.init(hex:)) ?? (colorScheme == .dark ? Color(hex: "#1E1F24") : .white)
         let ink = doc.style.textColorHex.map(Color.init(hex:)) ?? (colorScheme == .dark ? Color(hex: "#F2F3F5") : Color(hex: "#1C1E22"))
@@ -706,6 +780,7 @@ struct IOSAllDocsView: View {
 
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 5) {
+                            layoutThumbnail(doc)
                             if doc.isLocked {
                                 RoweIcon("lock.fill", size: 12)
                                     .foregroundStyle(.orange)
@@ -777,7 +852,7 @@ struct IOSAllDocsView: View {
             }
         }
         .buttonStyle(RowePressScaleStyle())
-        .matchedTransitionSource(id: "doc-\(doc.id)", in: zoomNamespace)
+        .modifier(IOSDocumentCardSource(id: doc.id, scope: cardScope))
         .modifier(ConditionalDraggableModifier(enabled: !isTrashMode && (sortOrder == .manual || isSelecting), payload: dragPayload(for: doc.id, in: docs)))
         .dropDestination(for: String.self) { items, _ in
             handleDocDrop(items: items, onto: doc, in: docs)
@@ -905,6 +980,7 @@ struct IOSAllDocsView: View {
                     RoweIcon(isPicked ? "checkmark.circle.fill" : "circle", size: 20)
                         .foregroundStyle(isPicked ? Color.accentColor : .secondary)
                 }
+                layoutThumbnail(doc)
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 5) {
                         if doc.isLocked {
@@ -946,7 +1022,7 @@ struct IOSAllDocsView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .matchedTransitionSource(id: "doc-\(doc.id)", in: zoomNamespace)
+        .modifier(IOSDocumentCardSource(id: doc.id, scope: cardScope))
         .modifier(ConditionalDraggableModifier(enabled: !isTrashMode && (sortOrder == .manual || isSelecting), payload: dragPayload(for: doc.id, in: docs)))
         .dropDestination(for: String.self) { items, _ in
             handleDocDrop(items: items, onto: doc, in: docs)
@@ -954,5 +1030,26 @@ struct IOSAllDocsView: View {
             dropTargetDocId = targeted ? doc.id : (dropTargetDocId == doc.id ? nil : dropTargetDocId)
         }
         .contextMenu { documentContextMenu(doc, in: docs) }
+    }
+}
+
+@MainActor private final class IOSDocumentLayoutGeometry {
+    var viewport: CGRect?
+    var id: String?
+    var frame: CGRect?
+}
+
+private struct IOSFrontDocumentPosition: ViewModifier {
+    let id: String
+    let focused: String?
+    let geometry: IOSDocumentLayoutGeometry
+    func body(content: Content) -> some View {
+        // Recording only one tile does not publish a scroll offset to the hierarchy.
+        let track = id == focused
+        content.onGeometryChange(for: CGRect?.self) { proxy in
+            track ? proxy.frame(in: .named("documentLibraryViewport")) : nil
+        } action: { rect in
+            if let rect { geometry.id = id; geometry.frame = rect }
+        }
     }
 }

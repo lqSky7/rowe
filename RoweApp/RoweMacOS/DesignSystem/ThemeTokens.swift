@@ -1,6 +1,25 @@
 import SwiftUI
 import RoweCore
 
+private struct RoweAppReduceMotionKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var roweAppReduceMotion: Bool {
+        get { self[RoweAppReduceMotionKey.self] }
+        set { self[RoweAppReduceMotionKey.self] = newValue }
+    }
+}
+
+/// Observe both switches live without persisting the OS preference as an app setting.
+@propertyWrapper
+struct RoweMacReducedMotion: DynamicProperty {
+    @Environment(\.accessibilityReduceMotion) private var system
+    @Environment(\.roweAppReduceMotion) private var app
+    var wrappedValue: Bool { app || system }
+}
+
 enum CraftTheme {
     // Recovered PageStyles/default.css metrics (Spec 06)
     static let bodyFontSize: CGFloat = 15
@@ -78,6 +97,7 @@ extension AnyTransition {
 
 /// Subtle tactile spring press feedback for glass buttons & interactive pills.
 struct RowePressScaleButtonStyle: ButtonStyle {
+    @RoweMacReducedMotion private var reduceMotion
     let pressedScale: CGFloat
 
     init(pressedScale: CGFloat = 0.93) {
@@ -86,92 +106,34 @@ struct RowePressScaleButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? pressedScale : 1.0)
-            .animation(.spring(response: 0.2, dampingFraction: 0.72), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? pressedScale : 1.0)
+            .opacity(configuration.isPressed && reduceMotion ? 0.76 : 1)
+            .animation(reduceMotion ? nil : .spring(response: 0.2, dampingFraction: 0.72), value: configuration.isPressed)
     }
 }
 
-/// Text with a typographically exact sweeping strikethrough animation across 1 or multiple lines.
+/// Native glyph layout shared by the iOS and macOS task lists.
 struct AnimatedStrikethroughText: View {
     let text: String
     let isStruck: Bool
+    let strikeColor: Color
     let font: Font
     let lineLimit: Int?
     let reduceMotion: Bool
 
-    @State private var strikeProgress: Double = 0
-    @State private var sweepTask: Task<Void, Never>?
-
-    init(
-        _ text: String,
-        isStruck: Bool,
-        font: Font = .system(size: 13.5),
-        lineLimit: Int? = 1,
-        reduceMotion: Bool = false
-    ) {
+    init(_ text: String, isStruck: Bool, strikeColor: Color = .secondary,
+         font: Font = .system(size: 13.5), lineLimit: Int? = 1, reduceMotion: Bool = false) {
         self.text = text
         self.isStruck = isStruck
+        self.strikeColor = strikeColor
         self.font = font
         self.lineLimit = lineLimit
         self.reduceMotion = reduceMotion
-        _strikeProgress = State(initialValue: isStruck ? 1.0 : 0.0)
-    }
-
-    private var renderedAttributed: AttributedString {
-        var attributed = AttributedString(text)
-        let total = text.count
-        guard total > 0, strikeProgress > 0 else { return attributed }
-        let struckChars = min(total, max(0, Int((Double(total) * strikeProgress).rounded())))
-        guard struckChars > 0 else { return attributed }
-        let start = attributed.startIndex
-        let end = attributed.index(start, offsetByCharacters: struckChars)
-        attributed[start..<end].strikethroughStyle = .single
-        return attributed
     }
 
     var body: some View {
-        Text(renderedAttributed)
-            .font(font)
-            .foregroundStyle(isStruck ? .secondary : .primary)
-            .opacity(isStruck ? 0.56 : 1.0)
-            .lineLimit(lineLimit)
-            .truncationMode(.tail)
-            .contentTransition(.interpolate)
-            .animation(
-                reduceMotion ? .easeInOut(duration: 0.1) : .easeOut(duration: 0.22),
-                value: isStruck
-            )
-            .animation(
-                reduceMotion ? .easeInOut(duration: 0.12) : .spring(response: 0.34, dampingFraction: 0.84),
-                value: text
-            )
-            .onChange(of: isStruck) { _, newValue in
-                runSweep(to: newValue ? 1.0 : 0.0)
-            }
-            .onDisappear {
-                sweepTask?.cancel()
-            }
-    }
-
-    private func runSweep(to target: Double) {
-        sweepTask?.cancel()
-        if reduceMotion || text.isEmpty {
-            strikeProgress = target
-            return
-        }
-        let start = strikeProgress
-        let steps = 14
-        let stepNs: UInt64 = 15_000_000 // ~210ms total smooth ease-out sweep
-        sweepTask = Task { @MainActor in
-            for step in 1...steps {
-                try? await Task.sleep(nanoseconds: stepNs)
-                guard !Task.isCancelled else { return }
-                let t = Double(step) / Double(steps)
-                let eased = 1.0 - pow(1.0 - t, 3.0)
-                strikeProgress = start + (target - start) * eased
-            }
-            strikeProgress = target
-        }
+        RoweStruckTitle(text: text, isStruck: isStruck, strikeColor: strikeColor,
+                        font: font, lineLimit: lineLimit, appReduced: reduceMotion)
     }
 }
 

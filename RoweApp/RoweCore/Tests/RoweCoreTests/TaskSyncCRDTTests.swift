@@ -144,6 +144,92 @@ struct TaskSyncCRDTTests {
         #expect(td1.first?.deletedAt != nil)
     }
 
+    @Test("A same-row, unchanged, missing or stale drop never writes and never notifies live sync")
+    @MainActor
+    func taskDropNoOpIsSilent() {
+        let store = WorkspaceStore(directoryURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        let cal = Calendar.current
+        let day = cal.date(byAdding: .day, value: 40, to: cal.startOfDay(for: Date()))!
+        let next = cal.date(byAdding: .day, value: 1, to: day)!
+        let a = store.addInboxTask(title: "1", scheduleDate: day).block.id
+        let b = store.addInboxTask(title: "2", scheduleDate: day).block.id
+        let c = store.addInboxTask(title: "3", scheduleDate: day).block.id
+        let elsewhere = store.addInboxTask(title: "Other day", scheduleDate: next).block.id
+        var feedback: [String] = []
+        store.onTaskMutatedForLiveSync = { feedback.append($0) }
+        let before = store.documents
+        for (source, target) in [(b, b as String?), (a, b), (c, nil), (a, "missing"), ("missing", b), (a, elsewhere)] {
+            #expect(!store.canReorderOrRescheduleTask(sourceBlockId: source, targetBlockId: target, targetDay: day))
+            #expect(!store.reorderOrRescheduleTask(sourceBlockId: source, targetBlockId: target, targetDay: day))
+        }
+        #expect(store.documents == before)
+        #expect(feedback.isEmpty)
+    }
+
+    @Test("A hidden finished row is not an insertion slot in the pending list")
+    @MainActor
+    func calendarDropUsesVisiblePartition() {
+        let store = WorkspaceStore(directoryURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        let day = Calendar.current.date(byAdding: .day, value: 40, to: Calendar.current.startOfDay(for: Date()))!
+        let a = store.addInboxTask(title: "Pending 1", scheduleDate: day)
+        let hidden = store.addInboxTask(title: "Finished", scheduleDate: day)
+        let c = store.addInboxTask(title: "Pending 2", scheduleDate: day)
+        store.setTaskState(docId: hidden.documentId, blockId: hidden.block.id, state: .completed)
+        let baseline = store.documents
+        #expect(!store.reorderOrRescheduleTask(sourceBlockId: a.block.id, targetBlockId: c.block.id, targetDay: day))
+        #expect(!store.reorderOrRescheduleTask(sourceBlockId: a.block.id, targetBlockId: hidden.block.id, targetDay: day))
+        #expect(store.documents == baseline)
+    }
+
+    @Test("Concurrent equal ranks can still accept an exact insertion, without reordering neighbours")
+    @MainActor
+    func taskDropRepairsOnlyCrowdedRanks() {
+        let store = WorkspaceStore(directoryURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        let day = Calendar.current.date(byAdding: .day, value: 40, to: Calendar.current.startOfDay(for: Date()))!
+        let one = store.addInboxTask(title: "One", scheduleDate: day)
+        let two = store.addInboxTask(title: "Two", scheduleDate: day)
+        let moving = store.addInboxTask(title: "Move", scheduleDate: day)
+        for id in [one.block.id, two.block.id] { store.updateBlock(in: one.documentId, blockId: id) { $0.sortOrder = 10 } }
+        store.updateBlock(in: one.documentId, blockId: moving.block.id) { $0.sortOrder = 100 }
+        let tied = [one.block.id, two.block.id].sorted()
+        var calls = 0
+        store.onTaskMutatedForLiveSync = { _ in calls += 1 }
+        #expect(store.reorderOrRescheduleTask(sourceBlockId: moving.block.id, targetBlockId: tied[1], targetDay: day))
+        #expect(store.allTasks().filter { $0.documentId == one.documentId }.map(\.block.id) == [tied[0], moving.block.id, tied[1]])
+        #expect(calls == 1)
+    }
+
+    @Test("Hover is read-only; row and end-of-day commit exactly once, keeping stable IDs")
+    @MainActor
+    func taskDropReversesAndCommitsOnce() {
+        let store = WorkspaceStore(directoryURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        let cal = Calendar.current
+        let day = cal.date(byAdding: .day, value: 40, to: cal.startOfDay(for: Date()))!
+        let next = cal.date(byAdding: .day, value: 1, to: day)!
+        let a = store.addInboxTask(title: "1", scheduleDate: day).block.id
+        let b = store.addInboxTask(title: "2", scheduleDate: day).block.id
+        let c = store.addInboxTask(title: "3", scheduleDate: day).block.id
+        let dayID = WorkspaceStore.taskDayDocumentId(for: day), nextID = WorkspaceStore.taskDayDocumentId(for: next)
+        func order(_ document: String) -> [String] { store.allTasks().filter { $0.documentId == document }.map(\.block.id) }
+        var calls = 0
+        store.onTaskMutatedForLiveSync = { _ in calls += 1 }
+        let original = store.documents
+        // An abandoned hover, including many callbacks, is read-only.
+        for _ in 0..<12 { #expect(store.canReorderOrRescheduleTask(sourceBlockId: c, targetBlockId: a, targetDay: day)) }
+        #expect(store.documents == original)
+        #expect(calls == 0)
+        #expect(store.reorderOrRescheduleTask(sourceBlockId: c, targetBlockId: a, targetDay: day))
+        #expect(order(dayID) == [c, a, b])
+        #expect(!store.reorderOrRescheduleTask(sourceBlockId: c, targetBlockId: a, targetDay: day))
+        #expect(store.reorderOrRescheduleTask(sourceBlockId: c, targetBlockId: nil, targetDay: day))
+        #expect(order(dayID) == [a, b, c])
+        #expect(store.reorderOrRescheduleTask(sourceBlockId: b, targetBlockId: nil, targetDay: next))
+        #expect(order(dayID) == [a, c])
+        #expect(order(nextID) == [b])
+        #expect(calls == 3)
+        #expect(store.documents.first { $0.id == dayID }?.blocks.first { $0.id == b }?.deletedAt != nil)
+    }
+
     @Test("Fractional drag-reorder syncs exact task order to another device")
     @MainActor
     func testFractionalReorderSyncsAcrossDevices() {
