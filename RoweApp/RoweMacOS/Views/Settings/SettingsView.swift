@@ -4,6 +4,7 @@ import RoweCore
 enum SettingsCategory: String, CaseIterable {
     case spaceSettings = "Space Settings"
     case stats = "Stats"
+    case achievements = "Achievements"
     case appearance = "Appearance & Sound"
     case focusPatterns = "Focus Patterns"
     case advanced = "Advanced"
@@ -16,6 +17,7 @@ enum SettingsCategory: String, CaseIterable {
         switch self {
         case .spaceSettings: "gearshape"
         case .stats: "chart.pie"
+        case .achievements: "rosette"
         case .appearance: "textformat"
         case .focusPatterns: "waveform.and.magnifyingglass"
         case .advanced: "slider.horizontal.3"
@@ -68,24 +70,30 @@ struct SettingsView: View {
                 .padding(.horizontal, 20)
                 .padding(.vertical, 14)
 
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 20) {
-                        switch selectedCategory {
-                        case .spaceSettings: spaceSettingsBody
-                        case .stats: statsBody
-                        case .appearance: appearanceBody
-                        case .focusPatterns: FocusPatternsSettingsView(store: store)
-                        case .advanced: advancedBody
-                        case .account: accountBody
-                        case .notifications: notificationsBody
-                        case .diagnostics: diagnosticsBody
-                        case .about: aboutBody
+                if selectedCategory == .achievements {
+                    RoweAchievementsDestination(store: store)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 20) {
+                            switch selectedCategory {
+                            case .spaceSettings: spaceSettingsBody
+                            case .stats: statsBody
+                            case .achievements: EmptyView() // Rendered in its own scroll container above.
+                            case .appearance: appearanceBody
+                            case .focusPatterns: FocusPatternsSettingsView(store: store)
+                            case .advanced: advancedBody
+                            case .account: accountBody
+                            case .notifications: notificationsBody
+                            case .diagnostics: diagnosticsBody
+                            case .about: aboutBody
+                            }
                         }
+                        .frame(maxWidth: 660, alignment: .leading)
+                        .padding(.horizontal, 36)
+                        .padding(.bottom, 40)
+                        .frame(maxWidth: .infinity)
                     }
-                    .frame(maxWidth: 660, alignment: .leading)
-                    .padding(.horizontal, 36)
-                    .padding(.bottom, 40)
-                    .frame(maxWidth: .infinity)
                 }
             }
         }
@@ -103,6 +111,9 @@ struct SettingsView: View {
                 VStack(spacing: 8) {
                     ZStack(alignment: .bottomTrailing) {
                         SpaceAvatarView(space: store.space, size: 68, cornerRadius: 16)
+                            .overlay(alignment: .topTrailing) {
+                                RoweWornAchievementMark(store: store).offset(x: 6, y: -4)
+                            }
                         Text(store.isSignedIn ? "Synced" : "Local")
                             .font(.system(size: 9.5, weight: .bold))
                             .foregroundStyle(.white)
@@ -119,6 +130,7 @@ struct SettingsView: View {
 
                 settingsGroupHeader("Space Settings")
                 settingsNavRow(.stats)
+                settingsNavRow(.achievements)
                 settingsNavRow(.spaceSettings)
 
                 settingsGroupHeader("General Settings")

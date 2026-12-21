@@ -269,6 +269,10 @@ struct CraftWindowShell: View {
                 }
             }
         }
+        .modifier(RoweAchievementUnlockNotice(store: store, enabled: !showOnboarding) {
+            store.selectedSettingsSectionId = SettingsCategory.achievements.rawValue
+            store.navigate(to: .settings)
+        })
         .onChange(of: store.settings.hasCompletedOnboarding) { _, completed in
             withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
                 showOnboarding = !completed
