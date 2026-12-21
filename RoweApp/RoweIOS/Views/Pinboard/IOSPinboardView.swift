@@ -14,6 +14,26 @@ enum PinMediaFilter: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+private extension WorkspaceStore {
+    /// Trash retains pin metadata for undo. Only a pin still on the board can be
+    /// opened or edited, including when a delete arrives from another device.
+    func boardPinForPresentation(id: String) -> RoweDocument? {
+        documents.first { $0.id == id && $0.isPinboardItem && !$0.isTrashed && $0.pinMetadata != nil }
+    }
+}
+
+/// Immutable for the lifetime of a presentation, including its interactive dismissal.
+private struct IOSPinPresentation: Identifiable {
+    let doc: RoweDocument
+    let fromCard: Bool
+    var id: String { doc.id }
+    var initialHeight: CGFloat {
+        guard let pin = doc.pinMetadata else { return 280 }
+        if !pin.attachments.isEmpty || pin.link?.previewImageBase64 != nil { return 480 }
+        return pin.link?.hasRichPreview == true ? 390 : 280
+    }
+}
+
 struct IOSPinboardView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Bindable var store: WorkspaceStore
@@ -26,8 +46,7 @@ struct IOSPinboardView: View {
     @State private var selectedFilter: PinMediaFilter = .all
     @State private var selectedTag: String? = nil
     @State private var searchText: String = ""
-    @State private var activeDetailPinId: String? = nil
-    @State private var detailSheetHeight: CGFloat = 340
+    @State private var presentedPin: IOSPinPresentation?
     @State private var recentlyDeletedPinIds: [String] = []
     @State private var exportShareText: String? = nil
 
@@ -152,9 +171,7 @@ struct IOSPinboardView: View {
                                             if isSelectingPins {
                                                 toggleSelection(doc.id)
                                             } else {
-                                                let hasHero = !pin.attachments.isEmpty || (pin.link?.previewImageBase64 != nil)
-                                                detailSheetHeight = hasHero ? 480 : (pin.link?.hasRichPreview == true ? 390 : 280)
-                                                activeDetailPinId = doc.id
+                                                presentedPin = IOSPinPresentation(doc: doc, fromCard: true)
                                             }
                                         },
                                         onSelectMultiple: {
@@ -178,7 +195,7 @@ struct IOSPinboardView: View {
                                         }
                                     )
                                     .equatable()
-                                    .sharedElementSource(id: "pin-hero-\(doc.id)", in: pinSharedNS)
+                                    .matchedTransitionSource(id: "pin-hero-\(doc.id)", in: pinSharedNS)
                                     .opacity(isInFlight ? 0 : 1)
                                     .modifier(ConditionalInFlightGeometryModifier(enabled: isInFlight) { rect in
                                         if rect.width > 40 && rect.height > 20 {
@@ -297,40 +314,33 @@ struct IOSPinboardView: View {
                 }
             }
         }
-        // Content-hugging sculptural detail sheet (zero wasted empty space!)
-        .sheet(isPresented: Binding(
-            get: { activeDetailPinId != nil },
-            set: { if !$0 { activeDetailPinId = nil } }
-        )) {
-            if let id = activeDetailPinId,
-               let doc = store.documents.first(where: { $0.id == id && $0.isPinboardItem }) {
-                IOSPinDetailSheet(
-                    store: store,
-                    doc: doc,
-                    resolvedAccent: resolvedAccent,
-                    onAccentForeground: onAccentForeground,
-                    sharedNamespace: pinSharedNS,
-                    onMeasuredHeight: { measured in
-                        let maxH = UIScreen.main.bounds.height * 0.86
-                        let clamped = min(max(measured, 230), maxH)
-                        if abs(clamped - detailSheetHeight) > 4 {
-                            detailSheetHeight = clamped
-                        }
-                    },
-                    onOpenConvertedDoc: { newDocId in
-                        activeDetailPinId = nil
-                        onOpenDoc(newDocId)
-                    },
-                    onDeleted: {
-                        activeDetailPinId = nil
-                        showUndoToast(for: [id])
-                    }
-                )
-                .presentationDetents([.height(detailSheetHeight), .large])
-                .presentationDragIndicator(.visible)
-                .presentationCornerRadius(32)
-                .presentationBackground(.ultraThinMaterial)
-            }
+        // Match the card to the *entire* presentation, not to a photo or a text field
+        // with unrelated bounds. UIKit owns both legs, including an interactive dismissal.
+        .sheet(item: $presentedPin) { route in
+            IOSPinDetailSheet(
+                store: store,
+                doc: route.doc,
+                resolvedAccent: resolvedAccent,
+                onAccentForeground: onAccentForeground,
+                onOpenConvertedDoc: { newDocId in
+                    presentedPin = nil
+                    onOpenDoc(newDocId)
+                },
+                onDeleted: {
+                    presentedPin = nil
+                    showUndoToast(for: [route.id])
+                }
+            )
+            .modifier(IOSConnectedPresentationZoom(
+                sourceID: route.fromCard ? "pin-hero-\(route.id)" : nil,
+                namespace: pinSharedNS, reduceMotion: store.settings.reduceAnimations
+            ))
+            // A measured-content detent changed during the zoom, producing a second
+            // jump. Pick one resting height before presenting. Large & scrolling remain.
+            .presentationDetents([.height(route.initialHeight), .large])
+            .presentationDragIndicator(.visible)
+            .presentationCornerRadius(32)
+            .presentationBackground(.ultraThinMaterial)
         }
         .sheet(isPresented: Binding(
             get: { exportShareText != nil },
@@ -344,9 +354,14 @@ struct IOSPinboardView: View {
         .onAppear {
             store.backfillIncompleteLinkPreviewsIfNeeded()
         }
+        .onChange(of: presentedPin.map { route in store.boardPinForPresentation(id: route.id) != nil }) { _, exists in
+            if exists == false { presentedPin = nil }
+        }
         .onChange(of: store.highlightedPinId) { _, newId in
             if let newId {
-                activeDetailPinId = newId
+                if let doc = store.boardPinForPresentation(id: newId) {
+                    presentedPin = IOSPinPresentation(doc: doc, fromCard: false)
+                }
                 store.highlightedPinId = nil
             }
         }
@@ -791,7 +806,7 @@ private struct ConditionalPinContextMenuModifier<MenuItems: View>: ViewModifier 
     }
 }
 
-private struct IOSPinMasonryCard: View, Equatable {
+struct IOSPinMasonryCard: View, Equatable {
     @Environment(\.colorScheme) private var colorScheme
     let doc: RoweDocument
     let pin: PinMetadata
@@ -1111,8 +1126,6 @@ private struct IOSPinDetailSheet: View {
     let doc: RoweDocument
     let resolvedAccent: Color
     let onAccentForeground: Color
-    let sharedNamespace: Namespace.ID
-    let onMeasuredHeight: (CGFloat) -> Void
     let onOpenConvertedDoc: (String) -> Void
     let onDeleted: () -> Void
 
@@ -1125,10 +1138,22 @@ private struct IOSPinDetailSheet: View {
     @State private var ocrState: PinOCRCopyState = .idle
     @FocusState private var tagFieldFocused: Bool
 
+    init(store: WorkspaceStore, doc: RoweDocument, resolvedAccent: Color, onAccentForeground: Color,
+         onOpenConvertedDoc: @escaping (String) -> Void, onDeleted: @escaping () -> Void) {
+        self.store = store
+        self.doc = doc
+        self.resolvedAccent = resolvedAccent
+        self.onAccentForeground = onAccentForeground
+        self.onDeleted = onDeleted
+        self.onOpenConvertedDoc = onOpenConvertedDoc
+        // Lay out the note at its actual height on the very first frame.
+        _noteDraft = State(initialValue: doc.pinMetadata?.text ?? "")
+    }
+
     private var isDark: Bool { colorScheme == .dark }
 
     private var livePin: PinMetadata? {
-        store.documents.first(where: { $0.id == doc.id })?.pinMetadata
+        store.boardPinForPresentation(id: doc.id)?.pinMetadata
     }
 
     private var kindTitle: String {
@@ -1184,13 +1209,11 @@ private struct IOSPinDetailSheet: View {
                     // 2. Hero Photo Stage (aspect-hugging height, zero dead space)
                     if !pin.attachments.isEmpty {
                         photoHeroStage(pin.attachments)
-                            .sharedElementDestination(id: "pin-hero-\(doc.id)", in: sharedNamespace)
                     }
 
                     // 3. Compact Link Banner (only for link pins)
                     if let link = pin.link {
                         linkBanner(link)
-                            .modifier(ConditionalPinSharedDestinationModifier(enabled: pin.attachments.isEmpty, id: "pin-hero-\(doc.id)", namespace: sharedNamespace))
                     }
 
                     // 4. Borderless Editorial Note directly on frosted surface (zero clunky box)
@@ -1199,7 +1222,6 @@ private struct IOSPinDetailSheet: View {
                         .foregroundStyle(.primary)
                         .lineLimit(1...8)
                         .padding(.horizontal, 2)
-                        .modifier(ConditionalPinSharedDestinationModifier(enabled: pin.attachments.isEmpty && pin.link == nil, id: "pin-hero-\(doc.id)", namespace: sharedNamespace))
                         .onChange(of: noteDraft) { _, updated in
                             store.updatePin(id: doc.id) { $0.text = updated }
                         }
@@ -1214,18 +1236,9 @@ private struct IOSPinDetailSheet: View {
                 .padding(.horizontal, 20)
                 .padding(.top, 22)
                 .padding(.bottom, 18)
-                .onGeometryChange(for: CGFloat.self) { proxy in
-                    proxy.size.height
-                } action: { h in
-                    onMeasuredHeight(h + 12)
-                }
             }
         }
         .scrollBounceBehavior(.basedOnSize)
-        .onAppear {
-            noteDraft = livePin?.text ?? ""
-            currentPhotoIndex = 0
-        }
     }
 
     private func photoHeroStage(_ attachments: [PinMediaAttachment]) -> some View {
@@ -1243,6 +1256,7 @@ private struct IOSPinDetailSheet: View {
                         base64: att.imageBase64,
                         dominantHex: att.dominantHex,
                         maxPixel: 1280,
+                        previewPixel: 720,
                         contentMode: .fit
                     )
                     .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
@@ -1670,20 +1684,6 @@ private struct IOSPinCardAppleGlowOverlay: View {
             .offset(x: -pad, y: -pad)
         }
         .allowsHitTesting(false)
-    }
-}
-
-private struct ConditionalPinSharedDestinationModifier: ViewModifier {
-    let enabled: Bool
-    let id: String
-    let namespace: Namespace.ID
-
-    func body(content: Content) -> some View {
-        if enabled {
-            content.sharedElementDestination(id: id, in: namespace)
-        } else {
-            content
-        }
     }
 }
 

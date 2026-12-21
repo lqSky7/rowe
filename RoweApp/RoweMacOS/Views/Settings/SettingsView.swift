@@ -1268,7 +1268,8 @@ struct SettingsView: View {
                 color: mascotColor,
                 size: 36,
                 reducedMotion: store.settings.reduceAnimations,
-                interactive: true
+                interactive: true,
+                companionReaction: reaction
             ) {
                 let pick = RoweMascotReactionBus.shared.reactSidebarTap()
                 RoweMascotReactionBus.shared.triggerSettings(state: pick.0, expression: pick.1, caption: pick.0.label, duration: 2.0, mirrorToSidebar: false)

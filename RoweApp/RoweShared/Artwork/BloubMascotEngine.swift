@@ -1676,3 +1676,39 @@ public final class BloubBotEngine {
         )
     }
 }
+
+
+/// Per-mounted-view storage. Static artwork only holds the last immutable geometry sample;
+/// no shared dictionary, timers, images, or live animation engine is needed for a shelf badge.
+@MainActor
+final class BloubRenderFrames {
+    private struct Key: Equatable {
+        let state: BloubStateId
+        let shape: BloubShapeId
+        let expression: BloubExpressionId
+        let time: Double
+    }
+
+    private var last: (key: Key, frame: BloubFrame)?
+    private(set) var currentEngine: BloubBotEngine?
+
+    func live(state: BloubStateId, shape: BloubShapeId, expression: BloubExpressionId) -> BloubBotEngine {
+        if let currentEngine { return currentEngine }
+        let engine = BloubBotEngine(initial: state, shape: shape, expression: expression)
+        currentEngine = engine
+        return engine
+    }
+
+    func still(state: BloubStateId, shape: BloubShapeId, expression: BloubExpressionId, time: Double) -> BloubFrame {
+        let key = Key(state: state, shape: shape, expression: expression, time: time)
+        if let last, last.key == key { return last.frame }
+        // Fresh local origin intentionally ignores the live engine's transition/look/blink state.
+        // Canvas continues to apply size, color, accessibility, theme and interaction overlays.
+        let frame = BloubBotEngine(initial: state, shape: shape, expression: expression).sample(now: time)
+        last = (key, frame)
+        return frame
+    }
+
+    func discardStill() { last = nil }
+    func discardLive() { currentEngine = nil }
+}

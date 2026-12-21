@@ -7,12 +7,14 @@ public struct BloubReactionPayload: Equatable, Sendable {
     public var state: BloubStateId
     public var expression: BloubExpressionId
     public var caption: String?
+    public var cue: MascotChoreography.Input?
     public var token: UUID
 
-    public init(state: BloubStateId, expression: BloubExpressionId, caption: String? = nil, token: UUID = UUID()) {
+    public init(state: BloubStateId, expression: BloubExpressionId, caption: String? = nil, cue: MascotChoreography.Input? = nil, token: UUID = UUID()) {
         self.state = state
         self.expression = expression
         self.caption = caption
+        self.cue = cue
         self.token = token
     }
 }
@@ -55,9 +57,10 @@ public final class RoweMascotReactionBus {
         expression: BloubExpressionId,
         caption: String? = nil,
         duration: Double = 2.6,
+        cue: MascotChoreography.Input = .inspect,
         mirrorToSidebar: Bool = true
     ) {
-        let payload = BloubReactionPayload(state: state, expression: expression, caption: caption)
+        let payload = BloubReactionPayload(state: state, expression: expression, caption: caption, cue: cue)
         settingsReaction = payload
         settingsResetTask?.cancel()
         settingsResetTask = Task { [weak self] in
@@ -66,7 +69,7 @@ public final class RoweMascotReactionBus {
             self.settingsReaction = BloubReactionPayload(state: .idle, expression: .neutral)
         }
         if mirrorToSidebar {
-            triggerSidebar(state: state, expression: expression, duration: min(duration, 2.2))
+            triggerSidebar(state: state, expression: expression, duration: min(duration, 2.2), cue: cue)
         }
     }
 
@@ -249,9 +252,10 @@ public final class RoweMascotReactionBus {
         expression: BloubExpressionId,
         caption: String? = nil,
         duration: Double = 2.6,
+        cue: MascotChoreography.Input = .nod,
         mirrorToSidebar: Bool = true
     ) {
-        let payload = BloubReactionPayload(state: state, expression: expression, caption: caption)
+        let payload = BloubReactionPayload(state: state, expression: expression, caption: caption, cue: cue)
         tasksReaction = payload
         tasksResetTask?.cancel()
         tasksResetTask = Task { [weak self] in
@@ -260,7 +264,7 @@ public final class RoweMascotReactionBus {
             self.tasksReaction = BloubReactionPayload(state: .idle, expression: .neutral)
         }
         if mirrorToSidebar {
-            triggerSidebar(state: state, expression: expression, duration: min(duration, 2.2))
+            triggerSidebar(state: state, expression: expression, duration: min(duration, 2.2), cue: cue)
         }
     }
 
@@ -281,7 +285,7 @@ public final class RoweMascotReactionBus {
                 (.burst, .laughing, "All done!"),
                 (.comet, .excited, "Zero left!"),
             ], avoiding: tasksReaction)
-            triggerTasks(state: pick.0, expression: pick.1, caption: pick.2, duration: 3.4)
+            triggerTasks(state: pick.0, expression: pick.1, caption: pick.2, duration: 3.4, cue: .celebrate)
             return
         }
         let choice = pickRandomCaptioned(from: [
@@ -292,7 +296,7 @@ public final class RoweMascotReactionBus {
             (.play, .happy, "Checked off!"),
             (.orbit, .excited, "Smooth!"),
         ], avoiding: tasksReaction)
-        triggerTasks(state: choice.0, expression: choice.1, caption: choice.2, duration: 2.4)
+        triggerTasks(state: choice.0, expression: choice.1, caption: choice.2, duration: 2.4, cue: .celebrate)
     }
 
     public func reactTaskUncompleted() {
@@ -341,7 +345,7 @@ public final class RoweMascotReactionBus {
             (.swirl, .attentive),
             (.thinking, .attentive),
         ], avoiding: tasksReaction)
-        triggerTasks(state: pick.0, expression: pick.1, caption: "Rescheduled", duration: 2.2)
+        triggerTasks(state: pick.0, expression: pick.1, caption: "Rescheduled", duration: 2.2, cue: .inspect)
     }
 
     public func reactHabitCompleted() {
@@ -351,7 +355,7 @@ public final class RoweMascotReactionBus {
             (.comet, .happy),
             (.orbit, .laughing),
         ], avoiding: tasksReaction)
-        triggerTasks(state: pick.0, expression: pick.1, caption: "Habit streak!", duration: 2.4)
+        triggerTasks(state: pick.0, expression: pick.1, caption: "Habit streak!", duration: 2.4, cue: .celebrate)
     }
 
     // MARK: - Sidebar Reactions
@@ -359,9 +363,10 @@ public final class RoweMascotReactionBus {
     public func triggerSidebar(
         state: BloubStateId,
         expression: BloubExpressionId,
-        duration: Double = 2.2
+        duration: Double = 2.2,
+        cue: MascotChoreography.Input = .inspect
     ) {
-        sidebarReaction = BloubReactionPayload(state: state, expression: expression)
+        sidebarReaction = BloubReactionPayload(state: state, expression: expression, cue: cue)
         sidebarResetTask?.cancel()
         sidebarResetTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(duration))
@@ -372,22 +377,57 @@ public final class RoweMascotReactionBus {
 
     public func reactSidebarTap() -> (BloubStateId, BloubExpressionId) {
         let pool: [(BloubStateId, BloubExpressionId)] = [
-            (.wink, .happy),
-            (.swirl, .excited),
-            (.play, .laughing),
-            (.orbit, .proud),
-            (.burst, .excited),
-            (.comet, .surprised),
-            (.egg, .curious),
-            (.hexagon, .attentive),
-            (.notify, .surprised),
-            (.thinking, .curious),
-            (.wide, .excited),
-            (.sleep, .sleepy),
+            (.wink, .happy), (.wide, .surprised), (.idle, .shy), (.swirl, .laughing)
         ]
         let pick = pickRandom(from: pool, avoiding: sidebarReaction)
         triggerSidebar(state: pick.0, expression: pick.1, duration: 2.4)
         return pick
+    }
+}
+
+// MARK: - Scene-local activity
+// Publish only semantic interactions, never typed text or global input events.
+@MainActor @Observable
+private final class BloubRoom {
+    var input: MascotChoreography.Input = .activity
+    var sequence: UInt = 0
+    private var lastPresence = -Double.infinity
+    func send(_ input: MascotChoreography.Input) {
+        // Typing updates document timestamps frequently. A quiet-period hint every
+        // two seconds is sufficient; don't publish a new pose for each character.
+        if input == .activity {
+            let now = ProcessInfo.processInfo.systemUptime
+            guard now - lastPresence >= 2 else { return }
+            lastPresence = now
+        }
+        self.input = input
+        sequence &+= 1
+    }
+}
+
+private struct BloubRoomKey: EnvironmentKey {
+    static let defaultValue: BloubRoom? = nil
+}
+
+private extension EnvironmentValues {
+    var bloubRoom: BloubRoom? {
+        get { self[BloubRoomKey.self] }
+        set { self[BloubRoomKey.self] = newValue }
+    }
+}
+
+@MainActor
+struct RoweMascotActivityScope: ViewModifier {
+    let store: WorkspaceStore
+    @State private var room = BloubRoom()
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.bloubRoom, room)
+            .onChange(of: store.currentDestination) { _, _ in room.send(.activity) }
+            .onChange(of: store.activeDocument?.updatedAt) { _, _ in room.send(.activity) }
+            .onChange(of: store.isQuickOpenPresented) { _, open in room.send(open ? .inspect : .activity) }
+            .onChange(of: store.activeTaskEditor != nil) { _, editing in room.send(editing ? .inspect : .activity) }
     }
 }
 
@@ -424,14 +464,24 @@ public struct BloubMascotView: View {
     public var frozenAt: Double?
     public var reducedMotion: Bool
     public var interactive: Bool
+    public var companionReaction: BloubReactionPayload?
+    private var onPet: (() -> Void)? = nil
     public var onTap: (() -> Void)?
 
     @Environment(\.colorScheme) private var colorScheme
-    @State private var engine: BloubBotEngine
-    @State private var originDate: Date = Date()
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.bloubRoom) private var room
+    @State private var choreography = MascotChoreography()
+    @State private var wakingFace: BloubFrame?
+    @State private var quietCuddle = false
+    @State private var rendering = BloubRenderFrames()
+    private var engine: BloubBotEngine { rendering.live(state: state, shape: shape, expression: expression) }
+    @State private var originUptime = ProcessInfo.processInfo.systemUptime
     @State private var transitionStartedAt: Double = -10
     @State private var tapBounceAt: Double = -10
     @State private var isHovered: Bool = false
+    @State private var lastHoverActivity = -Double.infinity
 
     public init(
         state: BloubStateId = .idle,
@@ -444,6 +494,7 @@ public struct BloubMascotView: View {
         frozenAt: Double? = nil,
         reducedMotion: Bool = false,
         interactive: Bool = true,
+        companionReaction: BloubReactionPayload? = nil,
         onTap: (() -> Void)? = nil
     ) {
         self.state = state
@@ -456,13 +507,15 @@ public struct BloubMascotView: View {
         self.frozenAt = frozenAt
         self.reducedMotion = reducedMotion
         self.interactive = interactive
+        self.companionReaction = companionReaction
         self.onTap = onTap
-        self._engine = State(initialValue: BloubBotEngine(
-            scale: BloubGeometry.bodyRadius,
-            initial: state,
-            shape: shape,
-            expression: expression
-        ))
+    }
+
+    // A modifier keeps existing trailing closures unambiguously bound to onTap.
+    func onCompanionPet(_ action: @escaping () -> Void) -> Self {
+        var view = self
+        view.onPet = action
+        return view
     }
 
     public static func resolvedColor(for choice: BloubColorId, accent: Color, isDark: Bool) -> Color {
@@ -479,58 +532,75 @@ public struct BloubMascotView: View {
     }
 
     private var elapsedNow: Double {
-        Date().timeIntervalSince(originDate)
+        ProcessInfo.processInfo.systemUptime - originUptime
     }
 
-    private var effectiveFrameInterval: Double {
-        if reducedMotion { return 0.25 }
-        // Idle ambient mascots (sidebar, headers) run at 24fps to keep CPU/GPU near 0%,
-        // stepping up to 48fps during active state animations or pointer hover.
-        if state == .idle && !isHovered {
-            return 1.0 / 24.0
-        }
-        return 1.0 / 48.0
-    }
+    private var calm: Bool { reducedMotion || systemReduceMotion }
+    private var isLiveCompanion: Bool { interactive && companionReaction != nil && frozenAt == nil }
 
     public var body: some View {
         Group {
-            if let frozenAt {
-                canvasView(at: frozenAt)
-            } else if reducedMotion && state == .idle {
-                canvasView(at: 1.0)
+            if isLiveCompanion {
+                picture
+                    .contentShape(Rectangle())
+                    .gesture(LongPressGesture(minimumDuration: 0.45)
+                        .exclusively(before: TapGesture())
+                        .onEnded { gesture in
+                            switch gesture {
+                            case .first: pet(hold: true)
+                            case .second: pet(hold: false)
+                            }
+                        })
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Bloub")
+                    .accessibilityHint("Activate to play, or choose Pet Bloub.")
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { pet(hold: false) }
+                    .accessibilityAction(named: Text("Pet Bloub")) { pet(hold: true) }
+            } else if interactive && frozenAt == nil {
+                // The independently directed onboarding mascot keeps its original tap semantics.
+                picture.contentShape(Circle()).onTapGesture { pet(hold: false) }
             } else {
-                TimelineView(.animation(minimumInterval: effectiveFrameInterval, paused: false)) { timeline in
-                    let t = timeline.date.timeIntervalSince(originDate)
-                    canvasView(at: t)
-                }
+                picture.accessibilityHidden(true)
             }
         }
-        .frame(width: size, height: size)
-        .contentShape(Circle())
+        .onChange(of: companionReaction?.token) { _, _ in
+            guard let cue = companionReaction?.cue else { return }
+            receive(cue)
+        }
+        .onChange(of: isLiveCompanion ? room?.sequence : nil) { _, _ in
+            if let room { receive(room.input) }
+        }
+        .onChange(of: calm) { _, _ in quietCuddle = false }
+        .onChange(of: frozenAt != nil) { _, frozen in
+            if frozen { rendering.discardLive() } else { resetPerformance() }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            // No activity queue or catch-up animations from a background window.
+            if phase == .active { resetPerformance() }
+        }
         .onChange(of: state) { _, newState in
             let now = elapsedNow
-            engine.setState(newState, now: now, forceRestart: true)
+            rendering.currentEngine?.setState(newState, now: now, forceRestart: true)
             transitionStartedAt = now
         }
         .onChange(of: expression) { _, newExpr in
-            engine.setExpression(newExpr, now: elapsedNow)
+            rendering.currentEngine?.setExpression(newExpr, now: elapsedNow)
         }
         .onChange(of: shape) { _, newShape in
-            engine.setShape(newShape, now: elapsedNow)
+            rendering.currentEngine?.setShape(newShape, now: elapsedNow)
         }
-        .onAppear {
-            if let frozenAt {
-                engine.reset(state, now: 0)
-                engine.setShape(shape, now: 0)
-                engine.setExpression(expression, now: 0)
-                _ = engine.sample(now: frozenAt)
-            }
-        }
+        .onAppear { resetPerformance() }
+        .onDisappear { rendering.discardStill() }
         #if os(macOS)
         .onContinuousHover { phase in
-            guard interactive, frozenAt == nil else { return }
+            guard interactive, frozenAt == nil, !calm, scenePhase == .active else { return }
             switch phase {
             case .active(let pt):
+                if !isHovered || elapsedNow - lastHoverActivity > 2 {
+                    receive(.activity)
+                    lastHoverActivity = elapsedNow
+                }
                 isHovered = true
                 let nx = BloubGeometry.clamp((Double(pt.x / max(size, 1)) - 0.5) * 2.0, -1, 1)
                 let ny = BloubGeometry.clamp((Double(pt.y / max(size, 1)) - 0.5) * 2.0, -1, 1)
@@ -548,20 +618,83 @@ public struct BloubMascotView: View {
             }
         }
         #endif
-        .onTapGesture {
-            guard interactive else { return }
-            let now = elapsedNow
-            engine.triggerBlink(now: now)
-            tapBounceAt = now
-            onTap?()
+    }
+
+    @ViewBuilder private var picture: some View {
+        Group {
+            if let frozenAt {
+                still(at: frozenAt)
+            } else if calm || scenePhase != .active {
+                still(at: state.previewPoseTime)
+            } else {
+                TimelineView(.animation(minimumInterval: state == .idle && !isHovered ? 1 / 24.0 : 1 / 48.0)) { _ in
+                    let t = elapsedNow
+                    let pose = isLiveCompanion ? choreography.sample(at: t, ambient: state == .idle) : .init()
+                    let frame = (pose.beat == .wake ? wakingFace : nil) ?? engine.sample(now: t)
+                    canvasView(at: t, frame: frame, pose: pose)
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        #if os(iOS)
+        .frame(minWidth: interactive && frozenAt == nil ? 44 : 0, minHeight: interactive && frozenAt == nil ? 44 : 0)
+        #endif
+    }
+
+    private func still(at time: Double) -> some View {
+        let frame = rendering.still(state: state, shape: shape, expression: expression, time: time)
+        var pose = MascotChoreography.Pose()
+        if isLiveCompanion && calm && scenePhase == .active && quietCuddle {
+            // A steady blush acknowledges a pet without starting a timeline or timer.
+            pose.cheeks = 1
+            pose.eyelid = 0.52
+        }
+        return canvasView(at: time, frame: frame, pose: pose, stationary: true)
+    }
+
+    private func receive(_ cue: MascotChoreography.Input) {
+        guard isLiveCompanion, scenePhase == .active else { return }
+        guard !calm else {
+            if quietCuddle { quietCuddle = false }
+            return
+        }
+        let now = elapsedNow
+        let wasWaking = choreography.sample(at: now).beat == .wake
+        choreography.receive(cue, at: now)
+        if !wasWaking && choreography.sample(at: now).beat == .wake {
+            // A task completion can switch the live engine to a faceless comet in
+            // the same update. Keep Bloub visible until its yawn has finished.
+            wakingFace = BloubBotEngine(shape: shape, expression: .neutral).sample(now: 0.4)
         }
     }
 
-    private func canvasView(at t: Double) -> some View {
-        let frame = engine.sample(now: t)
+    private func resetPerformance() {
+        guard frozenAt == nil else { return }
+        choreography = MascotChoreography(at: elapsedNow)
+        wakingFace = nil
+        quietCuddle = false
+        isHovered = false
+        rendering.currentEngine?.setLook(nil, now: elapsedNow, morph: 0.01)
+    }
+
+    private func pet(hold: Bool) {
+        guard interactive, frozenAt == nil, scenePhase == .active else { return }
+        if calm {
+            quietCuddle = hold
+        } else {
+            receive(hold ? .cuddle : .tap)
+            engine.triggerBlink(now: elapsedNow)
+            tapBounceAt = elapsedNow
+        }
+        // An ordinary tap retains its original context-specific action/haptic.
+        // A hold plays only the cuddle, not a second tap or a surprise navigation.
+        if hold { onPet?() } else { onTap?() }
+    }
+
+    private func canvasView(at t: Double, frame: BloubFrame, pose: MascotChoreography.Pose, stationary: Bool = false) -> some View {
         let transProgress = BloubGeometry.clamp((t - transitionStartedAt) / 0.42)
         let tapProgress = BloubGeometry.clamp((t - tapBounceAt) / 0.34)
-        let tapScale: CGFloat = tapProgress < 1
+        let tapScale: CGFloat = !stationary && !isLiveCompanion && tapProgress < 1
             ? CGFloat(1.0 + 0.08 * sin(tapProgress * Double.pi))
             : 1.0
 
@@ -572,8 +705,13 @@ public struct BloubMascotView: View {
             context.translateBy(x: center.x, y: center.y)
             context.scaleBy(x: scaleFactor * tapScale, y: scaleFactor * tapScale)
 
+            let backdrop = context
+            context.translateBy(x: CGFloat(pose.dx), y: CGFloat(pose.dy))
+            context.rotate(by: .degrees(pose.angle))
+            context.scaleBy(x: CGFloat(pose.sx), y: CGFloat(pose.sy))
+
             // Apply Plush transition transform when switching states in Plush style
-            if style == .plush && transProgress < 1 && frozenAt == nil {
+            if !stationary && pose.beat != .wake && style == .plush && transProgress < 1 && frozenAt == nil {
                 applyPlushTransition(&context, progress: transProgress, mode: plushTransition)
             }
 
@@ -598,7 +736,8 @@ public struct BloubMascotView: View {
                     bodyPath: bodyPath,
                     frame: frame,
                     ink: baseInk,
-                    paper: paperColor
+                    paper: paperColor,
+                    pose: pose
                 )
             }
 
@@ -625,6 +764,7 @@ public struct BloubMascotView: View {
 
             // 6. Front arcs
             drawArcs(in: &context, arcs: frame.arcs, back: false)
+            drawAccents(in: backdrop, pose: pose, at: t)
         }
     }
 
@@ -652,7 +792,8 @@ public struct BloubMascotView: View {
         bodyPath: Path,
         frame: BloubFrame,
         ink: Color,
-        paper: Color
+        paper: Color,
+        pose: MascotChoreography.Pose
     ) {
         context.drawLayer { layer in
             layer.opacity = frame.bodyAlpha
@@ -725,6 +866,7 @@ public struct BloubMascotView: View {
                         c: CGFloat(eye.c), d: CGFloat(eye.d),
                         tx: CGFloat(eye.x), ty: CGFloat(eye.y)
                     ))
+                    eyeCtx.scaleBy(x: 1, y: CGFloat(pose.eyelid))
                     eyeCtx.fill(capsulePath(w: eye.w, h: eye.h), with: .color(.black))
                 }
                 if let notch = frame.notch, notch.r > 0.2 {
@@ -741,6 +883,7 @@ public struct BloubMascotView: View {
                         c: CGFloat(eye.c), d: CGFloat(eye.d),
                         tx: CGFloat(eye.x), ty: CGFloat(eye.y)
                     ))
+                    eyeCtx.scaleBy(x: 1, y: CGFloat(pose.eyelid))
                     let cap = capsulePath(w: eye.w, h: eye.h)
                     let eyeWellColor = Color(red: 0.07, green: 0.07, blue: 0.10)
                     eyeCtx.fill(cap, with: .color(eyeWellColor))
@@ -761,6 +904,61 @@ public struct BloubMascotView: View {
                     let rect = CGRect(x: notch.x - notch.r, y: notch.y - notch.r, width: notch.r * 2, height: notch.r * 2)
                     notchCtx.fill(Path(ellipseIn: rect), with: .color(.black))
                 }
+            }
+            // Anchor the yawn and cheeks to the moving face, not the canvas center.
+            if let left = frame.eyes.first, let right = frame.eyes.last {
+                let x = (left.x + right.x) / 2, y = (left.y + right.y) / 2
+                var face = layer
+                if pose.yawn > 0.01 {
+                    let h = 16 * pose.yawn
+                    let mouth = CGRect(x: x - 6 * pose.yawn, y: y + 15 - h / 2, width: 12 * pose.yawn, height: h)
+                    face.fill(Path(ellipseIn: mouth), with: .color(style == .flat ? .black : Color(white: 0.12)))
+                }
+                if pose.cheeks > 0.01 {
+                    face.opacity *= pose.cheeks * 0.58
+                    for eye in [left, right] {
+                        let side: Double = eye.x < x ? -1 : 1
+                        var strokes = Path()
+                        for delta in [0.0, 5.0] {
+                            let px = eye.x + (10 + delta) * side
+                            strokes.move(to: CGPoint(x: px, y: eye.y + 15))
+                            strokes.addLine(to: CGPoint(x: px + 2, y: eye.y + 10))
+                        }
+                        face.stroke(strokes, with: .color(style == .flat ? .black : .pink), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                    }
+                }
+            }
+        }
+    }
+
+    private func drawAccents(in base: GraphicsContext, pose: MascotChoreography.Pose, at time: Double) {
+        if pose.sleepInk > 0.001 {
+            // Two floating, hand-drawn z's rise just above the upper-right cheek.
+            for i in 0..<2 {
+                let f = (time / 2.8 + Double(i) / 2).truncatingRemainder(dividingBy: 1)
+                let x = 69 + 38 * f, y = -75 - 51 * f, r = 5 + 5 * f
+                var ink = base, z = Path()
+                ink.opacity *= pose.sleepInk * pow(sin(.pi * f), 2)
+                z.move(to: CGPoint(x: x - r, y: y - 0.7 * r))
+                z.addLine(to: CGPoint(x: x + r, y: y - 0.7 * r))
+                z.addLine(to: CGPoint(x: x - r, y: y + 0.7 * r))
+                z.addLine(to: CGPoint(x: x + r, y: y + 0.7 * r))
+                ink.stroke(z, with: .color(.primary), style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
+            }
+        }
+        if pose.sparkle > 0.001 {
+            var ink = base
+            ink.opacity *= pose.sparkle
+            for side in [-1.0, 1.0] {
+                let x = side * (80 + 20 * pose.sparkle), y = -62 - 40 * pose.sparkle
+                let r = (side > 0 ? 10.0 : 7) * pose.sparkle
+                var star = Path()
+                star.move(to: CGPoint(x: x, y: y - r))
+                for (dx, dy) in [(0.24, -0.24), (0.8, 0), (0.24, 0.24), (0, 1), (-0.24, 0.24), (-0.8, 0), (-0.24, -0.24)] {
+                    star.addLine(to: CGPoint(x: x + dx * r, y: y + dy * r))
+                }
+                star.closeSubpath()
+                ink.fill(star, with: .color(color))
             }
         }
     }
@@ -895,7 +1093,8 @@ public struct BloubMascotCustomizationCard: View {
                     color: accentColor,
                     size: 74,
                     reducedMotion: settings.reduceAnimations,
-                    interactive: true
+                    interactive: true,
+                    companionReaction: reaction
                 ) {
                     let pick = RoweMascotReactionBus.shared.reactSidebarTap()
                     RoweMascotReactionBus.shared.triggerSettings(
