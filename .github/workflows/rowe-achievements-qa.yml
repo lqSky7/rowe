@@ -12,7 +12,7 @@ permissions:
 
 concurrency:
   group: rowe-isolated-achievements-qa
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   verify:
@@ -48,7 +48,7 @@ jobs:
             b5a2b1dc62e841616a1b615b1314612b2da6bb74
             f3ff84600864616582f7fd09541c598cd7b13e0b
             01ad082ac370e56a4494974ff77ff63cf0982d97
-            8d9e4145a95c244b98a2ecadf823e9c7caa4f1af
+            9843e1cfc6e2b0006219c0f59c9e28402946201e
             766a8d701a56e94beeccdf88267c737473f6fa0b
             ba7e2eedddb33fe2258469abd81efa4a142e6f77
             c1e33b1c1b906dae16359fcd4803e08250c89789
