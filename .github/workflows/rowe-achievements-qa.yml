@@ -17,8 +17,21 @@ concurrency:
 jobs:
   verify:
     if: github.repository == 'lqSky7/rowe' && github.event.repository.private == false
-    runs-on: macos-26
-    timeout-minutes: 65
+    name: ${{ matrix.suite }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: Go tests
+            os: ubuntu-latest
+          - suite: Swift tests
+            os: macos-26
+          - suite: macOS build
+            os: macos-26
+          - suite: iOS build
+            os: xcode-27
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
     steps:
@@ -33,9 +46,11 @@ jobs:
           REVIEWED_HEADS: |-
             169753d464472e2b4a726876f8415f38d919f4a4
             b5a2b1dc62e841616a1b615b1314612b2da6bb74
-            79bd06080278baffa7f0c5ef34b377f495ae876e
+            f3ff84600864616582f7fd09541c598cd7b13e0b
             766a8d701a56e94beeccdf88267c737473f6fa0b
-            cfe84fb50c5888201f8d7f9c5b18265aa9eea4ea
+            75f09068c6acd54d00c62c360a7579a839d0d623
+            ba7e2eedddb33fe2258469abd81efa4a142e6f77
+            c1e33b1c1b906dae16359fcd4803e08250c89789
         run: |
           set -euo pipefail
           git switch --detach
@@ -46,22 +61,45 @@ jobs:
             echo "Integrating $(git log -1 --format='%H %s' "$sha")"
             git -c user.name='Disposable QA' -c user.email='qa@localhost' merge --no-ff --no-edit --no-gpg-sign "$sha"
           done <<< "$REVIEWED_HEADS"
+      - name: Prepare Go (no dependency cache)
+        if: matrix.suite == 'Go tests'
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: RoweServer/go.mod
+          cache: false
+      - name: Go suite with SQLite and CGO
+        if: matrix.suite == 'Go tests'
+        working-directory: RoweServer
+        env:
+          CGO_ENABLED: '1'
+        run: |
+          if ! pkg-config --exists sqlite3; then
+            sudo apt-get update -qq
+            sudo apt-get install --yes libsqlite3-dev
+          fi
+          go version
+          go test -count=1 ./...
+      - name: Verify Apple toolchain
+        if: matrix.suite != 'Go tests'
+        run: |
           xcodebuild -version
           swift --version
-      - name: RoweServer tests
-        if: ${{ !cancelled() && steps.stack.outcome == 'success' }}
-        working-directory: RoweServer
-        run: go test -count=1 ./...
       - name: RoweCore Swift tests
-        if: ${{ !cancelled() && steps.stack.outcome == 'success' }}
+        if: matrix.suite == 'Swift tests'
         working-directory: RoweApp/RoweCore
         run: swift test --jobs 3
+      - name: Check mascot frame reuse and measure the geometry microbenchmark
+        if: matrix.suite == 'macOS build'
+        run: |
+          swiftc -O -parse-as-library RoweApp/RoweShared/Artwork/BloubMascotEngine.swift \
+            RoweApp/Tests/bloub_render_frames_test.swift -o "$RUNNER_TEMP/rowe-bloub-frames"
+          "$RUNNER_TEMP/rowe-bloub-frames" --bench
       - name: Build macOS app (build only; no installation or publishing)
-        if: ${{ !cancelled() && steps.stack.outcome == 'success' }}
+        if: matrix.suite == 'macOS build'
         working-directory: RoweApp
         run: bash ./install.sh --build-only
       - name: Build unsigned iOS app (generic device; no simulator)
-        if: ${{ !cancelled() && steps.stack.outcome == 'success' }}
+        if: matrix.suite == 'iOS build'
         run: |
           if ! command -v xcodegen >/dev/null 2>&1; then brew install xcodegen; fi
           bash ./scripts/build-ipa.sh release
