@@ -56,6 +56,7 @@ struct IOSDocumentEditorView: View {
     @State private var expandKeyboardPhotoPicker = false
     @State private var showDocInlineCamera = false
     @State private var showVoiceRecorder = false
+    @State private var voiceRecordingTarget: VoiceCaptureDestination?
     @State private var previewImage: IOSDocumentImagePresentation?
     @State private var pinchDismissProgress: CGFloat = 0.0
     @State private var didTriggerPinchDismissHaptic: Bool = false
@@ -1136,7 +1137,9 @@ struct IOSDocumentEditorView: View {
                 stripTrailingSlash()
                 IOSKeyboard.dismiss()
                 withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
-                    showVoiceRecorder = true
+                    if let target = store.voiceDestination(for: document.id) {
+                        voiceRecordingTarget = target; showVoiceRecorder = true
+                    }
                 }
             },
             IOSSlashCommandItem(id: "code", title: "Code Block", icon: "chevron.left.forwardslash.chevron.right", keywords: "code snippet") {
@@ -1301,19 +1304,15 @@ struct IOSDocumentEditorView: View {
     @ViewBuilder
     private var editorBottomChrome: some View {
         ZStack(alignment: .bottom) {
-            if showVoiceRecorder {
+            if showVoiceRecorder, let target = voiceRecordingTarget, store.voiceDestination(for: document.id) == target {
                 RoweCompactVoiceRecorderView(
+                    store: store, target: target,
                     reduceMotion: reduceMotion,
-                    onSave: { clip in
-                        IOSHaptics.shared.tap()
-                        let b = store.insertVoiceBlock(
-                            in: document.id,
+                    onSave: { clip, bound in
+                        guard bound.documentID == document.id, let b = store.insertCapturedVoice(bound,
                             after: store.activeBlockId ?? visibleBlocks.last?.id,
-                            audioBase64: clip.base64,
-                            durationSeconds: clip.durationSeconds,
-                            waveformSamples: clip.waveformSamples
-                        )
-                        guard store.document(for: document.id)?.blocks.contains(where: { $0.id == b.id }) == true else { return false }
+                            base64: clip.base64, duration: clip.durationSeconds, samples: clip.waveformSamples) else { return false }
+                        IOSHaptics.shared.tap()
                         withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
                             showVoiceRecorder = false
                         }
@@ -1434,7 +1433,9 @@ struct IOSDocumentEditorView: View {
                             IOSHaptics.shared.tap()
                             IOSKeyboard.dismiss()
                             withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
-                                showVoiceRecorder = true
+                                if let target = store.voiceDestination(for: document.id) {
+                                    voiceRecordingTarget = target; showVoiceRecorder = true
+                                }
                             }
                         } label: {
                             RoweIcon("mic.fill", size: 16, weight: .medium)
@@ -1612,7 +1613,9 @@ struct IOSDocumentEditorView: View {
                     IOSHaptics.shared.tap()
                     IOSKeyboard.dismiss()
                     withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
-                        showVoiceRecorder = true
+                        if let target = store.voiceDestination(for: document.id) {
+                            voiceRecordingTarget = target; showVoiceRecorder = true
+                        }
                     }
                 } label: {
                     RoweIcon("waveform", size: 15, weight: .medium)

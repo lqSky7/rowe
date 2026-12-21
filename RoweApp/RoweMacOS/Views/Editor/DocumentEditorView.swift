@@ -25,6 +25,7 @@ struct DocumentEditorView: View {
     @State private var frameStore = BlockFrameStore()
     @State private var isSharePopoverOpen = false
     @State private var isVoiceRecorderOpen = false
+    @State private var voiceRecordingTarget: VoiceCaptureDestination?
     @State private var voiceTargetBlockId: String? = nil
     @State private var blockKeyMonitor: Any?
     @State private var blockMarqueeStart: CGPoint? = nil
@@ -944,7 +945,9 @@ struct DocumentEditorView: View {
                 pickAndInsertImage(after: targetId)
             case .insertVoice:
                 voiceTargetBlockId = targetId
-                isVoiceRecorderOpen = true
+                if let target = store.voiceDestination(for: document.id) {
+                    voiceRecordingTarget = target; isVoiceRecorderOpen = true
+                }
             case .insertSeparator(let style):
                 store.insertOrUpdateSeparator(in: document.id, after: targetId, style: style)
             case .insertCollection(let mode):
@@ -1485,19 +1488,15 @@ struct DocumentEditorView: View {
                 .roweGlassCapsule(interactive: true)
                 .shadow(color: .black.opacity(0.16), radius: 18, y: 6)
                 .transition(.roweUnblur)
-            } else if isVoiceRecorderOpen {
+            } else if isVoiceRecorderOpen, let target = voiceRecordingTarget, store.voiceDestination(for: document.id) == target {
                 RoweCompactVoiceRecorderView(
+                    store: store, target: target,
                     reduceMotion: reduceMotion,
-                    onSave: { clip in
-                        HapticsManager.shared.tap()
-                        let b = store.insertVoiceBlock(
-                            in: document.id,
+                    onSave: { clip, bound in
+                        guard bound.documentID == document.id, store.insertCapturedVoice(bound,
                             after: voiceTargetBlockId ?? store.activeBlockId ?? visibleBlocks.last?.id,
-                            audioBase64: clip.base64,
-                            durationSeconds: clip.durationSeconds,
-                            waveformSamples: clip.waveformSamples
-                        )
-                        guard store.document(for: document.id)?.blocks.contains(where: { $0.id == b.id }) == true else { return false }
+                            base64: clip.base64, duration: clip.durationSeconds, samples: clip.waveformSamples) != nil else { return false }
+                        HapticsManager.shared.tap()
                         withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
                             isVoiceRecorderOpen = false
                         }
@@ -1544,7 +1543,9 @@ struct DocumentEditorView: View {
                         HapticsManager.shared.tap()
                         voiceTargetBlockId = store.activeBlockId ?? visibleBlocks.last?.id
                         withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
-                            isVoiceRecorderOpen = true
+                            if let target = store.voiceDestination(for: document.id) {
+                                voiceRecordingTarget = target; isVoiceRecorderOpen = true
+                            }
                         }
                     } label: {
                         RoweIcon("waveform", size: 15, weight: .medium)

@@ -101,3 +101,17 @@ actor RoweVoiceTransport {
         temporary = nil
     }
 }
+
+/// A late encoder cannot insert into a different presentation or remove its source.
+@MainActor
+struct RoweCaptureLease {
+    private(set) var generation: UInt64 = 0
+    private(set) var attached = false
+    mutating func enter() { generation &+= 1; attached = true }
+    mutating func leave() { generation &+= 1; attached = false }
+    func accept(_ token: UInt64, original: URL, insert: () -> Bool) -> Bool {
+        guard attached, token == generation, insert() else { return false }
+        try? FileManager.default.removeItem(at: original)
+        return true
+    }
+}

@@ -15,7 +15,7 @@ enum VoiceTransportTest {
         for i in 0..<frames { u16(i & 32767) }
         return bytes
     }
-    static func main() async throws {
+    @MainActor static func main() async throws {
         let f = FileManager.default, folder = f.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try f.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? f.removeItem(at: folder) }
@@ -31,6 +31,18 @@ enum VoiceTransportTest {
 
         do { try RoweVoiceTransport.decode(encoded + "!", into: temp); preconditionFailure("accepted invalid base64") }
         catch { precondition(!f.fileExists(atPath: temp.path)) }
+        try wav.write(to: temp)
+        var lease = RoweCaptureLease(); lease.enter()
+        let originalGeneration = lease.generation
+        await Task.yield()
+        precondition(!lease.accept(originalGeneration, original: temp) { false })
+        precondition(f.fileExists(atPath: temp.path))
+        lease.leave(); lease.enter()
+        var touched = false
+        precondition(!lease.accept(originalGeneration, original: temp) { touched = true; return true })
+        precondition(!touched && f.fileExists(atPath: temp.path))
+        precondition(lease.accept(lease.generation, original: temp) { true })
+        precondition(!f.fileExists(atPath: temp.path))
         let transport = RoweVoiceTransport()
         let start = ProcessInfo.processInfo.systemUptime
         let ready = try await transport.prepare(encoded, epoch: 2)

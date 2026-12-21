@@ -208,9 +208,16 @@ public final class WorkspaceStore {
 
     // Auth & Coalesced Delta Cloud Sync
     public static let defaultServerURL = "https://rowe.traverses.dpdns.org"
-    public var serverURL: String = WorkspaceStore.defaultServerURL
+    /// Invalidates an in-flight capture even if an account or endpoint changes away and back.
+    public private(set) var voiceOwnerGeneration: UInt64 = 0
+    public var serverURL: String = WorkspaceStore.defaultServerURL {
+        didSet { if oldValue != serverURL { voiceOwnerGeneration &+= 1 } }
+    }
     public var authSession: AuthSession? {
         didSet {
+            if oldValue?.user.id != authSession?.user.id || oldValue?.serverURL != authSession?.serverURL {
+                voiceOwnerGeneration &+= 1
+            }
             if Self.achievementScope(oldValue) != Self.achievementScope(authSession) {
                 achievementSyncTask?.cancel()
                 latestAchievementUnlock = nil

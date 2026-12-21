@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import Observation
+import RoweCore
 import SwiftUI
 
 // MARK: - Cross-Platform Voice Recorder & Playable Audio Block Engine (iOS + macOS)
@@ -23,8 +24,17 @@ public final class RoweAudioRecorder {
     public private(set) var isEncoding = false
     private var permissionTask: Task<Void, Never>?
     private var stoppedDuration = 0.0
-    public var recoveryURL: URL? { canRetrySave ? recordingURL : nil }
-    public var canRetrySave: Bool { recordingURL != nil && !isRecording && !isEncoding }
+    private weak var workspace: WorkspaceStore?
+    private var origin: VoiceCaptureDestination?
+    private var editor: VoiceCaptureDestination?
+    private var lease = RoweCaptureLease()
+    private var canAccessDraft: Bool {
+        guard lease.attached, let workspace, let origin, let editor,
+              workspace.voiceDestination(for: editor.documentID) == editor else { return false }
+        return workspace.mayRecoverVoice(origin)
+    }
+    public var recoveryURL: URL? { !isRecording && !isEncoding && canAccessDraft ? recordingURL : nil }
+    public var canRetrySave: Bool { recoveryURL != nil && origin?.documentID == editor?.documentID }
     private var recorder: AVAudioRecorder?
     private var recordingURL: URL?
     private var meterTask: Task<Void, Never>?
@@ -32,13 +42,22 @@ public final class RoweAudioRecorder {
 
     public init() {}
 
-    public func startRecording() {
-        guard recordingURL == nil, !isRecording, !isEncoding else { return }
+    func enter(store: WorkspaceStore, target: VoiceCaptureDestination) {
+        guard store.voiceDestination(for: target.documentID) == target else { return }
+        lease.enter(); workspace = store; editor = target
+        guard !isEncoding, recordingURL == nil else { return }
+        if let draft = RoweVoiceRecovery.shared.claim(store: store, editor: target) {
+            origin = draft.target; recordingURL = draft.url
+            stoppedDuration = draft.seconds; capturedSamples = draft.samples
+            errorMessage = "An unsaved recording is available. Export it before quitting Rowe, or retry in the original note."
+            return
+        }
+        origin = target
         errorMessage = nil
         permissionTask?.cancel()
         permissionTask = Task { @MainActor in
             let granted = await requestMicrophonePermission()
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, self.lease.attached, store.voiceDestination(for: target.documentID) == target else { return }
             guard granted else {
                 self.errorMessage = "Microphone access is required to record voice notes."
                 return
@@ -106,7 +125,14 @@ public final class RoweAudioRecorder {
         do {
             let rec = try AVAudioRecorder(url: tmpURL, settings: settings)
             rec.isMeteringEnabled = true
+            guard rec.prepareToRecord() else { throw CocoaError(.fileWriteUnknown) }
+            var attributes: [FileAttributeKey: Any] = [.posixPermissions: 0o600]
+            #if os(iOS)
+            attributes[.protectionKey] = FileProtectionType.complete
+            #endif
+            try FileManager.default.setAttributes(attributes, ofItemAtPath: tmpURL.path)
             guard rec.record() else {
+                try? FileManager.default.removeItem(at: tmpURL)
                 errorMessage = "Could not start recording."
                 return
             }
@@ -138,17 +164,46 @@ public final class RoweAudioRecorder {
                 }
             }
         } catch {
+            try? FileManager.default.removeItem(at: tmpURL)
             errorMessage = "Audio recorder failed: \(error.localizedDescription)"
         }
     }
 
     /// Keep the only source file until the editor has accepted the clip. A failed
     /// read is retryable; leaving the UI while Stop is running does not cancel an accepted save.
-    public func finish(deliver: @MainActor (RecordedVoiceClip) -> Bool) async {
-        guard !isEncoding, let url = recordingURL else { return }
-        errorMessage = nil
-        isEncoding = true
+    func finish(retry: Bool = false, deliver: @MainActor @Sendable (RecordedVoiceClip, VoiceCaptureDestination) -> Bool) async {
+        guard lease.attached, !isEncoding, let url = recordingURL, let store = workspace, let origin, let editor else { return }
+        let bound: VoiceCaptureDestination
+        if retry {
+            guard let renewed = store.renewVoiceDestination(origin, editorID: editor.documentID) else { return }
+            bound = renewed
+        } else { bound = origin }
+        let generation = lease.generation
+        errorMessage = nil; isEncoding = true
         defer { isEncoding = false }
+        stopCapture()
+        let samples = capturedSamples, seconds = max(0.4, stoppedDuration)
+        do {
+            let clip = try await Task.detached(priority: .userInitiated) {
+                let encoded = try RoweVoiceTransport.encodeCapture(at: url)
+                return RecordedVoiceClip(base64: encoded, durationSeconds: seconds,
+                    waveformSamples: Self.resampleWaveform(samples, targetCount: 40))
+            }.value
+            let accepted = lease.accept(generation, original: url) {
+                workspace === store && store.voiceDestination(for: editor.documentID) == editor
+                    && store.mayRecoverVoice(bound) && deliver(clip, bound)
+            }
+            guard accepted else { failedDelivery(); return }
+            recordingURL = nil
+        } catch { failedDelivery() }
+    }
+
+    private func failedDelivery() {
+        errorMessage = "Recording not inserted. Retry in the original note or export the audio before quitting Rowe."
+        if !lease.attached || !canAccessDraft { handOff() }
+    }
+
+    private func stopCapture() {
         if let recorder {
             stoppedDuration = max(elapsedSeconds, recorder.currentTime)
             meterTask?.cancel(); meterTask = nil
@@ -158,32 +213,26 @@ public final class RoweAudioRecorder {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             #endif
         }
-        let samples = capturedSamples, seconds = max(0.4, stoppedDuration)
-        do {
-            let clip = try await Task.detached(priority: .userInitiated) {
-                let encoded = try RoweVoiceTransport.encodeCapture(at: url)
-                return RecordedVoiceClip(base64: encoded, durationSeconds: seconds,
-                    waveformSamples: Self.resampleWaveform(samples, targetCount: 40))
-            }.value
-            guard deliver(clip) else {
-                errorMessage = "The note is no longer available. Export the recording or try again."
-                return
-            }
-            recordingURL = nil
-            try? FileManager.default.removeItem(at: url)
-        } catch {
-            errorMessage = "Couldn’t read the recording. Retry to keep this voice note."
-        }
+    }
+
+    private func handOff() {
+        guard let workspace, let origin, let file = recordingURL else { return }
+        RoweVoiceRecovery.shared.retain(.init(store: workspace, target: origin, url: file,
+                                             seconds: stoppedDuration, samples: capturedSamples))
+        recordingURL = nil
     }
 
     public func leaveView() {
-        permissionTask?.cancel()
-        if isRecording && !isEncoding { cancel() }
+        lease.leave(); permissionTask?.cancel()
+        // The suspended encoder will notice the invalid generation and hand off the
+        // same file. Never offer an in-flight file to a second recorder.
+        if !isEncoding { stopCapture(); handOff() }
     }
 
     public func cancel() {
         guard !isEncoding else { return }
         permissionTask?.cancel()
+        if recordingURL != nil && !canAccessDraft { stopCapture(); handOff(); return }
         meterTask?.cancel()
         meterTask = nil
         recorder?.stop()
@@ -686,13 +735,16 @@ private struct RoweVoiceGlassCapsuleModifier: ViewModifier {
 public struct RoweCompactVoiceRecorderView: View {
     public var reduceMotion: Bool
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
-    public var onSave: (RecordedVoiceClip) -> Bool
+    public var onSave: @MainActor @Sendable (RecordedVoiceClip, VoiceCaptureDestination) -> Bool
+    public let store: WorkspaceStore
+    public let target: VoiceCaptureDestination
     public var onCancel: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var recorder = RoweAudioRecorder()
 
-    public init(reduceMotion: Bool = false, onSave: @escaping (RecordedVoiceClip) -> Bool, onCancel: @escaping () -> Void) {
+    public init(store: WorkspaceStore, target: VoiceCaptureDestination, reduceMotion: Bool = false, onSave: @escaping @MainActor @Sendable (RecordedVoiceClip, VoiceCaptureDestination) -> Bool, onCancel: @escaping () -> Void) {
+        self.store = store; self.target = target
         self.reduceMotion = reduceMotion
         self.onSave = onSave
         self.onCancel = onCancel
@@ -716,9 +768,9 @@ public struct RoweCompactVoiceRecorderView: View {
                     Spacer()
                     if let url = recorder.recoveryURL { ShareLink(item: url) { Text("Export") } }
                     if recorder.canRetrySave {
-                        Button("Retry") { Task { await recorder.finish(deliver: onSave) } }
+                        Button("Retry") { Task { await recorder.finish(retry: true, deliver: onSave) } }
                     }
-                    Button(recorder.canRetrySave ? "Discard" : "Close") {
+                    Button(recorder.recoveryURL != nil ? "Discard" : "Close") {
                         recorder.cancel()
                         onCancel()
                     }
@@ -828,7 +880,7 @@ public struct RoweCompactVoiceRecorderView: View {
         .frame(minWidth: 316, maxWidth: 368)
         #endif
         .onAppear {
-            recorder.startRecording()
+            recorder.enter(store: store, target: target)
         }
         .interactiveDismissDisabled(recorder.isEncoding || recorder.canRetrySave)
         .onDisappear { recorder.leaveView() }
