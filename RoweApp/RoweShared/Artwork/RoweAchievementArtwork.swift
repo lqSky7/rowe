@@ -41,7 +41,7 @@ private final class RoweAchievementArtworkCache {
 }
 
 /// A die-cut Rowe collectible: cached as a crisp 2x texture so dragging the badge
-/// cabinet, swiping the carousel, and scrolling the sticker book stay locked at 120fps.
+/// cabinet, swiping the carousel, and scrolling the sticker book reuse the same raster.
 struct RoweAchievementArtwork: View {
     let badgeID: String
     let size: CGFloat
