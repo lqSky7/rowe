@@ -48,6 +48,30 @@ public enum BadgeCabinetGeometry {
                       width: side, height: side)
     }
 
+    public static func projectsDrag(open: Bool, gallery: Bool, pull: CGFloat, reduced: Bool) -> Bool {
+        !reduced && pull != 0 && (!open || !gallery)
+    }
+
+    public static func filmstripMetrics(_ viewport: CGSize) -> (side: CGFloat, pitch: CGFloat) {
+        let side = min(max(44, viewport.height * 0.76), max(88, viewport.width * 0.58))
+        return (side, min(viewport.width * 0.435, side * 0.99))
+    }
+
+    /// Maps a real thumbnail center into the measured destination filmstrip.
+    /// If the destination has not appeared, keep the real thumb in place.
+    public static func flight(source: CGRect, film: CGRect?, item: Int, selected: Int, count: Int,
+                              phase: CGFloat, reduced: Bool) -> (box: CGRect, angle: CGFloat) {
+        guard !reduced, let film, film.width > 0, film.height > 0 else { return (source, 0) }
+        let metrics = filmstripMetrics(film.size)
+        let target = pose(item: item, selected: selected, count: count, drag: 0, pitch: metrics.pitch,
+                          height: film.height, reduced: false)
+        let t = flightFraction(phase)
+        let side = source.width + (metrics.side * target.scale - source.width) * t
+        let x = source.midX + (film.midX + target.x - source.midX) * t
+        let y = source.midY + (film.midY + target.y - source.midY) * t
+        return (CGRect(x: x - side / 2, y: y - side / 2, width: side, height: side), target.angle * t)
+    }
+
     public struct Pose {
         public let x, y, scale, angle: CGFloat
     }

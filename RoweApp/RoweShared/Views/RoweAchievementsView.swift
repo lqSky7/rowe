@@ -105,7 +105,8 @@ struct RoweAchievementsView: View {
         let panelWidth = compact + (expanded - compact) * phase
         let panelHeight = rest + travel * phase
         let shape = RoundedRectangle(cornerRadius: 24 + 6 * phase, style: .continuous)
-        let tracking = !reduceMotion && !gallery && cabinetPull != 0
+        let tracking = BadgeCabinetGeometry.projectsDrag(open: studioOpen, gallery: gallery,
+                                                        pull: cabinetPull, reduced: reduceMotion)
         let reveal = tracking ? BadgeCabinetGeometry.detailsFraction(phase) : (studioOpen ? 1 : 0)
         return ZStack(alignment: .bottom) {
             Color.black.opacity(Double(phase) * (scheme == .dark ? 0.45 : 0.21))
@@ -138,11 +139,11 @@ struct RoweAchievementsView: View {
 
                 ZStack(alignment: .top) {
                     if !studioOpen || tracking {
-                        shelfTray(phase: phase, selected: selected)
+                        shelfTray(selected: selected)
                             .opacity(Double(1 - reveal))
                             .accessibilityHidden(studioOpen).allowsHitTesting(!studioOpen && !tracking)
                     }
-                    if studioOpen || (tracking && reveal > 0) {
+                    if studioOpen || tracking {
                         RoweBadgeStudio(badges: achievements, selected: selected, equippedBadgeID: equippedBadgeID,
                                         gallery: $gallery, namespace: cabinet,
                                         select: { selectedID = $0 }, equip: onEquip, close: dismiss, reduceMotion: reduceMotion)
@@ -154,7 +155,13 @@ struct RoweAchievementsView: View {
                             .accessibilityHidden(!studioOpen).allowsHitTesting(studioOpen && !tracking)
                     }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .frame(width: max(1, panelWidth), height: max(1, panelHeight - 44), alignment: .top)
+                .overlayPreferenceValue(CabinetAnchors.self) { anchors in
+                    if !studioOpen || tracking {
+                        projectedStickers(anchors, phase: phase, selected: selected)
+                            .opacity(Double(1 - reveal))
+                    }
+                }
                 // Both presentations briefly exist during a drag: the live projection
                 // is authoritative then, never two matched-geometry sources per badge.
                 .environment(\.roweBadgeTracking, tracking)
@@ -170,9 +177,8 @@ struct RoweAchievementsView: View {
     /// One projection layer follows the scroll view's real thumb anchors. While
     /// dragging, each visible sticker moves on its own square path into the hero
     /// arc. The store and the destination never have to invent scroll offsets.
-    private func shelfTray(phase: CGFloat, selected: RoweAchievementProgress) -> some View {
-        let chosen = achievements.firstIndex { $0.id == selected.id } ?? 0
-        return VStack(alignment: .leading, spacing: 2) {
+    private func shelfTray(selected: RoweAchievementProgress) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
             Button { present(selected.id) } label: {
                 HStack {
                     Text("Badges").font(.system(.title3, design: .rounded, weight: .bold))
@@ -186,7 +192,7 @@ struct RoweAchievementsView: View {
                     ForEach(achievements) { badge in
                         Button { present(badge.id) } label: {
                             Color.clear.frame(width: 52, height: 52).contentShape(Rectangle())
-                                .anchorPreference(key: BadgeThumbAnchors.self, value: .bounds) { [badge.id: $0] }
+                                .anchorPreference(key: CabinetAnchors.self, value: .bounds) { [.thumb(badge.id): $0] }
                         }.buttonStyle(.plain).accessibilityLabel(badge.title)
                             .accessibilityValue(badge.isUnlocked ? "Earned" : "Locked")
                     }
@@ -194,55 +200,47 @@ struct RoweAchievementsView: View {
             }.scrollIndicators(.hidden)
             Spacer(minLength: 0)
         }
-        .overlayPreferenceValue(BadgeThumbAnchors.self) { anchors in
-            GeometryReader { geo in
-                let w = geo.size.width
-                let hero = min(218 * 0.76, max(88, (w - 28) * 0.58))
-                let pitch = min((w - 28) * 0.435, hero * 0.99)
-                let blend = BadgeCabinetGeometry.flightFraction(phase)
-                ZStack(alignment: .topLeading) {
-                    ForEach(Array(achievements.enumerated()), id: \.element.id) { index, badge in
-                        if let anchor = anchors[badge.id] {
-                            let rect = geo[anchor]
-                            let pose = BadgeCabinetGeometry.pose(item: index, selected: chosen, count: achievements.count,
-                                                               drag: 0, pitch: pitch, height: 218, reduced: reduceMotion)
-                            let side = rect.width + (hero * pose.scale - rect.width) * blend
-                            let x = rect.midX + (w / 2 + pose.x - rect.midX) * blend
-                            let y = rect.midY + (163 + pose.y - rect.midY) * blend
-                            if x + side > 0 && x - side < w {
-                                FlightSticker(badge: badge, namespace: cabinet, reduceMotion: reduceMotion)
-                                    .frame(width: side, height: side)
-                                    .rotationEffect(.degrees(Double(pose.angle * blend)))
-                                    .overlay(alignment: .bottomTrailing) {
-                                        if badge.id == equippedBadgeID {
-                                            Image(systemName: "checkmark.circle.fill").font(.caption)
-                                                .symbolRenderingMode(.palette).foregroundStyle(.white, .black)
-                                        }
+    }
+
+    /// Resolve both endpoints in the very same SwiftUI layout pass. Measuring
+    /// the live filmstrip also accounts for accessibility fonts, header wrapping,
+    /// the current scroll offset and a Mac window resizing during a gesture.
+    private func projectedStickers(_ anchors: [CabinetAnchor: Anchor<CGRect>], phase: CGFloat,
+                                   selected: RoweAchievementProgress) -> some View {
+        let chosen = achievements.firstIndex { $0.id == selected.id } ?? 0
+        return GeometryReader { geo in
+            let film = anchors[.filmstrip].map { geo[$0] }
+            ZStack(alignment: .topLeading) {
+                ForEach(Array(achievements.enumerated()), id: \.element.id) { index, badge in
+                    if let anchor = anchors[.thumb(badge.id)] {
+                        let source = geo[anchor]
+                        let target = BadgeCabinetGeometry.flight(source: source, film: film, item: index,
+                                                                  selected: chosen, count: achievements.count,
+                                                                  phase: phase, reduced: reduceMotion)
+                        if target.box.maxX >= 0 && target.box.minX <= geo.size.width {
+                            FlightSticker(badge: badge, namespace: cabinet, reduceMotion: reduceMotion)
+                                .frame(width: target.box.width, height: target.box.height)
+                                .rotationEffect(.degrees(Double(target.angle)))
+                                .overlay(alignment: .bottomTrailing) {
+                                    if badge.id == equippedBadgeID {
+                                        Image(systemName: "checkmark.circle.fill").font(.caption)
+                                            .symbolRenderingMode(.palette).foregroundStyle(.white, .black)
                                     }
-                                    .position(x: x, y: y).zIndex(Double(pose.scale))
-                            }
+                                }
+                                .position(x: target.box.midX, y: target.box.midY)
+                                .zIndex(Double(target.box.width))
                         }
                     }
-                    if phase > 0.46 {
-                        VStack(spacing: 8) {
-                            Text(selected.title).font(.system(.largeTitle, design: .rounded, weight: .heavy))
-                            Text(selected.detail).font(.body).foregroundStyle(.secondary)
-                        }
-                        .multilineTextAlignment(.center)
-                        .frame(width: max(1, w - 34)).fixedSize(horizontal: false, vertical: true)
-                        .opacity(Double(max(0, min(1, (phase - 0.46) / 0.5))))
-                        .position(x: w / 2, y: 321)
-                    }
-                }.frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
-            }.allowsHitTesting(false).accessibilityHidden(true)
-        }
+                }
+            }.frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+        }.allowsHitTesting(false).accessibilityHidden(true)
     }
 
     private func present(_ id: String?) {
         guard let id, achievements.contains(where: { $0.id == id }) else { return }
         withAnimation(spring) { selectedID = id; gallery = false; studioOpen = true }
     }
-    private func dismiss() { withAnimation(spring) { studioOpen = false } }
+    private func dismiss() { withAnimation(spring) { studioOpen = false; gallery = false } }
 }
 
 private struct BadgeTrackingKey: EnvironmentKey {
@@ -255,9 +253,10 @@ private extension EnvironmentValues {
     }
 }
 
-private struct BadgeThumbAnchors: PreferenceKey {
-    static var defaultValue: [String: Anchor<CGRect>] { [:] }
-    static func reduce(value: inout [String: Anchor<CGRect>], nextValue: () -> [String: Anchor<CGRect>]) {
+private enum CabinetAnchor: Hashable, Sendable { case thumb(String), filmstrip }
+private struct CabinetAnchors: PreferenceKey {
+    static var defaultValue: [CabinetAnchor: Anchor<CGRect>] { [:] }
+    static func reduce(value: inout [CabinetAnchor: Anchor<CGRect>], nextValue: () -> [CabinetAnchor: Anchor<CGRect>]) {
         value.merge(nextValue(), uniquingKeysWith: { _, new in new })
     }
 }
@@ -333,6 +332,7 @@ private struct RoweBadgeStudio: View {
                     VStack(spacing: 10) {
                         BadgeFilmstrip(badges: badges, index: index, reduceMotion: reduceMotion, namespace: namespace, select: change)
                             .frame(height: dynamicType.isAccessibilitySize ? 178 : 218)
+                            .anchorPreference(key: CabinetAnchors.self, value: .bounds) { [.filmstrip: $0] }
                         HStack(spacing: 8) {
                             iconButton("chevron.left", label: "Previous badge") { change(index - 1) }.disabled(index == 0)
                             Text("\(index + 1) / \(badges.count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
@@ -529,8 +529,8 @@ private struct BadgeFilmstrip: View {
 
     var body: some View {
         GeometryReader { geo in
-            let size = min(max(44, geo.size.height * 0.76), max(88, geo.size.width * 0.58))
-            let pitch = min(geo.size.width * 0.435, size * 0.99)
+            let metrics = BadgeCabinetGeometry.filmstripMetrics(geo.size)
+            let size = metrics.side, pitch = metrics.pitch
             ZStack {
                 ForEach(Array(badges.enumerated()), id: \.element.id) { i, badge in
                     if abs(i - index) <= 2 {

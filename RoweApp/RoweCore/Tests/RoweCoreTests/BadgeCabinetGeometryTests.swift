@@ -67,6 +67,38 @@ final class BadgeCabinetGeometryTests: XCTestCase {
         }
     }
 
+    func testMeasuredFlightMeetsRenderedFilmstripAcrossTypeSizesAndScrollOffsets() {
+        let source = CGRect(x: 37, y: 51, width: 52, height: 52)
+        // Destination Y is intentionally different: wrapping or scrolling moves
+        // the actual filmstrip; a hard-coded header estimate cannot pass this.
+        for (height, y): (CGFloat, CGFloat) in [(218, 61), (178, 121), (178, -47)] {
+            let film = CGRect(x: 14, y: y, width: 331, height: height)
+            let metrics = G.filmstripMetrics(film.size)
+            XCTAssertEqual(metrics.side, height * 0.76, accuracy: 0.001)
+            for item in 0..<3 {
+                let target = G.pose(item: item, selected: 1, count: 3, drag: 0,
+                                    pitch: metrics.pitch, height: height, reduced: false)
+                let start = G.flight(source: source, film: film, item: item, selected: 1, count: 3, phase: 0, reduced: false)
+                let end = G.flight(source: source, film: film, item: item, selected: 1, count: 3, phase: 1, reduced: false)
+                XCTAssertEqual(start.box, source)
+                XCTAssertEqual(end.box.width, metrics.side * target.scale, accuracy: 0.001)
+                XCTAssertEqual(end.box.height, end.box.width, accuracy: 0.001)
+                XCTAssertEqual(end.box.midX, film.midX + target.x, accuracy: 0.001)
+                XCTAssertEqual(end.box.midY, film.midY + target.y, accuracy: 0.001)
+                XCTAssertEqual(end.angle, target.angle, accuracy: 0.001)
+            }
+        }
+        XCTAssertEqual(G.flight(source: source, film: nil, item: 0, selected: 0, count: 1, phase: 1, reduced: false).box, source)
+    }
+
+    func testReopeningAfterGalleryAlwaysAllowsProgressiveDrag() {
+        XCTAssertFalse(G.projectsDrag(open: true, gallery: true, pull: 35, reduced: false))
+        XCTAssertTrue(G.projectsDrag(open: false, gallery: true, pull: -35, reduced: false))
+        XCTAssertTrue(G.projectsDrag(open: false, gallery: false, pull: -35, reduced: false))
+        XCTAssertFalse(G.projectsDrag(open: false, gallery: false, pull: 0, reduced: false))
+        XCTAssertFalse(G.projectsDrag(open: false, gallery: false, pull: -35, reduced: true))
+    }
+
     func testReducedMotionIsStaticAndSwipeStillSelects() {
         XCTAssertEqual(G.phase(open: true, drag: 30, travel: 200, reduced: true), 1)
         for i in 0..<3 {
