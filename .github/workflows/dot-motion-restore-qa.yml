@@ -1,0 +1,52 @@
+name: Verify restored achievement motion
+on:
+  push:
+    branches: ['dot/rowe-motion-restore-qa']
+    paths: ['.github/workflows/dot-motion-restore-qa.yml']
+permissions:
+  contents: read
+jobs:
+  validate:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - check: Go
+            runner: ubuntu-latest
+          - check: Swift
+            runner: macos-26
+          - check: macOS
+            runner: macos-26
+          - check: iOS device
+            runner: xcode-27
+    name: ${{ matrix.check }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c88e7fc1a7c2567b3e445981ae71889d2e522057
+          persist-credentials: false
+      - name: Verify exact reviewed product tree
+        run: test "$(git rev-parse HEAD^{tree})" = '5bdd819df69177831f63801cae1f3380cc9511f8'
+      - uses: actions/setup-go@v5
+        if: matrix.check == 'Go'
+        with:
+          go-version-file: RoweServer/go.mod
+          cache: false
+      - name: Go server tests
+        if: matrix.check == 'Go'
+        run: |
+          sudo apt-get update && sudo apt-get install -y libsqlite3-dev
+          cd RoweServer && CGO_ENABLED=1 go test ./...
+      - name: Swift tests
+        if: matrix.check == 'Swift'
+        run: swift test --package-path RoweApp/RoweCore
+      - name: Build macOS without installing or releasing
+        if: matrix.check == 'macOS'
+        run: cd RoweApp && bash install.sh --build-only
+      - name: Build unsigned iOS device archive
+        if: matrix.check == 'iOS device'
+        run: |
+          command -v xcodegen >/dev/null || brew install xcodegen
+          bash scripts/build-ipa.sh release
