@@ -30,6 +30,7 @@ enum DocumentSidebarTab: String, CaseIterable, Hashable {
 }
 
 struct DocumentSidebarView: View {
+    @RoweMacReducedMotion private var macMotionReduced
     @Environment(\.colorScheme) private var colorScheme
     @Bindable var store: WorkspaceStore
     let document: RoweDocument
@@ -86,7 +87,7 @@ struct DocumentSidebarView: View {
                 .padding(.horizontal, 14)
                 .padding(.bottom, 16)
             }
-            .animation(RoweMotion.pillGlide(reduceMotion: store.settings.reduceAnimations), value: selectedTab)
+            .animation(RoweMotion.pillGlide(reduceMotion: macMotionReduced), value: selectedTab)
 
             Spacer(minLength: 0)
         }
@@ -97,7 +98,7 @@ struct DocumentSidebarView: View {
             Spacer()
 
             GlassCircleButton(systemImage: "sidebar.left", helpText: "Hide Sidebar (⌘[)", size: 32) {
-                withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
                     store.toggleLeftSidebar()
                 }
             }
@@ -133,7 +134,7 @@ struct DocumentSidebarView: View {
                 title: "No headings yet",
                 message: "Use titles, pages or cards to build an outline.",
                 density: .compact,
-                isPaused: store.settings.reduceAnimations
+                isPaused: macMotionReduced
             )
         } else {
             VStack(alignment: .leading, spacing: 6) {
@@ -167,7 +168,7 @@ struct DocumentSidebarView: View {
                     }
                     .buttonStyle(.plain)
                     .onHover { hovering in
-                        withAnimation(RoweMotion.pillGlide(reduceMotion: store.settings.reduceAnimations)) {
+                        withAnimation(RoweMotion.pillGlide(reduceMotion: macMotionReduced)) {
                             hoveredHeadingId = hovering ? block.id : (hoveredHeadingId == block.id ? nil : hoveredHeadingId)
                         }
                     }
@@ -191,7 +192,7 @@ struct DocumentSidebarView: View {
                 title: "No document tasks",
                 message: "Tasks added inside this page appear here.",
                 density: .compact,
-                isPaused: store.settings.reduceAnimations
+                isPaused: macMotionReduced
             )
         } else {
             VStack(alignment: .leading, spacing: 8) {
@@ -200,7 +201,8 @@ struct DocumentSidebarView: View {
                     HStack(alignment: .top, spacing: 8) {
                         TaskCheckboxControl(
                             state: state,
-                            prefersDarkCheckmark: store.settings.accentColor.prefersDarkForeground(isDark: colorScheme == .dark)
+                            prefersDarkCheckmark: store.settings.accentColor.prefersDarkForeground(isDark: colorScheme == .dark),
+                            reduceMotion: store.settings.reduceAnimations
                         ) { newState in
                             store.setTaskState(docId: document.id, blockId: block.id, state: newState)
                         }
@@ -209,7 +211,7 @@ struct DocumentSidebarView: View {
                             isStruck: state != .pending,
                             font: .system(size: 12.5),
                             lineLimit: 2,
-                            reduceMotion: store.settings.reduceAnimations
+                            reduceMotion: macMotionReduced
                         )
                         .onTapGesture {
                             onScrollToBlock(block.id)
@@ -239,7 +241,7 @@ struct DocumentSidebarView: View {
                 .font(.system(size: 13, weight: .semibold))
             Spacer()
             GlassCircleButton(systemImage: "plus", helpText: "New Task (⌘J)", size: 22, iconSize: 10) {
-                withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
                     store.activeTaskEditor = .create(defaultDate: today)
                 }
             }
@@ -251,7 +253,7 @@ struct DocumentSidebarView: View {
                 title: "Calendar is clear",
                 message: "Press + or ⌘J to capture a task.",
                 density: .compact,
-                isPaused: store.settings.reduceAnimations
+                isPaused: macMotionReduced
             )
         } else {
             if !todayTasks.isEmpty {
@@ -280,7 +282,8 @@ struct DocumentSidebarView: View {
         return HStack(alignment: .top, spacing: 8) {
             TaskCheckboxControl(
                 state: state,
-                prefersDarkCheckmark: store.settings.accentColor.prefersDarkForeground(isDark: colorScheme == .dark)
+                prefersDarkCheckmark: store.settings.accentColor.prefersDarkForeground(isDark: colorScheme == .dark),
+                reduceMotion: store.settings.reduceAnimations
             ) { newState in
                 store.setTaskState(docId: item.documentId, blockId: item.block.id, state: newState)
             }
@@ -290,7 +293,7 @@ struct DocumentSidebarView: View {
                     isStruck: state != .pending,
                     font: .system(size: 12.5),
                     lineLimit: 2,
-                    reduceMotion: store.settings.reduceAnimations
+                    reduceMotion: macMotionReduced
                 )
                 if let sched = item.block.task?.scheduleDate {
                     Text(sched.formatted(date: .abbreviated, time: .omitted))
@@ -320,7 +323,7 @@ struct DocumentSidebarView: View {
                 title: "No attachments",
                 message: "Images, links, and files in this doc appear here.",
                 density: .compact,
-                isPaused: store.settings.reduceAnimations
+                isPaused: macMotionReduced
             )
         } else {
             ForEach(attachments) { item in

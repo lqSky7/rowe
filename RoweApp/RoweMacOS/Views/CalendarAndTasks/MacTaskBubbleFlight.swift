@@ -5,6 +5,21 @@ import Observation
 import SwiftUI
 import RoweCore
 
+/// Preferences disappear with the real view. Unlike cached global coordinates,
+/// they have no lifetime outside the geometry/scroll viewport of this window.
+enum MacFlightAnchorID: Hashable { case checkbox(String), navigation, tasksViewport, sidebarViewport }
+struct MacFlightAnchors: PreferenceKey {
+    static var defaultValue: [MacFlightAnchorID: Anchor<CGRect>] { [:] }
+    static func reduce(value: inout [MacFlightAnchorID: Anchor<CGRect>], nextValue: () -> [MacFlightAnchorID: Anchor<CGRect>]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, newest in newest })
+    }
+}
+extension View {
+    func macFlightAnchor(_ id: MacFlightAnchorID?) -> some View {
+        anchorPreference(key: MacFlightAnchors.self, value: .bounds) { anchor in id.map { [$0: anchor] } ?? [:] }
+    }
+}
+
 enum MacTaskFlightTarget: Equatable {
     case rowCheckbox(CGPoint)
     case calendarNav(CGPoint)
@@ -33,7 +48,8 @@ struct MacTaskBubbleFlightPayload: Identifiable {
     let composerCardFrame: CGRect
     let startTime: Date
     var backdropCGImage: CGImage?
-    var lockedTarget: MacTaskFlightTarget?
+    let target: MacTaskFlightTarget
+    let windowNumber: Int
 }
 
 /// Coordinates the reworked macOS Metal Liquid Glass Bubble flight:
@@ -46,14 +62,19 @@ struct MacTaskBubbleFlightPayload: Identifiable {
 @Observable
 final class MacTaskFlightCoordinator {
     var rowFrames: [String: CGRect] = [:]
-    var checkboxCenters: [String: CGPoint] = [:]
+    private(set) var isPreparing = false
+    var needsGeometry: Bool { isPreparing || activeFlight != nil }
+    @ObservationIgnored weak var windowAnchor: NSView?
+    @ObservationIgnored private var anchors: [MacFlightAnchorID: CGRect] = [:]
+    @ObservationIgnored private var viewport: CGRect = .zero
+
     var daySectionFrames: [Date: CGRect] = [:]
-    var calendarNavCenter: CGPoint = .zero
     var hiddenCheckboxBlockId: String? = nil
     var unfurlingBlockId: String? = nil
     var activeEditingBlockId: String? = nil
     var activeFlight: MacTaskBubbleFlightPayload? = nil
 
+    @ObservationIgnored private var pendingLocalClose: (@MainActor (Bool) -> Bool)?
     @ObservationIgnored private var launchSnapTask: Task<Void, Never>?
     @ObservationIgnored private var unfurlTask: Task<Void, Never>?
     @ObservationIgnored private var checkboxRevealTask: Task<Void, Never>?
@@ -84,24 +105,40 @@ final class MacTaskFlightCoordinator {
         if rowFrames[blockId] != frame {
             rowFrames[blockId] = frame
         }
-        tryEarlyTargetLock(for: blockId)
     }
 
-    func reportCheckboxFrame(_ frame: CGRect, for blockId: String) {
-        guard frame.width >= 10, frame.height >= 10 else { return }
-        let center = CGPoint(x: frame.midX, y: frame.midY)
-        if checkboxCenters[blockId] != center {
-            checkboxCenters[blockId] = center
+    func updateVisibleAnchors(_ frames: [MacFlightAnchorID: CGRect], viewport bounds: CGRect) {
+        let resized = !viewport.isEmpty && bounds.size != viewport.size
+        anchors = frames
+        viewport = bounds
+        if let flight = activeFlight {
+            // Do not switch targets in mid-air or land in the old window after resize/scroll.
+            if resized || !targetStillVisible(flight) { cancelFlight() }
         }
-        tryEarlyTargetLock(for: blockId)
     }
 
-    func reportCalendarNavFrame(_ frame: CGRect) {
-        guard frame.width > 12, frame.height > 12 else { return }
-        let iconPt = CGPoint(x: min(frame.minX + 20, frame.midX), y: frame.midY)
-        if calendarNavCenter != iconPt {
-            calendarNavCenter = iconPt
+    private func target(for id: String, allowNavigation: Bool = true) -> MacTaskFlightTarget? {
+        guard let win = windowAnchor?.window, win.isVisible, !win.isMiniaturized else { return nil }
+        if let box = anchors[.checkbox(id)], let list = anchors[.tasksViewport],
+           RoweDesktopMotion.containsTarget(box, viewport: list.intersection(viewport)) {
+            return .rowCheckbox(CGPoint(x: box.midX, y: box.midY))
         }
+        guard allowNavigation, let cell = anchors[.navigation], let sidebar = anchors[.sidebarViewport] else { return nil }
+        let icon = CGRect(x: cell.minX + min(20, cell.width / 2) - 8, y: cell.midY - 8, width: 16, height: 16)
+        guard RoweDesktopMotion.containsTarget(icon, viewport: sidebar.intersection(viewport)) else { return nil }
+        return .calendarNav(CGPoint(x: icon.midX, y: icon.midY))
+    }
+
+    private func targetStillVisible(_ flight: MacTaskBubbleFlightPayload) -> Bool {
+        guard windowAnchor?.window?.windowNumber == flight.windowNumber else { return false }
+        let current: MacTaskFlightTarget?
+        if flight.target.isCalendarFallback, let nav = anchors[.navigation], let sidebar = anchors[.sidebarViewport] {
+            let icon = CGRect(x: nav.minX + min(20, nav.width / 2) - 8, y: nav.midY - 8, width: 16, height: 16)
+            current = RoweDesktopMotion.containsTarget(icon, viewport: sidebar.intersection(viewport))
+                ? .calendarNav(CGPoint(x: icon.midX, y: icon.midY)) : nil
+        } else { current = target(for: flight.blockId, allowNavigation: false) }
+        guard let current, current.isCalendarFallback == flight.target.isCalendarFallback else { return false }
+        return hypot(current.point.x - flight.target.point.x, current.point.y - flight.target.point.y) < 2
     }
 
     func reportDaySectionFrame(_ frame: CGRect, for day: Date) {
@@ -110,46 +147,6 @@ final class MacTaskFlightCoordinator {
         if daySectionFrames[key] != frame {
             daySectionFrames[key] = frame
         }
-    }
-
-    private func tryEarlyTargetLock(for blockId: String) {
-        guard var flight = activeFlight,
-              flight.blockId == blockId,
-              Date().timeIntervalSince(flight.startTime) < 0.095 else { return }
-        let winSize = (NSApp.keyWindow?.contentView ?? NSApp.mainWindow?.contentView)?.bounds.size ?? CGSize(width: 1100, height: 760)
-        if let pt = visibleCheckboxPoint(for: blockId, in: winSize) {
-            flight.lockedTarget = .rowCheckbox(pt)
-            activeFlight = flight
-        }
-    }
-
-    private func visibleCheckboxPoint(for blockId: String, in windowSize: CGSize) -> CGPoint? {
-        if let center = checkboxCenters[blockId],
-           center.x >= 16,
-           center.y >= 44,
-           center.y <= max(160, windowSize.height - 28) {
-            return center
-        }
-        if let row = rowFrames[blockId],
-           row.width > 20,
-           row.minY >= 44,
-           row.maxY <= max(160, windowSize.height - 24) {
-            return CGPoint(x: row.minX + 14, y: row.midY)
-        }
-        return nil
-    }
-
-    func resolveTarget(for payload: MacTaskBubbleFlightPayload, in windowSize: CGSize) -> MacTaskFlightTarget {
-        if let locked = payload.lockedTarget {
-            return locked
-        }
-        if let pt = visibleCheckboxPoint(for: payload.blockId, in: windowSize) {
-            return .rowCheckbox(pt)
-        }
-        let navFallback = calendarNavCenter != .zero
-            ? calendarNavCenter
-            : CGPoint(x: 34, y: 184)
-        return .calendarNav(navFallback)
     }
 
     private static func extractSRGB(_ color: Color) -> SIMD3<Float> {
@@ -162,7 +159,7 @@ final class MacTaskFlightCoordinator {
     }
 
     private func captureWindowSnapshot() -> CGImage? {
-        guard let view = NSApp.keyWindow?.contentView ?? NSApp.mainWindow?.contentView,
+        guard let view = windowAnchor?.window?.contentView,
               view.bounds.width > 20, view.bounds.height > 20,
               let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
             return nil
@@ -175,48 +172,56 @@ final class MacTaskFlightCoordinator {
         item: ResolvedTaskItem,
         accentColor: Color,
         isDarkMode: Bool,
-        textFieldFrame: CGRect,
-        composerCardFrame: CGRect
+        composerCardFrame: CGRect,
+        dismissComposer: @escaping @MainActor (_ connected: Bool) -> Bool
     ) {
-        cancelTasks()
-        MacBubbleMetalCache.shared.prewarm()
+        cancelFlight()
         let blockId = item.block.id
-        hiddenCheckboxBlockId = blockId
-        unfurlingBlockId = blockId
-        activeEditingBlockId = nil
-
         let title = item.block.content.isEmpty ? "Image Task" : item.block.content
-        let rgb = Self.extractSRGB(accentColor)
+        let initialWindow = windowAnchor?.window
+        guard let initialWindow, initialWindow.isVisible, !composerCardFrame.isEmpty else {
+            _ = dismissComposer(false); return
+        }
+        let windowNumber = initialWindow.windowNumber
+        isPreparing = true
+        pendingLocalClose = dismissComposer
 
-        // Wait 1 display tick (~22ms) after composer closes so SwiftUI lays out the new row
-        // and we capture a clean composer-free window backdrop + locked destination coordinate.
+        // Give the newly inserted checkbox one layout pass to publish its anchor.
+        // Keep the real composer visible until we know whether there is a destination.
         launchSnapTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 22_000_000)
+            try? await Task.sleep(for: .milliseconds(18))
             guard !Task.isCancelled, let self else { return }
-            let snapshot = self.captureWindowSnapshot()
-            let winSize = (NSApp.keyWindow?.contentView ?? NSApp.mainWindow?.contentView)?.bounds.size ?? CGSize(width: 1100, height: 760)
-
-            var payload = MacTaskBubbleFlightPayload(
-                blockId: blockId,
-                title: title,
+            self.pendingLocalClose = nil
+            guard self.windowAnchor?.window?.windowNumber == windowNumber,
+                  let destination = self.target(for: blockId),
+                  self.viewport.intersects(composerCardFrame) else {
+                self.isPreparing = false
+                _ = dismissComposer(false); return
+            }
+            guard dismissComposer(true) else { self.isPreparing = false; return }
+            self.hiddenCheckboxBlockId = destination.isCalendarFallback ? nil : blockId
+            self.unfurlingBlockId = destination.isCalendarFallback ? nil : blockId
+            self.activeEditingBlockId = nil
+            MacBubbleMetalCache.shared.prewarm()
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            let payload = MacTaskBubbleFlightPayload(
+                blockId: blockId, title: title,
                 scheduleDate: Calendar.current.startOfDay(for: item.block.task?.scheduleDate ?? Date()),
-                accentColor: accentColor,
-                accentRGB: rgb,
-                isDarkMode: isDarkMode,
-                composerCardFrame: composerCardFrame,
-                startTime: Date(),
-                backdropCGImage: snapshot,
-                lockedTarget: nil
+                accentColor: accentColor, accentRGB: Self.extractSRGB(accentColor), isDarkMode: isDarkMode,
+                composerCardFrame: composerCardFrame, startTime: Date(), backdropCGImage: self.captureWindowSnapshot(),
+                target: destination, windowNumber: windowNumber
             )
-            payload.lockedTarget = self.resolveTarget(for: payload, in: winSize)
+            guard self.targetStillVisible(payload) else { self.cancelFlight(); return }
             self.activeFlight = payload
+            self.isPreparing = false
             HapticsManager.shared.tap()
 
             // Unfurl the real row smoothly rightward right as the glass droplet eases onto the checkbox (~68% of 0.54s = 365ms)
             self.unfurlTask = Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: 365_000_000)
                 guard !Task.isCancelled, let self, let current = self.activeFlight, current.id == payload.id else { return }
-                let target = self.resolveTarget(for: current, in: winSize)
+                let target = current.target
                 if target.isCalendarFallback {
                     HapticsManager.shared.tap()
                     self.unfurlingBlockId = nil
@@ -251,7 +256,14 @@ final class MacTaskFlightCoordinator {
         activeEditingBlockId = nil
     }
 
-    private func cancelTasks() {
+    func cancelFlight(finishPendingSave: Bool = false) {
+        isPreparing = false
+        let pending = pendingLocalClose
+        pendingLocalClose = nil
+        if finishPendingSave { _ = pending?(false) }
+        activeFlight = nil
+        hiddenCheckboxBlockId = nil
+        unfurlingBlockId = nil
         launchSnapTask?.cancel()
         unfurlTask?.cancel()
         checkboxRevealTask?.cancel()
@@ -662,7 +674,7 @@ struct MacTaskBubbleFlightOverlay: View {
             TimelineView(.animation) { timeline in
                 GeometryReader { geo in
                     let elapsed = max(0, timeline.date.timeIntervalSince(payload.startTime))
-                    let target = coordinator.resolveTarget(for: payload, in: geo.size)
+                    let target = payload.target
                     let m = MacTaskBubbleFrameMetrics.evaluate(
                         elapsed: elapsed,
                         payload: payload,

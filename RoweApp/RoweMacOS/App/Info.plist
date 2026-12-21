@@ -26,5 +26,13 @@
 	<string>Rowe reads only the active browser URL locally to recognize distraction sessions. Full URLs are never stored or synced.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>Rowe Personal Workspace</string>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key><string>app.rowe.calendar-task</string>
+			<key>UTTypeDescription</key><string>Rowe Calendar Task</string>
+			<key>UTTypeConformsTo</key><array><string>public.data</string></array>
+		</dict>
+	</array>
 </dict>
 </plist>

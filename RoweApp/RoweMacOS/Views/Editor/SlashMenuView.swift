@@ -109,6 +109,7 @@ private struct SlashMenuEntry: Identifiable {
 /// - Esc steps back one level from submenus / clears active search before dismissing.
 /// - Search covers both root categories (e.g. `/color`, `/list`, `/font`) and all leaf commands (e.g. `/red`, `/h1`, `/code`).
 struct SlashMenuView: View {
+    @RoweMacReducedMotion private var reduceMotion
     @Binding var isPresented: Bool
     var onAction: (SlashAction) -> Void
 
@@ -250,7 +251,7 @@ struct SlashMenuView: View {
                                 .id(item.id)
                                 .onHover { hovering in
                                     if hovering && selectedIndex != idx {
-                                        withAnimation(.spring(response: 0.2, dampingFraction: 0.82)) {
+                                        withAnimation(reduceMotion ? nil : .spring(response: 0.2, dampingFraction: 0.82)) {
                                             selectedIndex = idx
                                         }
                                     }
@@ -264,7 +265,7 @@ struct SlashMenuView: View {
                 .onChange(of: keyboardScrollToken) { _, _ in
                     let items = entries
                     if selectedIndex >= 0 && selectedIndex < items.count {
-                        withAnimation(.spring(response: 0.22, dampingFraction: 0.85)) {
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.85)) {
                             proxy.scrollTo(items[selectedIndex].id, anchor: .center)
                         }
                     }
@@ -279,8 +280,8 @@ struct SlashMenuView: View {
                 .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75)
         )
         .shadow(color: .black.opacity(0.16), radius: 18, y: 8)
-        .animation(.spring(response: 0.28, dampingFraction: 0.8), value: submenu)
-        .animation(.spring(response: 0.26, dampingFraction: 0.82), value: dynamicListHeight)
+        .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.88), value: submenu)
+        // Filter updates are direct: keep the menu attached to its caret as results change.
         .onAppear {
             installKeyMonitor()
         }
@@ -324,21 +325,21 @@ struct SlashMenuView: View {
             case 53: // Escape: step back one level from submenu (or clear filter) before closing
                 HapticsManager.shared.tap()
                 if !filterText.isEmpty {
-                    withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.82)) {
                         filterText = ""
                         selectedIndex = 0
                     }
                 } else if submenu != .root {
                     popSubmenu()
                 } else {
-                    withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.82)) {
                         isPresented = false
                     }
                 }
                 return nil
             case 51: // Backspace
                 if !filterText.isEmpty {
-                    withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.82)) {
                         filterText.removeLast()
                         selectedIndex = 0
                     }
@@ -347,7 +348,7 @@ struct SlashMenuView: View {
                     popSubmenu()
                     return nil
                 } else {
-                    withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.82)) {
                         isPresented = false
                     }
                     return event
@@ -355,7 +356,7 @@ struct SlashMenuView: View {
             default:
                 if let chars = event.characters, !chars.isEmpty,
                    chars.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) || $0 == " " }) {
-                    withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.82)) {
                         filterText.append(chars)
                         selectedIndex = 0
                     }
@@ -376,7 +377,7 @@ struct SlashMenuView: View {
     private func moveSelection(_ delta: Int) {
         let count = entries.count
         guard count > 0 else { return }
-        withAnimation(.spring(response: 0.2, dampingFraction: 0.82)) {
+        withAnimation(reduceMotion ? nil : .spring(response: 0.2, dampingFraction: 0.82)) {
             selectedIndex = (selectedIndex + delta + count) % count
         }
         keyboardScrollToken += 1
@@ -386,7 +387,7 @@ struct SlashMenuView: View {
     private func enterSubmenu(_ target: SlashSubmenu) {
         HapticsManager.shared.tap()
         savedRootIndex = selectedIndex
-        withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+        withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.8)) {
             filterText = ""
             submenu = target
             selectedIndex = 0
@@ -396,7 +397,7 @@ struct SlashMenuView: View {
 
     private func popSubmenu() {
         HapticsManager.shared.tap()
-        withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+        withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.8)) {
             filterText = ""
             submenu = .root
             selectedIndex = min(savedRootIndex, max(0, entriesFor(.root).count - 1))
@@ -410,7 +411,7 @@ struct SlashMenuView: View {
         } else if let action = item.action {
             HapticsManager.shared.tap()
             onAction(action)
-            withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+            withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.82)) {
                 isPresented = false
             }
             submenu = .root

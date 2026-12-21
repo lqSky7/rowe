@@ -47,7 +47,7 @@ public final class FocusNudgeHUDController {
             }
         )
 
-        let hosting = NSHostingView(rootView: hudView)
+        let hosting = NSHostingView(rootView: hudView.environment(\.roweAppReduceMotion, store.settings.reduceAnimations))
         let size = NSSize(width: 364, height: 146)
         hosting.frame = NSRect(origin: .zero, size: size)
 
@@ -131,6 +131,7 @@ public final class FocusNudgeHUDController {
 }
 
 private struct FocusNudgeHUDView: View {
+    @RoweMacReducedMotion private var reducedMotion
     let suggestion: FocusSuggestion
     let accentColor: Color
     let isPreview: Bool
@@ -235,12 +236,12 @@ private struct FocusNudgeHUDView: View {
                 )
                 .shadow(color: .black.opacity(colorScheme == .dark ? 0.42 : 0.14), radius: 22, y: 10)
         }
-        .scaleEffect(appeared ? 1.0 : 0.96)
-        .blur(radius: appeared ? 0 : 4)
+        .scaleEffect(appeared || reducedMotion ? 1.0 : 0.98)
+        .blur(radius: appeared || reducedMotion ? 0 : 2)
         .opacity(appeared ? 1 : 0)
         .onHover { onHoverChanged($0) }
         .onAppear {
-            withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
+            withAnimation(reducedMotion ? nil : .spring(response: 0.28, dampingFraction: 0.90)) {
                 appeared = true
             }
         }

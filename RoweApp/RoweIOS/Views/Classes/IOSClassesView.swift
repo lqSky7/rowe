@@ -3,6 +3,8 @@ import SwiftUI
 import RoweCore
 
 struct IOSClassesView: View {
+    @Environment(\.documentCardLink) private var cardLink
+    @State private var cardScope = UUID()
     @Environment(\.colorScheme) private var colorScheme
     @Bindable var store: WorkspaceStore
     let zoomNamespace: Namespace.ID
@@ -197,12 +199,13 @@ struct IOSClassesView: View {
                                 IOSHaptics.shared.tap()
                                 IOSKeyboard.dismiss()
                                 store.ensureDailyClassPageIfNeeded(docId: doc.id)
-                                onOpenDoc(doc.id)
+                                if let cardLink { cardLink.open(doc.id, scope: cardScope, eligible: !doc.isLocked) { onOpenDoc(doc.id) } }
+                                else { onOpenDoc(doc.id) }
                             } label: {
                                 RoweClassCardView(document: doc)
                             }
                             .buttonStyle(RowePressScaleStyle())
-                            .matchedTransitionSource(id: "doc-\(doc.id)", in: zoomNamespace)
+                            .modifier(IOSDocumentCardSource(id: doc.id, scope: cardScope))
                             .contextMenu {
                                 Section {
                                     Button("Open Class", systemImage: "arrow.right.circle") {

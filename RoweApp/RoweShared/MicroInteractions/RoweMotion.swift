@@ -1,4 +1,5 @@
 import SwiftUI
+import RoweCore
 #if canImport(AppKit)
 import AppKit
 #elseif canImport(UIKit)
@@ -10,6 +11,8 @@ import UIKit
 /// Shared playful, elastic motion presets across macOS and iOS.
 /// Respects `reduceMotion` cleanly whenever enabled.
 public enum RoweMotion {
+    public static func isReduced(app: Bool, system: Bool) -> Bool { app || system }
+
     public static func elasticBouncy(reduceMotion: Bool) -> Animation {
         reduceMotion
             ? .easeInOut(duration: 0.14)
@@ -94,5 +97,70 @@ extension Color {
             blue: Double(b) / 255.0,
             opacity: Double(a) / 255.0
         )
+    }
+}
+
+
+// MARK: - Task state feedback
+
+struct RoweStruckTitle: View {
+    let text: String
+    let isStruck: Bool
+    let strikeColor: Color
+    let font: Font
+    let lineLimit: Int?
+    let appReduced: Bool
+    @Environment(\.accessibilityReduceMotion) private var systemReduced
+    @Environment(\.layoutDirection) private var direction
+    @Environment(\.displayScale) private var displayScale
+
+    var body: some View {
+        let reduced = RoweMotion.isReduced(app: appReduced, system: systemReduced)
+        Text(text)
+            .font(font)
+            .lineLimit(lineLimit)
+            .truncationMode(.tail)
+            .foregroundStyle(isStruck ? Color.secondary : Color.primary)
+            .opacity(isStruck ? 0.58 : 1)
+            .textRenderer(RoweStrikeRenderer(progress: isStruck ? 1 : 0, color: strikeColor,
+                                            fallbackDirection: direction, displayScale: displayScale))
+            // SwiftUI retargets the presented value when a user undoes the change mid-sweep.
+            .animation(reduced ? nil : .easeInOut(duration: 0.20), value: isStruck)
+            .transaction { transaction in
+                if reduced { transaction.animation = nil; transaction.disablesAnimations = true }
+            }
+    }
+}
+
+/// A single state-driven visual; input, haptics and edit actions stay in the native callers.
+/// The glyph retargets directly on undo/cross-out. No delayed resets or duplicate remote echo.
+struct RoweTaskMark: View {
+    let state: TaskCompletionState
+    let accent: Color
+    let checkInk: Color
+    let pendingBorder: Color
+    let size: CGFloat
+    let appReduced: Bool
+    @Environment(\.accessibilityReduceMotion) private var systemReduced
+
+    var body: some View {
+        let reduced = RoweMotion.isReduced(app: appReduced, system: systemReduced)
+        let tint: Color = state == .canceled ? .red : accent
+        let shape = RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
+        ZStack {
+            shape.fill(state == .pending ? Color.clear : tint)
+            shape.strokeBorder(state == .pending ? pendingBorder : Color.clear, lineWidth: 1.3)
+            if state != .pending {
+                RoweIcon(state == .completed ? "checkmark" : "xmark", size: size * 0.6, weight: .bold)
+                    .foregroundStyle(state == .completed ? checkInk : .white)
+                    .id(state)
+                    .transition(reduced ? .identity : .opacity.combined(with: .scale(scale: 0.88)))
+            }
+        }
+        .frame(width: size, height: size)
+        .animation(reduced ? nil : .spring(response: 0.24, dampingFraction: 0.88), value: state)
+        .transaction { transaction in
+            if reduced { transaction.animation = nil; transaction.disablesAnimations = true }
+        }
     }
 }

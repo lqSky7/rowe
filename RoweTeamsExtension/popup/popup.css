@@ -327,3 +327,13 @@ h1 {
 .hidden {
   display: none !important;
 }
+
+
+/* Reserve the longest state so syncing never moves the neighboring account label. */
+#syncNowBtn { inline-size: 9ch; white-space: nowrap; box-sizing: content-box; }
+.sync-label { display: inline-block; transition: opacity 120ms ease-out; }
+#syncNowBtn[aria-busy="true"] .sync-label { opacity: .72; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) {
+  #syncNowBtn, #syncNowBtn .sync-label { transition: none; transform: none; }
+}

@@ -3,6 +3,7 @@ import RoweCore
 
 /// Native Liquid Glass + GlassGlow Sign In modal for macOS matching the rest of Rowe's surfaces.
 struct LoginModalView: View {
+    @RoweMacReducedMotion private var macMotionReduced
     @Environment(\.colorScheme) private var colorScheme
     @Bindable var store: WorkspaceStore
     var onClose: () -> Void
@@ -25,7 +26,7 @@ struct LoginModalView: View {
     var body: some View {
         ZStack(alignment: .topTrailing) {
             VStack(spacing: 18) {
-                RoweIsometricArtwork(kind: .welcome, size: 84, isPaused: store.settings.reduceAnimations)
+                RoweIsometricArtwork(kind: .welcome, size: 84, isPaused: macMotionReduced)
                     .padding(.top, 4)
 
                 VStack(spacing: 5) {
@@ -41,13 +42,13 @@ struct LoginModalView: View {
 
                 HStack(spacing: 4) {
                     modeTab("Sign In", active: !isRegisterMode) {
-                        withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                        withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
                             isRegisterMode = false
                             store.authErrorMessage = nil
                         }
                     }
                     modeTab("Create Account", active: isRegisterMode) {
-                        withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                        withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
                             isRegisterMode = true
                             store.authErrorMessage = nil
                         }
@@ -88,7 +89,7 @@ struct LoginModalView: View {
                             .onSubmit { submit() }
                     }
                 }
-                .animation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations), value: isRegisterMode)
+                .animation(CraftTheme.craftSpring(reduceMotion: macMotionReduced), value: isRegisterMode)
 
                 if let err = store.authErrorMessage, !err.isEmpty {
                     HStack(spacing: 6) {

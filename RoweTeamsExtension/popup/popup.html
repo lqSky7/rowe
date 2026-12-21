@@ -68,7 +68,8 @@
             <div class="sync-meta" id="syncMeta">Waiting for Teams tab…</div>
           </div>
           <div class="status-actions">
-            <button id="syncNowBtn" class="primary-btn compact">Sync Now</button>
+            <button id="syncNowBtn" class="primary-btn compact" aria-label="Sync Now"><span class="sync-label">Sync Now</span></button>
+            <span id="syncAnnouncement" role="status" class="sr-only"></span>
           </div>
         </div>
         <div id="syncError" class="error-banner hidden"></div>

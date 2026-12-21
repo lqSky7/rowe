@@ -30,6 +30,7 @@ enum SettingsCategory: String, CaseIterable {
 }
 
 struct SettingsView: View {
+    @RoweMacReducedMotion private var macMotionReduced
     @Environment(\.colorScheme) private var colorScheme
     @Bindable var store: WorkspaceStore
     @State private var editedSpaceName: String = ""
@@ -165,7 +166,7 @@ struct SettingsView: View {
         let isHovered = hoveredCategory == cat
         return Button {
             HapticsManager.shared.tap()
-            withAnimation(RoweMotion.pillGlide(reduceMotion: store.settings.reduceAnimations)) {
+            withAnimation(RoweMotion.pillGlide(reduceMotion: macMotionReduced)) {
                 store.selectedSettingsSectionId = cat.rawValue
             }
             RoweMascotReactionBus.shared.reactSettingCategorySelected(cat.rawValue)
@@ -175,7 +176,7 @@ struct SettingsView: View {
                     cat.icon,
                     size: 13,
                     trigger: navHoverTriggers[cat, default: 0],
-                    reduceMotion: store.settings.reduceAnimations
+                    reduceMotion: macMotionReduced
                 )
                 .foregroundStyle(selected ? .primary : .secondary)
                 .frame(width: 18)
@@ -208,7 +209,7 @@ struct SettingsView: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering in
-            withAnimation(RoweMotion.pillGlide(reduceMotion: store.settings.reduceAnimations)) {
+            withAnimation(RoweMotion.pillGlide(reduceMotion: macMotionReduced)) {
                 hoveredCategory = hovering ? cat : (hoveredCategory == cat ? nil : hoveredCategory)
             }
             if hovering {
@@ -275,7 +276,7 @@ struct SettingsView: View {
         let readingLabel = hrs > 0 ? "~\(hrs)h \(mins)m read" : "~\(max(1, mins)) min read"
 
         VStack(spacing: 8) {
-            RoweIsometricArtwork(kind: .spaceStats, size: 104, isPaused: store.settings.reduceAnimations)
+            RoweIsometricArtwork(kind: .spaceStats, size: 104, isPaused: macMotionReduced)
             Text("Space Stats")
                 .font(.system(size: 18, weight: .semibold, design: .rounded))
             Text("Local disk usage, cloud memory & writing volume.")
@@ -350,7 +351,7 @@ struct SettingsView: View {
     @ViewBuilder
     private var appearanceBody: some View {
         VStack(spacing: 8) {
-            RoweIsometricArtwork(kind: .documents, size: 104, isPaused: store.settings.reduceAnimations)
+            RoweIsometricArtwork(kind: .documents, size: 104, isPaused: macMotionReduced)
             Text("Appearance & Craft")
                 .font(.system(size: 18, weight: .semibold, design: .rounded))
             Text("Customize theme, accent color, sound, and tactile document feel.")
@@ -361,7 +362,7 @@ struct SettingsView: View {
         .padding(.vertical, 4)
 
         let accent = Color(hex: store.settings.accentColor.resolvedHex(isDark: colorScheme == .dark))
-        let reduceMotion = store.settings.reduceAnimations
+        let reduceMotion = macMotionReduced
 
         RoweAnimatedThemePicker(
             selection: Binding(
@@ -441,10 +442,6 @@ struct SettingsView: View {
                 Text("Interface Scale")
                     .font(.system(size: 13, weight: .semibold))
                 Spacer()
-                let pct = Int(round(store.settings.macOSUIScale * 100))
-                Text("\(pct)%")
-                    .font(.system(size: 12, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(Color(hex: store.settings.accentColor.resolvedHex(isDark: colorScheme == .dark)))
                 if abs(store.settings.macOSUIScale - 1.0) > 0.005 {
                     Button("Reset") {
                         HapticsManager.shared.tap()
@@ -455,7 +452,7 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
                 }
             }
-            Text("Scale the entire macOS app interface, sidebar, and typography.")
+            Text("Drag to preview, then release to resize the macOS interface.")
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
             RoweVernierScaleRuler(
@@ -763,7 +760,7 @@ struct SettingsView: View {
     @ViewBuilder
     private var advancedBody: some View {
         VStack(spacing: 8) {
-            RoweIsometricArtwork(kind: .globalSearch, size: 104, isPaused: store.settings.reduceAnimations)
+            RoweIsometricArtwork(kind: .globalSearch, size: 104, isPaused: macMotionReduced)
             Text("Global Search & Index")
                 .font(.system(size: 18, weight: .semibold, design: .rounded))
             Text("Tune ⌘K search depth, auto-deepening, and local query cache.")
@@ -1110,7 +1107,7 @@ struct SettingsView: View {
                     }
                 } else {
                     GlassPillButton("Sign In", systemImage: "person.badge.key") {
-                        withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                        withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
                             store.isLoginSheetPresented = true
                         }
                     }
@@ -1160,7 +1157,7 @@ struct SettingsView: View {
         let fullVersion = "Version \(shortVersion) (Build \(buildNumber))"
 
         HStack(spacing: 18) {
-            RoweIsometricArtwork(kind: .welcome, size: 68, isPaused: store.settings.reduceAnimations)
+            RoweIsometricArtwork(kind: .welcome, size: 68, isPaused: macMotionReduced)
 
             VStack(alignment: .leading, spacing: 4) {
                 Text("Rowe")
@@ -1228,7 +1225,7 @@ struct SettingsView: View {
                 ) {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString("Rowe for macOS \(shortVersion) (\(buildNumber))", forType: .string)
-                    withAnimation(RoweMotion.pillGlide(reduceMotion: store.settings.reduceAnimations)) {
+                    withAnimation(RoweMotion.pillGlide(reduceMotion: macMotionReduced)) {
                         store.selectedSettingsSectionId = SettingsCategory.diagnostics.rawValue
                     }
                 }
@@ -1267,7 +1264,7 @@ struct SettingsView: View {
                 plushTransition: store.settings.mascotPlushTransition,
                 color: mascotColor,
                 size: 36,
-                reducedMotion: store.settings.reduceAnimations,
+                reducedMotion: macMotionReduced,
                 interactive: true,
                 companionReaction: reaction
             ) {
@@ -1276,7 +1273,7 @@ struct SettingsView: View {
             }
             .help("Bloub reacts to your settings changes")
         }
-        .animation(store.settings.reduceAnimations ? nil : .spring(response: 0.30, dampingFraction: 0.82), value: reaction.caption)
+        .animation(macMotionReduced ? nil : .spring(response: 0.30, dampingFraction: 0.82), value: reaction.caption)
     }
 
     private func aboutDisclosureRow(title: String, subtitle: String, icon: String, action: @escaping () -> Void) -> some View {

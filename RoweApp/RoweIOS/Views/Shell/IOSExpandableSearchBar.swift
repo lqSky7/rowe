@@ -16,6 +16,8 @@ struct IOSExpandableSearchBar: View {
     var screenWidth: CGFloat = 393
     var onNavigateRoute: (IOSRoute, IOSTab?) -> Void
     var onOpenPin: (String) -> Void
+    var onOpenCalendarItem: (IOSCalendarRowID) -> Void
+    var onCommit: (@escaping () -> Void) -> Void
     var onCollapse: () -> Void
 
     @State private var searchText: String = ""
@@ -25,7 +27,8 @@ struct IOSExpandableSearchBar: View {
 
     private let searchBarHeight: CGFloat = 52
 
-    private var reduceMotion: Bool { store.settings.reduceAnimations }
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    private var reduceMotion: Bool { store.settings.reduceAnimations || systemReduceMotion }
 
     private var contextDisplayName: String {
         store.tabTitle(for: store.currentDestination)
@@ -75,11 +78,11 @@ struct IOSExpandableSearchBar: View {
         let islandTop: CGFloat = hasDynamicIsland ? 11 : max(8, safeAreaTop + 4)
         let expandedWidth: CGFloat = min(560, max(280, screenWidth - 20))
         let topIslandClearance: CGFloat = hasDynamicIsland ? 42 : 8
-        let expandedHeight: CGFloat = max(240, contentHeight) + topIslandClearance + overPull * 56
+        let expandedHeight: CGFloat = max(240, contentHeight) + topIslandClearance + (reduceMotion ? 0 : overPull * 56)
 
-        let currentWidth = islandWidth + (expandedWidth - islandWidth) * clamped
-        let currentHeight = islandHeight + (expandedHeight - islandHeight) * clamped
-        let currentCornerRadius: CGFloat = 18.5 + (44.0 - 18.5) * clamped
+        let currentWidth = reduceMotion ? expandedWidth : islandWidth + (expandedWidth - islandWidth) * clamped
+        let currentHeight = reduceMotion ? expandedHeight : islandHeight + (expandedHeight - islandHeight) * clamped
+        let currentCornerRadius: CGFloat = reduceMotion ? 44 : 18.5 + (44.0 - 18.5) * clamped
         let shape = RoundedRectangle(cornerRadius: currentCornerRadius, style: .continuous)
 
         ZStack(alignment: .top) {
@@ -106,7 +109,7 @@ struct IOSExpandableSearchBar: View {
             fixedExpandedContent(topIslandClearance: topIslandClearance)
                 .frame(width: expandedWidth, height: expandedHeight, alignment: .top)
                 .opacity(isExpanded ? 1.0 : 0.0)
-                .offset(y: isExpanded ? 0 : -10)
+                .offset(y: isExpanded || reduceMotion ? 0 : -10)
                 .animation(
                     reduceMotion ? .easeInOut(duration: 0.12) : .easeOut(duration: 0.22),
                     value: isExpanded
@@ -130,6 +133,7 @@ struct IOSExpandableSearchBar: View {
                     lineWidth: 0.75
                 )
         )
+        .opacity(reduceMotion ? Double(clamped) : 1)
         .allowsHitTesting(isExpanded)
         .padding(.top, islandTop)
         .onChange(of: isExpanded) { _, expanded in
@@ -397,8 +401,12 @@ struct IOSExpandableSearchBar: View {
     }
 
     private func activate(_ item: IOSQuickOpenItem) {
+        guard isExpanded else { return }
         isFocused = false
-        onCollapse()
+        onCommit { navigate(to: item) }
+    }
+
+    private func navigate(to item: IOSQuickOpenItem) {
         switch item {
         case .newDocument:
             let doc = store.createDocument(openImmediately: false)
@@ -409,8 +417,8 @@ struct IOSExpandableSearchBar: View {
             let doc = store.createDocument(title: title, openImmediately: false)
             onNavigateRoute(.document(doc.id), nil)
         case .createTask(let title):
-            _ = store.addInboxTask(title: title, scheduleDate: Date())
-            onNavigateRoute(.allDocs(folderId: nil, title: "All Docs", isTrash: false), .calendar)
+            let task = store.addInboxTask(title: title, scheduleDate: Date())
+            onOpenCalendarItem(.task(task.block.id))
         case .searchHit(let hit):
             switch hit.kind {
             case .document(let docId):
@@ -418,17 +426,12 @@ struct IOSExpandableSearchBar: View {
             case .block(let docId, let blockId):
                 store.activeBlockId = blockId
                 onNavigateRoute(.document(docId), nil)
-            case .task(let docId, _):
-                if let doc = store.document(for: docId), !doc.isHiddenTaskDocument {
-                    onNavigateRoute(.document(docId), nil)
-                } else {
-                    onNavigateRoute(.allDocs(folderId: nil, title: "All Docs", isTrash: false), .calendar)
-                }
+            case .task(_, let blockID):
+                onOpenCalendarItem(.task(blockID))
             case .pin(let pinId):
                 onOpenPin(pinId)
             case .habit(let habitId):
-                store.highlightedHabitId = habitId
-                onNavigateRoute(.allDocs(folderId: nil, title: "All Docs", isTrash: false), .calendar)
+                onOpenCalendarItem(.habit(habitId))
             case .folder(let folderId):
                 onNavigateRoute(.allDocs(folderId: folderId, title: hit.title, isTrash: false), .home)
             case .tag(let tagName):
@@ -457,5 +460,77 @@ private struct ExpandableSearchClearGlassBase: View {
             shape
                 .fill(.ultraThinMaterial)
         }
+    }
+}
+
+// MARK: - Calendar result identity and lazy-row readiness
+
+enum IOSCalendarRowID: Hashable { case task(String), habit(String) }
+struct IOSCalendarSearchAnchor: Hashable {
+    let item: IOSCalendarRowID
+    let day: Date
+}
+struct IOSCalendarSearchRequest: Equatable {
+    let ticket = UUID()
+    let anchor: IOSCalendarSearchAnchor
+    let isFinished: Bool
+}
+
+/// Per window and transient: a Quick Open result is not a persisted route/editor request.
+@MainActor @Observable final class IOSCalendarSearchReveal {
+    private(set) var request: IOSCalendarSearchRequest?
+    private(set) var missing = false
+
+    func select(_ item: IOSCalendarRowID, from store: WorkspaceStore) {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
+        let day: Date
+        let finished: Bool
+        switch item {
+        case .task(let id):
+            guard let task = store.allTasks().first(where: { $0.block.id == id }) else {
+                request = nil; missing = true; return
+            }
+            finished = (task.block.task?.state ?? .pending) != .pending
+            day = WorkspaceNavigationPolicy.taskDisplayDay(scheduled: task.block.task?.scheduleDate,
+                    pending: !finished, today: today, calendar: calendar)
+        case .habit(let id):
+            guard let habit = store.allHabits().first(where: { $0.id == id }) else {
+                request = nil; missing = true; return
+            }
+            day = today
+            finished = habit.habitMetadata?.isCompleted(on: today) ?? false
+        }
+        missing = false
+        request = IOSCalendarSearchRequest(anchor: .init(item: item, day: day), isFinished: finished)
+    }
+}
+
+struct IOSCalendarVisibleSearchTicket: PreferenceKey {
+    static let defaultValue: UUID? = nil
+    static func reduce(value: inout UUID?, nextValue: () -> UUID?) {
+        if let next = nextValue() { value = next }
+    }
+}
+
+/// Only the exact (row, day) emits a readiness receipt. Recurring habits can occur on several days.
+struct IOSCalendarSearchMarker: ViewModifier {
+    let anchor: IOSCalendarSearchAnchor
+    let request: IOSCalendarSearchRequest?
+    let focus: AccessibilityFocusState<IOSCalendarSearchAnchor?>.Binding
+
+    func body(content: Content) -> some View {
+        let selected = request?.anchor == anchor
+        content
+            .background {
+                if selected {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.accentColor.opacity(0.09))
+                }
+            }
+            .id(anchor)
+            .accessibilityFocused(focus, equals: anchor)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .preference(key: IOSCalendarVisibleSearchTicket.self, value: selected ? request?.ticket : nil)
     }
 }

@@ -5,6 +5,7 @@ import RoweCore
 /// Tactile 4- or 6-digit PIN Lock / Unlock sheet with animated dots, keyboard + keypad input,
 /// horizontal shake + red flash + haptic buzz on wrong PIN, and smooth lock/unlock symbol transitions.
 struct PinLockSheet: View {
+    @RoweMacReducedMotion private var macMotionReduced
     @Bindable var store: WorkspaceStore
     let request: PinPromptRequest
     var onDismiss: () -> Void
@@ -72,14 +73,14 @@ struct PinLockSheet: View {
                             : (isUnlockedSuccess ? Color.green.opacity(0.16) : Color.primary.opacity(0.08))
                     )
                     .frame(width: 58, height: 58)
-                    .scaleEffect(isUnlockedSuccess ? 1.08 : 1.0)
+                    .scaleEffect(isUnlockedSuccess && !macMotionReduced ? 1.08 : 1.0)
 
                 Image(systemName: isUnlockedSuccess ? "lock.open.fill" : "lock.fill")
                     .font(.system(size: 24, weight: .semibold))
                     .foregroundStyle(showErrorFlash ? .red : (isUnlockedSuccess ? .green : .primary))
                     .contentTransition(.symbolEffect(.replace))
             }
-            .animation(.spring(response: 0.34, dampingFraction: 0.72), value: isUnlockedSuccess)
+            .animation(macMotionReduced ? nil : .spring(response: 0.34, dampingFraction: 0.72), value: isUnlockedSuccess)
             .animation(.easeOut(duration: 0.18), value: showErrorFlash)
 
             VStack(spacing: 4) {
@@ -128,7 +129,7 @@ struct PinLockSheet: View {
                                 )
                         )
                         .scaleEffect(filled ? 1.15 : 1.0)
-                        .animation(.spring(response: 0.22, dampingFraction: 0.62), value: filled)
+                        .animation(macMotionReduced ? nil : .spring(response: 0.22, dampingFraction: 0.62), value: filled)
                 }
             }
             .padding(.vertical, 6)
@@ -250,7 +251,7 @@ struct PinLockSheet: View {
                     triggerError("PINs didn't match — try again")
                 }
             } else {
-                withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
                     firstSetupPin = pin
                     enteredPin = ""
                 }
@@ -273,7 +274,7 @@ struct PinLockSheet: View {
             if verifiedCurrentPin == nil {
                 if let env = store.vaultEnvelope,
                    (try? NoteCryptoService.unwrapVaultKey(pin: pin, envelope: env)) != nil {
-                    withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                    withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
                         verifiedCurrentPin = pin
                         enteredPin = ""
                     }
@@ -299,7 +300,7 @@ struct PinLockSheet: View {
                     triggerError("New PINs didn't match")
                 }
             } else {
-                withAnimation(CraftTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
+                withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
                     firstSetupPin = pin
                     enteredPin = ""
                 }
@@ -311,9 +312,7 @@ struct PinLockSheet: View {
         HapticsManager.shared.taskCrossOutBuzz()
         errorMessage = message
         showErrorFlash = true
-        withAnimation(.default) {
-            shakePhase += 1
-        }
+        if !macMotionReduced { withAnimation(.default) { shakePhase += 1 } }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.38) {
             enteredPin = ""
             showErrorFlash = false
@@ -322,7 +321,7 @@ struct PinLockSheet: View {
 
     private func celebrateAndClose() {
         HapticsManager.shared.taskComplete()
-        withAnimation(.spring(response: 0.30, dampingFraction: 0.72)) {
+        withAnimation(macMotionReduced ? nil : .spring(response: 0.30, dampingFraction: 0.72)) {
             isUnlockedSuccess = true
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.36) {

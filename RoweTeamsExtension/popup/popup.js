@@ -243,16 +243,42 @@ signOutBtn.addEventListener("click", async () => {
   await refreshUI();
 });
 
+let syncResetTimer;
+let syncInFlight = false;
+
+function setSyncLabel(label, busy = false) {
+  syncNowBtn.querySelector(".sync-label").textContent = label;
+  syncNowBtn.setAttribute("aria-label", label);
+  syncNowBtn.setAttribute("aria-busy", String(busy));
+  syncNowBtn.disabled = busy;
+  document.getElementById("syncAnnouncement").textContent = label;
+}
+
 syncNowBtn.addEventListener("click", async () => {
-  syncNowBtn.disabled = true;
-  syncNowBtn.textContent = "Syncing…";
-  const res = await send({ type: "ROWE_SYNC_NOW" });
-  syncNowBtn.disabled = false;
-  syncNowBtn.textContent = "Sync Now";
-  await refreshUI();
-  if (res && !res.ok && res.error) {
-    syncError.textContent = res.error;
+  if (syncInFlight) return;
+  syncInFlight = true;
+  clearTimeout(syncResetTimer);
+  setSyncLabel("Syncing…", true);
+  try {
+    const res = await send({ type: "ROWE_SYNC_NOW" });
+    await refreshUI();
+    if (!res.ok) {
+      setSyncLabel("Try again");
+      syncError.textContent = res.error || (res.reason === "not_signed_in"
+        ? "Sign in to sync." : "Sync could not finish. Try again.");
+      syncError.classList.remove("hidden");
+    } else if (res.skipped) {
+      setSyncLabel(res.skipped === "no_assignments" ? "No items" : res.skipped === "unchanged" ? "Up to date" : "Skipped");
+    } else {
+      setSyncLabel("Synced");
+    }
+  } catch {
+    setSyncLabel("Try again");
+    syncError.textContent = "Could not reach the extension. Try again.";
     syncError.classList.remove("hidden");
+  } finally {
+    syncInFlight = false;
+    syncResetTimer = setTimeout(() => setSyncLabel("Sync Now"), 2200);
   }
 });
 

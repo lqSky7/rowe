@@ -7,6 +7,7 @@ import RoweCore
 /// Reuses onboarding GlassGlow Focus artwork, uses a visual Site & App Selector (no raw typing),
 /// and opens System Settings directly for macOS Accessibility permission.
 struct FocusPatternsSettingsView: View {
+    @RoweMacReducedMotion private var macMotionReduced
     @Bindable var store: WorkspaceStore
     @Environment(\.colorScheme) private var colorScheme
 
@@ -80,7 +81,7 @@ struct FocusPatternsSettingsView: View {
     private var headerSection: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(spacing: 8) {
-                RoweIsometricArtwork(kind: .focusPatterns, size: 104, isPaused: store.settings.reduceAnimations)
+                RoweIsometricArtwork(kind: .focusPatterns, size: 104, isPaused: macMotionReduced)
 
                 HStack(spacing: 8) {
                     Text("Focus Patterns")
@@ -224,7 +225,7 @@ struct FocusPatternsSettingsView: View {
                         title: "Calibrating quietly",
                         message: "No scroll sessions recorded yet. Rowe observes silently for the first 3 sessions per app before suggesting tasks.",
                         density: .compact,
-                        isPaused: store.settings.reduceAnimations
+                        isPaused: macMotionReduced
                     )
                 } else {
                     VStack(spacing: 10) {

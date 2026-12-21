@@ -26,10 +26,15 @@ struct QuickOpenPanel: View {
     @Bindable var store: WorkspaceStore
     @State private var query: String = ""
     @State private var selectedIndex: Int = 0
+    @State private var visibleResultIDs: Set<String> = []
+    @State private var keyboardPointerLocation: NSPoint?
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @State private var keyMonitor: Any?
     @FocusState private var isFocused: Bool
     @Namespace private var quickOpenNS
     @State private var selectionTrigger: Int = 0
+
+    private var reduceMotion: Bool { systemReduceMotion || store.settings.reduceAnimations }
 
     private var contextDisplayName: String {
         store.tabTitle(for: store.currentDestination)
@@ -54,7 +59,7 @@ struct QuickOpenPanel: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                RoweKineticIcon("magnifyingglass", size: 16, trigger: selectionTrigger, reduceMotion: store.settings.reduceAnimations)
+                RoweKineticIcon("magnifyingglass", size: 16, trigger: selectionTrigger, reduceMotion: reduceMotion)
                     .foregroundStyle(.secondary)
                 TextField("Search \(contextDisplayName) or anything…", text: $query)
                     .textFieldStyle(.plain)
@@ -121,24 +126,23 @@ struct QuickOpenPanel: View {
                         ForEach(Array(currentItems.enumerated()), id: \.element.id) { idx, item in
                             rowView(for: item, isSelected: idx == selectedIndex)
                                 .id(item.id)
-                                .onHover { hovering in
-                                    if hovering {
-                                        withAnimation(RoweMotion.pillGlide(reduceMotion: store.settings.reduceAnimations)) {
-                                            selectedIndex = idx
-                                        }
-                                    }
+                                .onContinuousHover { phase in
+                                    guard case .active = phase,
+                                          keyboardPointerLocation != NSEvent.mouseLocation else { return }
+                                    keyboardPointerLocation = nil
+                                    guard selectedIndex != idx else { return }
+                                    selectedIndex = idx
                                 }
                         }
                     }
+                    .scrollTargetLayout()
                     .padding(8)
                 }
                 .frame(maxHeight: 370)
-                .onChange(of: selectedIndex) { _, newIdx in
-                    let currentItems = items
-                    if newIdx >= 0 && newIdx < currentItems.count {
-                        proxy.scrollTo(currentItems[newIdx].id, anchor: .center)
-                    }
+                .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.99) {
+                    visibleResultIDs = Set($0)
                 }
+                .onAppear { installKeyMonitor(proxy: proxy) }
             }
         }
         .frame(width: 560)
@@ -146,11 +150,7 @@ struct QuickOpenPanel: View {
         .onAppear {
             selectedIndex = 0
             selectionTrigger += 1
-            installKeyMonitor()
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 40_000_000)
-                isFocused = true
-            }
+            isFocused = true
         }
         .onDisappear {
             removeKeyMonitor()
@@ -223,7 +223,7 @@ struct QuickOpenPanel: View {
             action()
         } label: {
             HStack(spacing: 10) {
-                RoweKineticIcon(icon, size: 13.5, isActive: isSelected, reduceMotion: store.settings.reduceAnimations)
+                RoweKineticIcon(icon, size: 13.5, isActive: isSelected, reduceMotion: reduceMotion)
                     .foregroundStyle(isSelected ? .primary : .secondary)
                     .frame(width: 22)
                 VStack(alignment: .leading, spacing: 2) {
@@ -314,7 +314,20 @@ struct QuickOpenPanel: View {
         }
     }
 
-    private func installKeyMonitor() {
+    private func moveSelection(_ step: Int, proxy: ScrollViewProxy) {
+        let results = items
+        guard let move = WorkspaceNavigationPolicy.paletteStep(from: selectedIndex, by: step,
+            ids: results.map(\.id), visible: visibleResultIDs) else { return }
+        keyboardPointerLocation = NSEvent.mouseLocation
+        selectedIndex = move.index
+        guard let id = move.revealID else { return }
+        // No anchor: move the minimum distance needed, never recenter a visible row.
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+            proxy.scrollTo(id)
+        }
+    }
+
+    private func installKeyMonitor(proxy: ScrollViewProxy) {
         removeKeyMonitor()
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             switch event.keyCode {
@@ -323,22 +336,12 @@ struct QuickOpenPanel: View {
                 store.isQuickOpenPresented = false
                 return nil
             case 126: // Up Arrow
-                let count = items.count
-                if count > 0 {
-                    withAnimation(RoweMotion.pillGlide(reduceMotion: store.settings.reduceAnimations)) {
-                        selectedIndex = (selectedIndex - 1 + count) % count
-                    }
-                    HapticsManager.shared.tap()
-                }
+                moveSelection(-1, proxy: proxy)
+                HapticsManager.shared.tap()
                 return nil
             case 125: // Down Arrow
-                let count = items.count
-                if count > 0 {
-                    withAnimation(RoweMotion.pillGlide(reduceMotion: store.settings.reduceAnimations)) {
-                        selectedIndex = (selectedIndex + 1) % count
-                    }
-                    HapticsManager.shared.tap()
-                }
+                moveSelection(1, proxy: proxy)
+                HapticsManager.shared.tap()
                 return nil
             case 36, 76: // Return / Enter
                 activateSelected()
