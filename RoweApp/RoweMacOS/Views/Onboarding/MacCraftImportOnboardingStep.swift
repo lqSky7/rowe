@@ -5,9 +5,8 @@ import RoweCore
 
 public struct MacCraftImportOnboardingStep: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Bindable var store: WorkspaceStore
-    var cursorNormalized: CGPoint = .zero
-    var cursorState: OnboardingCursorState? = nil
     var onImportStateChanged: ((_ isBusy: Bool, _ isDone: Bool) -> Void)?
     var onContinue: () -> Void
 
@@ -25,22 +24,12 @@ public struct MacCraftImportOnboardingStep: View {
 
     public init(
         store: WorkspaceStore,
-        cursorNormalized: CGPoint = .zero,
-        cursorState: OnboardingCursorState? = nil,
         onImportStateChanged: ((_ isBusy: Bool, _ isDone: Bool) -> Void)? = nil,
         onContinue: @escaping () -> Void
     ) {
         self.store = store
-        self.cursorNormalized = cursorNormalized
-        self.cursorState = cursorState
         self.onImportStateChanged = onImportStateChanged
         self.onContinue = onContinue
-    }
-
-    private var mascotMood: RoweMascotMood {
-        if importResult != nil { return .celebrating }
-        if isScanning || isImporting { return .excited }
-        return .helper
     }
 
     private func recomputeFilteredDocs() {
@@ -161,13 +150,6 @@ public struct MacCraftImportOnboardingStep: View {
             } else if isScanning {
                 Spacer()
                 VStack(spacing: 14) {
-                    RoweOnboardingMascotView(
-                        mood: .excited,
-                        cursorNormalized: cursorNormalized,
-                        cursorState: cursorState,
-                        size: 72,
-                        reduceAnimations: store.settings.reduceAnimations
-                    )
                     Text("Scanning Craft workspace…")
                         .font(.system(size: 16, weight: .semibold, design: .rounded))
                     Text("Reading documents, nested pages & cards, and tasks.")
@@ -210,14 +192,6 @@ public struct MacCraftImportOnboardingStep: View {
             // Compact Centered Onboarding Header
             VStack(spacing: 10) {
                 HStack(spacing: 14) {
-                    RoweOnboardingMascotView(
-                        mood: mascotMood,
-                        cursorNormalized: cursorNormalized,
-                        cursorState: cursorState,
-                        size: 46,
-                        reduceAnimations: store.settings.reduceAnimations
-                    )
-                    .frame(width: 58, height: 48)
 
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Import from Craft")
@@ -567,13 +541,6 @@ public struct MacCraftImportOnboardingStep: View {
     @ViewBuilder
     private var dualCardEntryBody: some View {
         VStack(spacing: 18) {
-            RoweOnboardingMascotView(
-                mood: mascotMood,
-                cursorNormalized: cursorNormalized,
-                cursorState: cursorState,
-                size: 64,
-                reduceAnimations: store.settings.reduceAnimations
-            )
 
             VStack(spacing: 5) {
                 Text("Import from Craft")
@@ -709,7 +676,7 @@ public struct MacCraftImportOnboardingStep: View {
 
     private func pillToggle(_ title: String, isOn: Binding<Bool>) -> some View {
         Button {
-            withAnimation(.spring(response: 0.22, dampingFraction: 0.8)) {
+            withAnimation(systemReduceMotion || store.settings.reduceAnimations ? nil : .spring(response: 0.22, dampingFraction: 0.8)) {
                 isOn.wrappedValue.toggle()
             }
         } label: {
@@ -737,13 +704,6 @@ public struct MacCraftImportOnboardingStep: View {
     @ViewBuilder
     private func resultSummaryCard(_ result: CraftImportResult) -> some View {
         VStack(spacing: 16) {
-            RoweOnboardingMascotView(
-                mood: .celebrating,
-                cursorNormalized: cursorNormalized,
-                cursorState: cursorState,
-                size: 72,
-                reduceAnimations: store.settings.reduceAnimations
-            )
             Text("Craft Import Complete")
                 .font(.system(size: 24, weight: .bold, design: .rounded))
             Text("\(result.importedDocuments) docs · \(result.importedNestedPages) nested pages/cards · \(result.importedFolders) folders\n\(result.totalTasks) tasks (\(result.importedPendingTasks) active · \(result.importedCompletedTasks) tickmarked · \(result.importedCanceledTasks) crossed)")

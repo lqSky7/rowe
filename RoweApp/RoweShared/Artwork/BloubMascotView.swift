@@ -465,6 +465,7 @@ public struct BloubMascotView: View {
     public var reducedMotion: Bool
     public var interactive: Bool
     public var companionReaction: BloubReactionPayload?
+    private var onPet: (() -> Void)? = nil
     public var onTap: (() -> Void)?
 
     @Environment(\.colorScheme) private var colorScheme
@@ -513,6 +514,13 @@ public struct BloubMascotView: View {
             shape: shape,
             expression: expression
         ))
+    }
+
+    // A modifier keeps existing trailing closures unambiguously bound to onTap.
+    func onCompanionPet(_ action: @escaping () -> Void) -> Self {
+        var view = self
+        view.onPet = action
+        return view
     }
 
     public static func resolvedColor(for choice: BloubColorId, accent: Color, isDark: Bool) -> Color {
@@ -681,7 +689,7 @@ public struct BloubMascotView: View {
         }
         // An ordinary tap retains its original context-specific action/haptic.
         // A hold plays only the cuddle, not a second tap or a surprise navigation.
-        if !hold { onTap?() }
+        if hold { onPet?() } else { onTap?() }
     }
 
     private func canvasView(at t: Double, frame: BloubFrame, pose: MascotChoreography.Pose, stationary: Bool = false) -> some View {
