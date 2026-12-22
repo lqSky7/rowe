@@ -455,6 +455,7 @@ public final class WorkspaceStore {
     private var offlineTransition = false
     private var offlineEditVersion: [String: UInt64] = [:]
     private var offlineUnsaved: Set<String> = []
+    private var stagedOfflineIDs: Set<String> = []
     @ObservationIgnored private var offlineOpenKeys: [String: Data] = [:]
     public var vaultEnvelope: VaultKeyEnvelope?
     public var unlockedDocumentIds: Set<String> = []
@@ -4800,6 +4801,7 @@ public final class WorkspaceStore {
             guard let next, ownerGeneration == voiceOwnerGeneration, serial == offlineEditVersion[id],
                   offlineRecords[id]?.revision == r.revision, offlineUnsaved.contains(id) else { return false }
             offlineRecords[id] = next
+            stagedOfflineIDs.insert(id)
             offlineUnsaved.remove(id)
             tickPrivacy()
         }
@@ -4822,12 +4824,17 @@ public final class WorkspaceStore {
         // An older suspended flush must not overwrite a newer quit snapshot.
         guard generation == localFlushGeneration else { return false }
         let snapshot = makeSnapshot(sealedDocuments: sealedDocs)
-        if !includeDerivedWork { return await database.flushConfirmed(snapshot) }
+        if !includeDerivedWork {
+            let saved = await database.flushConfirmed(snapshot)
+            if saved { releaseCommittedOfflineBytes(snapshot) }
+            return saved
+        }
         let idsToReindex = self.pendingReindexDocIds
         self.pendingReindexDocIds.removeAll()
         let docsToReindex = idsToReindex.isEmpty ? [] : docs.filter { idsToReindex.contains($0.id) }
 
         let saved = await database.flushConfirmed(snapshot)
+        if saved { releaseCommittedOfflineBytes(snapshot) }
         for doc in docsToReindex {
             await searchIndex.indexDocument(doc)
         }
@@ -7433,12 +7440,21 @@ extension WorkspaceStore {
     }
     // Only dirty offline notes are resealed. Ordinary keystrokes never run KDFs,
     // copy the vault or schedule cloud work.
+    private func releaseCommittedOfflineBytes(_ snapshot: WorkspaceSnapshot) {
+        for id in stagedOfflineIDs {
+            // A newer editor revision can have staged another buffer during the write.
+            guard let local = offlineRecords[id], local.revision == snapshot.offlineRecords[id]?.revision else { continue }
+            offlineRecords[id]?.staged = nil
+            stagedOfflineIDs.remove(id)
+        }
+    }
     @discardableResult
     private func stageOfflineEdits(_ id: String) -> Bool {
         guard offlineUnsaved.contains(id) else { return true }
         guard let key = offlineOpenKeys[id], let d = document(for: id), var r = offlineRecords[id] else { return false }
         do { try r.reseal(d, key: key) } catch { return false }
         offlineRecords[id] = r
+        stagedOfflineIDs.insert(id)
         offlineUnsaved.remove(id)
         tickPrivacy()
         return true
@@ -7515,6 +7531,7 @@ extension WorkspaceStore {
         retiredOfflineIDs[docId] = owner
         offlineOpenKeys[docId] = nil
         offlineUnsaved.remove(docId)
+        stagedOfflineIDs.remove(docId)
         unlockedDocumentIds.remove(docId)
         documents.removeAll { $0.id == docId }
         clearOfflineDerived(docId)
