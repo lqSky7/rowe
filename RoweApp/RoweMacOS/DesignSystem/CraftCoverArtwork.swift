@@ -2,43 +2,15 @@ import AppKit
 import SwiftUI
 import RoweCore
 
-/// In-memory cache for bundled JPEG wallpapers so cards & editors scroll at 60fps without re-decoding.
-@MainActor
-private enum RoweWallpaperCache {
-    static let cache: NSCache<NSString, NSImage> = {
-        let c = NSCache<NSString, NSImage>()
-        c.countLimit = 24
-        return c
-    }()
-
-    static func image(named name: String) -> NSImage? {
-        if let cached = cache.object(forKey: name as NSString) {
-            return cached
-        }
-        guard let url = Bundle.main.url(forResource: name, withExtension: "jpg", subdirectory: "Wallpapers"),
-              let img = NSImage(contentsOf: url) else {
-            return nil
-        }
-        cache.setObject(img, forKey: name as NSString)
-        return img
-    }
-}
-
 /// Resolution-independent Craft-style editorial cover & backdrop artworks + bundled photography wallpapers.
 /// Supports document backdrops, Style Gallery cards, and AllDocs Gallery/Grid cover banners.
 struct CraftCoverArtwork: View {
     let artworkName: String
 
+    var fullSize = false
+
     var body: some View {
-        if let wallpaper = RoweWallpaperCache.image(named: artworkName) {
-            GeometryReader { geo in
-                Image(nsImage: wallpaper)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-                    .frame(width: geo.size.width, height: geo.size.height)
-                    .clipped()
-            }
-        } else {
+        RoweBundledWallpaper(name: artworkName, fullSize: fullSize) {
             switch artworkName {
             case "ivory_folds":
                 ivoryFoldsCanvas

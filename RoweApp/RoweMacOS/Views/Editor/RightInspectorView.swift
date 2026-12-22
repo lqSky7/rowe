@@ -17,7 +17,9 @@ enum InfoSubTab: String, CaseIterable {
 
 struct RightInspectorView: View {
     @RoweMacReducedMotion private var macMotionReduced
+    @Environment(\.colorScheme) private var colorScheme
     @Bindable var store: WorkspaceStore
+    private var displayStyle: DocumentStyle { document.style.resolved(forDarkAppearance: colorScheme == .dark) }
     let document: RoweDocument
     @Binding var selectedTab: InspectorTab
     var onInsertAction: (SlashAction) -> Void
@@ -281,7 +283,7 @@ struct RightInspectorView: View {
                     CraftCoverArtwork(artworkName: cover)
                 } else if document.style.backdropColorsHex.count >= 2 {
                     LinearGradient(
-                        colors: document.style.backdropColorsHex.map(Color.init(hex:)),
+                        colors: displayStyle.backdropColorsHex.map(Color.init(hex:)),
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
@@ -293,13 +295,13 @@ struct RightInspectorView: View {
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(document.style.documentColorHex.map(Color.init(hex:)) ?? Color.white)
+                .fill(displayStyle.documentColorHex.map(Color.init(hex:)) ?? Color(nsColor: .textBackgroundColor))
                 .frame(width: 68, height: 92)
                 .shadow(color: .black.opacity(0.14), radius: 5, y: 2)
                 .overlay(alignment: .topLeading) {
-                    Text(ThemePreset.builtInPresets.first(where: { $0.id == document.style.themeId })?.name ?? "Original")
-                        .font(.system(size: 9.5, weight: .bold))
-                        .foregroundStyle(document.style.textColorHex.map(Color.init(hex:)) ?? Color(hex: "#1F2225"))
+                    Text(ThemePreset.named(document.style.themeId)?.name ?? "Custom")
+                        .font(CraftTheme.specimenFont(document.style.fontFamily, size: 9.5, weight: .bold))
+                        .foregroundStyle(displayStyle.safeTextColorHex.map(Color.init(hex:)) ?? .primary)
                         .padding(6)
                 }
         }
@@ -395,7 +397,7 @@ struct RightInspectorView: View {
                     VStack(spacing: 3) {
                         ZStack {
                             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(document.style.documentColorHex.map(Color.init(hex:)) ?? Color(nsColor: .textBackgroundColor))
+                                .fill(displayStyle.documentColorHex.map(Color.init(hex:)) ?? Color(nsColor: .textBackgroundColor))
                             RowePaperPatternOverlay(pattern: pattern, inkColor: .primary, spacing: 9, opacityBoost: 1.8)
                                 .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                         }
@@ -425,7 +427,7 @@ struct RightInspectorView: View {
                 } label: {
                     VStack(spacing: 2) {
                         Text(fam.badgeLabel)
-                            .font(.system(size: 13, weight: isSelected ? .bold : .semibold))
+                            .font(CraftTheme.specimenFont(fam, size: 13, weight: isSelected ? .bold : .semibold))
                         Text(fam.rawValue)
                             .font(.system(size: 9.5))
                             .foregroundStyle(.secondary)

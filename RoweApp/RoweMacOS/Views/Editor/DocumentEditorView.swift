@@ -53,20 +53,22 @@ struct DocumentEditorView: View {
         macMotionReduced
     }
 
+    private var displayStyle: DocumentStyle { document.style.resolved(forDarkAppearance: appColorScheme == .dark) }
+
     private var paperColorScheme: ColorScheme {
-        guard let isLight = document.style.explicitPaperIsLight else { return appColorScheme }
+        guard let isLight = displayStyle.explicitPaperIsLight else { return appColorScheme }
         return isLight ? .light : .dark
     }
 
     private var pageBackgroundColor: Color {
-        if let hex = document.style.documentColorHex {
+        if let hex = displayStyle.documentColorHex {
             return Color(hex: hex)
         }
         return Color(nsColor: .textBackgroundColor)
     }
 
     private var pageTextColor: Color {
-        if let hex = document.style.safeTextColorHex {
+        if let hex = displayStyle.safeTextColorHex {
             return Color(hex: hex)
         }
         return .primary
@@ -103,6 +105,7 @@ struct DocumentEditorView: View {
                         lockedDocumentCover(maxPageWidth: maxPageWidth)
                             .transition(.opacity.combined(with: .scale(scale: 0.97)))
                     } else {
+                        let rowStyle = displayStyle
                         let blocks = visibleBlocks
                         let listNumbers = computeAllListIndices(in: blocks)
                         let segments = splitIntoPageSegments(blocks)
@@ -154,7 +157,9 @@ struct DocumentEditorView: View {
                             h.combine(document.style.backdropKind)
                             h.combine(document.style.coverImageName)
                             h.combine(document.style.customBackdropBase64 != nil)
-                            h.combine(document.style.documentColorHex)
+                            h.combine(rowStyle.documentColorHex)
+                            h.combine(rowStyle.textColorHex)
+                            h.combine(rowStyle.separatorStyle)
                             h.combine(document.style.paperPattern)
                             h.combine(paperColorScheme == .dark)
                             h.combine(largeImages)
@@ -266,7 +271,7 @@ struct DocumentEditorView: View {
                                                     BlockRowView(
                                                         store: store,
                                                         documentId: document.id,
-                                                        documentStyle: document.style,
+                                                        documentStyle: rowStyle,
                                                         block: block,
                                                         listNumberIndex: listNumbers[block.id] ?? 1,
                                                         isBlockSelected: selectedIds.contains(block.id),
@@ -849,7 +854,7 @@ struct DocumentEditorView: View {
                 .resizable()
                 .aspectRatio(contentMode: .fill)
         } else if let cover = document.style.coverImageName {
-            CraftCoverArtwork(artworkName: cover)
+            CraftCoverArtwork(artworkName: cover, fullSize: true)
         } else {
             switch document.style.backdropKind {
             case .none:
@@ -858,12 +863,12 @@ struct DocumentEditorView: View {
                     RowePaperPatternOverlay(pattern: document.style.paperPattern, inkColor: pageTextColor)
                 }
             case .solid:
-                Color(hex: document.style.backdropColorsHex.first ?? "#F5F5F7")
+                Color(hex: displayStyle.backdropColorsHex.first ?? "#F5F5F7")
             case .gradient, .sketch:
                 LinearGradient(
-                    colors: document.style.backdropColorsHex.isEmpty
+                    colors: displayStyle.backdropColorsHex.isEmpty
                         ? [Color(hex: "#FAF6EA"), Color(hex: "#ECE6D4")]
-                        : document.style.backdropColorsHex.map(Color.init(hex:)),
+                        : displayStyle.backdropColorsHex.map(Color.init(hex:)),
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )

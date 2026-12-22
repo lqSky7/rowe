@@ -88,20 +88,16 @@ public actor ExportServiceActor {
         }
         let escapedTitle = escapeHTML(document.displayTitle)
         let activeBlocks = document.blocks.filter { $0.deletedAt == nil }
-        let cssFont: String = {
-            switch document.style.fontFamily {
-            case .serif, .baskerville, .georgia, .palatino:
-                return "Georgia, 'Times New Roman', serif"
-            case .mono:
-                return "'SF Mono', Menlo, Monaco, Consolas, monospace"
-            case .rounded:
-                return "ui-rounded, -apple-system, BlinkMacSystemFont, sans-serif"
-            case .avenir:
-                return "'Avenir Next', -apple-system, BlinkMacSystemFont, sans-serif"
-            case .system:
-                return "-apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif"
-            }
-        }()
+        let cssFont = document.style.fontFamily.cssFontFamily
+        let light = document.style.resolved(forDarkAppearance: false)
+        let dark = document.style.resolved(forDarkAppearance: true)
+        // Document colors may be user-authored or imported. Never interpolate
+        // arbitrary style strings into an HTML stylesheet.
+        func cssHex(_ value: String?, fallback: String) -> String {
+            guard let value, value.utf8.count == 7, value.first == "#",
+                  value.dropFirst().allSatisfy({ $0.isASCII && $0.isHexDigit }) else { return fallback }
+            return value
+        }
 
         var bodyParts: [String] = ["<h1 class=\"doc-title\">\(escapedTitle)</h1>"]
         var numberedCounters: [Int: Int] = [:]
@@ -188,6 +184,21 @@ public actor ExportServiceActor {
           figure { margin: 10pt 0; page-break-inside: avoid; }
           figure img { max-width: 100%; height: auto; border-radius: 6pt; }
           figcaption { font-size: 9.5pt; color: #6B7280; margin-top: 4pt; }
+          @media screen {
+            :root {
+              --paper: \(cssHex(light.documentColorHex, fallback: "#FFFFFF"));
+              --ink: \(cssHex(light.safeTextColorHex, fallback: "#1A1C1F"));
+            }
+            body { background: var(--paper); color: var(--ink); }
+            blockquote, figcaption, p.caption, .list-marker, .todo-done { color: var(--ink); }
+            th, pre, .card-block { background: color-mix(in srgb, var(--ink) 7%, var(--paper)); }
+          }
+          @media screen and (prefers-color-scheme: dark) {
+            :root {
+              --paper: \(cssHex(dark.documentColorHex, fallback: "#202126"));
+              --ink: \(cssHex(dark.safeTextColorHex, fallback: "#F2F3F5"));
+            }
+          }
         </style>
         </head>
         <body>

@@ -154,15 +154,20 @@ extension CraftTheme {
         case .body: isBold ? .semibold : .regular
         case .caption: .light
         }
+        return specimenFont(family, size: size, weight: weight)
+    }
+
+    static func specimenFont(_ family: FontFamily, size: CGFloat, weight: Font.Weight = .regular) -> Font {
         switch family {
-        case .system: return .system(size: size, weight: weight, design: .default)
+        case .system: return .system(size: size, weight: weight)
         case .serif: return .system(size: size, weight: weight, design: .serif)
         case .mono: return .system(size: size, weight: weight, design: .monospaced)
         case .rounded: return .system(size: size, weight: weight, design: .rounded)
-        case .baskerville: return .custom("Baskerville", size: size).weight(weight)
-        case .georgia: return .custom("Georgia", size: size).weight(weight)
-        case .avenir: return .custom("Avenir Next", size: size).weight(weight)
-        case .palatino: return .custom("Palatino", size: size).weight(weight)
+        default:
+            guard let face = family.postScriptName(bold: weight == .bold || weight == .semibold) else {
+                return .system(size: size, weight: weight)
+            }
+            return .custom(face, size: size)
         }
     }
 
@@ -208,16 +213,11 @@ extension CraftTheme {
             case .rounded:
                 let desc = NSFont.systemFont(ofSize: size, weight: effectiveWeight).fontDescriptor.withDesign(.rounded)
                 base = desc.flatMap { NSFont(descriptor: $0, size: size) } ?? NSFont.systemFont(ofSize: size, weight: effectiveWeight)
-            case .baskerville:
-                base = NSFont(name: wantsBold ? "Baskerville-SemiBold" : "Baskerville", size: size) ?? NSFont.systemFont(ofSize: size, weight: effectiveWeight)
-            case .georgia:
-                base = NSFont(name: wantsBold ? "Georgia-Bold" : "Georgia", size: size) ?? NSFont.systemFont(ofSize: size, weight: effectiveWeight)
-            case .avenir:
-                base = NSFont(name: wantsBold ? "AvenirNext-DemiBold" : "AvenirNext-Regular", size: size) ?? NSFont.systemFont(ofSize: size, weight: effectiveWeight)
-            case .palatino:
-                base = NSFont(name: wantsBold ? "Palatino-Bold" : "Palatino-Roman", size: size) ?? NSFont.systemFont(ofSize: size, weight: effectiveWeight)
             case .mono:
                 base = NSFont.monospacedSystemFont(ofSize: size, weight: effectiveWeight)
+            default:
+                base = family.postScriptName(bold: wantsBold).flatMap { NSFont(name: $0, size: size) }
+                    ?? NSFont.systemFont(ofSize: size, weight: effectiveWeight)
             }
         }
 

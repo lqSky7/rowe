@@ -2,16 +2,17 @@ import SwiftUI
 import RoweCore
 
 struct StyleGalleryModal: View {
+    @Environment(\.colorScheme) private var colorScheme
     let selectedThemeId: String
     var onSelect: (ThemePreset) -> Void
     var onClose: () -> Void
 
+    @State private var editionShelf: EditionShelf = .all
     @State private var query: String = ""
 
     private var filteredPresets: [ThemePreset] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return ThemePreset.builtInPresets }
-        return ThemePreset.builtInPresets.filter { $0.name.lowercased().contains(q) }
+        return ThemePreset.builtInPresets.filter { editionShelf.includes($0) && (q.isEmpty || $0.name.lowercased().contains(q)) }
     }
 
     var body: some View {
@@ -43,7 +44,13 @@ struct StyleGalleryModal: View {
             .padding(.vertical, 8)
             .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.06)))
 
-            Text("ROWE'S STYLES")
+            Picker("Theme collection", selection: $editionShelf) {
+                ForEach(EditionShelf.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+
+            Text(filteredPresets.isEmpty ? "NO MATCHING STYLES" : "ROWE’S STYLES · \(filteredPresets.count)")
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(.secondary)
 
@@ -51,13 +58,14 @@ struct StyleGalleryModal: View {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 16)], spacing: 18) {
                     ForEach(filteredPresets) { preset in
                         let isSelected = preset.id == selectedThemeId
+                        let swatch = preset.style.resolved(forDarkAppearance: colorScheme == .dark)
                         Button {
                             HapticsManager.shared.tap()
                             onSelect(preset)
                         } label: {
                             VStack(alignment: .leading, spacing: 6) {
                                 ZStack {
-                                    presetBackdrop(preset)
+                                    presetBackdrop(swatch)
                                         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                                         .overlay(
                                             RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -65,13 +73,14 @@ struct StyleGalleryModal: View {
                                         )
 
                                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .fill(preset.style.documentColorHex.map(Color.init(hex:)) ?? Color.white)
+                                        .fill(swatch.documentColorHex.map(Color.init(hex:)) ?? Color(nsColor: .textBackgroundColor))
                                         .frame(width: 82, height: 112)
+                                        .overlay { RowePaperPatternOverlay(pattern: swatch.paperPattern, inkColor: swatch.safeTextColorHex.map(Color.init(hex:)) ?? .primary, spacing: 7) }
                                         .shadow(color: .black.opacity(0.14), radius: 6, y: 3)
                                         .overlay(alignment: .topLeading) {
                                             Text(preset.name)
-                                                .font(.system(size: 10.5, weight: .bold, design: preset.style.fontFamily == .serif ? .serif : .default))
-                                                .foregroundStyle(preset.style.textColorHex.map(Color.init(hex:)) ?? Color(hex: "#1F2225"))
+                                                .font(CraftTheme.specimenFont(swatch.fontFamily, size: 10.5, weight: .bold))
+                                                .foregroundStyle(swatch.safeTextColorHex.map(Color.init(hex:)) ?? .primary)
                                                 .padding(8)
                                         }
                                 }
@@ -94,12 +103,12 @@ struct StyleGalleryModal: View {
     }
 
     @ViewBuilder
-    private func presetBackdrop(_ preset: ThemePreset) -> some View {
-        if let cover = preset.style.coverImageName {
+    private func presetBackdrop(_ style: DocumentStyle) -> some View {
+        if let cover = style.coverImageName {
             CraftCoverArtwork(artworkName: cover)
-        } else if preset.style.backdropColorsHex.count >= 2 {
+        } else if style.backdropColorsHex.count >= 2 {
             LinearGradient(
-                colors: preset.style.backdropColorsHex.map(Color.init(hex:)),
+                colors: style.backdropColorsHex.map(Color.init(hex:)),
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )

@@ -784,7 +784,7 @@ struct AllDocsView: View {
                         .clipped()
                 } else if doc.style.backdropKind == .gradient && doc.style.backdropColorsHex.count >= 2 {
                     LinearGradient(
-                        colors: doc.style.backdropColorsHex.map(Color.init(hex:)),
+                        colors: doc.style.resolved(forDarkAppearance: colorScheme == .dark).backdropColorsHex.map(Color.init(hex:)),
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
@@ -793,11 +793,7 @@ struct AllDocsView: View {
 
                 VStack(alignment: .leading, spacing: 5) {
                     Text(doc.displayTitle)
-                        .font(.system(
-                            size: isGallery ? 13.5 : 12.5,
-                            weight: .bold,
-                            design: doc.style.fontFamily == .serif ? .serif : (doc.style.fontFamily == .mono ? .monospaced : .default)
-                        ))
+                        .font(CraftTheme.specimenFont(doc.style.fontFamily, size: isGallery ? 13.5 : 12.5, weight: .bold))
                         .foregroundStyle(palette.primaryInk)
                         .lineLimit(1)
                         .padding(.trailing, 22)
@@ -1020,8 +1016,9 @@ struct AllDocsView: View {
     }
 
     private func cardPalette(for doc: RoweDocument) -> CardColorPalette {
-        if let bgHex = doc.style.documentColorHex {
-            let primary = doc.style.textColorHex.map(Color.init(hex:)) ?? Color(hex: "#1F2225")
+        let swatch = doc.style.resolved(forDarkAppearance: colorScheme == .dark)
+        if let bgHex = swatch.documentColorHex {
+            let primary = swatch.safeTextColorHex.map(Color.init(hex:)) ?? Color(hex: "#1F2225")
             return CardColorPalette(
                 surface: Color(hex: bgHex),
                 primaryInk: primary,

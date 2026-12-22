@@ -10,6 +10,53 @@ public enum FontFamily: String, Codable, CaseIterable, Sendable {
     case avenir = "Avenir"
     case palatino = "Palatino"
 
+    case iowan = "Iowan Old Style"
+    case gillSans = "Gill Sans"
+    case cochin = "Cochin"
+    case typewriter = "American Typewriter"
+    case hoefler = "Hoefler Text"
+    case courier = "Courier"
+
+    /// The base field remains readable by older Rowe releases; the precise face is
+    /// carried in a separate optional key. No document is lost on a mixed-version sync.
+    public var legacyCompatibleFamily: FontFamily {
+        switch self {
+        case .iowan, .cochin, .hoefler: .serif
+        case .typewriter, .courier: .mono
+        case .gillSans: .system
+        default: self
+        }
+    }
+
+    public func postScriptName(bold: Bool) -> String? {
+        switch self {
+        case .baskerville: bold ? "Baskerville-SemiBold" : "Baskerville"
+        case .georgia: bold ? "Georgia-Bold" : "Georgia"
+        case .avenir: bold ? "AvenirNext-DemiBold" : "AvenirNext-Regular"
+        case .palatino: bold ? "Palatino-Bold" : "Palatino-Roman"
+        case .iowan: bold ? "IowanOldStyle-Bold" : "IowanOldStyle-Roman"
+        case .gillSans: bold ? "GillSans-SemiBold" : "GillSans"
+        case .cochin: bold ? "Cochin-Bold" : "Cochin"
+        case .typewriter: bold ? "AmericanTypewriter-Bold" : "AmericanTypewriter"
+        case .hoefler: bold ? "HoeflerText-Black" : "HoeflerText-Regular"
+        case .courier: bold ? "Courier-Bold" : "Courier"
+        case .system, .serif, .rounded, .mono: nil
+        }
+    }
+
+    public var cssFontFamily: String {
+        switch self {
+        case .system: "-apple-system, BlinkMacSystemFont, sans-serif"
+        case .serif: "ui-serif, Georgia, serif"
+        case .mono: "ui-monospace, Menlo, monospace"
+        case .rounded: "ui-rounded, -apple-system, sans-serif"
+        case .avenir: "'Avenir Next', sans-serif"
+        case .gillSans: "'Gill Sans', sans-serif"
+        case .courier: "'Courier', monospace"
+        default: "'\(rawValue)', Georgia, serif"
+        }
+    }
+
     public var badgeLabel: String {
         switch self {
         case .system: "Aa"
@@ -20,6 +67,12 @@ public enum FontFamily: String, Codable, CaseIterable, Sendable {
         case .georgia: "Gg"
         case .avenir: "Av"
         case .palatino: "Pl"
+        case .iowan: "Io"
+        case .gillSans: "Gs"
+        case .cochin: "Cc"
+        case .typewriter: "At"
+        case .hoefler: "Ht"
+        case .courier: "Cr"
         }
     }
 }
@@ -98,7 +151,7 @@ public struct DocumentStyle: Codable, Hashable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case themeId, backdropKind, backdropColorsHex, documentColorHex, paperPattern, textColorHex
         case coverImageName, customBackdropBase64, separatorStyle, washiPatternId, customWashiBase64
-        case fontFamily, isWidePage
+        case fontFamily, preferredFontFamily, isWidePage
     }
 
     public init(from decoder: Decoder) throws {
@@ -114,8 +167,32 @@ public struct DocumentStyle: Codable, Hashable, Sendable {
         separatorStyle = try c.decodeIfPresent(SeparatorStyle.self, forKey: .separatorStyle) ?? .regular
         washiPatternId = try c.decodeIfPresent(String.self, forKey: .washiPatternId) ?? "peachy_peach"
         customWashiBase64 = try c.decodeIfPresent(String.self, forKey: .customWashiBase64)
-        fontFamily = try c.decodeIfPresent(FontFamily.self, forKey: .fontFamily) ?? .system
+        let baseName = try c.decodeIfPresent(String.self, forKey: .fontFamily)
+        let preferred = try c.decodeIfPresent(String.self, forKey: .preferredFontFamily).flatMap(FontFamily.init(rawValue:))
+        // A legacy client may have explicitly set a different family.
+        fontFamily = preferred.flatMap { $0.legacyCompatibleFamily.rawValue == baseName ? $0 : nil }
+            ?? baseName.flatMap(FontFamily.init(rawValue:)) ?? .system
         isWidePage = try c.decodeIfPresent(Bool.self, forKey: .isWidePage) ?? false
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(themeId, forKey: .themeId)
+        try c.encode(backdropKind, forKey: .backdropKind)
+        try c.encode(backdropColorsHex, forKey: .backdropColorsHex)
+        try c.encodeIfPresent(documentColorHex, forKey: .documentColorHex)
+        try c.encode(paperPattern, forKey: .paperPattern)
+        try c.encodeIfPresent(textColorHex, forKey: .textColorHex)
+        try c.encodeIfPresent(coverImageName, forKey: .coverImageName)
+        try c.encodeIfPresent(customBackdropBase64, forKey: .customBackdropBase64)
+        try c.encode(separatorStyle, forKey: .separatorStyle)
+        try c.encodeIfPresent(washiPatternId, forKey: .washiPatternId)
+        try c.encodeIfPresent(customWashiBase64, forKey: .customWashiBase64)
+        try c.encode(isWidePage, forKey: .isWidePage)
+        try c.encode(fontFamily.legacyCompatibleFamily, forKey: .fontFamily)
+        if fontFamily != fontFamily.legacyCompatibleFamily {
+            try c.encode(fontFamily.rawValue, forKey: .preferredFontFamily)
+        }
     }
 
     /// Returns true if an explicit light paper color is set, false if dark paper is set,
@@ -159,7 +236,7 @@ public struct ThemePreset: Identifiable, Hashable, Sendable {
         self.previewIsDark = previewIsDark
     }
 
-    public static let builtInPresets: [ThemePreset] = [
+    static let retiredCatalog: [ThemePreset] = [
         ThemePreset(
             id: "original",
             name: "Original",
