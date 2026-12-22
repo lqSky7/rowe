@@ -123,6 +123,22 @@ public actor RoweDatabaseActor {
     nonisolated let offlineFiles: OfflineDocumentFiles
     private var durablePrivacyGeneration: UInt64 = 0
     private var durableRevisions: Set<UUID> = []
+    private var durablePrivateIDs: Set<String> = []
+    private var durableRetiredIDs: Set<String> = []
+    private var cleanedRetirements: Set<UUID> = []
+    private func discardRevisions(_ revisions: Set<UUID>) {
+        for revision in revisions.subtracting(cleanedRetirements) {
+            do {
+                try offlineFiles.remove(revision)
+                cleanedRetirements.insert(revision)
+            } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
+                cleanedRetirements.insert(revision)
+            } catch {
+                // Future saves retry only failed unlinks, not every successful retirement.
+            }
+        }
+    }
+    func hasCommittedOfflineRevision(_ revision: UUID) -> Bool { durableRevisions.contains(revision) }
     private var initializedRevisions: Set<UUID> = []
     private let fileURL: URL
     private let encoder: JSONEncoder
@@ -188,7 +204,9 @@ public actor RoweDatabaseActor {
         let loaded = try decoder.decode(WorkspaceSnapshot.self, from: data)
         durablePrivacyGeneration = loaded.privacyGeneration
         durableRevisions = Set(loaded.offlineRecords.values.map(\.revision))
-        for id in loaded.offlineCleanup.subtracting(durableRevisions) { try? offlineFiles.remove(id) }
+        durableRetiredIDs = Set(loaded.retiredOfflineIDs.keys)
+        durablePrivateIDs = Set(loaded.offlineRecords.keys).union(durableRetiredIDs)
+        discardRevisions(loaded.offlineCleanup.subtracting(durableRevisions))
         return loaded
     }
 
@@ -238,7 +256,13 @@ public actor RoweDatabaseActor {
     @discardableResult
     private func writeAtomic(_ snapshot: WorkspaceSnapshot) -> Bool {
         do {
-            guard snapshot.privacyGeneration >= durablePrivacyGeneration else { return false }
+            let retired = Set(snapshot.retiredOfflineIDs.keys)
+            let privateIDs = Set(snapshot.offlineRecords.keys).union(retired)
+            // Privacy is monotonic, even when two asynchronous callers reserve the same generation.
+            guard snapshot.privacyGeneration >= durablePrivacyGeneration,
+                  durablePrivateIDs.isSubset(of: privateIDs), durableRetiredIDs.isSubset(of: retired),
+                  Set(snapshot.offlineRecords.keys).isDisjoint(with: retired),
+                  privateIDs.isEmpty || !snapshot.documents.contains(where: { privateIDs.contains($0.id) }) else { return false }
             for record in snapshot.offlineRecords.values where record.staged != nil && !initializedRevisions.contains(record.revision) {
                 try offlineFiles.install(record)
                 initializedRevisions.insert(record.revision)
@@ -247,8 +271,11 @@ public actor RoweDatabaseActor {
             lastEncodedWorkspaceBytes = Int64(data.count)
             try data.write(to: fileURL, options: .atomic)
             durablePrivacyGeneration = snapshot.privacyGeneration
+            durablePrivateIDs = privateIDs
+            durableRetiredIDs = retired
             let revisions = Set(snapshot.offlineRecords.values.map(\.revision))
-            for old in durableRevisions.union(snapshot.offlineCleanup).subtracting(revisions) { try? offlineFiles.remove(old) }
+            discardRevisions(durableRevisions.union(snapshot.offlineCleanup).subtracting(revisions))
+            cleanedRetirements.formIntersection(snapshot.offlineCleanup)
             durableRevisions = revisions
             initializedRevisions.formIntersection(revisions)
             return true

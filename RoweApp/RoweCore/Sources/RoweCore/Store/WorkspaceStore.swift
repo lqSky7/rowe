@@ -593,7 +593,7 @@ public final class WorkspaceStore {
             privacyGeneration = loaded.privacyGeneration
             cloudOwnerByID = loaded.cloudOwnerByID
             neverCloudIDs = loaded.neverCloudIDs
-            self.documents = loaded.documents.filter { !isPrivateID($0.id) }
+            self.documents = ordinaryDocuments(loaded.documents)
             self.stripBloatedTombstonesInMemory()
             self.deduplicateInboxAndSeedDocuments()
             self.rolloverOverduePendingTasksToToday()
@@ -4805,7 +4805,7 @@ public final class WorkspaceStore {
         }
         localFlushGeneration &+= 1
         let generation = localFlushGeneration
-        let docs = self.documents.filter { !isPrivateID($0.id) }
+        let docs = ordinaryDocuments(self.documents)
         let unlockedIds = self.unlockedDocumentIds
         let vaultKey = self.unlockedVaultKey
         let hasUnlockedLockedDocs = vaultKey != nil && docs.contains { $0.isLocked && unlockedIds.contains($0.id) }
@@ -6755,6 +6755,10 @@ public final class WorkspaceStore {
 
     public func changeVaultPin(currentPin: String, newPin: String, pinLength: Int) async throws {
         guard !offlineTransition, !isSyncing else { throw OfflineLockError.changed }
+        flushPendingTextEdit()
+        for id in Array(offlineUnsaved) {
+            guard stageOfflineEdits(id) else { throw OfflineLockError.notDurable }
+        }
         guard let env = vaultEnvelope else { throw NoteCryptoError.missingVaultKey }
         let owner = offlineOwner, gen = voiceOwnerGeneration
         offlineTransition = true
@@ -6904,7 +6908,7 @@ public final class WorkspaceStore {
     }
 
     private func sealedDocumentsForPersistence() -> [RoweDocument] {
-        Self.sealDocumentsForPersistenceOffMain(documents.filter { !isPrivateID($0.id) }, unlockedIds: unlockedDocumentIds, vaultKey: unlockedVaultKey)
+        Self.sealDocumentsForPersistenceOffMain(ordinaryDocuments(documents), unlockedIds: unlockedDocumentIds, vaultKey: unlockedVaultKey)
     }
 
     // MARK: - Adaptive Focus & Behavioral Nudge Engine (Zero Blocking)
@@ -7135,7 +7139,7 @@ public final class WorkspaceStore {
             folders: folders,
             tags: tags,
             sidebarSections: sidebarSections,
-            documents: (sealedDocuments ?? sealedDocumentsForPersistence()).filter { !isPrivateID($0.id) },
+            documents: sealedDocuments.map { ordinaryDocuments($0) } ?? sealedDocumentsForPersistence(),
             sharedDocuments: sharedDocuments,
             connections: connections,
             settings: settings,
@@ -7212,6 +7216,10 @@ extension WorkspaceStore {
         Set(offlineRecords.keys).union(retiredOfflineIDs.keys)
     }
     public func isPrivacyExcludedDocument(_ id: String) -> Bool { isPrivateID(id) }
+    private func ordinaryDocuments(_ source: [RoweDocument]) -> [RoweDocument] {
+        guard !offlineRecords.isEmpty || !retiredOfflineIDs.isEmpty else { return source }
+        return source.filter { !isPrivateID($0.id) }
+    }
     private func isPrivateID(_ id: String) -> Bool { offlineRecords[id] != nil || retiredOfflineIDs[id] != nil }
     private func privatePlaceholder(_ id: String) -> RoweDocument {
         let zero = Date(timeIntervalSince1970: 0)
@@ -7359,7 +7367,10 @@ extension WorkspaceStore {
         neverCloudIDs.remove(docId)
         clearOfflineDerived(docId)
         tickPrivacy()
-        guard await database.flushConfirmed(makeSnapshot()) else {
+        let committed = await database.flushConfirmed(makeSnapshot())
+        // A concurrent graceful save may have admitted this exact revision first.
+        let durable = committed ? true : await database.hasCommittedOfflineRevision(record.revision)
+        guard durable else {
             // A privacy generation is never reused, including after rollback.
             offlineRecords[docId] = nil
             if offlineOwner == owner {

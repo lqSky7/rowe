@@ -54,6 +54,11 @@ struct OfflineDocumentVaultTests {
         let fourth = try await restored(dir)
         #expect(fourth.document(for: d.id) == nil)
         #expect(fourth.privacyExcludedDocumentIDs.contains(d.id))
+        let echo = SyncDocumentDTO(id: d.id, spaceId: d.spaceId, title: "stale remote title", isLocked: false,
+                                   payloadJson: "[]", version: 999, updatedAt: Date())
+        _ = fourth.mergeRemoteDocuments([echo], localDirtyIds: [], forceFullPull: true)
+        #expect(fourth.document(for: d.id) == nil)
+        #expect(await fourth.saveLocallyForQuit())
         try assertNoPlaintext()
     }
 
@@ -86,6 +91,9 @@ struct OfflineDocumentVaultTests {
         stale.offlineRecords = [:]
         stale.documents = [d]
         await restarted.scheduleSave(stale, debounceNanoseconds: 0)
+        #expect(await restarted.flushConfirmed(stale) == false)
+        // A higher timestamp from unrelated work cannot relax an existing privacy barrier either.
+        stale.privacyGeneration = 8
         #expect(await restarted.flushConfirmed(stale) == false)
         #expect(try await restarted.loadIfPresent()?.offlineRecords[d.id] != nil)
     }
