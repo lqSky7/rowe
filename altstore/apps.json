@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.107",
+          "buildVersion": "103",
+          "date": "2026-12-22",
+          "localizedDescription": "Meet five gold badges, a leaderboard that centers on you, and a shortcut to your next milestone. Your worn badge is bigger on your profile and joins the More buttons across Rowe.",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.107/Rowe-1.0.107.ipa",
+          "size": 48210631,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.106",
           "buildVersion": "102",
           "date": "2026-12-21",
