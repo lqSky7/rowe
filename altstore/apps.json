@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.111",
+          "buildVersion": "107",
+          "date": "2026-12-22",
+          "localizedDescription": "Try three Mac shortcuts and practice pull-to-search on iPhone. Replay real Rowe recordings or skip practice at any time.",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.111/Rowe-1.0.111.ipa",
+          "size": 51836654,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.109",
           "buildVersion": "105",
           "date": "2026-12-22",
