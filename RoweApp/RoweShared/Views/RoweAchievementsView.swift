@@ -259,7 +259,7 @@ struct RoweAchievementsView: View {
 
     private var canvas: Color { scheme == .dark ? Color(white: 0.065) : Color(white: 0.975) }
     private var sheetSpring: Animation? {
-        reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.86)
+        reduceMotion ? nil : .spring(response: 0.48, dampingFraction: 0.88)
     }
 
     var body: some View {
@@ -384,16 +384,19 @@ private struct RoweBadgeCabinetPanel: View {
     let onEquip: (String?) -> Void
 
     @Environment(\.colorScheme) private var scheme
-    @GestureState(resetTransaction: Transaction(animation: .spring(response: 0.34, dampingFraction: 0.86)))
+    @GestureState(resetTransaction: Transaction(animation: .spring(response: 0.48, dampingFraction: 0.88)))
     private var dragOffset: CGFloat = 0
     @State private var gallery: Bool = false
     @State private var closeRevision = 0
+    @State private var film: CGRect = .zero
+    @State private var viewport: CGRect = .zero
+    @State private var returnID: String?
     private var isDragging: Bool { dragOffset != 0 }
 
     private var earned: Int { achievements.filter(\.isUnlocked).count }
     private var paper: Color { scheme == .dark ? Color(white: 0.105) : Color(white: 0.995) }
     private var settleSpring: Animation? {
-        reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86)
+        reduceMotion ? nil : .spring(response: 0.48, dampingFraction: 0.88)
     }
 
     var body: some View {
@@ -407,8 +410,6 @@ private struct RoweBadgeCabinetPanel: View {
             travel: travel,
             reduced: reduceMotion
         )
-        let reveal = BadgeCabinetGeometry.detailsFraction(phase)
-        let useFlight = !reduceMotion && !gallery
         let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
         let bottomInset: CGFloat = 6
 
@@ -459,16 +460,15 @@ private struct RoweBadgeCabinetPanel: View {
                 // on the live drag. No panel/card frame is resized per gesture tick.
                 ZStack(alignment: .top) {
                     ScrollViewReader { tray in
-                        shelfTray(dragGesture: dragGesture, projectsArtwork: useFlight)
-                            .onChange(of: selected.id) { _, id in
-                                // Keep a return anchor on screen after browsing the book.
-                                guard studioOpen else { return }
+                        shelfTray(dragGesture: dragGesture, phase: phase)
+                            .onChange(of: returnID) { _, id in
+                                // Only reposition after browsing, never as a tapped sticker lifts.
+                                guard studioOpen, let id else { return }
                                 var transaction = Transaction()
                                 transaction.disablesAnimations = true
                                 withTransaction(transaction) { tray.scrollTo(id, anchor: .center) }
                             }
                     }
-                    .opacity(Double(1 - reveal))
                     .allowsHitTesting(!studioOpen && !isDragging)
                     .accessibilityHidden(studioOpen)
                     RoweBadgeStudio(
@@ -477,26 +477,20 @@ private struct RoweBadgeCabinetPanel: View {
                         equippedBadgeID: equippedBadgeID,
                         gallery: $gallery,
                         closeRevision: closeRevision,
-                        select: { selectedID = $0 },
+                        film: $film,
+                        viewport: $viewport,
+                        select: { selectedID = $0; returnID = $0 },
                         equip: onEquip,
                         close: dismiss,
                         reduceMotion: reduceMotion
                     )
-                    .opacity(Double(reveal))
+                    .modifier(CabinetReveal(phase: phase))
                     .allowsHitTesting(studioOpen && !isDragging)
                     .accessibilityAddTraits(.isModal)
                     .accessibilityHidden(!studioOpen)
                 }
                 .frame(width: panelWidth, height: max(1, full - 44), alignment: .top)
-                .overlayPreferenceValue(RoweCabinetAnchorKey.self) { anchors in
-                    if useFlight {
-                        RoweCabinetStickerFlight(
-                            badges: achievements, selectedID: selected.id,
-                            equippedBadgeID: equippedBadgeID, anchors: anchors,
-                            phase: phase, reveal: reveal
-                        )
-                    }
-                }
+                .coordinateSpace(name: CabinetSpace.panel)
             }
             .frame(width: panelWidth, height: full, alignment: .top)
             .background {
@@ -532,8 +526,10 @@ private struct RoweBadgeCabinetPanel: View {
         }
     }
 
-    private func shelfTray<G: Gesture>(dragGesture: G, projectsArtwork: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+    private func shelfTray<G: Gesture>(dragGesture: G, phase: CGFloat) -> some View {
+        let chosen = achievements.firstIndex { $0.id == selected.id } ?? 0
+        let target = !gallery && !reduceMotion && film.intersects(viewport) ? film : nil
+        return VStack(alignment: .leading, spacing: 2) {
             Button { present(selected.id) } label: {
                 HStack(spacing: 8) {
                     Text("Badges")
@@ -552,40 +548,32 @@ private struct RoweBadgeCabinetPanel: View {
             }
             .buttonStyle(.plain)
             .simultaneousGesture(dragGesture)
+            .modifier(CabinetReveal(phase: phase, trayTitle: true))
 
             ScrollView(.horizontal) {
                 HStack(spacing: 10) {
-                    ForEach(achievements) { badge in
+                    ForEach(Array(achievements.enumerated()), id: \.element.id) { index, badge in
                         Button { present(badge.id) } label: {
-                            Group {
-                                if projectsArtwork {
-                                    Color.clear
-                                } else {
-                                    RoweAchievementArtwork(badgeID: badge.id, size: 52, isUnlocked: badge.isUnlocked)
-                                        .overlay(alignment: .bottomTrailing) {
-                                            if badge.id == equippedBadgeID {
-                                                RoweCabinetWearMark()
-                                            }
-                                        }
-                                }
-                            }
+                            CabinetThumbnail(
+                                badge: badge, worn: badge.id == equippedBadgeID,
+                                index: index, selected: chosen, count: achievements.count,
+                                film: target, phase: phase
+                            )
                             .frame(width: 52, height: 52)
                             .contentShape(Rectangle())
-                            .anchorPreference(key: RoweCabinetAnchorKey.self, value: .bounds) {
-                                [.thumb(badge.id): $0]
-                            }
                         }
                         .buttonStyle(RoweAchievementCirclePressStyle())
                         .accessibilityLabel(badge.title)
                         .accessibilityValue(badge.isUnlocked ? "Earned" : "Locked")
                         .id(badge.id)
+                        .zIndex(index == chosen ? 1 : 0)
                     }
                 }
                 .padding(.horizontal, 16)
-                .padding(.bottom, 8)
             }
+            .frame(height: 52)
             .scrollIndicators(.hidden)
-            .anchorPreference(key: RoweCabinetAnchorKey.self, value: .bounds) { [.tray: $0] }
+            .scrollClipDisabled()
 
             Spacer(minLength: 0)
         }
@@ -624,14 +612,22 @@ private struct RoweBadgeCabinetPanel: View {
     }
 }
 
-private enum RoweCabinetAnchor: Hashable, Sendable {
-    case thumb(String), tray, filmstrip, filmViewport
-}
+private enum CabinetSpace: Hashable { case panel }
 
-private struct RoweCabinetAnchorKey: PreferenceKey {
-    static var defaultValue: [RoweCabinetAnchor: Anchor<CGRect>] { [:] }
-    static func reduce(value: inout [RoweCabinetAnchor: Anchor<CGRect>], nextValue: () -> [RoweCabinetAnchor: Anchor<CGRect>]) {
-        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+/// Interpolate the phase itself so a tap and a slow drag use the same handoff.
+private struct CabinetReveal: ViewModifier, Animatable {
+    nonisolated var phase: CGFloat
+    var trayTitle = false
+    nonisolated var animatableData: CGFloat {
+        get { phase }
+        set { phase = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        let opacity = trayTitle
+            ? 1 - BadgeCabinetGeometry.flightFraction(phase / 0.5)
+            : BadgeCabinetGeometry.detailsFraction(phase)
+        content.opacity(Double(opacity))
     }
 }
 
@@ -645,72 +641,45 @@ private struct RoweCabinetWearMark: View {
     }
 }
 
-/// The flight is one lightweight compositor layer. Endpoints are measured in the
-/// fixed panel layout, not invented from header height or rebuilt as the finger moves.
-/// Each image keeps one canonical detailed cache key and one square transform.
-private struct RoweCabinetStickerFlight: View {
-    let badges: [RoweAchievementProgress]
-    let selectedID: String
-    let equippedBadgeID: String?
-    let anchors: [RoweCabinetAnchor: Anchor<CGRect>]
-    let phase: CGFloat
-    let reveal: CGFloat
-
-    private let canonical: CGFloat = 180
+/// The actual button artwork travels outside the horizontal scroller. Its layout
+/// stays fixed, so measurements never include the animated scale or translation.
+private struct CabinetThumbnail: View, Animatable {
+    let badge: RoweAchievementProgress
+    let worn: Bool
+    let index: Int
+    let selected: Int
+    let count: Int
+    let film: CGRect?
+    nonisolated var phase: CGFloat
+    nonisolated var animatableData: CGFloat {
+        get { phase }
+        set { phase = newValue }
+    }
 
     var body: some View {
-        GeometryReader { geo in
-            let chosen = badges.firstIndex { $0.id == selectedID } ?? 0
-            let viewport = anchors[.filmViewport].map { geo[$0] }
-            let measuredFilm = anchors[.filmstrip].map { geo[$0] }
-            // A deeply scrolled / invisible carousel is not a valid flight target.
-            let film = measuredFilm.flatMap { rect in
-                (viewport?.intersects(rect) ?? true) ? rect : nil
-            }
-            let tray = anchors[.tray].map { geo[$0] } ?? CGRect(origin: .zero, size: geo.size)
-            ZStack(alignment: .topLeading) {
-                ForEach(Array(badges.enumerated()), id: \.element.id) { index, badge in
-                    if let anchor = anchors[.thumb(badge.id)] {
-                        let source = geo[anchor]
-                        let sourceVisible = source.intersects(tray)
-                        let nearHero = abs(index - chosen) <= 2
-                        // Keep the same set across the animation, even when the
-                        // old or new endpoint is clipped. Spring never inserts a
-                        // different bitmap half-way through a flight.
-                        if sourceVisible || nearHero {
-                            let target = BadgeCabinetGeometry.flight(
-                                source: source, film: film, item: index,
-                                selected: chosen, count: badges.count,
-                                phase: phase, reduced: false
-                            )
-                            let opacity = BadgeCabinetGeometry.projectedStickerOpacity(
-                                phase: phase, reveal: reveal,
-                                sourceVisible: sourceVisible, hasHero: nearHero && film != nil
-                            )
-                            RoweAchievementArtwork(badgeID: badge.id, size: canonical, isUnlocked: badge.isUnlocked)
-                                .scaleEffect(target.box.width / canonical)
-                                .rotationEffect(.degrees(Double(target.angle)))
-                                .overlay(alignment: .bottomTrailing) {
-                                    // The checkmark belongs to the real thumbnail,
-                                    // not to the larger carousel medallion.
-                                    if badge.id == equippedBadgeID {
-                                        RoweCabinetWearMark()
-                                            .offset(x: (canonical - target.box.width) / -2,
-                                                    y: (canonical - target.box.width) / -2)
-                                            .opacity(Double(1 - BadgeCabinetGeometry.flightFraction(phase)))
-                                    }
-                                }
-                                .position(x: target.box.midX, y: target.box.midY)
-                                .opacity(Double(opacity))
-                                .zIndex(Double(target.box.width))
-                        }
+        GeometryReader { proxy in
+            let source = proxy.frame(in: .named(CabinetSpace.panel))
+            let near = abs(index - selected) <= 2
+            let pose = BadgeCabinetGeometry.flight(
+                source: source, film: near ? film : nil, item: index, selected: selected,
+                count: count, phase: phase, reduced: false
+            )
+            let opacity = BadgeCabinetGeometry.projectedStickerOpacity(
+                phase: phase, reveal: BadgeCabinetGeometry.detailsFraction(phase),
+                sourceVisible: true, hasHero: near && film != nil
+            )
+            RoweAchievementArtwork(badgeID: badge.id, size: 52, isUnlocked: badge.isUnlocked)
+                .scaleEffect(pose.box.width / 52)
+                .rotationEffect(.degrees(Double(pose.angle)))
+                .overlay(alignment: .bottomTrailing) {
+                    if worn {
+                        RoweCabinetWearMark()
+                            .opacity(Double(1 - BadgeCabinetGeometry.flightFraction(phase)))
                     }
                 }
-            }
-            .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+                .offset(x: pose.box.midX - source.midX, y: pose.box.midY - source.midY)
+                .opacity(Double(opacity))
         }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 }
 
@@ -742,6 +711,8 @@ private struct RoweBadgeStudio: View {
     let equippedBadgeID: String?
     @Binding var gallery: Bool
     let closeRevision: Int
+    @Binding var film: CGRect
+    @Binding var viewport: CGRect
     let select: (String) -> Void
     let equip: (String?) -> Void
     let close: () -> Void
@@ -832,7 +803,7 @@ private struct RoweBadgeStudio: View {
                                         .allowsHitTesting(false)
                                 }
                             }
-                            .anchorPreference(key: RoweCabinetAnchorKey.self, value: .bounds) { [.filmstrip: $0] }
+                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(CabinetSpace.panel)) } action: { film = $0 }
                             .id("rowe-badge-filmstrip")
 
                             #if os(macOS)
@@ -904,7 +875,7 @@ private struct RoweBadgeStudio: View {
                         .frame(maxWidth: .infinity)
                     }
                     .scrollBounceBehavior(.basedOnSize)
-                    .anchorPreference(key: RoweCabinetAnchorKey.self, value: .bounds) { [.filmViewport: $0] }
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(CabinetSpace.panel)) } action: { viewport = $0 }
                     .onChange(of: closeRevision) { _, _ in
                         var transaction = Transaction()
                         transaction.disablesAnimations = true

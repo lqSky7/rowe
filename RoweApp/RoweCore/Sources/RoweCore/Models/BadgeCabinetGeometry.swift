@@ -15,18 +15,20 @@ public enum BadgeCabinetGeometry {
         return t * t * (3 - 2 * t)
     }
 
+    // The moving thumbnail must already coincide with the carousel image when
+    // the latter first becomes visible, in either direction of travel.
+    private static let handoff: CGFloat = 0.70
+
     /// Controls and detailed copy fade in near the end, and follow the same
     /// curve in reverse when an expanded sheet is slowly dragged down.
     public static func detailsFraction(_ phase: CGFloat) -> CGFloat {
-        flightFraction((phase - 0.70) / 0.30)
+        flightFraction((phase - handoff) / (1 - handoff))
     }
 
-    /// The compositor flight and real filmstrip crossfade at the measured
-    /// endpoint. Offscreen thumbnails never appear as phantom stickers in the
-    /// closed tray; tray-only badges fade out rather than flying into the text.
+    /// Fade the rest of the row early to clear the path for the enlarged stickers.
     public static func projectedStickerOpacity(phase: CGFloat, reveal: CGFloat,
                                                sourceVisible: Bool, hasHero: Bool) -> CGFloat {
-        let t = flightFraction(phase)
+        let t = flightFraction(phase / 0.46)
         let source: CGFloat = sourceVisible ? 1 : 0
         let destination: CGFloat = hasHero ? 1 : 0
         return (source + (destination - source) * t) * (1 - max(0, min(1, reveal)))
@@ -76,7 +78,7 @@ public enum BadgeCabinetGeometry {
         let metrics = filmstripMetrics(film.size)
         let target = pose(item: item, selected: selected, count: count, drag: 0, pitch: metrics.pitch,
                           height: film.height, reduced: false)
-        let t = flightFraction(phase)
+        let t = flightFraction(phase / handoff)
         let side = source.width + (metrics.side * target.scale - source.width) * t
         let x = source.midX + (film.midX + target.x - source.midX) * t
         let y = source.midY + (film.midY + target.y - source.midY) * t

@@ -45,6 +45,27 @@ final class BadgeCabinetGeometryTests: XCTestCase {
         XCTAssertLessThan(G.projectedStickerOpacity(phase: 0.5, reveal: 0, sourceVisible: true, hasHero: false), 1)
     }
 
+    func testThumbnailsMeetCarouselBeforeCrossfade() {
+        let source = CGRect(x: 289, y: 46, width: 52, height: 52)
+        let film = CGRect(x: 14, y: 65, width: 348, height: 254)
+        for item in 6...10 {
+            func frame(_ phase: CGFloat) -> (box: CGRect, angle: CGFloat) {
+                G.flight(source: source, film: film, item: item, selected: 8,
+                         count: 20, phase: phase, reduced: false)
+            }
+            XCTAssertEqual(frame(0).box, source)
+            XCTAssertNotEqual(frame(0.35).box, source)
+            XCTAssertNotEqual(frame(0.35).box, frame(1).box)
+            for step in 0...100 {
+                let phase = CGFloat(step) / 100
+                if G.detailsFraction(phase) > 0 {
+                    XCTAssertEqual(frame(phase).box, frame(1).box)
+                    XCTAssertEqual(frame(phase).angle, frame(1).angle)
+                }
+            }
+        }
+    }
+
     func testFixedTextureTransformMatchesBothMeasuredEndpoints() {
         let canonical: CGFloat = 180
         let source = CGRect(x: 93, y: 84, width: 52, height: 52)
