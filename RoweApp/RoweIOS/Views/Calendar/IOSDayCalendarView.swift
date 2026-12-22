@@ -5,238 +5,10 @@ import SwiftUI
 import UIKit
 import RoweCore
 
-// MARK: - Event Model & EventKit Manager
-
-struct IOSCalendarEventItem: Identifiable, Hashable, Sendable {
-    let id: String
-    let title: String
-    let location: String?
-    let calendarTitle: String
-    let startDate: Date
-    let endDate: Date
-    let isAllDay: Bool
-    let artKind: RoweIsometricKind
-
-    private static let artPool: [RoweIsometricKind] = [
-        .documents,
-        .tasksClear,
-        .sharedSpace,
-        .connections,
-        .mcpNode,
-        .apiNode,
-        .syncOrbit,
-        .focusPatterns,
-        .spaceStats,
-        .welcome,
-        .pinboardEmpty,
-        .foldersEmpty,
-        .attachmentsEmpty,
-        .globalSearch
-    ]
-
-    static func deterministicArt(for seed: String) -> RoweIsometricKind {
-        var hash: UInt64 = 14695981039346656037
-        for byte in seed.utf8 {
-            hash ^= UInt64(byte)
-            hash = hash &* 1099511628211
-        }
-        return artPool[Int(hash % UInt64(artPool.count))]
-    }
-}
-
-struct IOSDayEventsBucket: Sendable {
-    var allDay: [IOSCalendarEventItem] = []
-    var timed: [IOSCalendarEventItem] = []
-}
-
-@MainActor
-@Observable
-final class IOSEventKitManager {
-    var authStatus: EKAuthorizationStatus = EKEventStore.authorizationStatus(for: .event)
-    var eventsByDay: [Date: IOSDayEventsBucket] = [:]
-    var isRequesting: Bool = false
-
-    @ObservationIgnored private var eventStore = EKEventStore()
-    @ObservationIgnored private var storeChangeObserver: NSObjectProtocol?
-    @ObservationIgnored private var observedDate: Date = Calendar.current.startOfDay(for: Date())
-    @ObservationIgnored private var wasAuthorized: Bool = false
-    @ObservationIgnored private var loadedRange: ClosedRange<Date>?
-
-    var hasAccess: Bool {
-        authStatus == .fullAccess || authStatus == .authorized
-    }
-
-    func bucket(for date: Date) -> IOSDayEventsBucket {
-        let dayStart = Calendar.current.startOfDay(for: date)
-        return eventsByDay[dayStart] ?? IOSDayEventsBucket()
-    }
-
-    init() {
-        refreshAuthorizationStatus()
-        wasAuthorized = hasAccess
-    }
-
-    func startObserving() {
-        stopObserving()
-        storeChangeObserver = NotificationCenter.default.addObserver(
-            forName: .EKEventStoreChanged,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.loadEvents(for: self.observedDate, force: true)
-            }
-        }
-    }
-
-    func stopObserving() {
-        if let observer = storeChangeObserver {
-            NotificationCenter.default.removeObserver(observer)
-            storeChangeObserver = nil
-        }
-    }
-
-    func refreshAuthorizationStatus() {
-        let latest = EKEventStore.authorizationStatus(for: .event)
-        authStatus = latest
-        let nowAuthorized = (latest == .fullAccess || latest == .authorized)
-        // Crucial on iOS 17+: an EKEventStore created BEFORE permission was granted
-        // returns empty calendars until recreated/reset after authorization flips to granted.
-        if nowAuthorized && !wasAuthorized {
-            wasAuthorized = true
-            loadedRange = nil
-            eventStore = EKEventStore()
-            eventStore.refreshSourcesIfNecessary()
-        } else if !nowAuthorized {
-            wasAuthorized = false
-            loadedRange = nil
-        }
-    }
-
-    func requestAccess(thenLoad date: Date) async {
-        guard !isRequesting else { return }
-        isRequesting = true
-        defer { isRequesting = false }
-        var granted = false
-        do {
-            granted = try await eventStore.requestFullAccessToEvents()
-        } catch {
-            granted = false
-        }
-        if granted {
-            eventStore = EKEventStore()
-            eventStore.refreshSourcesIfNecessary()
-            wasAuthorized = true
-            loadedRange = nil
-        }
-        refreshAuthorizationStatus()
-        if hasAccess {
-            loadEvents(for: date, force: true)
-        }
-    }
-
-    /// Loads a ±21 day window around `date` in a single EventKit query and skips
-    /// redundant fetches while swiping inside the already-cached window so day
-    /// paging stays locked at 120fps with zero main-thread EventKit IPC stalls.
-    func loadEvents(for date: Date, force: Bool = false) {
-        let cal = Calendar.current
-        let centerStart = cal.startOfDay(for: date)
-        observedDate = centerStart
-        refreshAuthorizationStatus()
-        guard hasAccess else {
-            eventsByDay = [:]
-            loadedRange = nil
-            return
-        }
-
-        if !force,
-           let range = loadedRange,
-           let safeLower = cal.date(byAdding: .day, value: 6, to: range.lowerBound),
-           let safeUpper = cal.date(byAdding: .day, value: -6, to: range.upperBound),
-           centerStart >= safeLower && centerStart <= safeUpper {
-            return
-        }
-
-        let radius = 21
-        guard let windowStart = cal.date(byAdding: .day, value: -radius, to: centerStart),
-              let windowLastDay = cal.date(byAdding: .day, value: radius, to: centerStart),
-              let windowEnd = cal.date(byAdding: .day, value: radius + 1, to: centerStart) else {
-            return
-        }
-
-        let calendars = eventStore.calendars(for: .event)
-        let predicate = eventStore.predicateForEvents(
-            withStart: windowStart,
-            end: windowEnd,
-            calendars: calendars.isEmpty ? nil : calendars
-        )
-        let rawEvents = eventStore.events(matching: predicate)
-
-        var updated = force ? [:] : eventsByDay
-        var windowDays: [(start: Date, end: Date)] = []
-        windowDays.reserveCapacity(radius * 2 + 1)
-        for delta in -radius...radius {
-            if let dStart = cal.date(byAdding: .day, value: delta, to: centerStart),
-               let dEnd = cal.date(byAdding: .day, value: 1, to: dStart) {
-                windowDays.append((dStart, dEnd))
-                updated[dStart] = IOSDayEventsBucket()
-            }
-        }
-
-        for event in rawEvents {
-            let safeEnd = max(event.endDate, event.startDate.addingTimeInterval(15 * 60))
-            let stableKey = "\(event.eventIdentifier ?? "")|\(event.title ?? "")|\(Int(event.startDate.timeIntervalSince1970))"
-            let item = IOSCalendarEventItem(
-                id: stableKey,
-                title: (event.title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
-                    ? event.title!
-                    : "Untitled Event",
-                location: event.location?.trimmingCharacters(in: .whitespacesAndNewlines),
-                calendarTitle: event.calendar.title,
-                startDate: event.startDate,
-                endDate: safeEnd,
-                isAllDay: event.isAllDay,
-                artKind: IOSCalendarEventItem.deterministicArt(for: event.eventIdentifier ?? event.title ?? stableKey)
-            )
-            for day in windowDays {
-                let intersects: Bool
-                if event.isAllDay {
-                    intersects = event.startDate < day.end && event.endDate > day.start
-                } else {
-                    intersects = (event.startDate < day.end && safeEnd > day.start)
-                        || (event.startDate >= day.start && event.startDate < day.end)
-                }
-                guard intersects else { continue }
-                var bucket = updated[day.start] ?? IOSDayEventsBucket()
-                if item.isAllDay {
-                    bucket.allDay.append(item)
-                } else {
-                    bucket.timed.append(item)
-                }
-                updated[day.start] = bucket
-            }
-        }
-
-        for day in windowDays {
-            guard var bucket = updated[day.start] else { continue }
-            bucket.allDay.sort { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
-            bucket.timed.sort {
-                if $0.startDate != $1.startDate { return $0.startDate < $1.startDate }
-                return $0.endDate < $1.endDate
-            }
-            updated[day.start] = bucket
-        }
-
-        loadedRange = windowStart...windowLastDay
-        eventsByDay = updated
-    }
-}
-
 // MARK: - Overlap Layout Helper
 
 private struct PlacedDayEvent: Identifiable {
-    let event: IOSCalendarEventItem
+    let event: RoweCalendarEvent
     let startMinute: CGFloat
     let endMinute: CGFloat
     let column: Int
@@ -246,13 +18,13 @@ private struct PlacedDayEvent: Identifiable {
 }
 
 private enum DayTimelineLayout {
-    static func place(events: [IOSCalendarEventItem], on day: Date) -> [PlacedDayEvent] {
+    static func place(events: [RoweCalendarEvent], on day: Date) -> [PlacedDayEvent] {
         let cal = Calendar.current
         let dayStart = cal.startOfDay(for: day)
         let dayEnd = cal.date(byAdding: .day, value: 1, to: dayStart) ?? dayStart.addingTimeInterval(86_400)
 
         struct RawSlot {
-            let event: IOSCalendarEventItem
+            let event: RoweCalendarEvent
             let startMin: CGFloat
             let endMin: CGFloat
         }
@@ -330,7 +102,8 @@ struct IOSDayCalendarView: View {
     let zoomNamespace: Namespace.ID
     var onOpenSettings: @MainActor () -> Void
 
-    @State private var eventManager = IOSEventKitManager()
+    @State private var timeline = false
+    @State private var eventManager = RoweEventKitManager()
     @State private var anchorDate: Date = Calendar.current.startOfDay(for: Date())
     @State private var scrolledDayOffset: Int? = 0
     @State private var isDatePickerLifted: Bool = false
@@ -414,7 +187,9 @@ struct IOSDayCalendarView: View {
 
     var body: some View {
         Group {
-            if eventManager.hasAccess {
+            if !timeline {
+                RoweEventsView(store: store, manager: eventManager, date: selectedDateBinding)
+            } else if eventManager.hasAccess {
                 authorizedDayBody
             } else {
                 permissionPromptBody
@@ -432,7 +207,16 @@ struct IOSDayCalendarView: View {
                 action: onOpenSettings
             )
             ToolbarItem(placement: .topBarTrailing) {
-                if eventManager.hasAccess && !isToday {
+                Button {
+                    isDatePickerLifted = false
+                    timeline.toggle()
+                } label: {
+                    Label(timeline ? "Calendar" : "Hourly timeline", systemImage: timeline ? "calendar" : "clock")
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                if timeline && eventManager.hasAccess && !isToday {
                     Button {
                         IOSHaptics.shared.tap()
                         isDatePickerLifted = false
@@ -557,7 +341,7 @@ struct IOSDayCalendarView: View {
                 subtitleHeadline: isDenied ? "Enable access in iOS Settings." : "Connect Apple Calendar.",
                 message: isDenied
                     ? "Allow Rowe to read your Apple Calendar in Settings to see today's schedule."
-                    : "Rowe only reads your events to show one minimal day at a time.",
+                    : "View your Apple Calendar events in Rowe.",
                 actionTitle: isDenied ? "Open Settings" : "Allow Calendar Access",
                 isPaused: store.settings.reduceAnimations
             ) {
@@ -582,7 +366,7 @@ struct IOSDayCalendarView: View {
 
 private struct IOSCalendarDayPageView: View {
     let dayDate: Date
-    let eventManager: IOSEventKitManager
+    let eventManager: RoweEventKitManager
     let hourHeight: CGFloat
     let gutterWidth: CGFloat
     let resolvedAccent: Color
@@ -612,7 +396,7 @@ private struct IOSCalendarDayPageView: View {
         }
     }
 
-    private func pageContent(now: Date, allDayEvents: [IOSCalendarEventItem], placed: [PlacedDayEvent]) -> some View {
+    private func pageContent(now: Date, allDayEvents: [RoweCalendarEvent], placed: [PlacedDayEvent]) -> some View {
         let activeEvent = isToday ? placed.first(where: { now >= $0.event.startDate && now < $0.event.endDate })?.event : nil
 
         return ScrollViewReader { proxy in
@@ -704,7 +488,7 @@ private struct IOSCalendarDayPageView: View {
         }
     }
 
-    private func nowBanner(for event: IOSCalendarEventItem) -> some View {
+    private func nowBanner(for event: RoweCalendarEvent) -> some View {
         HStack(spacing: 10) {
             Capsule()
                 .fill(resolvedAccent)
@@ -739,7 +523,7 @@ private struct IOSCalendarDayPageView: View {
         )
     }
 
-    private func allDayStrip(events: [IOSCalendarEventItem]) -> some View {
+    private func allDayStrip(events: [RoweCalendarEvent]) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(events) { event in
@@ -806,7 +590,7 @@ private struct IOSCalendarDayPageView: View {
     }
 
     private func eventCard(
-        event: IOSCalendarEventItem,
+        event: RoweCalendarEvent,
         height: CGFloat,
         isCurrent: Bool,
         isPast: Bool

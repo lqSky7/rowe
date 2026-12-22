@@ -205,18 +205,8 @@ public struct RoweOnboardingView: View {
     }
 
     private func heading(_ title: String, _ subtitle: String) -> some View {
-        VStack(spacing: 7) {
-            Text(title)
-                .font(.system(.largeTitle, design: .rounded, weight: .bold))
-                .accessibilityAddTraits(.isHeader)
-            Text(subtitle)
-                .font(.body)
-                .foregroundStyle(.secondary)
-        }
-        .multilineTextAlignment(.center)
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(maxWidth: 440)
-        .padding(.horizontal, 20)
+        OnboardingThought(title: title, summary: subtitle, scene: currentSlide.scene, calm: calm)
+            .id(step)
     }
 
     private var slideTransition: AnyTransition {
@@ -256,10 +246,7 @@ public struct RoweOnboardingView: View {
                 HStack(spacing: 28) {
                     VStack(spacing: 12) {
                         guide
-                        Text(currentSlide.title)
-                            .font(.system(.largeTitle, design: .rounded, weight: .bold))
-                            .multilineTextAlignment(.center)
-                            .accessibilityAddTraits(.isHeader)
+                        heading(currentSlide.title, "Try each shortcut in the practice window.")
                     }
                     .frame(width: 300)
                     MacShortcutLesson(calm: calm)
@@ -569,6 +556,7 @@ public struct RoweOnboardingView: View {
 
     private var introSlideContent: some View {
         VStack(spacing: 14) {
+            heading(currentSlide.title, currentSlide.subtitle)
             if !currentSlide.previews.isEmpty {
                 #if os(macOS)
                 if let name = currentSlide.previews.first {
@@ -594,7 +582,6 @@ public struct RoweOnboardingView: View {
                 .frame(maxWidth: 560)
                 #endif
             }
-            heading(currentSlide.title, currentSlide.subtitle)
         }
     }
 

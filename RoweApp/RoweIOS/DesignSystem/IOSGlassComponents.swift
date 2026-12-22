@@ -653,7 +653,7 @@ final class IOSBottomBarCoordinator {
     var isCompact: Bool = false
     var expandedMenu: ExpandedMenu? = nil
     var statusDotBounce: Int = 0
-    var todayEvents: [IOSCalendarEventItem] = []
+    var todayEvents: [RoweCalendarEvent] = []
 
     @ObservationIgnored private var lastScrollY: CGFloat = 0
     @ObservationIgnored private var scrollAccumDelta: CGFloat = 0
@@ -774,7 +774,7 @@ final class IOSBottomBarCoordinator {
 
         todayEvents = raw.map { ev in
             let stableKey = "\(ev.eventIdentifier ?? "")|\(ev.title ?? "")|\(Int(ev.startDate.timeIntervalSince1970))"
-            return IOSCalendarEventItem(
+            return RoweCalendarEvent(
                 id: stableKey,
                 title: (ev.title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) ? ev.title! : "Untitled Event",
                 location: ev.location?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -782,13 +782,13 @@ final class IOSBottomBarCoordinator {
                 startDate: ev.startDate,
                 endDate: max(ev.endDate, ev.startDate.addingTimeInterval(15 * 60)),
                 isAllDay: false,
-                artKind: IOSCalendarEventItem.deterministicArt(for: ev.eventIdentifier ?? ev.title ?? stableKey)
+                artKind: RoweCalendarEvent.deterministicArt(for: ev.eventIdentifier ?? ev.title ?? stableKey)
             )
         }
     }
 
     /// Returns the currently active event or next event starting within 2 hours, plus a short relative subtitle.
-    func ambientEventSummary(at now: Date) -> (event: IOSCalendarEventItem, isLive: Bool, subtitle: String)? {
+    func ambientEventSummary(at now: Date) -> (event: RoweCalendarEvent, isLive: Bool, subtitle: String)? {
         if let live = todayEvents.first(where: { now >= $0.startDate && now < $0.endDate }) {
             let minsLeft = max(1, Int(ceil(live.endDate.timeIntervalSince(now) / 60.0)))
             let sub = minsLeft >= 60 ? "\(minsLeft / 60)h \(minsLeft % 60)m left" : "\(minsLeft)m left"
@@ -802,7 +802,7 @@ final class IOSBottomBarCoordinator {
         return nil
     }
 
-    func upcomingEvents(at now: Date, limit: Int = 3) -> [IOSCalendarEventItem] {
+    func upcomingEvents(at now: Date, limit: Int = 3) -> [RoweCalendarEvent] {
         Array(todayEvents.filter { $0.endDate > now }.prefix(limit))
     }
 }

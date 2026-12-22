@@ -309,6 +309,8 @@ if [[ -d "$SCRIPT_DIR/RoweMacOS/Resources/Wallpapers" ]]; then
     cp -R "$SCRIPT_DIR/RoweMacOS/Resources/Wallpapers" "$APP_BUNDLE/Contents/Resources/Wallpapers"
 fi
 
+cp "$SCRIPT_DIR/RoweShared/Calendar/"*.png "$APP_BUNDLE/Contents/Resources/"
+
 if [[ -d "$SCRIPT_DIR/RoweMacOS/Resources/OnboardingPreviews" ]]; then
     cp -R "$SCRIPT_DIR/RoweMacOS/Resources/OnboardingPreviews" "$APP_BUNDLE/Contents/Resources/OnboardingPreviews"
 fi
@@ -364,6 +366,8 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<PLIST
     <string>15.0</string>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>Rowe displays your Apple Calendar events in the Calendar tab.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>Rowe uses the microphone to record voice note blocks inside your documents.</string>
     <key>NSCameraUsageDescription</key>

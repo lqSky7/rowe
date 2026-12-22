@@ -7,6 +7,7 @@ struct CalendarTasksView: View {
     @Bindable var store: WorkspaceStore
     var flightCoordinator: MacTaskFlightCoordinator? = nil
     var downsyncWaveCoordinator: MacDownsyncWaveCoordinator? = nil
+    @AppStorage("rowe.calendar.showEvents") private var showEvents = true
     @State private var showCompleted = false
     @State private var showPreviousDays = false
     @State private var expandedCompletedDays: Set<Date> = []
@@ -42,6 +43,14 @@ struct CalendarTasksView: View {
     }
 
     var body: some View {
+        if showEvents {
+            MacCalendarEvents(store: store, showEvents: $showEvents)
+        } else {
+            taskPlanner
+        }
+    }
+
+    @ViewBuilder private var taskPlanner: some View {
         let bucketed = tasksBucketedByDay()
         let todayStart = calendar.startOfDay(for: Date())
         let todayTasksUnique: [ResolvedTaskItem] = {
@@ -128,6 +137,8 @@ struct CalendarTasksView: View {
                 }
             }
         ) {
+
+            CalendarSectionPicker(showEvents: $showEvents)
 
             GlassCircleButton(systemImage: "magnifyingglass", helpText: "Global Search (⌘K)") {
                 withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
