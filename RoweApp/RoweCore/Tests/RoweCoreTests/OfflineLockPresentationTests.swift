@@ -58,17 +58,23 @@ struct OfflineLockPresentationTests {
         s.serverURL = original
         #expect(!s.isCurrentOfflineLockRequest(old))
         s.offlineLockRequest = nil
-        s.requestOfflineLock(for: doc.id, action: .deleteLocal)
+        #expect(!s.canMakeOfflineLocked(docId: doc.id))
+        do {
+            try await s.makeOfflineLocked(docId: doc.id, pin: "123456")
+            Issue.record("Conversion must not regain eligibility after the endpoint changes")
+        } catch OfflineLockError.ineligible { }
+        let fresh = s.createDocument(title: "fresh-synthetic-delete-target")
+        s.requestOfflineLock(for: fresh.id, action: .deleteLocal)
         #expect(s.offlineLockRequest == nil)
-        try await s.makeOfflineLocked(docId: doc.id, pin: "123456")
-        s.requestOfflineLock(for: doc.id, action: .deleteLocal)
+        try await s.makeOfflineLocked(docId: fresh.id, pin: "123456")
+        s.requestOfflineLock(for: fresh.id, action: .deleteLocal)
         #expect(s.offlineLockRequest == nil)
-        try await s.verifyPinAndUnlockForPresentation(docId: doc.id, pin: "123456")
-        s.requestOfflineLock(for: doc.id, action: .deleteLocal)
+        try await s.verifyPinAndUnlockForPresentation(docId: fresh.id, pin: "123456")
+        s.requestOfflineLock(for: fresh.id, action: .deleteLocal)
         let deletion = try #require(s.offlineLockRequest)
         #expect(s.isCurrentOfflineLockRequest(deletion))
         s.sealOfflineDocumentsForPrivacy()
         #expect(!s.isCurrentOfflineLockRequest(deletion))
-        #expect(s.document(for: doc.id) != nil)
+        #expect(s.document(for: fresh.id) != nil)
     }
 }
