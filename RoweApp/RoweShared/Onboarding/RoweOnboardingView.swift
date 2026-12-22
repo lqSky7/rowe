@@ -155,13 +155,20 @@ public struct RoweOnboardingView: View {
     #endif
     private var isAuthStep: Bool { step == slides.count - 1 }
 
-    private var nativeSurfaceBackground: Color {
-        #if os(macOS)
-        return Color(nsColor: .windowBackgroundColor)
-        #else
-        return Color(uiColor: .systemBackground)
-        #endif
+    #if os(macOS)
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    @ViewBuilder private var nativeSurfaceBackground: some View {
+        if reduceTransparency {
+            Color(nsColor: .windowBackgroundColor)
+        } else {
+            Rectangle().fill(.ultraThinMaterial)
+                .overlay(colorScheme == .dark ? Color.black.opacity(0.24) : Color.white.opacity(0.30))
+        }
     }
+    #else
+    private var nativeSurfaceBackground: Color { Color(uiColor: .systemBackground) }
+    #endif
 
     private var calm: Bool { systemReduceMotion || store.settings.reduceAnimations }
 
