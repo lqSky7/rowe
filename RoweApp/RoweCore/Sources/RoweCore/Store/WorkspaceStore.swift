@@ -451,6 +451,7 @@ public final class WorkspaceStore {
     private var neverCloudIDs: Set<String> = []
     private var cloudOwnerByID: [String: String] = [:]
     private var offlineTransition = false
+    private var offlineEditVersion: [String: UInt64] = [:]
     private var offlineUnsaved: Set<String> = []
     @ObservationIgnored private var offlineOpenKeys: [String: Data] = [:]
     public var vaultEnvelope: VaultKeyEnvelope?
@@ -1106,7 +1107,7 @@ public final class WorkspaceStore {
         title: String = "",
         openImmediately: Bool = true
     ) -> RoweDocument? {
-        guard let parentIdx = documentIndex(for: parentDocId) else { return nil }
+        guard !isPrivateID(parentDocId), let parentIdx = documentIndex(for: parentDocId) else { return nil }
         let targetStyle: BlockTextStyle = (style == .pageCard) ? .pageCard : .pageRegular
         let now = Date()
         let block = Block(
@@ -1341,6 +1342,7 @@ public final class WorkspaceStore {
     }
 
     public func updateDocumentTitle(docId: String, title: String) {
+        guard !isPrivateID(docId) || (offlineOpenKeys[docId] != nil && !offlineTransition) else { return }
         guard let idx = documentIndex(for: docId) else { return }
         let now = max(Date(), documents[idx].updatedAt.addingTimeInterval(0.005))
         documents[idx].title = title
@@ -1363,6 +1365,7 @@ public final class WorkspaceStore {
     }
 
     public func updateDocumentStyle(docId: String, _ mutate: (inout DocumentStyle) -> Void) {
+        guard !isPrivateID(docId) || (offlineOpenKeys[docId] != nil && !offlineTransition) else { return }
         guard let idx = documentIndex(for: docId) else { return }
         mutate(&documents[idx].style)
         documents[idx].updatedAt = max(Date(), documents[idx].updatedAt.addingTimeInterval(0.005))
@@ -1748,6 +1751,7 @@ public final class WorkspaceStore {
         if !isFlushingPendingText {
             flushPendingTextEdit()
         }
+        guard !isPrivateID(docId) || (offlineOpenKeys[docId] != nil && !offlineTransition) else { return }
         guard let idx = documentIndex(for: docId) else { return }
         let stack = undoStack(for: docId)
         let window: TimeInterval = coalesceUndo ? 1.0 : 0.0
@@ -1778,6 +1782,7 @@ public final class WorkspaceStore {
 
     public func undo(in docId: String) {
         flushPendingTextEdit()
+        guard !isPrivateID(docId) || (offlineOpenKeys[docId] != nil && !offlineTransition) else { return }
         guard let idx = documentIndex(for: docId) else { return }
         let currentSnapshot = EditorUndoSnapshot(
             blocks: documents[idx].blocks,
@@ -1791,6 +1796,7 @@ public final class WorkspaceStore {
 
     public func redo(in docId: String) {
         flushPendingTextEdit()
+        guard !isPrivateID(docId) || (offlineOpenKeys[docId] != nil && !offlineTransition) else { return }
         guard let idx = documentIndex(for: docId) else { return }
         let currentSnapshot = EditorUndoSnapshot(
             blocks: documents[idx].blocks,
@@ -3156,6 +3162,7 @@ public final class WorkspaceStore {
         newSortOrder: Double? = nil,
         preserveTimestamp: Bool = false
     ) {
+        guard !isPrivateID(fromDocId) else { return }
         guard let sourceIdx = documentIndex(for: fromDocId),
               let blockIdx = documents[sourceIdx].blocks.firstIndex(where: { $0.id == blockId }) else {
             return
@@ -3448,7 +3455,7 @@ public final class WorkspaceStore {
         }()
 
         let targetDocId: String
-        if sourceDoc.isHiddenTaskDocument || task.isInbox {
+        if !isPrivateID(docId) && (sourceDoc.isHiddenTaskDocument || task.isInbox) {
             targetDocId = ensureTaskDayDocument(for: nextDay).id
         } else {
             targetDocId = sourceDoc.id
@@ -4213,17 +4220,20 @@ public final class WorkspaceStore {
 
     public func exportDocumentMarkdown(_ doc: RoweDocument) async -> String {
         guard !isPrivateID(doc.id), !doc.isLocked else { return "" }
-        return         await exportService.exportMarkdown(document: doc)
+        let result = await exportService.exportMarkdown(document: doc)
+        return isPrivateID(doc.id) ? "" : result
     }
 
     public func exportDocumentPlainText(_ doc: RoweDocument) async -> String {
         guard !isPrivateID(doc.id), !doc.isLocked else { return "" }
-        return         await exportService.exportPlainText(document: doc)
+        let result = await exportService.exportPlainText(document: doc)
+        return isPrivateID(doc.id) ? "" : result
     }
 
     public func exportDocumentHTML(_ doc: RoweDocument) async -> String {
         guard !isPrivateID(doc.id), !doc.isLocked else { return "" }
-        return         await exportService.exportHTML(document: doc)
+        let result = await exportService.exportHTML(document: doc)
+        return isPrivateID(doc.id) ? "" : result
     }
 
     public func exportPinboardMarkdown() async -> String {
@@ -4578,6 +4588,11 @@ public final class WorkspaceStore {
         }
     }
 
+    public func sealOfflineDocumentsForPrivacy() {
+        flushPendingTextEdit()
+        for id in Array(offlineOpenKeys.keys) { sealOfflineDocument(id) }
+    }
+
     public func handleAppBecameActive() {
         guard hasLoadedFromDisk else { return }
         rolloverOverduePendingTasksToToday()
@@ -4682,7 +4697,7 @@ public final class WorkspaceStore {
                 let evaluated = engine.evaluate(table: tableData)
                 guard !Task.isCancelled else { return }
                 await MainActor.run { [weak self] in
-                    guard let self else { return }
+                    guard let self, !Task.isCancelled else { return }
                     if self.evaluatedTables[blockId] != evaluated {
                         self.evaluatedTables[blockId] = evaluated
                     }
@@ -4702,6 +4717,7 @@ public final class WorkspaceStore {
     private func persistAndReindex(_ doc: RoweDocument, fastSync: Bool = false) {
         if isPrivateID(doc.id) {
             if offlineOpenKeys[doc.id] != nil {
+                offlineEditVersion[doc.id, default: 0] &+= 1
                 offlineUnsaved.insert(doc.id)
                 schedulePersistence(debounceMs: 600)
             }
@@ -4771,7 +4787,18 @@ public final class WorkspaceStore {
     private func performCoalescedPersistenceFlush(includeDerivedWork: Bool = true) async -> Bool {
         guard hasLoadedFromDisk else { return false }
         for id in Array(offlineUnsaved) {
-            guard stageOfflineEdits(id) else { return false }
+            guard let r = offlineRecords[id], let doc = document(for: id), let key = offlineOpenKeys[id] else { return false }
+            let serial = offlineEditVersion[id], ownerGeneration = voiceOwnerGeneration
+            let next = try? await Task.detached(priority: .utility) {
+                var next = r
+                try next.reseal(doc, key: key)
+                return next
+            }.value
+            guard let next, ownerGeneration == voiceOwnerGeneration, serial == offlineEditVersion[id],
+                  offlineRecords[id]?.revision == r.revision, offlineUnsaved.contains(id) else { return false }
+            offlineRecords[id] = next
+            offlineUnsaved.remove(id)
+            tickPrivacy()
         }
         localFlushGeneration &+= 1
         let generation = localFlushGeneration
@@ -4814,7 +4841,7 @@ public final class WorkspaceStore {
     public var hasVaultPin: Bool { vaultEnvelope != nil }
 
     public func isDocumentUnlocked(_ docId: String) -> Bool {
-        guard let doc = document(for: docId) else { return true }
+        guard let doc = document(for: docId) else { return !isPrivateID(docId) }
         return !doc.isLocked || unlockedDocumentIds.contains(docId)
     }
 
@@ -4881,6 +4908,7 @@ public final class WorkspaceStore {
     }
 
     public func signOut() async {
+        sealOfflineDocumentsForPrivacy()
         stopRealtimeSyncStream()
         if let sess = authSession {
             await backendClient.logout(serverURL: sess.serverURL, refreshToken: sess.refreshToken)
@@ -5023,9 +5051,10 @@ public final class WorkspaceStore {
         }
         guard let current = authSession else { throw BackendError.unauthorized }
         let client = self.backendClient
+        let gen = voiceOwnerGeneration
         let task = Task<AuthSession, Error> { @MainActor in
             let refreshed = try await client.refresh(serverURL: current.serverURL, refreshToken: current.refreshToken)
-            guard self.authSession?.user.id == current.user.id, self.authSession?.serverURL == current.serverURL else { throw BackendError.unauthorized }
+            guard gen == self.voiceOwnerGeneration, self.authSession?.user.id == current.user.id, self.authSession?.serverURL == current.serverURL else { throw BackendError.unauthorized }
             var updated = current
             updated.accessToken = refreshed.accessToken
             updated.refreshToken = refreshed.refreshToken
@@ -6722,13 +6751,39 @@ public final class WorkspaceStore {
     }
 
     public func changeVaultPin(currentPin: String, newPin: String, pinLength: Int) async throws {
+        guard !offlineTransition, !isSyncing else { throw OfflineLockError.changed }
         guard let env = vaultEnvelope else { throw NoteCryptoError.missingVaultKey }
-        let key = try NoteCryptoService.unwrapVaultKey(pin: currentPin, envelope: env)
-        let newEnv = try NoteCryptoService.wrapVaultKey(key, withPin: newPin, pinLength: pinLength)
+        let owner = offlineOwner, gen = voiceOwnerGeneration
+        offlineTransition = true
+        defer { offlineTransition = false }
+        let wraps = Set(offlineRecords.values.filter { $0.owner == owner }.map(\.envelope))
+        let (key, newEnv, eligible) = try await Task.detached(priority: .userInitiated) {
+            let key = try NoteCryptoService.unwrapVaultKey(pin: currentPin, envelope: env)
+            let wrapped = try NoteCryptoService.wrapVaultKey(key, withPin: newPin, pinLength: pinLength)
+            let eligible = Set(wraps.filter {
+                $0 == env || (try? NoteCryptoService.unwrapVaultKey(pin: currentPin, envelope: $0)) == key
+            })
+            return (key, wrapped, eligible)
+        }.value
+        guard owner == offlineOwner, gen == voiceOwnerGeneration, vaultEnvelope == env else { throw OfflineLockError.changed }
+        var candidate = makeSnapshot()
+        candidate.vaultEnvelope = newEnv
+        for (id, r) in candidate.offlineRecords where r.owner == owner && eligible.contains(r.envelope) {
+            candidate.offlineRecords[id]?.envelope = newEnv
+        }
+        let reserved = privacyGeneration &+ 1
+        candidate.privacyGeneration = reserved
+        guard await database.flushConfirmed(candidate) else { throw OfflineLockError.notDurable }
+        privacyGeneration = max(reserved, privacyGeneration)
+        for (id, r) in offlineRecords where r.owner == owner && eligible.contains(r.envelope) {
+            offlineRecords[id]?.envelope = newEnv
+        }
+        guard owner == offlineOwner, gen == voiceOwnerGeneration else { throw OfflineLockError.changed }
         self.unlockedVaultKey = key
         self.vaultEnvelope = newEnv
+        tickPrivacy()
         schedulePersistence()
-        if let sess = authSession {
+        if let sess = authSession, Self.achievementScope(sess) == owner {
             _ = try? await backendClient.putVault(serverURL: sess.serverURL, accessToken: sess.accessToken, envelope: newEnv)
         }
     }
@@ -7174,7 +7229,7 @@ extension WorkspaceStore {
     }
     public func canMakeOfflineLocked(docId: String) -> Bool {
         guard hasLoadedFromDisk, offlineOwner != "unavailable", !isPrivateID(docId),
-              cloudOwnerByID[docId] == offlineOwner || (authSession == nil && neverCloudIDs.contains(docId)),
+              (authSession != nil && cloudOwnerByID[docId] == offlineOwner) || (authSession == nil && neverCloudIDs.contains(docId)),
               let d = document(for: docId), !d.isTrashed, !d.isPinboardItem, !d.isHabitCard, !d.isClassDocument,
               !d.isDailyNote, !d.isHiddenTaskDocument, !d.isHiddenPreferencesDocument,
               d.parentDocumentId == nil, d.parentBlockId == nil, d.externalSourceId == nil, d.publishedURL == nil,
@@ -7188,7 +7243,8 @@ extension WorkspaceStore {
 
     private func restoreOfflinePlaceholders() {
         guard !offlineRecords.isEmpty || !retiredOfflineIDs.isEmpty else { return }
-        documents.removeAll { isPrivateID($0.id) }
+        let excluded = privacyExcludedDocumentIDs
+        documents.removeAll { excluded.contains($0.id) }
         for (id, record) in offlineRecords where record.owner == offlineOwner {
             documents.append(privatePlaceholder(id))
         }
@@ -7213,7 +7269,7 @@ extension WorkspaceStore {
         for id in Array(offlineOpenKeys.keys) { sealOfflineDocument(id) }
         restoreOfflinePlaceholders()
         neverCloudIDs.removeAll()
-        localFlushGeneration &+= 1
+        tickPrivacy()
     }
     private func tickPrivacy() {
         privacyGeneration &+= 1
@@ -7288,6 +7344,7 @@ extension WorkspaceStore {
         }
         if offlineRecords[docId]?.revision == record.revision { offlineRecords[docId]?.staged = nil }
         await searchIndex.excludePrivateDocuments([docId])
+        SyncDiagnosticLogger.shared.clear() // May contain old opt-in sync log lines with this title.
         failedPinAttempts = 0
         pinLockoutUntil = nil
         if owner != "local" { scheduleDebouncedCloudSync(delayOverride: 0.05) }

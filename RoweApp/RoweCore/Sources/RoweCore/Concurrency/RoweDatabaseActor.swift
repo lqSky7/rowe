@@ -194,7 +194,6 @@ public actor RoweDatabaseActor {
 
     func stageOfflineRecord(_ record: OfflineDocumentRecord) throws {
         try offlineFiles.install(record)
-        initializedRevisions.insert(record.revision)
     }
 
     func verifyDurableOfflineRecord(id: String, owner: String, revision: UUID) throws {
