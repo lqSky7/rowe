@@ -18,6 +18,7 @@ struct CraftWindowShell: View {
     @State private var documentSidebarTab: DocumentSidebarTab = .toc
     @State private var scrollTargetBlockId: String?
     @State private var dragStartSidebarWidth: Double?
+    @State private var shortcutPractice = MacShortcutPractice()
     @State private var globalKeyMonitor: Any?
     @State private var sidebarPage: Int = 1
     @State private var taskFlightCoordinator = MacTaskFlightCoordinator()
@@ -308,6 +309,7 @@ struct CraftWindowShell: View {
                             }
                         }
                     )
+                    .environment(shortcutPractice)
                     .ignoresSafeArea()
                     .transition(.opacity)
                 }
@@ -373,6 +375,7 @@ struct CraftWindowShell: View {
         }
         .onChange(of: showOnboarding) { _, onboarding in
             if onboarding {
+                shortcutPractice = MacShortcutPractice()
                 downsyncWaveCoordinator.reset()
             }
         }
@@ -589,6 +592,13 @@ struct CraftWindowShell: View {
             globalKeyMonitor = nil
         }
         globalKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            if let window = taskFlightCoordinator.windowAnchor?.window, event.window !== window { return event }
+            if showOnboarding, let shortcut = MacShortcutPractice.Shortcut(event) {
+                if shortcutPractice.active && !event.isARepeat {
+                    shortcutPractice.perform(shortcut)
+                }
+                return nil
+            }
             let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
             if mods == .command, (event.keyCode == 33 || event.charactersIgnoringModifiers == "[") {
                 HapticsManager.shared.toggle()

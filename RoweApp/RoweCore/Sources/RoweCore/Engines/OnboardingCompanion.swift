@@ -3,12 +3,12 @@
 public struct OnboardingCompanion: Sendable {
     public enum Scene: CaseIterable, Equatable, Sendable {
         case welcome, documents, vault, permissions, permissionsReady, importMac, importPhone
-        case importBusy, importDone, signIn, register, privacy, farewell
+        case importBusy, importDone, practice, signIn, register, privacy, farewell
 
         public var cue: MascotChoreography.Input? {
             switch self {
             case .privacy: return nil
-            case .welcome, .documents, .importBusy: return .inspect
+            case .welcome, .documents, .practice, .importBusy: return .inspect
             case .importDone, .farewell: return .celebrate
             default: return .nod
             }
@@ -25,6 +25,7 @@ public struct OnboardingCompanion: Sendable {
             case .importPhone: return "Your Mac can carry the big box of pages."
             case .importBusy: return "One box of pages, coming through."
             case .importDone: return "Look at that. Your pages made it!"
+            case .practice: return "Give it a try."
             case .signIn: return "Sync your space, or stay offline."
             case .register: return "A new space! I’ll keep you company."
             case .privacy: return "I’ll look away for this bit."
@@ -43,7 +44,8 @@ public struct OnboardingCompanion: Sendable {
                 guard isMac else { return .importPhone }
                 if imported { return .importDone }
                 return importing ? .importBusy : .importMac
-            case 5:
+            case 5: return .practice
+            case 6:
                 if passwordFocused { return .privacy }
                 return registering ? .register : .signIn
             default: return .welcome

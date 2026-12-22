@@ -36,6 +36,9 @@ targets:
       - path: Resources/AppIconSlate.icon
       - path: Resources/AppIconLegacyLight.icon
       - path: Resources/AppIconLegacyDark.icon
+      - path: Resources/OnboardingPreviews
+        buildPhase: resources
+        type: folder
       - path: Resources/Wallpapers
         buildPhase: resources
         type: folder

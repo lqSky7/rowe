@@ -114,6 +114,7 @@ public struct RoweOnboardingView: View {
               previews: ["onboarding_vault"]),
         .init(title: "Optional access", subtitle: "Choose what Rowe can use.", scene: .focusPatterns),
         .init(title: "Import from Craft", subtitle: "Bring your pages and tasks into Rowe.", scene: .craftMacImport),
+        .init(title: "Try three shortcuts", subtitle: "", scene: .globalSearch),
         .init(title: "Sync your space", subtitle: "Pick up where you left off on any device.", scene: .syncOrbit)
     ]
     #else
@@ -125,6 +126,7 @@ public struct RoweOnboardingView: View {
               previews: ["tour_gallery", "tour_badge", "tour_stats"]),
         .init(title: "Focus and reminders", subtitle: "Use Screen Time for task suggestions and notifications for reminders.", scene: .focusPatterns),
         .init(title: "Import from Craft", subtitle: "Import on your Mac. Use the same account here to sync.", scene: .craftMacImport),
+        .init(title: "Pull down to search", subtitle: "At the top of a page, pull down and release.", scene: .globalSearch),
         .init(title: "Sync your space", subtitle: "Pick up where you left off on any device.", scene: .syncOrbit)
     ]
     #endif
@@ -140,11 +142,14 @@ public struct RoweOnboardingView: View {
     }
 
     private var currentSlide: OnboardingSlide { slides[step] }
+    private var isPracticeStep: Bool { currentSlide.scene == .globalSearch }
     private var isPermissionsStep: Bool { step == 3 }
     #if os(macOS)
+    @Environment(MacShortcutPractice.self) private var practice
     private var isCraftImportStep: Bool { step == 4 }
     private var isIOSCraftImportStep: Bool { false }
     #else
+    @State private var searchAttempts = 0
     private var isCraftImportStep: Bool { false }
     private var isIOSCraftImportStep: Bool { step == 4 }
     #endif
@@ -162,8 +167,10 @@ public struct RoweOnboardingView: View {
 
     private var chapter: OnboardingCompanion.Scene {
         #if os(macOS)
+        if isPracticeStep && practice.complete { return .farewell }
         let isMac = true
         #else
+        if isPracticeStep && searchAttempts > 0 { return .farewell }
         let isMac = false
         #endif
         return .resolve(step: step, isMac: isMac, permissionsReady: screenTimeGranted && notificationsGranted,
@@ -237,6 +244,40 @@ public struct RoweOnboardingView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(.top, 12)
                 #endif
+            } else if isPracticeStep {
+                #if os(macOS)
+                HStack(spacing: 28) {
+                    VStack(spacing: 12) {
+                        guide
+                        Text(currentSlide.title)
+                            .font(.system(.largeTitle, design: .rounded, weight: .bold))
+                            .multilineTextAlignment(.center)
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                    .frame(width: 300)
+                    MacShortcutLesson(calm: calm)
+                }
+                #else
+                VStack(spacing: 22) {
+                    guide
+                    heading(currentSlide.title, currentSlide.subtitle)
+                    OnboardingRecording(name: "pull-search", replay: searchAttempts, calm: calm)
+                        .aspectRatio(1180.0 / 398, contentMode: .fit)
+                        .clipShape(.rect(cornerRadius: 18))
+                        .overlay(RoundedRectangle(cornerRadius: 18).stroke(.primary.opacity(0.12)))
+                        .shadow(color: .black.opacity(0.12), radius: 12, y: 5)
+                        .frame(maxWidth: 460)
+                        .padding(.horizontal, 24)
+                    Button {
+                        searchAttempts += 1
+                    } label: {
+                        Label(searchAttempts == 0 ? "Replay gesture" : "Try again", systemImage: "arrow.clockwise")
+                            .frame(minWidth: 144, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                #endif
             } else if isIOSCraftImportStep {
                 #if !os(macOS)
                 heading(currentSlide.title, currentSlide.subtitle)
@@ -250,7 +291,7 @@ public struct RoweOnboardingView: View {
     }
 
     @ViewBuilder private var stackedSlide: some View {
-        guide
+        if !isPracticeStep { guide }
         slideContent
             .id(step)
             .transition(slideTransition)
@@ -296,6 +337,15 @@ public struct RoweOnboardingView: View {
                         .frame(minHeight: geo.size.height)
                     }
                     .scrollBounceBehavior(.basedOnSize)
+                    #if os(iOS)
+                    .simultaneousGesture(
+                        DragGesture(minimumDistance: 12).onEnded { drag in
+                            guard isPracticeStep, drag.translation.height >= 68,
+                                  drag.translation.height > abs(drag.translation.width) else { return }
+                            searchAttempts += 1
+                        }, isEnabled: isPracticeStep
+                    )
+                    #endif
                     .onChange(of: step) { _, _ in
                         var transaction = Transaction()
                         transaction.disablesAnimations = true
@@ -304,6 +354,15 @@ public struct RoweOnboardingView: View {
                 }
             }
         }
+    }
+
+    private var nextTitle: String {
+        #if os(macOS)
+        if isPracticeStep && !practice.complete { return "Skip shortcuts" }
+        #else
+        if isPracticeStep && searchAttempts == 0 { return "Skip practice" }
+        #endif
+        return signedInFinish ? "Open Rowe" : "Continue"
     }
 
     public var body: some View {
@@ -336,7 +395,7 @@ public struct RoweOnboardingView: View {
                     .accessibilityLabel("Step \(step + 1) of \(slides.count)")
                     Spacer(minLength: 2)
                     Button { finishOnboarding(animated: false) } label: {
-                        Text("Skip")
+                        Text(isPracticeStep ? "Skip tour" : "Skip")
                             .frame(minWidth: 72, minHeight: 44)
                             .contentShape(Rectangle())
                     }
@@ -364,7 +423,7 @@ public struct RoweOnboardingView: View {
                         else { goToStep(step + 1) }
                     } label: {
                         HStack(spacing: 8) {
-                            Text(signedInFinish ? "Open Rowe" : "Continue")
+                            Text(nextTitle)
                                 .font(.system(size: 15.5, weight: .semibold))
                             RoweIcon("arrow.right", size: 14, weight: .semibold)
                         }
@@ -392,6 +451,7 @@ public struct RoweOnboardingView: View {
                 }
             }
             #if os(macOS)
+            .onChange(of: isPracticeStep, initial: true) { _, active in practice.active = active }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                 refreshPermissions()
             }

@@ -5,11 +5,11 @@ import Testing
 struct OnboardingCompanionTests {
     typealias Scene = OnboardingCompanion.Scene
 
-    @Test func sixStopsOnBothPlatforms() {
-        #expect((0...5).map { Scene.resolve(step: $0, isMac: false) } ==
-            [.welcome, .documents, .vault, .permissions, .importPhone, .signIn])
-        #expect((0...5).map { Scene.resolve(step: $0, isMac: true) } ==
-            [.welcome, .documents, .vault, .permissions, .importMac, .signIn])
+    @Test func sevenStopsOnBothPlatforms() {
+        #expect((0...6).map { Scene.resolve(step: $0, isMac: false) } ==
+            [.welcome, .documents, .vault, .permissions, .importPhone, .practice, .signIn])
+        #expect((0...6).map { Scene.resolve(step: $0, isMac: true) } ==
+            [.welcome, .documents, .vault, .permissions, .importMac, .practice, .signIn])
     }
 
     @Test func contextOnlyAffectsItsOwnStop() {
@@ -17,8 +17,8 @@ struct OnboardingCompanionTests {
         #expect(Scene.resolve(step: 4, isMac: true, importing: true) == .importBusy)
         #expect(Scene.resolve(step: 4, isMac: true, importing: true, imported: true) == .importDone)
         #expect(Scene.resolve(step: 4, isMac: false, imported: true) == .importPhone)
-        #expect(Scene.resolve(step: 5, isMac: false, registering: true) == .register)
-        #expect(Scene.resolve(step: 5, isMac: true, registering: true, passwordFocused: true) == .privacy)
+        #expect(Scene.resolve(step: 6, isMac: false, registering: true) == .register)
+        #expect(Scene.resolve(step: 6, isMac: true, registering: true, passwordFocused: true) == .privacy)
         #expect(Scene.resolve(step: 1, isMac: false, passwordFocused: true) == .documents)
     }
 
