@@ -756,7 +756,6 @@ struct IOSDocumentEditorView: View {
                                         isRetiringFocused: retiringFocusedBlockId == block.id,
                                         isBlockSelectionMode: isBlockSelectionMode,
                                         targetedCaretRequest: (caretReq?.blockId == block.id) ? caretReq : nil,
-                                        evaluatedTableCells: block.kind == .table ? store.evaluatedTables[block.id] : nil,
                                         pageInkColor: pageInkColor,
                                         accentColorChoice: store.settings.accentColor,
                                         isDarkAppearance: appColorScheme == .dark,
@@ -2554,7 +2553,6 @@ private struct IOSBlockRowView: View, Equatable {
     let isRetiringFocused: Bool
     let isBlockSelectionMode: Bool
     let targetedCaretRequest: BlockCaretRequest?
-    let evaluatedTableCells: [[EvaluatedTableCell]]?
     let pageInkColor: Color
     let accentColorChoice: AccentColorChoice
     let isDarkAppearance: Bool
@@ -2576,7 +2574,6 @@ private struct IOSBlockRowView: View, Equatable {
         lhs.isRetiringFocused == rhs.isRetiringFocused &&
         lhs.isBlockSelectionMode == rhs.isBlockSelectionMode &&
         lhs.targetedCaretRequest?.id == rhs.targetedCaretRequest?.id &&
-        lhs.evaluatedTableCells == rhs.evaluatedTableCells &&
         lhs.accentColorChoice == rhs.accentColorChoice &&
         lhs.isDarkAppearance == rhs.isDarkAppearance &&
         lhs.reduceMotion == rhs.reduceMotion &&
@@ -3243,7 +3240,15 @@ private struct IOSBlockRowView: View, Equatable {
     @ViewBuilder
     private var iosTableBlockView: some View {
         if let table = block.tableData {
-            let evaluated = evaluatedTableCells
+            RoweEvaluatedTable(table: table) { evaluated in
+                renderedTable(evaluated: evaluated)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func renderedTable(evaluated: [[EvaluatedTableCell]]?) -> some View {
+        if let table = block.tableData {
             let rowCount = table.cells.count
             let colCount = table.cells.first?.count ?? 1
             let colWidths = computedIOSTableColumnWidths(table: table, evaluated: evaluated)

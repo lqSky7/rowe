@@ -205,13 +205,28 @@ public actor SearchIndexActor {
         lockedIDs = Set(documents.lazy.filter { $0.isLocked || $0.encryptedPayload != nil }.map(\.id))
         clearCache()
 
+        indexMetadata(folders: folders, tags: tags, connections: connections, sharedDocuments: sharedDocuments)
+        for doc in documents { indexIfVisible(doc) }
+        return true
+    }
+
+    @discardableResult
+    public func replaceMetadata(folders: [Folder], tags: [TagItem], connections: [ConnectionItem],
+                                sharedDocuments: [SharedDocumentItem], snapshotVersion: UInt64? = nil) -> Bool {
+        guard accept(snapshotVersion) else { return false }
+        for id in idsByOwner[nil] ?? [] { removeRecord(id: id) }
+        indexMetadata(folders: folders, tags: tags, connections: connections, sharedDocuments: sharedDocuments)
+        clearCache()
+        return true
+    }
+
+    private func indexMetadata(folders: [Folder], tags: [TagItem], connections: [ConnectionItem],
+                               sharedDocuments: [SharedDocumentItem]) {
         for folder in folders { insertRecord(makeFolderRecord(folder)) }
         for tag in tags { insertRecord(makeTagRecord(tag)) }
         for connection in connections { insertRecord(makeConnectionRecord(connection)) }
         for shared in sharedDocuments { insertShared(shared) }
         for rec in makeSettingsRecords() { insertRecord(rec) }
-        for doc in documents { indexIfVisible(doc) }
-        return true
     }
 
     private func insertShared(_ item: SharedDocumentItem) {

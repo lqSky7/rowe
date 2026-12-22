@@ -430,15 +430,6 @@ struct DocsEditorBench {
         let heldoutDoc = buildMegaDocument(docId: "heldout-doc-2", seedOffset: 7)
         store.documents = [primaryDoc, heldoutDoc]
 
-        let formulaEngine = FormulaEngine()
-        var evalResults: [String: [[EvaluatedTableCell]]] = [:]
-        for d in [primaryDoc, heldoutDoc] {
-            for b in d.blocks where b.kind == .table {
-                if let td = b.tableData { evalResults[b.id] = formulaEngine.evaluate(table: td) }
-            }
-        }
-        store.evaluatedTables = evalResults
-
         if mode == "timed" {
             let res = runTimedPass(store: store, doc: primaryDoc)
             print(String(format: "TIMED total_ms=%.2f mount_ms=%.2f sweep_ms=%.2f edit_ms=%.2f max_step_ms=%.2f height_jump_pt=%.1f",

@@ -273,7 +273,6 @@ struct DocumentEditorView: View {
                                                         isBlockSelectionMode: !selectedIds.isEmpty,
                                                         isActiveBlock: activeId == block.id,
                                                         targetedCaretRequest: (caretReq?.blockId == block.id) ? caretReq : nil,
-                                                        evaluatedTableCells: block.kind == .table ? store.evaluatedTables[block.id] : nil,
                                                         completedTaskStyle: taskStyle,
                                                         largeDocumentImages: largeImages,
                                                         prefersDarkCheckmark: prefersDarkCheck,
