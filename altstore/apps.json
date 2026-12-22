@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.109",
+          "buildVersion": "105",
+          "date": "2026-12-22",
+          "localizedDescription": "A shorter tour with a larger Bloub, animated illustrations, and a Back button. Explore iPhone screenshots on iOS. Replay the tour while signed in without entering your credentials again. Includes the badge tray animation fix.",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.109/Rowe-1.0.109.ipa",
+          "size": 51322867,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.108",
           "buildVersion": "104",
           "date": "2026-12-22",
