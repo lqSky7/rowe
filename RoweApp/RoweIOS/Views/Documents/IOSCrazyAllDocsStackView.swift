@@ -11,7 +11,7 @@ private extension EnvironmentValues {
         set { self[StackPhotoOwner.self] = newValue }
     }
 }
-private let stackPreviewCache = DocumentStackPreviewCache()
+let stackPreviewCache = DocumentStackPreviewCache()
 
 private struct StackPreviewReader<Content: View>: View {
     let doc: RoweDocument

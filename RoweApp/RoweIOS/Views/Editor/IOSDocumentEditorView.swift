@@ -559,12 +559,18 @@ struct IOSDocumentEditorView: View {
             return
         }
         let cacheId = "doc-backdrop-\(document.id)-\(b64.count)-\(b64.prefix(16))"
-        if let cached = PinDecodedImageCache.shared.cachedCGImage(id: cacheId, maxPixel: 1600) {
+        let allowsSharedCache = store.documentAllowsPreview(document.id)
+        if allowsSharedCache, let cached = PinDecodedImageCache.shared.cachedCGImage(id: cacheId, maxPixel: 1600) {
             cachedCustomBackdropImage = UIImage(cgImage: cached)
             return
         }
         Task {
-            let cg = await PinDecodedImageCache.shared.decodeIfNeeded(id: cacheId, base64: b64, maxPixel: 1600)
+            let cg: CGImage?
+            if allowsSharedCache {
+                cg = await PinDecodedImageCache.shared.decodeIfNeeded(id: cacheId, base64: b64, maxPixel: 1600)
+            } else {
+                cg = await PinDecodedImageCache.decodePrivateThumbnail(base64: b64, maxPixel: 1600)
+            }
             await MainActor.run {
                 guard store.isDocumentUnlocked(document.id), store.document(for: document.id)?.style.customBackdropBase64 == b64 else { return }
                 cachedCustomBackdropImage = cg.map { UIImage(cgImage: $0) }

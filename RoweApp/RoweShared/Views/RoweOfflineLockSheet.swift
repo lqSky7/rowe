@@ -95,7 +95,9 @@ struct RoweOfflineLockSheet: View {
                 }
                 guard store.voiceOwnerGeneration == request.ownerGeneration else { close(); return }
                 if deleting { onRemove(request.documentID) }
+                PinDecodedImageCache.shared.invalidateForDocumentPrivacy()
                 #if os(iOS)
+                await stackPreviewCache.invalidateForDocumentPrivacy()
                 await IOSFocusManager.shared.invalidatePreview(for: request.documentID)
                 await IOSLiveActivitySyncManager.shared.invalidateDocumentPreviews()
                 #elseif os(macOS)
