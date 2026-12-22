@@ -450,6 +450,8 @@ public final class WorkspaceStore {
     private var privacyGeneration: UInt64 = 0
     private var neverCloudIDs: Set<String> = []
     private var cloudOwnerByID: [String: String] = [:]
+    private var offlineUnlockEpoch: UInt64 = 0
+    @ObservationIgnored private var privateLinkedIDsCache: (version: UInt64, ids: Set<String>)?
     private var offlineTransition = false
     private var offlineEditVersion: [String: UInt64] = [:]
     private var offlineUnsaved: Set<String> = []
@@ -2217,7 +2219,7 @@ public final class WorkspaceStore {
                 moveTaskBlock(blockId: blockId, fromDocId: docId, toDay: newDate)
             }
         }
-        if let title = mutatedTaskTitle {
+        if let title = mutatedTaskTitle, !isPrivateID(docId) {
             scheduleDebouncedCloudSync(delayOverride: 0.25)
             onTaskMutatedForLiveSync?(title.isEmpty ? "Task updated" : title)
         }
@@ -2256,7 +2258,7 @@ public final class WorkspaceStore {
                 fallbackBlock = liveBlocks[safeIdx]
             }
         }
-        if deletedAnyTask {
+        if deletedAnyTask, !isPrivateID(docId) {
             scheduleDebouncedCloudSync(delayOverride: 0.05)
             onTaskMutatedForLiveSync?("Task deleted")
         }
@@ -4589,6 +4591,7 @@ public final class WorkspaceStore {
     }
 
     public func sealOfflineDocumentsForPrivacy() {
+        offlineUnlockEpoch &+= 1
         flushPendingTextEdit()
         for id in Array(offlineOpenKeys.keys) { sealOfflineDocument(id) }
     }
@@ -7208,6 +7211,7 @@ extension WorkspaceStore {
     public var privacyExcludedDocumentIDs: Set<String> {
         Set(offlineRecords.keys).union(retiredOfflineIDs.keys)
     }
+    public func isPrivacyExcludedDocument(_ id: String) -> Bool { isPrivateID(id) }
     private func isPrivateID(_ id: String) -> Bool { offlineRecords[id] != nil || retiredOfflineIDs[id] != nil }
     private func privatePlaceholder(_ id: String) -> RoweDocument {
         let zero = Date(timeIntervalSince1970: 0)
@@ -7233,12 +7237,24 @@ extension WorkspaceStore {
               let d = document(for: docId), !d.isTrashed, !d.isPinboardItem, !d.isHabitCard, !d.isClassDocument,
               !d.isDailyNote, !d.isHiddenTaskDocument, !d.isHiddenPreferencesDocument,
               d.parentDocumentId == nil, d.parentBlockId == nil, d.externalSourceId == nil, d.publishedURL == nil,
-              !sharedDocuments.contains(where: { $0.documentId == docId || $0.id == docId }),
-              !documents.contains(where: { $0.parentDocumentId == docId }) else { return false }
-        func hasLink(_ blocks: [Block], own: Bool) -> Bool {
-            blocks.contains { (own && $0.isSubdocumentBlock) || $0.subdocumentId == docId || hasLink($0.subblocks, own: own) }
+              !sharedDocuments.contains(where: { $0.documentId == docId || $0.id == docId }) else { return false }
+        // One link scan per document-array version, not one full scan per rendered card.
+        if privateLinkedIDsCache?.version != _documentsVersion {
+            var linked: Set<String> = []
+            func visit(_ blocks: [Block], owner: String) {
+                for b in blocks {
+                    if b.isSubdocumentBlock { linked.insert(owner) }
+                    if let target = b.subdocumentId { linked.insert(target) }
+                    if !b.subblocks.isEmpty { visit(b.subblocks, owner: owner) }
+                }
+            }
+            for item in documents {
+                if let parentID = item.parentDocumentId { linked.insert(parentID); linked.insert(item.id) }
+                visit(item.blocks, owner: item.id)
+            }
+            privateLinkedIDsCache = (_documentsVersion, linked)
         }
-        return !documents.contains { hasLink($0.blocks, own: $0.id == docId) }
+        return privateLinkedIDsCache?.ids.contains(docId) == false
     }
 
     private func restoreOfflinePlaceholders() {
@@ -7288,14 +7304,27 @@ extension WorkspaceStore {
         try checkPINThrottle()
         guard !offlineTransition, !isSyncing else { throw OfflineLockError.changed }
         guard canMakeOfflineLocked(docId: docId), let original = document(for: docId) else { throw OfflineLockError.ineligible }
-        guard let envelope = vaultEnvelope else { throw NoteCryptoError.missingVaultKey }
+        let originalEnvelope = vaultEnvelope
+        if originalEnvelope == nil {
+            guard !original.isLocked else { throw NoteCryptoError.missingVaultKey }
+            guard [4, 6].contains(pin.utf8.count), pin.utf8.allSatisfy({ (48...57).contains($0) }) else {
+                throw NoteCryptoError.invalidPin
+            }
+        }
         let owner = offlineOwner, gen = voiceOwnerGeneration, wasOpen = unlockedDocumentIds.contains(docId)
         offlineTransition = true
         defer { offlineTransition = false }
         let record: OfflineDocumentRecord
         do {
             record = try await Task.detached(priority: .userInitiated) {
-                let key = try NoteCryptoService.unwrapVaultKey(pin: pin, envelope: envelope)
+                let key: Data
+                let envelope: VaultKeyEnvelope
+                if let existing = originalEnvelope {
+                    envelope = existing
+                    key = try NoteCryptoService.unwrapVaultKey(pin: pin, envelope: existing)
+                } else {
+                    (key, envelope) = try NoteCryptoService.createVault(pin: pin, pinLength: pin.utf8.count)
+                }
                 var doc = original
                 if doc.isLocked && !wasOpen {
                     guard let cipher = doc.encryptedPayload else { throw NoteCryptoError.decryptionFailed }
@@ -7309,18 +7338,19 @@ extension WorkspaceStore {
                 return r
             }.value
         } catch NoteCryptoError.invalidPin { failedOfflinePIN(); throw NoteCryptoError.invalidPin }
-        guard voiceOwnerGeneration == gen, offlineOwner == owner, !isSyncing, vaultEnvelope == envelope,
+        guard voiceOwnerGeneration == gen, offlineOwner == owner, !isSyncing, vaultEnvelope == originalEnvelope,
               document(for: docId) == original, canMakeOfflineLocked(docId: docId), let idx = documentIndex(for: docId)
         else { throw OfflineLockError.changed }
 
         // First install and verify the candidate. The plaintext working doc remains
         // untouched if the disk is full, unavailable, or backup exclusion fails.
         try await database.stageOfflineRecord(record)
-        guard voiceOwnerGeneration == gen, offlineOwner == owner, vaultEnvelope == envelope,
+        guard voiceOwnerGeneration == gen, offlineOwner == owner, vaultEnvelope == originalEnvelope,
               document(for: docId) == original, documentIndex(for: docId) == idx,
               canMakeOfflineLocked(docId: docId) else { throw OfflineLockError.changed }
         let dirty = dirtyDocumentIds.contains(docId)
         let wasNeverCloud = neverCloudIDs.contains(docId)
+        if originalEnvelope == nil { vaultEnvelope = record.envelope }
         offlineRecords[docId] = record
         documents[idx] = privatePlaceholder(docId)
         unlockedDocumentIds.remove(docId)
@@ -7333,6 +7363,7 @@ extension WorkspaceStore {
             // A privacy generation is never reused, including after rollback.
             offlineRecords[docId] = nil
             if offlineOwner == owner {
+                if originalEnvelope == nil && vaultEnvelope == record.envelope { vaultEnvelope = nil }
                 if let index = documentIndex(for: docId) { documents[index] = original } else { documents.append(original) }
                 if wasOpen { unlockedDocumentIds.insert(docId) }
                 if dirty { dirtyDocumentIds.insert(docId) }
@@ -7348,6 +7379,31 @@ extension WorkspaceStore {
         failedPinAttempts = 0
         pinLockoutUntil = nil
         if owner != "local" { scheduleDebouncedCloudSync(delayOverride: 0.05) }
+    }
+
+    public func verifyPinAndUnlockForPresentation(docId: String, pin: String) async throws {
+        guard let r = offlineRecords[docId] else { try verifyPinAndUnlock(docId: docId, pin: pin); return }
+        try checkPINThrottle()
+        let ownerGen = voiceOwnerGeneration, epoch = offlineUnlockEpoch, request = pinPromptRequest
+        guard !offlineTransition, r.owner == offlineOwner else { throw OfflineLockError.changed }
+        let files = database.offlineFiles
+        let result: (RoweDocument, Data)
+        do {
+            result = try await Task.detached(priority: .userInitiated) {
+                let key = try NoteCryptoService.unwrapVaultKey(pin: pin, envelope: r.envelope)
+                let bytes = try r.staged ?? files.read(r)
+                return (try r.open(bytes, id: docId, key: key), key)
+            }.value
+        } catch NoteCryptoError.invalidPin { failedOfflinePIN(); throw NoteCryptoError.invalidPin }
+        guard !Task.isCancelled, !offlineTransition, ownerGen == voiceOwnerGeneration, epoch == offlineUnlockEpoch,
+              request == pinPromptRequest, r.owner == offlineOwner, offlineRecords[docId]?.revision == r.revision,
+              offlineRecords[docId]?.envelope == r.envelope,
+              let idx = documentIndex(for: docId) else { throw OfflineLockError.changed }
+        documents[idx] = result.0
+        offlineOpenKeys[docId] = result.1
+        unlockedDocumentIds.insert(docId)
+        failedPinAttempts = 0
+        pinLockoutUntil = nil
     }
 
     private func openOfflineDocument(id: String, pin: String) throws {

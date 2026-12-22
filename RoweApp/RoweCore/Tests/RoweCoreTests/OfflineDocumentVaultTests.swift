@@ -19,7 +19,6 @@ struct OfflineDocumentVaultTests {
         let d = store.createDocument(title: "synthetic title sentinel")
         let block = try #require(d.blocks.first)
         store.updateBlock(in: d.id, blockId: block.id) { $0.content = "synthetic private body"; $0.imageBase64 = "synthetic_media_bytes" }
-        try await store.setupVaultPin("123456", pinLength: 6, thenLockDocId: nil)
         try await store.makeOfflineLocked(docId: d.id, pin: "123456")
         #expect(store.offlineLockStatus(for: d.id) == .deviceOnly)
         #expect(store.document(for: d.id)?.title != d.title)
@@ -37,7 +36,8 @@ struct OfflineDocumentVaultTests {
         #expect(throws: (any Error).self) { try second.verifyPinAndUnlock(docId: d.id, pin: "000000") }
         try second.verifyPinAndUnlock(docId: d.id, pin: "123456")
         #expect(second.document(for: d.id)?.blocks.first?.imageBase64 == "synthetic_media_bytes")
-        #expect(await second.exportDocumentPlainText(try #require(second.document(for: d.id))) == "")
+        let opened = try #require(second.document(for: d.id))
+        #expect(await second.exportDocumentPlainText(opened) == "")
         second.duplicateDocument(docId: d.id)
         #expect(!second.documents.contains { $0.title.contains("sentinel Copy") })
         second.updateBlock(in: d.id, blockId: block.id) { $0.content = "replacement content" }
