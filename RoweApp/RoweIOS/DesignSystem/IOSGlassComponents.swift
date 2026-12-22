@@ -209,15 +209,8 @@ struct IOSSpaceAvatar: View {
         syncPulseDirection == .received ? .cyan : .accentColor
     }
 
-    @ViewBuilder
     private var avatarContent: some View {
-        if let b64 = space.avatarImageBase64,
-           let data = Data(base64Encoded: b64),
-           let img = UIImage(data: data) {
-            Image(uiImage: img)
-                .resizable()
-                .aspectRatio(contentMode: .fill)
-        } else {
+        WorkspaceAvatarImage(payload: space.avatarImageBase64) {
             ZStack {
                 LinearGradient(
                     colors: [Color(hex: "#2D323E"), Color(hex: "#191C24")],
@@ -657,8 +650,8 @@ final class IOSBottomBarCoordinator {
 
     @ObservationIgnored private var lastScrollY: CGFloat = 0
     @ObservationIgnored private var scrollAccumDelta: CGFloat = 0
-    @ObservationIgnored private var eventStore = EKEventStore()
-    @ObservationIgnored private var wasEventKitAuthorized: Bool = false
+    @ObservationIgnored private var ambientReader: CalendarReader?
+    @ObservationIgnored private var ambientTask: Task<Void, Never>?
     @ObservationIgnored private var lastEventRefresh: Date = .distantPast
 
     private init() {}
@@ -749,45 +742,37 @@ final class IOSBottomBarCoordinator {
         }
     }
 
-    func refreshAmbientEventsIfAuthorized(force: Bool = false) {
-        let now = Date()
-        if !force && now.timeIntervalSince(lastEventRefresh) < 45 { return }
-        let status = EKEventStore.authorizationStatus(for: .event)
-        guard status == .fullAccess || status == .authorized else {
-            wasEventKitAuthorized = false
-            todayEvents = []
+    func refreshAmbientEventsIfAuthorized() {
+        // Check permission before honoring the refresh budget: a revoked calendar must
+        // never be displayed just because Home remounted within those 45 seconds.
+        guard EKEventStore.authorizationStatus(for: .event) == .fullAccess else {
+            ambientTask?.cancel()
+            ambientTask = nil
+            ambientReader = nil
+            lastEventRefresh = .distantPast
+            if !todayEvents.isEmpty { todayEvents = [] }
             return
         }
-        if !wasEventKitAuthorized {
-            wasEventKitAuthorized = true
-            eventStore = EKEventStore()
-            eventStore.refreshSourcesIfNecessary()
-        }
-        lastEventRefresh = now
+        let now = Date()
         let cal = Calendar.current
-        let dayStart = cal.startOfDay(for: now)
-        guard let dayEnd = cal.date(byAdding: .day, value: 1, to: dayStart) else { return }
-        let predicate = eventStore.predicateForEvents(withStart: dayStart, end: dayEnd, calendars: nil)
-        let raw = eventStore.events(matching: predicate)
-            .filter { !$0.isAllDay }
-            .sorted { $0.startDate < $1.startDate }
-
-        todayEvents = raw.map { ev in
-            let stableKey = "\(ev.eventIdentifier ?? "")|\(ev.title ?? "")|\(Int(ev.startDate.timeIntervalSince1970))"
-            return RoweCalendarEvent(
-                id: stableKey,
-                title: (ev.title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) ? ev.title! : "Untitled Event",
-                location: ev.location?.trimmingCharacters(in: .whitespacesAndNewlines),
-                calendarTitle: ev.calendar.title,
-                startDate: ev.startDate,
-                endDate: max(ev.endDate, ev.startDate.addingTimeInterval(15 * 60)),
-                isAllDay: false,
-                artKind: RoweCalendarEvent.deterministicArt(for: ev.eventIdentifier ?? ev.title ?? stableKey)
-            )
+        guard now.timeIntervalSince(lastEventRefresh) >= 45 || !cal.isDate(lastEventRefresh, inSameDayAs: now),
+              let day = cal.dateInterval(of: .day, for: now) else { return }
+        let reader = ambientReader ?? CalendarReader()
+        ambientReader = reader
+        lastEventRefresh = now
+        ambientTask?.cancel()
+        ambientTask = Task { [weak self] in
+            let snapshot = await reader.ambientEvents(in: day)
+            guard !Task.isCancelled, let self else { return }
+            self.ambientTask = nil
+            guard EKEventStore.authorizationStatus(for: .event) == .fullAccess else {
+                self.refreshAmbientEventsIfAuthorized()
+                return
+            }
+            self.todayEvents = snapshot
         }
     }
 
-    /// Returns the currently active event or next event starting within 2 hours, plus a short relative subtitle.
     func ambientEventSummary(at now: Date) -> (event: RoweCalendarEvent, isLive: Bool, subtitle: String)? {
         if let live = todayEvents.first(where: { now >= $0.startDate && now < $0.endDate }) {
             let minsLeft = max(1, Int(ceil(live.endDate.timeIntervalSince(now) / 60.0)))

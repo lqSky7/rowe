@@ -4,6 +4,10 @@ import UniformTypeIdentifiers
 import RoweCore
 
 struct DocumentEditorView: View {
+    /// The toolbar owns this row. The document scroll view and both overlay panels
+    /// start below it, rather than floating (and intercepting clicks) over text.
+    static let chromeHeight: CGFloat = 58
+
     @RoweMacReducedMotion private var macMotionReduced
     @Environment(\.colorScheme) private var appColorScheme
     @Bindable var store: WorkspaceStore
@@ -70,12 +74,33 @@ struct DocumentEditorView: View {
 
     var body: some View {
         let maxPageWidth = document.style.isWidePage ? CraftTheme.widePageWidth : CraftTheme.normalPageWidth
+        VStack(spacing: 0) {
+            floatingEditorHeader
+                // Traffic lights when the sidebar is shown; sidebar reopen otherwise.
+                .padding(.leading, store.isLeftSidebarVisible && !store.isFocusMode ? 88 : 62)
+                .padding(.trailing, 18)
+                .frame(height: Self.chromeHeight)
+                .accessibilityElement(children: .contain)
+
+            editorCanvas(maxPageWidth: maxPageWidth)
+        }
+        .onExitCommand {
+            if isSlashMenuOpen { isSlashMenuOpen = false; return }
+            guard !(NSApp.keyWindow?.firstResponder is NSText), store.selectedBlockIds.isEmpty,
+                  !isVoiceRecorderOpen, !isSharePopoverOpen, !store.isQuickOpenPresented, !store.isStyleGalleryPresented,
+                  !store.isLoginSheetPresented, store.pinPromptRequest == nil,
+                  store.activeTaskEditor == nil, store.activeHabitEditor == nil,
+                  store.currentDestination == .document(document.id) else { return }
+            store.goBack()
+        }
+    }
+
+    private func editorCanvas(maxPageWidth: CGFloat) -> some View {
         ZStack(alignment: .trailing) {
             ZStack(alignment: .topLeading) {
                 Group {
                     if document.isLocked && !store.isDocumentUnlocked(document.id) {
                         lockedDocumentCover(maxPageWidth: maxPageWidth)
-                            .padding(.top, 56)
                             .transition(.opacity.combined(with: .scale(scale: 0.97)))
                     } else {
                         let blocks = visibleBlocks
@@ -328,13 +353,6 @@ struct DocumentEditorView: View {
                     }
                 }
                 .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: store.isDocumentUnlocked(document.id))
-
-                floatingEditorHeader
-                    .padding(.leading, store.isLeftSidebarVisible ? 18 : 60)
-                    .padding(.trailing, store.isRightInspectorVisible ? 286 : 18)
-                    .padding(.top, 14)
-                    .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: store.isLeftSidebarVisible)
-                    .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: store.isRightInspectorVisible)
 
                 if !document.isLocked || store.isDocumentUnlocked(document.id) {
                     VStack {
@@ -641,7 +659,7 @@ struct DocumentEditorView: View {
             GlassCircleButton(systemImage: "chevron.left", helpText: "Go Back (⌘←)", size: 32, iconSize: 13.5) {
                 store.goBack()
             }
-            .opacity(store.canGoBack ? 1.0 : 0.45)
+            .accessibilityLabel("Back to workspace")
 
             GlassCircleButton(systemImage: "plus", helpText: "Insert Block (/)", size: 32, iconSize: 13.5) {
                 slashTargetBlockId = store.activeBlockId ?? visibleBlocks.last?.id
@@ -1144,15 +1162,17 @@ struct DocumentEditorView: View {
             private var lastStyleKey: String = ""
             private var lastViewportWidth: CGFloat = 0
 
-            private var measuredHeights: [Int: CGFloat] = [:]
-            private var yOffsets: [CGFloat] = []
+            private var measuredHeights: [Int: (signature: Int, height: CGFloat)] = [:]
+            private var pageLayout = EditorPageLayoutIndex()
+            private var layoutNeedsRebuild = true
+            private var yOffsets: [CGFloat] { pageLayout.tops }
             private var totalHeight: CGFloat = 800
             private var mountedHosts: [Int: NSHostingController<AnyView>] = [:]
             private var mountedSignatures: [Int: Int] = [:]
             private var hostPool: [NSHostingController<AnyView>] = []
             private var pendingLayoutSync = false
 
-            private let topPadding: CGFloat = 60
+            private let topPadding: CGFloat = 8
             private let segmentSpacing: CGFloat = 20
             private let bottomPadding: CGFloat = 110
             private let overscan: CGFloat = 700
@@ -1202,14 +1222,16 @@ struct DocumentEditorView: View {
                 let vw = max(320, sv.contentView.bounds.width)
                 guard abs(vw - lastViewportWidth) > 0.5 else { return }
                 lastViewportWidth = vw
+                layoutNeedsRebuild = true
                 measuredHeights.removeAll(keepingCapacity: true)
                 syncVisibleSegments(refreshMountedContent: false, allowScrollCompensation: false)
             }
 
             private func cachedHeight(for idx: Int) -> CGFloat {
                 guard let parent else { return 200 }
-                if idx < parent.segmentSignatures.count, let h = measuredHeights[parent.segmentSignatures[idx]] {
-                    return h
+                if idx < parent.segmentSignatures.count, let entry = measuredHeights[idx],
+                   entry.signature == parent.segmentSignatures[idx] {
+                    return entry.height
                 }
                 return idx < parent.estimatedHeights.count ? parent.estimatedHeights[idx] : 200
             }
@@ -1219,19 +1241,20 @@ struct DocumentEditorView: View {
                     parent.segmentView(idx)
                         .fixedSize(horizontal: false, vertical: true)
                         .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { [weak self] newHeight in
-                            self?.reportMeasuredHeight(sig: sig, height: newHeight)
+                            self?.reportMeasuredHeight(idx: idx, sig: sig, height: newHeight)
                         }
                 )
             }
 
-            private func reportMeasuredHeight(sig: Int, height: CGFloat) {
+            private func reportMeasuredHeight(idx: Int, sig: Int, height: CGFloat) {
                 guard height.isFinite, height > 0 else { return }
-                guard mountedSignatures.values.contains(sig) else { return }
+                guard mountedSignatures[idx] == sig else { return }
                 let clamped = max(60, ceil(height))
-                if let prev = measuredHeights[sig], abs(prev - clamped) <= 0.5 {
+                if let entry = measuredHeights[idx], entry.signature == sig, abs(entry.height - clamped) <= 0.5 {
                     return
                 }
-                measuredHeights[sig] = clamped
+                measuredHeights[idx] = (sig, clamped)
+                layoutNeedsRebuild = true
                 guard !pendingLayoutSync else { return }
                 pendingLayoutSync = true
                 DispatchQueue.main.async { [weak self] in
@@ -1243,16 +1266,12 @@ struct DocumentEditorView: View {
 
             private func recomputeOffsets(viewportW: CGFloat, viewportH: CGFloat) {
                 guard let parent else { return }
-                let count = parent.segmentCount
-                yOffsets.removeAll(keepingCapacity: true)
-                yOffsets.reserveCapacity(count)
-                var y = topPadding
-                for i in 0..<count {
-                    yOffsets.append(y)
-                    y += cachedHeight(for: i)
-                    if i + 1 < count { y += segmentSpacing }
+                if layoutNeedsRebuild {
+                    layoutNeedsRebuild = false
+                    pageLayout.rebuild(count: parent.segmentCount, top: topPadding, spacing: segmentSpacing,
+                                       bottom: bottomPadding, height: cachedHeight(for:))
                 }
-                totalHeight = max(viewportH, y + bottomPadding)
+                totalHeight = max(viewportH, pageLayout.contentHeight)
                 if let container {
                     let rect = NSRect(x: 0, y: 0, width: viewportW, height: totalHeight)
                     if abs(container.frame.width - rect.width) > 0.5 || abs(container.frame.height - rect.height) > 0.5 {
@@ -1262,6 +1281,11 @@ struct DocumentEditorView: View {
             }
 
             func update(parent: MacLazyPageScrollView) {
+                // Parent updates can change estimates/signatures; plain scroll frames cannot.
+                if let previousCount = self.parent?.segmentCount, previousCount > parent.segmentCount {
+                    measuredHeights = measuredHeights.filter { $0.key < parent.segmentCount }
+                }
+                layoutNeedsRebuild = true
                 self.parent = parent
                 container?.onTapBackground = parent.onBackgroundTap
                 guard let sv = scrollView else { return }
@@ -1337,13 +1361,7 @@ struct DocumentEditorView: View {
                 let count = parent.segmentCount
 
                 var needed = parent.forceMountIndices.filter { $0 >= 0 && $0 < count }
-                for i in 0..<count {
-                    let top = yOffsets[i]
-                    let h = cachedHeight(for: i)
-                    if top + h >= minY && top <= maxY {
-                        needed.insert(i)
-                    }
-                }
+                needed.formUnion(pageLayout.visible(in: minY...maxY))
 
                 // Unmount offscreen segments into pool (their exact height stays locked in measuredHeights by signature!)
                 for (idx, host) in mountedHosts where !needed.contains(idx) {
@@ -1381,25 +1399,26 @@ struct DocumentEditorView: View {
                         mountedHosts[idx] = created
                         mountedSignatures[idx] = segSig
                         host = created
-                        needsMeasure = (measuredHeights[segSig] == nil)
+                        needsMeasure = (measuredHeights[idx]?.signature != segSig)
                     }
 
                     if needsMeasure || abs(host.view.frame.width - viewportW) > 0.5 {
                         let measuredSz = host.sizeThatFits(in: CGSize(width: viewportW, height: CGFloat.greatestFiniteMagnitude))
                         let measuredH = max(60, ceil(measuredSz.height))
                         if abs(measuredH - oldH) > 0.5 {
-                            measuredHeights[segSig] = measuredH
+                            measuredHeights[idx] = (segSig, measuredH)
                             anyHeightChanged = true
                             if allowScrollCompensation && yOffsets[idx] < visibleRect.minY {
                                 aboveViewportDelta += (measuredH - oldH)
                             }
-                        } else if measuredHeights[segSig] == nil {
-                            measuredHeights[segSig] = measuredH
+                        } else if measuredHeights[idx]?.signature != segSig {
+                            measuredHeights[idx] = (segSig, measuredH)
                         }
                     }
                 }
 
                 if anyHeightChanged {
+                    layoutNeedsRebuild = true
                     recomputeOffsets(viewportW: viewportW, viewportH: viewportH)
                 }
 

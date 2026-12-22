@@ -23,7 +23,12 @@ struct CraftWindowShell: View {
     @State private var sidebarPage: Int = 1
     @State private var taskFlightCoordinator = MacTaskFlightCoordinator()
     @State private var downsyncWaveCoordinator = MacDownsyncWaveCoordinator()
-    @State private var showOnboarding: Bool = !UserDefaults.standard.bool(forKey: "rowe.hasCompletedOnboarding")
+    @State private var showOnboarding: Bool
+
+    init(store: WorkspaceStore) {
+        self.store = store
+        _showOnboarding = State(initialValue: !store.settings.hasCompletedOnboarding)
+    }
 
     private var isDarkAppearance: Bool {
         switch store.settings.appearanceMode {
@@ -60,6 +65,8 @@ struct CraftWindowShell: View {
             let sidebarShown = store.isLeftSidebarVisible && !store.isFocusMode && appliedSidebarWidth > 0
 
             ZStack(alignment: .topLeading) {
+                // Keep elevated workspace chrome below modal scrims and dialogs.
+                ZStack(alignment: .topLeading) {
                 RoweWindowConfigurator(hideTrafficLights: !sidebarShown)
                     .frame(width: 0, height: 0)
                     .allowsHitTesting(false)
@@ -116,6 +123,7 @@ struct CraftWindowShell: View {
                 }
                 .ignoresSafeArea(edges: .top)
 
+                .environment(\.roweArtworkSuspended, connected || showOnboarding)
                 .allowsHitTesting(!connected)
                 .accessibilityHidden(connected)
 
@@ -124,6 +132,7 @@ struct CraftWindowShell: View {
                 ZStack {
                     if connected, let trip = docFlight.trip, let tile = docFlight.tile {
                         mainContentRouter(for: .document(trip.document))
+                            .environment(\.roweArtworkSuspended, showOnboarding)
                             .id(trip.document)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .background(Color(nsColor: .controlBackgroundColor))
@@ -135,13 +144,6 @@ struct CraftWindowShell: View {
                                 if !showOnboarding {
                                     MacDownsyncWaveOverlay(waveCoordinator: downsyncWaveCoordinator, flightCoordinator: taskFlightCoordinator)
                                 }
-                            }
-                            .onExitCommand {
-                                guard !(NSApp.keyWindow?.firstResponder is NSText),
-                                      store.selectedBlockIds.isEmpty, !store.isQuickOpenPresented,
-                                      store.pinPromptRequest == nil, !store.isLoginSheetPresented,
-                                      store.activeTaskEditor == nil, store.canGoBack else { return }
-                                store.goBack()
                             }
                             .transition(documentTransition(tile: tile, size: CGSize(width: scaledWidth, height: scaledHeight)))
                     }
@@ -183,6 +185,7 @@ struct CraftWindowShell: View {
                         }
                         .shadow(color: .black.opacity(isDarkAppearance ? 0.42 : 0.14), radius: 22, x: 4, y: 0)
                         .transition(.move(edge: .leading).combined(with: .opacity))
+                        .padding(.top, DocumentEditorView.chromeHeight)
                         .zIndex(3)
                         .ignoresSafeArea(edges: .top)
                 }
@@ -199,6 +202,8 @@ struct CraftWindowShell: View {
                     .ignoresSafeArea(edges: .top)
                     .zIndex(4)
                 }
+
+                } // workspace + document chrome
 
                 if store.isQuickOpenPresented {
                     Color.black.opacity(0.18)
@@ -354,16 +359,6 @@ struct CraftWindowShell: View {
         .onChange(of: store.settings.appearanceMode) { _, mode in
             applyAppAppearance(mode)
         }
-        .onChange(of: store.hasLoadedFromDisk) { _, loaded in
-            if loaded {
-                applyAppAppearance(store.settings.appearanceMode)
-                if !store.settings.hasCompletedOnboarding {
-                    withAnimation(CraftTheme.craftSpring(reduceMotion: shellReducedMotion)) {
-                        showOnboarding = true
-                    }
-                }
-            }
-        }
         .modifier(RoweAchievementUnlockNotice(store: store, enabled: !showOnboarding) {
             store.selectedSettingsSectionId = SettingsCategory.achievements.rawValue
             store.navigate(to: .settings)
@@ -440,9 +435,6 @@ struct CraftWindowShell: View {
             store.handleAppBecameActive()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
-            store.flushPendingSyncImmediately()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
             store.flushPendingSyncImmediately()
         }
         .onDisappear {

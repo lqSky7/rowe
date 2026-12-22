@@ -1,5 +1,6 @@
 import EventKit
 import Observation
+import RoweCore
 import SwiftUI
 
 // MARK: - Event Model & EventKit Manager
@@ -46,45 +47,120 @@ struct CalendarDayBucket: Sendable {
     var timed: [RoweCalendarEvent] = []
 }
 
+/// The store, EKCalendar and EKEvent instances stay on a single serial executor.
+/// Only Sendable values cross back into SwiftUI.
+actor CalendarReader {
+    private lazy var store: EKEventStore = {
+        // This reader is created *after* full access is granted, never by constructing
+        // a SwiftUI view. Refresh once for each authorization lifetime, off the UI thread.
+        let store = EKEventStore()
+        store.refreshSourcesIfNecessary()
+        return store
+    }()
+
+    private func makeItem(_ event: EKEvent, end: Date) -> RoweCalendarEvent {
+        let stableKey = "\(event.eventIdentifier ?? "")|\(event.title ?? "")|\(Int(event.startDate.timeIntervalSince1970))"
+        return RoweCalendarEvent(
+            id: stableKey,
+            title: (event.title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+                ? event.title! : "Untitled Event",
+            location: event.location?.trimmingCharacters(in: .whitespacesAndNewlines),
+            calendarTitle: event.calendar.title,
+            startDate: event.startDate,
+            endDate: end,
+            isAllDay: event.isAllDay,
+            artKind: RoweCalendarEvent.deterministicArt(for: event.eventIdentifier ?? event.title ?? stableKey)
+        )
+    }
+
+    /// iPhone Home's ambient pill only needs non-all-day events for this day.
+    func ambientEvents(in day: DateInterval) -> [RoweCalendarEvent] {
+        guard !Task.isCancelled else { return [] }
+        let predicate = store.predicateForEvents(withStart: day.start, end: day.end, calendars: nil)
+        return store.events(matching: predicate)
+            .filter { !$0.isAllDay }
+            .map { makeItem($0, end: max($0.endDate, $0.startDate.addingTimeInterval(15 * 60))) }
+            .sorted { $0.startDate < $1.startDate }
+    }
+
+    fileprivate func read(month: DateInterval, calendar cal: Calendar) -> CalendarSnapshot? {
+        guard !Task.isCancelled,
+              let start = cal.date(byAdding: .day, value: -7, to: month.start),
+              let end = cal.date(byAdding: .day, value: 7, to: month.end),
+              let index = CalendarDayIndex(start: start, end: end, calendar: cal) else { return nil }
+        let calendars = store.calendars(for: .event)
+        let predicate = store.predicateForEvents(withStart: start, end: end,
+                                                  calendars: calendars.isEmpty ? nil : calendars)
+        let raw = store.events(matching: predicate)
+        var buckets: [Date: CalendarDayBucket] = [:]
+        var monthIDs = Set<String>()
+        for event in raw {
+            guard !Task.isCancelled else { return nil }
+            let safeEnd = max(event.endDate, event.startDate)
+            let slots = index.overlappingDays(start: event.startDate, end: safeEnd, allDay: event.isAllDay)
+            guard !slots.isEmpty else { continue }
+            let item = makeItem(event, end: safeEnd)
+            if index.boundaries[slots.lowerBound] < month.end && index.boundaries[slots.upperBound] > month.start {
+                monthIDs.insert(item.id)
+            }
+            for slot in slots {
+                let day = index.boundaries[slot]
+                if item.isAllDay { buckets[day, default: .init()].allDay.append(item) }
+                else { buckets[day, default: .init()].timed.append(item) }
+            }
+        }
+        for day in index.boundaries.dropLast() where buckets[day] != nil {
+            buckets[day]?.allDay.sort { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+            buckets[day]?.timed.sort {
+                $0.startDate != $1.startDate ? $0.startDate < $1.startDate : $0.endDate < $1.endDate
+            }
+        }
+        return CalendarSnapshot(month: month, days: buckets, count: monthIDs.count)
+    }
+}
+
+fileprivate struct CalendarSnapshot: Sendable {
+    let month: DateInterval
+    let days: [Date: CalendarDayBucket]
+    let count: Int
+}
+
 @MainActor
 @Observable
 final class RoweEventKitManager {
-    var authStatus: EKAuthorizationStatus = EKEventStore.authorizationStatus(for: .event)
-    var eventsByDay: [Date: CalendarDayBucket] = [:]
-    var isRequesting: Bool = false
-
-    @ObservationIgnored private var eventStore = EKEventStore()
+    private(set) var authStatus = EKEventStore.authorizationStatus(for: .event)
+    private(set) var isRequesting = false
+    private var snapshot: CalendarSnapshot?
+    @ObservationIgnored private var reader = CalendarReader()
     @ObservationIgnored private var storeChangeObserver: NSObjectProtocol?
-    @ObservationIgnored private var observedDate: Date = Calendar.current.startOfDay(for: Date())
-    @ObservationIgnored private var wasAuthorized: Bool = false
-    @ObservationIgnored private var loadedRange: ClosedRange<Date>?
+    @ObservationIgnored private var observedDate = Date()
+    @ObservationIgnored private var pendingMonth: DateInterval?
+    @ObservationIgnored private var loadTask: Task<Void, Never>?
+    @ObservationIgnored private var revision: UInt = 0
 
-    var hasAccess: Bool {
-        authStatus == .fullAccess
-    }
+    var hasAccess: Bool { authStatus == .fullAccess }
 
     func bucket(for date: Date) -> CalendarDayBucket {
-        let dayStart = Calendar.current.startOfDay(for: date)
-        return eventsByDay[dayStart] ?? CalendarDayBucket()
+        snapshot?.days[Calendar.current.startOfDay(for: date)] ?? CalendarDayBucket()
     }
 
-    init() {
-        refreshAuthorizationStatus()
-        wasAuthorized = hasAccess
+    func count(forMonthStarting start: Date) -> Int? {
+        guard let snapshot, snapshot.month.start == start else { return nil }
+        return snapshot.count
     }
 
-    func startObserving() {
-        stopObserving()
+    func startObserving(for date: Date) {
+        observedDate = date
+        guard storeChangeObserver == nil else { return }
         storeChangeObserver = NotificationCenter.default.addObserver(
-            forName: .EKEventStoreChanged,
-            object: nil,
-            queue: .main
+            forName: .EKEventStoreChanged, object: nil, queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self, self.storeChangeObserver != nil else { return }
                 self.loadEvents(for: self.observedDate, force: true)
             }
         }
+        loadEvents(for: date, force: true)
     }
 
     func stopObserving() {
@@ -92,129 +168,63 @@ final class RoweEventKitManager {
             NotificationCenter.default.removeObserver(observer)
             storeChangeObserver = nil
         }
+        cancelLoad()
     }
 
-    func refreshAuthorizationStatus() {
+    private func cancelLoad() {
+        revision &+= 1
+        loadTask?.cancel()
+        loadTask = nil
+        pendingMonth = nil
+    }
+
+    private func refreshAuthorizationStatus() {
         let latest = EKEventStore.authorizationStatus(for: .event)
-        authStatus = latest
-        let nowAuthorized = (latest == .fullAccess)
-        // Crucial on iOS 17+: an EKEventStore created BEFORE permission was granted
-        // returns empty calendars until recreated/reset after authorization flips to granted.
-        if nowAuthorized && !wasAuthorized {
-            wasAuthorized = true
-            loadedRange = nil
-            eventStore = EKEventStore()
-            eventStore.refreshSourcesIfNecessary()
-        } else if !nowAuthorized {
-            wasAuthorized = false
-            eventsByDay = [:]
-            loadedRange = nil
+        if latest != authStatus {
+            authStatus = latest
+            cancelLoad()
+            snapshot = nil
+            reader = CalendarReader()
         }
     }
 
-    func requestAccess(thenLoad date: Date) async {
+    func requestAccess() async {
         guard !isRequesting else { return }
         isRequesting = true
         defer { isRequesting = false }
-        var granted = false
-        do {
-            granted = try await eventStore.requestFullAccessToEvents()
-        } catch {
-            granted = false
-        }
-        if granted {
-            eventStore = EKEventStore()
-            eventStore.refreshSourcesIfNecessary()
-            wasAuthorized = true
-            loadedRange = nil
-        }
+        let permissionStore = EKEventStore()
+        _ = try? await permissionStore.requestFullAccessToEvents()
         refreshAuthorizationStatus()
-        if hasAccess {
-            loadEvents(for: date, force: true)
-        }
+        // The user may have paged, backgrounded, or left the Calendar while the prompt was up.
+        if storeChangeObserver != nil { loadEvents(for: observedDate, force: true) }
     }
 
-    /// Keep the full displayed month and adjacent timeline pages in one bounded cache.
     func loadEvents(for date: Date, force: Bool = false) {
-        let cal = Calendar.current
-        let centerStart = cal.startOfDay(for: date)
-        observedDate = centerStart
+        observedDate = date
+        guard storeChangeObserver != nil else { return }
         refreshAuthorizationStatus()
-        guard hasAccess else {
-            eventsByDay = [:]
-            loadedRange = nil
+        let cal = Calendar.current
+        guard hasAccess, let month = cal.dateInterval(of: .month, for: date) else { return }
+        if !force, pendingMonth == month { return }
+        if !force, snapshot?.month == month {
+            if pendingMonth != nil { cancelLoad() }
             return
         }
 
-        guard let month = cal.dateInterval(of: .month, for: centerStart),
-              let windowStart = cal.date(byAdding: .day, value: -7, to: month.start),
-              let windowEnd = cal.date(byAdding: .day, value: 7, to: month.end),
-              let windowLastDay = cal.date(byAdding: .day, value: -1, to: windowEnd) else { return }
-        if !force, loadedRange == windowStart...windowLastDay { return }
-
-        let calendars = eventStore.calendars(for: .event)
-        let predicate = eventStore.predicateForEvents(
-            withStart: windowStart,
-            end: windowEnd,
-            calendars: calendars.isEmpty ? nil : calendars
-        )
-        let rawEvents = eventStore.events(matching: predicate)
-
-        var updated: [Date: CalendarDayBucket] = [:]
-        var windowDays: [(start: Date, end: Date)] = []
-        for delta in 0..<(cal.dateComponents([.day], from: windowStart, to: windowEnd).day ?? 0) {
-            if let dStart = cal.date(byAdding: .day, value: delta, to: windowStart),
-               let dEnd = cal.date(byAdding: .day, value: 1, to: dStart) {
-                windowDays.append((dStart, dEnd))
-                updated[dStart] = CalendarDayBucket()
-            }
+        cancelLoad()
+        let token = revision
+        pendingMonth = month
+        loadTask = Task { [weak self, reader] in
+            // Coalesce a burst of store notifications or wheel notches into the latest
+            // visible month. EventKit's synchronous fetch cannot itself be interrupted.
+            do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
+            let result = await reader.read(month: month, calendar: cal)
+            guard !Task.isCancelled, let self, self.revision == token else { return }
+            self.refreshAuthorizationStatus()
+            guard self.revision == token, self.hasAccess else { return }
+            self.pendingMonth = nil
+            self.loadTask = nil
+            if let result { self.snapshot = result }
         }
-
-        for event in rawEvents {
-            let safeEnd = max(event.endDate, event.startDate)
-            let stableKey = "\(event.eventIdentifier ?? "")|\(event.title ?? "")|\(Int(event.startDate.timeIntervalSince1970))"
-            let item = RoweCalendarEvent(
-                id: stableKey,
-                title: (event.title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
-                    ? event.title!
-                    : "Untitled Event",
-                location: event.location?.trimmingCharacters(in: .whitespacesAndNewlines),
-                calendarTitle: event.calendar.title,
-                startDate: event.startDate,
-                endDate: safeEnd,
-                isAllDay: event.isAllDay,
-                artKind: RoweCalendarEvent.deterministicArt(for: event.eventIdentifier ?? event.title ?? stableKey)
-            )
-            for day in windowDays {
-                let intersects: Bool
-                if event.isAllDay {
-                    intersects = event.startDate < day.end && event.endDate > day.start
-                } else {
-                    intersects = (event.startDate < day.end && safeEnd > day.start)
-                        || (event.startDate >= day.start && event.startDate < day.end)
-                }
-                guard intersects else { continue }
-                var bucket = updated[day.start] ?? CalendarDayBucket()
-                if item.isAllDay {
-                    bucket.allDay.append(item)
-                } else {
-                    bucket.timed.append(item)
-                }
-                updated[day.start] = bucket
-            }
-        }
-
-        for day in windowDays {
-            guard var bucket = updated[day.start] else { continue }
-            bucket.allDay.sort { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
-            bucket.timed.sort {
-                if $0.startDate != $1.startDate { return $0.startDate < $1.startDate }
-                return $0.endDate < $1.endDate
-            }
-            updated[day.start] = bucket
-        }
-
-        loadedRange = windowStart...windowLastDay
-        eventsByDay = updated
     }
 }

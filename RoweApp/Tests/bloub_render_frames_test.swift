@@ -15,6 +15,37 @@ enum BloubRenderFramesTest {
 
     @MainActor
     static func main() {
+        func checkGeometry(_ engine: BloubBotEngine, _ t: Double, expectAffine: Bool) {
+            let reference = engine.sample(now: t)
+            let live = engine.sample(now: t, reusingContours: true)
+            precondition((live.affineBody != nil) == expectAffine)
+            let points: [CGPoint]
+            if let affine = live.affineBody {
+                precondition(live.bodyPoints.isEmpty)
+                points = BloubAffineBody.unitPoints(for: affine.shape).map { $0.applying(affine.transform) }
+            } else { points = live.bodyPoints }
+            precondition(points.count == reference.bodyPoints.count)
+            for (a, b) in zip(points, reference.bodyPoints) {
+                precondition(abs(a.x - b.x) < 1e-10 && abs(a.y - b.y) < 1e-10)
+            }
+            precondition(live.eyes.map(\.x) == reference.eyes.map(\.x) &&
+                         live.eyes.map(\.open) == reference.eyes.map(\.open))
+        }
+        for shape in BloubShapeId.allCases {
+            for state in BloubStateId.allCases {
+                let engine = BloubBotEngine(initial: state, shape: shape, expression: .curious)
+                for t in [0.0, 1.5, 24.0] { checkGeometry(engine, t, expectAffine: state.baseBody) }
+            }
+        }
+        let changing = BloubBotEngine(initial: .idle, shape: .circle)
+        changing.setShape(.pebble, now: 1)
+        checkGeometry(changing, 1.2, expectAffine: false)
+        checkGeometry(changing, 1.5, expectAffine: true)
+        changing.setState(.play, now: 2)
+        changing.setState(.idle, now: 2.1)
+        checkGeometry(changing, 2.2, expectAffine: false)
+        checkGeometry(changing, 3, expectAffine: true)
+        print("PASS: live contour parity across all shapes, states, shape morphs and interrupted state morphs")
         let frames = BloubRenderFrames()
         typealias Inputs = (BloubStateId, BloubShapeId, BloubExpressionId, Double)
         let cases: [Inputs] = [

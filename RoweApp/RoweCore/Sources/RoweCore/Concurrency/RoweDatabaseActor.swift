@@ -99,9 +99,9 @@ public struct WorkspaceSnapshot: Codable, Sendable {
         pendingRemoteDeleteIds = try c.decodeIfPresent([String].self, forKey: .pendingRemoteDeleteIds) ?? []
         focusBehavior = try c.decodeIfPresent(FocusBehaviorState.self, forKey: .focusBehavior) ?? FocusBehaviorState()
         achievementLedgers = try c.decodeIfPresent([String: RoweAchievementLedger].self, forKey: .achievementLedgers) ?? [:]
-        savedTabs = try c.decodeIfPresent([BrowserTab].self, forKey: .savedTabs)
-        savedActiveTabId = try c.decodeIfPresent(String.self, forKey: .savedActiveTabId)
-        savedLeftSidebarVisible = try c.decodeIfPresent(Bool.self, forKey: .savedLeftSidebarVisible)
+        savedTabs = try? c.decodeIfPresent([BrowserTab].self, forKey: .savedTabs)
+        savedActiveTabId = try? c.decodeIfPresent(String.self, forKey: .savedActiveTabId)
+        savedLeftSidebarVisible = try? c.decodeIfPresent(Bool.self, forKey: .savedLeftSidebarVisible)
     }
 }
 
@@ -154,14 +154,20 @@ public actor RoweDatabaseActor {
     }
 
     public func load() -> WorkspaceSnapshot? {
-        guard FileManager.default.fileExists(atPath: fileURL.path) else { return nil }
+        try? loadIfPresent()
+    }
+
+    /// Absence is the *only* reason to create a new workspace. In particular, a
+    /// protected or undecodable file is not a fresh install; leave it untouched.
+    func loadIfPresent() throws -> WorkspaceSnapshot? {
+        let data: Data
         do {
-            let data = try Data(contentsOf: fileURL)
-            lastEncodedWorkspaceBytes = Int64(data.count)
-            return try decoder.decode(WorkspaceSnapshot.self, from: data)
-        } catch {
+            data = try Data(contentsOf: fileURL)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
             return nil
         }
+        lastEncodedWorkspaceBytes = Int64(data.count)
+        return try decoder.decode(WorkspaceSnapshot.self, from: data)
     }
 
     public func scheduleSave(_ snapshot: WorkspaceSnapshot, debounceNanoseconds: UInt64 = 250_000_000) {
@@ -170,39 +176,51 @@ public actor RoweDatabaseActor {
         pendingSaveTask = Task {
             try? await Task.sleep(nanoseconds: debounceNanoseconds)
             guard !Task.isCancelled else { return }
+            self.pendingSaveTask = nil
             if let snap = self.latestPendingSnapshot {
+                self.latestPendingSnapshot = nil
                 self.writeAtomic(snap)
             }
         }
     }
 
     public func flushNow(_ snapshot: WorkspaceSnapshot) {
-        pendingSaveTask?.cancel()
-        latestPendingSnapshot = snapshot
-        writeAtomic(snapshot)
+        _ = flushConfirmed(snapshot)
     }
 
-    private func writeAtomic(_ snapshot: WorkspaceSnapshot) {
+    /// Unlike ordinary background saves, a graceful quit must know whether the
+    /// atomic write succeeded before it can tell AppKit to exit.
+    func flushConfirmed(_ snapshot: WorkspaceSnapshot) -> Bool {
+        pendingSaveTask?.cancel()
+        pendingSaveTask = nil
+        latestPendingSnapshot = nil
+        return writeAtomic(snapshot)
+    }
+
+    @discardableResult
+    private func writeAtomic(_ snapshot: WorkspaceSnapshot) -> Bool {
         do {
             let data = try encoder.encode(snapshot)
             lastEncodedWorkspaceBytes = Int64(data.count)
             try data.write(to: fileURL, options: .atomic)
+            return true
         } catch {
             // Preserve previous intact snapshot on disk if encoding or disk write fails.
+            return false
         }
     }
 
-    public func computeStats(
-        for documents: [RoweDocument],
-        isSignedIn: Bool = false,
-        avatarBase64: String? = nil
-    ) -> WorkspaceStats {
-        let activeDocs = documents.filter { !$0.isTrashed }
-        var blockCount = 0
-        var pageCount = 0
-        var wordCount = 0
-        var charCount = 0
+    private struct Counts {
+        let revision: DocumentCountRevision
+        let blocks: Int, pages: Int, words: Int, chars: Int
+    }
+    // Cache numbers, not document bodies or plaintext. An edit to one document
+    // must not cause every character in every other document to be segmented.
+    private var countsByDocumentID: [String: Counts] = [:]
+    private(set) var lastStatsDocumentScans = 0
 
+    private static func countDocument(_ doc: RoweDocument) -> Counts {
+        var blockCount = 0, pageCount = 0, wordCount = 0, charCount = 0
         func walk(_ blocks: [Block]) {
             for block in blocks {
                 blockCount += 1
@@ -236,12 +254,37 @@ public actor RoweDatabaseActor {
             }
         }
 
-        for doc in activeDocs {
-            let (tWords, tChars) = Self.countWordsAndChars(in: doc.title)
-            charCount += tChars
-            wordCount += tWords
-            walk(doc.blocks)
+        let title = Self.countWordsAndChars(in: doc.title)
+        walk(doc.blocks)
+        return Counts(revision: doc.countRevision, blocks: blockCount, pages: pageCount,
+                      words: wordCount + title.words, chars: charCount + title.chars)
+    }
+
+    public func computeStats(
+        for documents: [RoweDocument],
+        isSignedIn: Bool = false,
+        avatarBase64: String? = nil
+    ) -> WorkspaceStats {
+        var next: [String: Counts] = [:]
+        next.reserveCapacity(documents.count)
+        var activeCount = 0, blockCount = 0, pageCount = 0, wordCount = 0, charCount = 0
+        lastStatsDocumentScans = 0
+        for doc in documents where !doc.isTrashed {
+            let counts: Counts
+            if let cached = countsByDocumentID[doc.id], cached.revision === doc.countRevision {
+                counts = cached
+            } else {
+                counts = Self.countDocument(doc)
+                lastStatsDocumentScans += 1
+            }
+            next[doc.id] = counts
+            activeCount += 1
+            blockCount += counts.blocks
+            pageCount += counts.pages
+            wordCount += counts.words
+            charCount += counts.chars
         }
+        countsByDocumentID = next
 
         let fileSize = lastEncodedWorkspaceBytes > 0
             ? lastEncodedWorkspaceBytes
@@ -259,7 +302,7 @@ public actor RoweDatabaseActor {
         return WorkspaceStats(
             storageBytes: max(fileSize, Int64(charCount * 2)),
             cloudStorageBytes: cloudBytes,
-            documentCount: activeDocs.count,
+            documentCount: activeCount,
             blockCount: blockCount,
             pageCount: pageCount,
             wordCount: wordCount,

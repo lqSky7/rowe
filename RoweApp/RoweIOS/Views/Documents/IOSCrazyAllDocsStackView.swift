@@ -2,39 +2,45 @@ import SwiftUI
 import UIKit
 import RoweCore
 
-/// Lightweight in-memory thumbnail cache so fanned collage photo cards scroll at a locked 120fps.
-@MainActor
-private final class CrazyStackImageCache {
-    static let shared = CrazyStackImageCache()
-    private let cache = NSCache<NSString, UIImage>()
+private enum StackPhotoOwner: EnvironmentKey {
+    static let defaultValue: [String?] = []
+}
+private extension EnvironmentValues {
+    var stackPhotoOwner: [String?] {
+        get { self[StackPhotoOwner.self] }
+        set { self[StackPhotoOwner.self] = newValue }
+    }
+}
+private let stackPreviewCache = DocumentStackPreviewCache()
 
-    private init() {
-        cache.countLimit = 48
+private struct StackPreviewReader<Content: View>: View {
+    let doc: RoweDocument
+    let style: DocumentStackPreviewCache.Style
+    private let content: (DocumentStackPreviewCache.Preview) -> Content
+    @Environment(\.displayScale) private var scale
+    @Environment(\.stackPhotoOwner) private var owner
+    @State private var loaded: (DocumentStackPreviewCache.Key, DocumentStackPreviewCache.Preview)?
+
+    init(doc: RoweDocument, style: DocumentStackPreviewCache.Style,
+         @ViewBuilder content: @escaping (DocumentStackPreviewCache.Preview) -> Content) {
+        self.doc = doc
+        self.style = style
+        self.content = content
     }
 
-    func image(for blockId: String, base64: String) -> UIImage? {
-        let key = blockId as NSString
-        if let hit = cache.object(forKey: key) {
-            return hit
-        }
-        guard let data = Data(base64Encoded: base64, options: .ignoreUnknownCharacters),
-              let raw = UIImage(data: data) else {
-            return nil
-        }
-        // Downsample to crisp preview size (~240px) so GPU compositing stays effortless
-        let maxSide: CGFloat = 240
-        let longest = max(raw.size.width, raw.size.height)
-        let finalImg: UIImage
-        if longest > maxSide && longest > 0 {
-            let scale = maxSide / longest
-            let sz = CGSize(width: max(1, floor(raw.size.width * scale)), height: max(1, floor(raw.size.height * scale)))
-            let renderer = UIGraphicsImageRenderer(size: sz)
-            finalImg = renderer.image { _ in raw.draw(in: CGRect(origin: .zero, size: sz)) }
-        } else {
-            finalImg = raw
-        }
-        cache.setObject(finalImg, forKey: key)
-        return finalImg
+    var body: some View {
+        let key = DocumentStackPreviewCache.Key(document: doc, owner: owner, style: style, displayScale: scale)
+        let snapshot = !doc.isLocked && loaded?.0 == key ? loaded?.1 : nil
+        let warm = snapshot ?? stackPreviewCache.cached(key)
+        content(warm ?? .empty)
+            .task(id: key) {
+                guard !doc.isLocked else { loaded = nil; return }
+                if let warm {
+                    loaded = (key, warm)
+                } else if let preview = await stackPreviewCache.preview(doc, key: key), !Task.isCancelled {
+                    loaded = (key, preview)
+                }
+            }
     }
 }
 
@@ -162,14 +168,6 @@ struct IOSCrazyAllDocsStackView: View {
         Color(hex: store.settings.accentColor.resolvedHex(isDark: isDark))
     }
 
-    private var activeFocalDocId: String? {
-        if let focusedDocId, docs.contains(where: { $0.id == focusedDocId }) {
-            return focusedDocId
-        }
-        if docs.count >= 3 { return docs[min(1, docs.count - 1)].id }
-        return docs.first?.id
-    }
-
     private var activeZoomDocId: String? {
         pinchingDocId
     }
@@ -179,25 +177,28 @@ struct IOSCrazyAllDocsStackView: View {
     }
 
     var body: some View {
+        let positions = DocumentStackPositions(docs, focused: focusedDocId, zoomed: activeZoomDocId,
+                                               defaultIndex: docs.count >= 3 ? 1 : 0, id: { $0.id })
         GeometryReader { outerGeo in
             let viewportHeight = max(1, outerGeo.size.height)
             let topSafe = outerGeo.safeAreaInsets.top
 
             ZStack(alignment: .top) {
                 // Moody spatial backdrop with subtle focal aura
-                spatialBackdrop
+                spatialBackdrop(focalDoc: positions.focus.map { docs[$0] })
 
                 ScrollViewReader { proxy in
                     ScrollView(.vertical, showsIndicators: false) {
                         LazyVStack(spacing: 6) {
-                            ForEach(Array(docs.enumerated()), id: \.element.id) { index, doc in
-                                let tier = cardTier(for: doc, at: index)
+                            ForEach(DocumentStackRows(docs), id: \.element.id) { index, doc in
+                                let tier = cardTier(for: doc, at: index, focalIndex: positions.focus)
                                 let isZoomTarget = activeZoomDocId == doc.id
-                                let zoomOffsetSign = relativeZoomDirection(for: doc, index: index)
+                                let zoomOffsetSign = CGFloat(positions.zoomDirection(at: index))
 
                                 crazyCardRow(
                                     doc: doc,
                                     index: index,
+                                    focalIndex: positions.focus ?? 0,
                                     tier: tier,
                                     viewportHeight: viewportHeight,
                                     topSafe: topSafe,
@@ -303,15 +304,16 @@ struct IOSCrazyAllDocsStackView: View {
                 accordionSpread = 1.0
             }
         }
-        .onChange(of: docs.map(\.id)) { _, ids in
-            if let current = focusedDocId, !ids.contains(current) {
-                focusedDocId = ids.count >= 3 ? ids[1] : ids.first
+        // A reordered or deleted focal document is already resolved by the
+        // shared pass; don't copy all IDs for each scroll/gesture update.
+        .onChange(of: positions.focus.map { docs[$0].id }) { _, effectiveID in
+            if let current = focusedDocId, current != effectiveID {
+                focusedDocId = effectiveID
             }
         }
     }
 
-    private var spatialBackdrop: some View {
-        let focalDoc = docs.first(where: { $0.id == activeFocalDocId })
+    private func spatialBackdrop(focalDoc: RoweDocument?) -> some View {
         let auraColor = focalDoc.map { Color(hex: ambientHex(for: $0)) } ?? resolvedAccent
         return ZStack {
             (isDark ? Color(white: 0.04) : Color(uiColor: .systemGroupedBackground))
@@ -327,16 +329,15 @@ struct IOSCrazyAllDocsStackView: View {
                 endRadius: 360
             )
             .ignoresSafeArea()
-            .animation(.easeInOut(duration: 0.45), value: activeFocalDocId)
+            .animation(.easeInOut(duration: 0.45), value: focalDoc?.id)
         }
     }
 
-    private func cardTier(for doc: RoweDocument, at index: Int) -> CrazyCardTier {
-        if doc.id == activeFocalDocId {
+    private func cardTier(for doc: RoweDocument, at index: Int, focalIndex: Int?) -> CrazyCardTier {
+        if index == focalIndex {
             return .hero
         }
-        if let focalId = activeFocalDocId,
-           let focalIdx = docs.firstIndex(where: { $0.id == focalId }) {
+        if let focalIdx = focalIndex {
             let dist = abs(index - focalIdx)
             if dist == 1 {
                 // Keep sparse/short neighbor docs sleek pills when there are multiple items,
@@ -354,16 +355,6 @@ struct IOSCrazyAllDocsStackView: View {
         return index == 0 ? .hero : .pill
     }
 
-    private func relativeZoomDirection(for doc: RoweDocument, index: Int) -> CGFloat {
-        guard let zoomId = activeZoomDocId,
-              let zoomIdx = docs.firstIndex(where: { $0.id == zoomId }) else {
-            return 0
-        }
-        if index < zoomIdx { return -1 }
-        if index > zoomIdx { return 1 }
-        return 0
-    }
-
     private func baseHeight(for tier: CrazyCardTier) -> CGFloat {
         switch tier {
         case .hero: return 226
@@ -376,6 +367,7 @@ struct IOSCrazyAllDocsStackView: View {
     private func crazyCardRow(
         doc: RoweDocument,
         index: Int,
+        focalIndex: Int,
         tier: CrazyCardTier,
         viewportHeight: CGFloat,
         topSafe: CGFloat,
@@ -394,7 +386,6 @@ struct IOSCrazyAllDocsStackView: View {
         let otherInset = isOtherDuringZoom ? zoom * 56.0 : 0
         let totalInset = min(110, spreadInset + otherInset)
         let gapCompress = max(0.0, 1.0 - accordionSpread)
-        let focalIndex = docs.firstIndex(where: { $0.id == activeFocalDocId }) ?? 0
         let bloomOffsetY = CGFloat(index - focalIndex) * (-5.0 * gapCompress)
         let activeShape = CrazyAccordionClipShape(
             horizontalInset: isZoomTarget ? 0 : totalInset,
@@ -412,6 +403,7 @@ struct IOSCrazyAllDocsStackView: View {
             isDark: isDark
         )
         .equatable()
+        .environment(\.stackPhotoOwner, [store.serverURL, store.authSession?.serverURL, store.authSession?.user.id])
         .frame(maxWidth: .infinity)
         .frame(height: cardHeight)
         .clipShape(activeShape)
@@ -682,34 +674,6 @@ private struct CrazyStackCardContent: View, Equatable {
             && lhs.isDark == rhs.isDark
     }
 
-    private var activeBlocks: [Block] {
-        doc.blocks.filter { $0.deletedAt == nil }
-    }
-
-    private var previewTexts: [String] {
-        var out: [String] = []
-        for blk in activeBlocks {
-            let trimmed = blk.content.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty {
-                out.append(trimmed)
-                if out.count >= 4 { break }
-            }
-        }
-        return out
-    }
-
-    private var previewImages: [(id: String, image: UIImage)] {
-        var out: [(String, UIImage)] = []
-        for blk in activeBlocks where blk.kind == .image {
-            if let b64 = blk.imageBase64, !b64.isEmpty,
-               let img = CrazyStackImageCache.shared.image(for: blk.id, base64: b64) {
-                out.append((blk.id, img))
-                if out.count >= 2 { break }
-            }
-        }
-        return out
-    }
-
     private var auraColor: Color {
         Color(hex: auraHex)
     }
@@ -723,9 +687,9 @@ private struct CrazyStackCardContent: View, Equatable {
             case .pill:
                 pillLayout
             case .medium:
-                mediumLayout
+                StackPreviewReader(doc: doc, style: .medium) { mediumLayout(preview: $0) }
             case .hero:
-                heroLayout
+                StackPreviewReader(doc: doc, style: .hero) { heroLayout(preview: $0) }
             }
 
             if isSelecting {
@@ -813,7 +777,7 @@ private struct CrazyStackCardContent: View, Equatable {
         .padding(.horizontal, 22)
     }
 
-    private var mediumLayout: some View {
+    private func mediumLayout(preview: DocumentStackPreviewCache.Preview) -> some View {
         VStack(spacing: 8) {
             VStack(spacing: 4) {
                 if let code = classCourseCode {
@@ -838,8 +802,8 @@ private struct CrazyStackCardContent: View, Equatable {
             if doc.isLocked {
                 miniLockedPill
                     .padding(.bottom, -6)
-            } else if let firstImg = previewImages.first {
-                Image(uiImage: firstImg.image)
+            } else if let image = preview.images.first {
+                Image(decorative: image, scale: 1, orientation: .up)
                     .resizable()
                     .scaledToFill()
                     .frame(width: 174, height: 84)
@@ -848,8 +812,8 @@ private struct CrazyStackCardContent: View, Equatable {
                     .offset(y: 12)
             } else {
                 miniPaperSheet(
-                    heading: previewTexts.first ?? doc.displayTitle,
-                    body: previewTexts.dropFirst().prefix(2).joined(separator: "\n"),
+                    heading: preview.texts.first ?? doc.displayTitle,
+                    body: preview.texts.dropFirst().prefix(2).joined(separator: "\n"),
                     footer: doc.updatedAt.formatted(.dateTime.month(.abbreviated).day()),
                     width: 178,
                     height: 90
@@ -859,7 +823,7 @@ private struct CrazyStackCardContent: View, Equatable {
         }
     }
 
-    private var heroLayout: some View {
+    private func heroLayout(preview: DocumentStackPreviewCache.Preview) -> some View {
         VStack(spacing: 10) {
             VStack(spacing: 4) {
                 if let code = classCourseCode {
@@ -892,7 +856,7 @@ private struct CrazyStackCardContent: View, Equatable {
                 miniLockedPill
                     .padding(.bottom, 12)
             } else {
-                fannedCollagePreview
+                fannedCollagePreview(preview)
                     .scaleEffect(1.0 + zoomProgress * 0.14)
                     .offset(y: 14 - zoomProgress * 18)
             }
@@ -900,17 +864,17 @@ private struct CrazyStackCardContent: View, Equatable {
     }
 
     /// Overlapping fanned miniature paper/photo cards rising from the bottom half of the hero card.
-    private var fannedCollagePreview: some View {
-        let images = previewImages
-        let texts = previewTexts
+    private func fannedCollagePreview(_ preview: DocumentStackPreviewCache.Preview) -> some View {
+        let images = preview.images
+        let texts = preview.texts
         let spread = 1.0 + zoomProgress * 0.25
 
         return ZStack {
             // Left tilted mini-card (quote / snippet)
             miniPaperSheet(
                 heading: texts.first ?? "Notes",
-                body: texts.count > 1 ? texts[1] : doc.previewSnippet,
-                footer: "\(activeBlocks.count) blocks",
+                body: texts.count > 1 ? texts[1] : preview.snippet,
+                footer: "\(preview.activeCount) blocks",
                 width: 132,
                 height: 112
             )
@@ -919,7 +883,7 @@ private struct CrazyStackCardContent: View, Equatable {
 
             // Right tilted mini-card (embedded photo if present, otherwise date overview card)
             if let img = images.first {
-                Image(uiImage: img.image)
+                Image(decorative: img, scale: 1, orientation: .up)
                     .resizable()
                     .scaledToFill()
                     .frame(width: 124, height: 116)
@@ -939,7 +903,7 @@ private struct CrazyStackCardContent: View, Equatable {
 
             // Center hero mini-card floating cleanly above the fan
             if images.count >= 2 {
-                Image(uiImage: images[1].image)
+                Image(decorative: images[1], scale: 1, orientation: .up)
                     .resizable()
                     .scaledToFill()
                     .frame(width: 136, height: 122)
@@ -1137,16 +1101,6 @@ struct IOSCrazyHomeSectionsStackView: View {
         return list
     }
 
-    private var activeFocalId: String {
-        if let focusedSectionId, sections.contains(where: { $0.id == focusedSectionId }) {
-            return focusedSectionId
-        }
-        if let initialFocusedSectionId, sections.contains(where: { $0.id == initialFocusedSectionId }) {
-            return initialFocusedSectionId
-        }
-        return CrazyHomeSectionItem.allDocs.id
-    }
-
     private var activeZoomId: String? {
         pinchingSectionId
     }
@@ -1157,24 +1111,27 @@ struct IOSCrazyHomeSectionsStackView: View {
 
     var body: some View {
         let items = sections
+        let positions = DocumentStackPositions(items, focused: focusedSectionId, secondary: initialFocusedSectionId,
+                                               zoomed: activeZoomId, defaultIndex: 0, id: { $0.id })
         GeometryReader { outerGeo in
             let viewportHeight = max(1, outerGeo.size.height)
             let topSafe = outerGeo.safeAreaInsets.top
 
             ZStack(alignment: .top) {
-                overviewBackdrop(items: items)
+                overviewBackdrop(focalItem: positions.focus.map { items[$0] } ?? .allDocs)
 
                 ScrollViewReader { proxy in
                     ScrollView(.vertical, showsIndicators: false) {
                         LazyVStack(spacing: 6) {
-                            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                                let tier = sectionTier(for: item, at: index, in: items)
+                            ForEach(DocumentStackRows(items), id: \.element.id) { index, item in
+                                let tier = sectionTier(at: index, focalIndex: positions.focus)
                                 let isZoomTarget = activeZoomId == item.id
-                                let zoomDir = relativeZoomDirection(for: item, index: index, in: items)
+                                let zoomDir = CGFloat(positions.zoomDirection(at: index))
 
                                 sectionCardRow(
                                     item: item,
                                     index: index,
+                                    focalIndex: positions.focus ?? 0,
                                     tier: tier,
                                     viewportHeight: viewportHeight,
                                     isZoomTarget: isZoomTarget,
@@ -1239,8 +1196,7 @@ struct IOSCrazyHomeSectionsStackView: View {
         }
     }
 
-    private func overviewBackdrop(items: [CrazyHomeSectionItem]) -> some View {
-        let focalItem = items.first(where: { $0.id == activeFocalId }) ?? .allDocs
+    private func overviewBackdrop(focalItem: CrazyHomeSectionItem) -> some View {
         let auraColor = Color(hex: ambientHex(for: focalItem))
         return ZStack {
             (isDark ? Color(white: 0.04) : Color(uiColor: .systemGroupedBackground))
@@ -1256,27 +1212,17 @@ struct IOSCrazyHomeSectionsStackView: View {
                 endRadius: 360
             )
             .ignoresSafeArea()
-            .animation(.easeInOut(duration: 0.45), value: activeFocalId)
+            .animation(.easeInOut(duration: 0.45), value: focalItem.id)
         }
     }
 
-    private func sectionTier(for item: CrazyHomeSectionItem, at index: Int, in items: [CrazyHomeSectionItem]) -> CrazyCardTier {
-        if item.id == activeFocalId { return .hero }
-        if let focalIdx = items.firstIndex(where: { $0.id == activeFocalId }) {
+    private func sectionTier(at index: Int, focalIndex: Int?) -> CrazyCardTier {
+        if index == focalIndex { return .hero }
+        if let focalIdx = focalIndex {
             let dist = abs(index - focalIdx)
             if dist == 1 { return .medium }
         }
         return .pill
-    }
-
-    private func relativeZoomDirection(for item: CrazyHomeSectionItem, index: Int, in items: [CrazyHomeSectionItem]) -> CGFloat {
-        guard let zoomId = activeZoomId,
-              let zoomIdx = items.firstIndex(where: { $0.id == zoomId }) else {
-            return 0
-        }
-        if index < zoomIdx { return -1 }
-        if index > zoomIdx { return 1 }
-        return 0
     }
 
     private func baseHeight(for tier: CrazyCardTier) -> CGFloat {
@@ -1335,6 +1281,7 @@ struct IOSCrazyHomeSectionsStackView: View {
     private func sectionCardRow(
         item: CrazyHomeSectionItem,
         index: Int,
+        focalIndex: Int,
         tier: CrazyCardTier,
         viewportHeight: CGFloat,
         isZoomTarget: Bool,
@@ -1353,7 +1300,6 @@ struct IOSCrazyHomeSectionsStackView: View {
         let otherInset = isOtherDuringZoom ? zoom * 56.0 : 0
         let totalInset = min(110, spreadInset + otherInset)
         let gapCompress = max(0.0, 1.0 - accordionSpread)
-        let focalIndex = sections.firstIndex(where: { $0.id == activeFocalId }) ?? 0
         let bloomOffsetY = CGFloat(index - focalIndex) * (-5.0 * gapCompress)
         let activeShape = CrazyAccordionClipShape(
             horizontalInset: isZoomTarget ? 0 : totalInset,
@@ -1371,6 +1317,7 @@ struct IOSCrazyHomeSectionsStackView: View {
             zoomProgress: isZoomTarget ? zoom : 0,
             isDark: isDark
         )
+        .environment(\.stackPhotoOwner, [store.serverURL, store.authSession?.serverURL, store.authSession?.user.id])
         .frame(maxWidth: .infinity)
         .frame(height: cardHeight)
         .clipShape(activeShape)
@@ -1747,13 +1694,17 @@ private struct CrazyHomeSectionCardContent: View {
 
     @ViewBuilder
     private func miniDocTile(_ doc: RoweDocument, width: CGFloat, height: CGFloat) -> some View {
-        let imgBlock = doc.blocks.first { $0.deletedAt == nil && $0.kind == .image && !($0.imageBase64 ?? "").isEmpty }
-        if !doc.isLocked,
-           let blk = imgBlock,
-           let b64 = blk.imageBase64,
-           let uiImg = CrazyStackImageCache.shared.image(for: blk.id, base64: b64) {
+        StackPreviewReader(doc: doc, style: .sectionTile) { preview in
+            miniDocTile(doc, width: width, height: height, preview: preview)
+        }
+    }
+
+    @ViewBuilder
+    private func miniDocTile(_ doc: RoweDocument, width: CGFloat, height: CGFloat,
+                             preview: DocumentStackPreviewCache.Preview) -> some View {
+        if !doc.isLocked, let photo = preview.images.first {
             ZStack(alignment: .bottomLeading) {
-                Image(uiImage: uiImg)
+                Image(decorative: photo, scale: 1, orientation: .up)
                     .resizable()
                     .scaledToFill()
                     .frame(width: width, height: height)
@@ -1781,8 +1732,8 @@ private struct CrazyHomeSectionCardContent: View {
                         .foregroundStyle(Color(white: 0.12))
                         .lineLimit(2)
                 }
-                if !doc.isLocked && !doc.previewSnippet.isEmpty {
-                    Text(doc.previewSnippet)
+                if !doc.isLocked && !preview.snippet.isEmpty {
+                    Text(preview.snippet)
                         .font(.system(size: 8.5))
                         .foregroundStyle(Color(white: 0.42))
                         .lineLimit(3)

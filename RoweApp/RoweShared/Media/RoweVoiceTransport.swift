@@ -1,6 +1,57 @@
 import AVFoundation
 import Foundation
 
+/// Serialize process-wide audio-session transitions across the main-actor recorder
+/// and the playback actor. Neither may deactivate the other's session.
+final class RoweAudioSessionOwners: @unchecked Sendable {
+    enum Mode: Equatable { case playback, capture }
+    private let lock = NSLock()
+    private var owners: [UUID: Mode] = [:]
+    private let configure: (Mode?) throws -> Void
+
+    init(configure: @escaping (Mode?) throws -> Void) { self.configure = configure }
+
+    private var mode: Mode? {
+        owners.values.contains(.capture) ? .capture : (owners.isEmpty ? nil : .playback)
+    }
+
+    func acquire(_ owner: UUID, mode requested: Mode) throws {
+        lock.lock(); defer { lock.unlock() }
+        let previous = mode
+        let previousOwner = owners.updateValue(requested, forKey: owner)
+        guard mode != previous else { return }
+        do { try configure(mode) }
+        catch {
+            owners[owner] = previousOwner
+            // Category changes can succeed before activation fails. Restore the
+            // pre-existing owner (or deactivate if this was the first owner).
+            try? configure(previous)
+            throw error
+        }
+    }
+
+    func release(_ owner: UUID) {
+        lock.lock(); defer { lock.unlock() }
+        let previous = mode
+        guard owners.removeValue(forKey: owner) != nil, mode != previous else { return }
+        try? configure(mode)
+    }
+
+    #if os(iOS)
+    static let shared = RoweAudioSessionOwners { mode in
+        let session = AVAudioSession.sharedInstance()
+        switch mode {
+        case .capture: try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
+        case .playback: try session.setCategory(.playback, mode: .default)
+        case nil:
+            try session.setActive(false, options: .notifyOthersOnDeactivation)
+            return
+        }
+        try session.setActive(true)
+    }
+    #endif
+}
+
 /// AVAudioPlayer is never handed between actors. Only the selected clip is retained:
 /// small clips stay in memory, large clips are decoded in aligned chunks to one private temp file.
 actor RoweVoiceTransport {
@@ -8,6 +59,7 @@ actor RoweVoiceTransport {
     private var epoch: UInt64 = 0
     private var playRevision: UInt64 = 0
     private var seekRevision: UInt64 = 0
+    private let audioOwner = UUID()
     private var player: AVAudioPlayer?
     private var temporary: URL?
     static let chunk = 256 * 1024 // multiple of 4 for RFC 4648 quartets
@@ -58,7 +110,12 @@ actor RoweVoiceTransport {
                 p = try AVAudioPlayer(contentsOf: url)
             }
             try Task.checkCancellation()
-            guard p.prepareToPlay(), p.duration.isFinite, p.duration > 0 else { throw CocoaError(.fileReadCorruptFile) }
+            guard p.duration.isFinite, p.duration > 0 else { throw CocoaError(.fileReadCorruptFile) }
+            // On iOS prepareToPlay may activate audio hardware before there is an owner.
+            // play() primes it below, on this same worker, after obtaining the session.
+            #if !os(iOS)
+            guard p.prepareToPlay() else { throw CocoaError(.fileReadCorruptFile) }
+            #endif
             try Task.checkCancellation()
             player = p
             return State(elapsed: 0, duration: p.duration, playing: false)
@@ -70,14 +127,14 @@ actor RoweVoiceTransport {
         playRevision = revision
         if play {
             #if os(iOS)
-            do {
-                let session = AVAudioSession.sharedInstance()
-                try session.setCategory(.playback, mode: .default)
-                try session.setActive(true)
-            } catch { return nil }
+            do { try RoweAudioSessionOwners.shared.acquire(audioOwner, mode: .playback) }
+            catch { return nil }
             #endif
-            guard !Task.isCancelled, player.play() else { return nil }
-        } else { player.pause() }
+            guard !Task.isCancelled, player.play() else { releaseAudioSession(); return nil }
+        } else {
+            player.pause()
+            releaseAudioSession()
+        }
         return state(epoch: id)
     }
 
@@ -89,14 +146,22 @@ actor RoweVoiceTransport {
     }
     func state(epoch id: UInt64) -> State? {
         guard id == epoch, let player else { return nil }
-        return State(elapsed: player.currentTime, duration: player.duration, playing: player.isPlaying)
+        let playing = player.isPlaying
+        if !playing { releaseAudioSession() } // natural end or interruption
+        return State(elapsed: player.currentTime, duration: player.duration, playing: playing)
     }
     func stop(through cutoff: UInt64) {
         guard epoch <= cutoff else { return }
         clear(); epoch = cutoff
     }
+    private func releaseAudioSession() {
+        #if os(iOS)
+        RoweAudioSessionOwners.shared.release(audioOwner)
+        #endif
+    }
     private func clear() {
         player?.stop(); player = nil
+        releaseAudioSession()
         if let temporary { try? FileManager.default.removeItem(at: temporary) }
         temporary = nil
     }

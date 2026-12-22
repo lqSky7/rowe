@@ -35,6 +35,7 @@ public final class RoweAudioRecorder {
     }
     public var recoveryURL: URL? { !isRecording && !isEncoding && canAccessDraft ? recordingURL : nil }
     public var canRetrySave: Bool { recoveryURL != nil && origin?.documentID == editor?.documentID }
+    private let audioOwner = UUID()
     private var recorder: AVAudioRecorder?
     private var recordingURL: URL?
     private var meterTask: Task<Void, Never>?
@@ -69,11 +70,17 @@ public final class RoweAudioRecorder {
     public func togglePause() {
         guard let rec = recorder else { return }
         if isPaused {
-            rec.record()
+            guard rec.record() else {
+                errorMessage = "Could not resume recording."
+                return
+            }
             isPaused = false
+            startMetering()
         } else {
             rec.pause()
             isPaused = true
+            meterTask?.cancel()
+            meterTask = nil
         }
     }
 
@@ -103,12 +110,14 @@ public final class RoweAudioRecorder {
     private func beginRecordingSession() {
         #if os(iOS)
         do {
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
-            try session.setActive(true)
+            try RoweAudioSessionOwners.shared.acquire(audioOwner, mode: .capture)
         } catch {
             errorMessage = "Could not configure audio session."
             return
+        }
+        defer {
+            // prepareToRecord(), file protection, or record() can fail after activation.
+            if recorder == nil { RoweAudioSessionOwners.shared.release(audioOwner) }
         }
         #endif
 
@@ -145,27 +154,31 @@ public final class RoweAudioRecorder {
             self.isRecording = true
             self.isPaused = false
 
-            meterTask?.cancel()
-            meterTask = Task { @MainActor [weak self] in
-                while !Task.isCancelled {
-                    try? await Task.sleep(nanoseconds: 125_000_000)
-                    guard !Task.isCancelled, let self, let r = self.recorder else { break }
-                    if self.isPaused { continue }
-                    guard r.isRecording else { break }
-                    r.updateMeters()
-                    self.elapsedSeconds = r.currentTime
-                    let db = r.averagePower(forChannel: 0)
-                    let norm = max(0.08, min(1.0, Double((db + 50.0) / 50.0)))
-                    self.capturedSamples.append(norm)
-                    self.liveLevels.append(norm)
-                    if self.liveLevels.count > 44 {
-                        self.liveLevels.removeFirst(self.liveLevels.count - 44)
-                    }
-                }
-            }
+            startMetering()
         } catch {
             try? FileManager.default.removeItem(at: tmpURL)
             errorMessage = "Audio recorder failed: \(error.localizedDescription)"
+        }
+    }
+
+    private func startMetering() {
+        meterTask?.cancel()
+        meterTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 125_000_000)
+                guard !Task.isCancelled, let self, let r = self.recorder else { break }
+                if self.isPaused { break }
+                guard r.isRecording else { break }
+                r.updateMeters()
+                self.elapsedSeconds = r.currentTime
+                let db = r.averagePower(forChannel: 0)
+                let norm = max(0.08, min(1.0, Double((db + 50.0) / 50.0)))
+                self.capturedSamples.append(norm)
+                self.liveLevels.append(norm)
+                if self.liveLevels.count > 44 {
+                    self.liveLevels.removeFirst(self.liveLevels.count - 44)
+                }
+            }
         }
     }
 
@@ -210,7 +223,7 @@ public final class RoweAudioRecorder {
             recorder.stop(); self.recorder = nil
             isRecording = false; isPaused = false
             #if os(iOS)
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            RoweAudioSessionOwners.shared.release(audioOwner)
             #endif
         }
     }
@@ -233,19 +246,11 @@ public final class RoweAudioRecorder {
         guard !isEncoding else { return }
         permissionTask?.cancel()
         if recordingURL != nil && !canAccessDraft { stopCapture(); handOff(); return }
-        meterTask?.cancel()
-        meterTask = nil
-        recorder?.stop()
-        recorder = nil
-        isRecording = false
-        isPaused = false
+        stopCapture()
         if let url = recordingURL {
             try? FileManager.default.removeItem(at: url)
             recordingURL = nil
         }
-        #if os(iOS)
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        #endif
     }
 
     nonisolated private static func resampleWaveform(_ samples: [Double], targetCount: Int) -> [Double] {

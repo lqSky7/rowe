@@ -149,6 +149,16 @@ struct MacEditorRegressionTest {
 
         var failures: [String] = []
 
+        // Test the native NSScrollView's actual rect, not just a SwiftUI padding constant:
+        // the titlebar row must not cover document text after scrolling or restoration.
+        let scrollRect = sv.convert(sv.bounds, to: host)
+        let topClearance = host.isFlipped
+            ? scrollRect.minY - host.bounds.minY
+            : host.bounds.maxY - scrollRect.maxY
+        if topClearance < DocumentEditorView.chromeHeight - 1 {
+            failures.append(String(format: "editor scroll viewport extends under toolbar: %.1fpt", topClearance))
+        }
+
         // 1. Scroll-down stability: 0 upward jumps & < 2pt total height delta
         var prevY = sv.contentView.bounds.origin.y
         var prevH = sv.documentView?.frame.height ?? 0

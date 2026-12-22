@@ -501,7 +501,23 @@ public struct BloubRenderedEye: Sendable {
     public var alpha: Double
 }
 
+/// A settled catalog silhouette changes only by this affine transform. Path control
+/// points commute with affine transforms, so the Canvas can reuse the exact curve,
+/// even while the gaze, blink, breath, tilt and choreography continue to advance.
+struct BloubAffineBody: Sendable {
+    let shape: BloubShapeId
+    let transform: CGAffineTransform
+
+    static func unitPoints(for shape: BloubShapeId) -> [CGPoint] {
+        let r = BloubLibrary.radii(for: shape)
+        return r.indices.map { i in
+            CGPoint(x: r[i] * BloubLibrary.cosTable[i], y: r[i] * BloubLibrary.sinTable[i])
+        }
+    }
+}
+
 public struct BloubFrame: Sendable {
+    var affineBody: BloubAffineBody? = nil
     public var bodyPoints: [CGPoint]
     public var bodyAlpha: Double
     public var eyes: [BloubRenderedEye]
@@ -1012,6 +1028,10 @@ public final class BloubBotEngine {
     }
 
     public func sample(now: Double) -> BloubFrame {
+        sample(now: now, reusingContours: false)
+    }
+
+    func sample(now: Double, reusingContours: Bool) -> BloubFrame {
         let R = scale
         let pose = blendedPose(now)
         let alive = pose.eyeAlpha > 0.01
@@ -1050,7 +1070,18 @@ public final class BloubBotEngine {
         sil.cy += offY
         sil.sy *= breath
 
-        let bodyPoints = Self.toCGPoints(sil, scale: R)
+        let affineBody: BloubAffineBody?
+        if reusingContours && cur.baseBody && (prev == nil || now - tCur >= cur.morph)
+            && now - shapeAt >= BloubGeometry.shapeMorph {
+            let c = cos(sil.rot), s = sin(sil.rot)
+            affineBody = BloubAffineBody(shape: shapeId, transform: CGAffineTransform(
+                a: c * sil.sx * R, b: s * sil.sy * R, c: -s * sil.sx * R, d: c * sil.sy * R,
+                tx: sil.cx * R, ty: sil.cy * R
+            ))
+        } else {
+            affineBody = nil
+        }
+        let bodyPoints = affineBody == nil ? Self.toCGPoints(sil, scale: R) : []
 
         var eyes: [BloubRenderedEye] = []
         if alive {
@@ -1113,6 +1144,7 @@ public final class BloubBotEngine {
             .map { Self.renderArc(seed: $0.seed, t: $0.t, scale: R, id: $0.id, opacity: $0.opacity) }
 
         return BloubFrame(
+            affineBody: affineBody,
             bodyPoints: bodyPoints,
             bodyAlpha: pose.bodyAlpha,
             eyes: eyes,

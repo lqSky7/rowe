@@ -70,6 +70,11 @@ private enum IOSNavigationPersistence {
         UserDefaults.standard.set(tab.rawValue, forKey: tabKey)
     }
 
+    private struct StoredRoute: Decodable {
+        let value: IOSRoute?
+        init(from decoder: Decoder) { value = try? IOSRoute(from: decoder) }
+    }
+
     static func loadPath(for tab: IOSTab) -> [IOSRoute] {
         let key: String = switch tab {
         case .home: homePathKey
@@ -79,14 +84,19 @@ private enum IOSNavigationPersistence {
         case .events: eventsPathKey
         }
         guard let data = UserDefaults.standard.data(forKey: key),
-              let decoded = try? JSONDecoder().decode([IOSRoute].self, from: data) else {
+              let decoded = try? JSONDecoder().decode([StoredRoute].self, from: data) else {
             return []
         }
         // A previous window's namespace cannot be a source in this one.
-        return decoded.map { route in
-            if case .cardDocument(let id, _) = route { return .document(id) }
-            return route
+        var path: [IOSRoute] = []
+        for element in decoded {
+            // Unknown (e.g. newer app version) or malformed route: keep each
+            // valid ancestor, never silently reparent the remainder.
+            guard let route = element.value else { break }
+            if case .cardDocument(let id, _) = route { path.append(.document(id)) }
+            else { path.append(route) }
         }
+        return path
     }
 
     static func savePath(_ path: [IOSRoute], for tab: IOSTab) {
@@ -127,6 +137,7 @@ struct IOSRootShellView: View {
     @Environment(\.colorScheme) private var systemColorScheme
     @Bindable var store: WorkspaceStore
 
+    @State private var navigationPrepared = false
     @State private var selectedTab: IOSTab = IOSNavigationPersistence.loadTab()
     @State private var homePath: [IOSRoute] = IOSNavigationPersistence.loadPath(for: .home)
     @State private var classesPath: [IOSRoute] = IOSNavigationPersistence.loadPath(for: .classes)
@@ -261,20 +272,20 @@ struct IOSRootShellView: View {
     }
 
     private func sanitizePersistedPaths() {
-        let validDocIds = Set(store.documents.filter { !$0.isTrashed }.map(\.id))
-        let validFolderIds = Set(store.folders.map(\.id))
         func sanitize(_ path: [IOSRoute]) -> [IOSRoute] {
-            path.filter { route in
+            // Do not reparent a child of a missing/deleted route onto the root.
+            Array(path.prefix { route in
                 switch route {
                 case .document(let id), .cardDocument(let id, _):
-                    return validDocIds.contains(id)
+                    guard let doc = store.document(for: id) else { return false }
+                    return !doc.isTrashed && !doc.isHiddenPreferencesDocument
                 case .allDocs(let folderId, _, _, _):
-                    if let folderId { return validFolderIds.contains(folderId) }
+                    if let folderId { return store.folders.contains { $0.id == folderId } }
                     return true
                 default:
                     return true
                 }
-            }
+            })
         }
         homePath = sanitize(homePath)
         classesPath = sanitize(classesPath)
@@ -284,11 +295,32 @@ struct IOSRootShellView: View {
     }
 
     var body: some View {
-        shellWithSyncObservers
-            .modifier(RoweAchievementUnlockNotice(store: store, enabled: !showOnboarding) {
-                selectedTab = .home
-                if homePath.last != .achievements { homePath.append(.achievements) }
-            })
+        if navigationPrepared {
+            shellWithSyncObservers
+                .modifier(RoweAchievementUnlockNotice(store: store, enabled: !showOnboarding) {
+                    selectedTab = .home
+                    if homePath.last != .achievements { homePath.append(.achievements) }
+                })
+        } else {
+            // No NavigationStack observes temporary paths and writes them back over
+            // restored ones. Validate against the *loaded* local workspace first.
+            RoweWorkspaceLaunchSurface(store: store)
+                .onAppear {
+                    let originalTab = selectedTab
+                    let oldPaths = [homePath, classesPath, pinboardPath, calendarPath, eventsPath]
+                    sanitizePersistedPaths()
+                    ensureSelectedTabIsVisible()
+                    if originalTab != selectedTab { IOSNavigationPersistence.saveTab(selectedTab) }
+                    let paths = [homePath, classesPath, pinboardPath, calendarPath, eventsPath]
+                    for (index, tab) in IOSTab.allCases.enumerated() where oldPaths[index] != paths[index] {
+                        IOSNavigationPersistence.savePath(paths[index], for: tab)
+                    }
+                    showOnboarding = !store.settings.hasCompletedOnboarding
+                    IOSHaptics.shared.isEnabled = store.settings.enableHaptics
+                    syncStoreDestination(for: selectedTab)
+                    navigationPrepared = true
+                }
+        }
     }
 
     private var shellWithModals: some View {
@@ -364,16 +396,6 @@ struct IOSRootShellView: View {
 
     private var shellWithNavigationObservers: some View {
         shellWithModals
-            .onChange(of: store.hasLoadedFromDisk) { _, loaded in
-                IOSHaptics.shared.isEnabled = store.settings.enableHaptics
-                if loaded {
-                    if !store.settings.hasCompletedOnboarding {
-                        showOnboarding = true
-                    }
-                    sanitizePersistedPaths()
-                    ensureSelectedTabIsVisible()
-                }
-            }
             .onChange(of: store.settings.hideClassesTab) { _, _ in
                 ensureSelectedTabIsVisible()
             }
@@ -390,18 +412,23 @@ struct IOSRootShellView: View {
             }
             .onChange(of: homePath) { _, path in
                 IOSNavigationPersistence.savePath(path, for: .home)
+                if selectedTab == .home { syncStoreDestination(for: selectedTab) }
             }
             .onChange(of: classesPath) { _, path in
                 IOSNavigationPersistence.savePath(path, for: .classes)
+                if selectedTab == .classes { syncStoreDestination(for: selectedTab) }
             }
             .onChange(of: pinboardPath) { _, path in
                 IOSNavigationPersistence.savePath(path, for: .pinboard)
+                if selectedTab == .pinboard { syncStoreDestination(for: selectedTab) }
             }
             .onChange(of: calendarPath) { _, path in
                 IOSNavigationPersistence.savePath(path, for: .calendar)
+                if selectedTab == .calendar { syncStoreDestination(for: selectedTab) }
             }
             .onChange(of: eventsPath) { _, path in
                 IOSNavigationPersistence.savePath(path, for: .events)
+                if selectedTab == .events { syncStoreDestination(for: selectedTab) }
             }
             .onChange(of: store.settings.hasCompletedOnboarding) { _, completed in
                 showOnboarding = !completed
@@ -449,9 +476,6 @@ struct IOSRootShellView: View {
                 if store.isQuickOpenPresented != expanded {
                     store.isQuickOpenPresented = expanded
                 }
-            }
-            .onAppear {
-                handleShellAppear()
             }
     }
 
@@ -976,12 +1000,26 @@ struct IOSRootShellView: View {
     }
 
     private func syncStoreDestination(for tab: IOSTab) {
-        switch tab {
-        case .home: store.navigate(to: .allDocs, recordHistory: false)
-        case .classes: store.navigate(to: .classes, recordHistory: false)
-        case .pinboard: store.navigate(to: .pinboard, recordHistory: false)
-        case .calendar: store.navigate(to: .calendar, recordHistory: false)
-        case .events: store.navigate(to: .calendar, recordHistory: false)
+        let destination: WorkspaceDestination
+        if let route = activePath.last {
+            switch route {
+            case .document(let id), .cardDocument(let id, _): destination = .document(id)
+            case .settings, .achievements: destination = .settings
+            case .connections: destination = .connections
+            case .sharedWithMe: destination = .sharedWithMe
+            case .allDocs(let folder, _, let trash, _):
+                destination = trash ? .trash : folder.map(WorkspaceDestination.folder) ?? .allDocs
+            }
+        } else {
+            switch tab {
+            case .home: destination = .allDocs
+            case .classes: destination = .classes
+            case .pinboard: destination = .pinboard
+            case .calendar, .events: destination = .calendar
+            }
+        }
+        if store.currentDestination != destination {
+            store.navigate(to: destination, recordHistory: false)
         }
     }
 
@@ -1050,17 +1088,7 @@ struct IOSRootShellView: View {
         }
     }
 
-    private func handleShellAppear() {
-        IOSHaptics.shared.isEnabled = store.settings.enableHaptics
-        ensureSelectedTabIsVisible()
-        syncStoreDestination(for: selectedTab)
-        if store.hasLoadedFromDisk {
-            if !store.settings.hasCompletedOnboarding {
-                showOnboarding = true
-            }
-            sanitizePersistedPaths()
-        }
-    }
+
 }
 
 // MARK: - Native UIKit Compact UITabBarController (No Private APIs)

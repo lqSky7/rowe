@@ -58,10 +58,30 @@ public enum WorkspaceDestination: Hashable, Codable, Sendable {
 public struct BrowserTab: Identifiable, Hashable, Codable, Sendable {
     public let id: String
     public var destination: WorkspaceDestination
+    /// Only the source route, not title, contents, unlocked state or a card snapshot.
+    /// Optional for backwards compatibility with already persisted tabs.
+    public var documentReturnDestination: WorkspaceDestination?
 
     public init(id: String = UUID().uuidString, destination: WorkspaceDestination) {
         self.id = id
         self.destination = destination
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, destination, documentReturnDestination
+    }
+
+    /// Window history is disposable navigation metadata, not workspace content.
+    /// A future route or a malformed tab must not make the user's notes unreadable.
+    public init(from decoder: Decoder) throws {
+        guard let c = try? decoder.container(keyedBy: CodingKeys.self) else {
+            self.init(destination: .allDocs)
+            return
+        }
+        let savedID = try? c.decode(String.self, forKey: .id)
+        self.init(id: savedID.flatMap { $0.isEmpty ? nil : $0 } ?? UUID().uuidString,
+                  destination: (try? c.decode(WorkspaceDestination.self, forKey: .destination)) ?? .allDocs)
+        documentReturnDestination = try? c.decodeIfPresent(WorkspaceDestination.self, forKey: .documentReturnDestination)
     }
 }
 
@@ -189,6 +209,7 @@ public final class WorkspaceStore {
     public var activeTabId: String = ""
     public var navigationHistory: [WorkspaceDestination] = []
     public var navigationHistoryIndex: Int = -1
+    @ObservationIgnored private var inactiveTabHistory: [String: ([WorkspaceDestination], Int)] = [:]
 
     public var isLeftSidebarVisible: Bool = true
     public var leftSidebarWidth: Double = 240.0
@@ -247,7 +268,8 @@ public final class WorkspaceStore {
     public var downsyncedAddedDocIds: Set<String> = []
     public var downsyncedPinIds: Set<String> = []
     public var downsyncedHabitIds: Set<String> = []
-    public var hasLoadedFromDisk: Bool = false
+    public private(set) var hasLoadedFromDisk = false
+    public private(set) var workspaceLoadFailed = false
     public var isSyncing: Bool = false
     public var isRealtimeSyncConnected: Bool = false
     public var hasPendingCloudSync: Bool { !dirtyDocumentIds.isEmpty || !pendingRemoteDeleteIds.isEmpty }
@@ -260,7 +282,7 @@ public final class WorkspaceStore {
     private var lastSyncServerTimeMs: Int64 = 0
     private var lastPullETag: String? = nil
     private var inFlightRefreshTask: Task<AuthSession, Error>? = nil
-    private var syncDebounceTask: Task<Void, Never>?
+    @ObservationIgnored private let delayedCloudSync = DelayedCloudSync()
     private var focusSyncDebounceTask: Task<Void, Never>?
     private var sseStreamTask: Task<Void, Never>?
     private var fallbackPollTask: Task<Void, Never>?
@@ -461,6 +483,7 @@ public final class WorkspaceStore {
     private var formulaTasks: [String: Task<Void, Never>] = [:]
     private var lastTableSnapshotByBlockId: [String: TableData] = [:]
     private var persistenceFlushTask: Task<Void, Never>?
+    @ObservationIgnored private var localFlushGeneration: UInt64 = 0
     private var pendingReindexDocIds: Set<String> = []
     @ObservationIgnored private var knownAchievementDocumentIDs: Set<String> = []
 
@@ -522,6 +545,12 @@ public final class WorkspaceStore {
     public var canGoBack: Bool { navigationHistoryIndex > 0 }
     public var canGoForward: Bool { navigationHistoryIndex + 1 < navigationHistory.count }
 
+    public func retryWorkspaceLoad() {
+        guard workspaceLoadFailed, !hasLoadedFromDisk else { return }
+        workspaceLoadFailed = false
+        Task { await bootstrapFromDisk() }
+    }
+
     private func bootstrapFromDisk() async {
         await syncScheduler.setDiagnosticsHandler { [weak self] diag in
             Task { @MainActor in
@@ -533,7 +562,14 @@ public final class WorkspaceStore {
             try await self.pushBackendSyncIfSignedIn()
         })
 
-        if let loaded = await database.load() {
+        let localSnapshot: WorkspaceSnapshot?
+        do {
+            localSnapshot = try await database.loadIfPresent()
+        } catch {
+            workspaceLoadFailed = true
+            return
+        }
+        if let loaded = localSnapshot {
             self.space = loaded.space
             self.folders = loaded.folders
             self.tags = loaded.tags
@@ -575,8 +611,9 @@ public final class WorkspaceStore {
             }
             // Restore exact tabs, active destination, and sidebar visibility from last session
             if let savedTabs = loaded.savedTabs, !savedTabs.isEmpty {
-                let validDocIds = Set(self.documents.filter { !$0.isTrashed }.map(\.id))
+                let validDocIds = Set(self.documents.lazy.filter { !$0.isTrashed && !$0.isHiddenPreferencesDocument }.map(\.id))
                 let validFolderIds = Set(self.folders.map(\.id))
+                var seen = Set<String>()
                 let restoredTabs = savedTabs.map { tab -> BrowserTab in
                     var copy = tab
                     switch tab.destination {
@@ -587,6 +624,11 @@ public final class WorkspaceStore {
                     default:
                         break
                     }
+                    if !seen.insert(copy.id).inserted {
+                        var repaired = BrowserTab(destination: copy.destination)
+                        repaired.documentReturnDestination = copy.documentReturnDestination
+                        return repaired
+                    }
                     return copy
                 }
                 self.tabs = restoredTabs
@@ -596,8 +638,7 @@ public final class WorkspaceStore {
                 } else {
                     self.activeTabId = restoredTabs[0].id
                 }
-                self.navigationHistory = [self.currentDestination]
-                self.navigationHistoryIndex = 0
+                resetNavigationHistory(for: currentDestination)
             }
             if let savedSidebar = loaded.savedLeftSidebarVisible {
                 self.isLeftSidebarVisible = savedSidebar
@@ -657,6 +698,51 @@ public final class WorkspaceStore {
 
     // MARK: - Navigation & Tabs
 
+    private func isRestorable(_ route: WorkspaceDestination) -> Bool {
+        switch route {
+        case .folder(let id): return folders.contains { $0.id == id }
+        case .document(let id):
+            guard let doc = document(for: id) else { return false }
+            return !doc.isTrashed && !doc.isHiddenPreferencesDocument
+        default: return true
+        }
+    }
+
+    private func rememberActiveTabHistory() {
+        inactiveTabHistory[activeTabId] = (navigationHistory, navigationHistoryIndex)
+    }
+
+    private func restoreActiveTabHistory() {
+        if let (history, cursor) = inactiveTabHistory.removeValue(forKey: activeTabId),
+           history.indices.contains(cursor), history[cursor] == currentDestination {
+            navigationHistory = history
+            navigationHistoryIndex = cursor
+        } else {
+            resetNavigationHistory(for: currentDestination)
+        }
+    }
+
+    /// A restored/deep-linked document has no live source tile or Back stack.
+    /// Give it a real library parent without replacing the saved tab or unlocking it.
+    private func resetNavigationHistory(for destination: WorkspaceDestination) {
+        navigationHistory = []
+        if case .document(let id) = destination {
+            let library: WorkspaceDestination
+            let doc = document(for: id)
+            let source = tabs.first { $0.id == activeTabId }?.documentReturnDestination
+            if let source, case .document = source { library = .allDocs }
+            else if let source, isRestorable(source) { library = source }
+            else if doc?.isClassDocument == true { library = .classes }
+            else if doc?.isPinboardItem == true { library = .pinboard }
+            else if let folder = doc?.folderId, folders.contains(where: { $0.id == folder }) {
+                library = .folder(folder)
+            } else { library = .allDocs }
+            navigationHistory.append(library)
+        }
+        navigationHistory.append(destination)
+        navigationHistoryIndex = navigationHistory.count - 1
+    }
+
     public func navigate(to destination: WorkspaceDestination, recordHistory: Bool = true) {
         if case .document(let previousDocId) = currentDestination,
            destination != .document(previousDocId) {
@@ -664,6 +750,12 @@ public final class WorkspaceStore {
         }
 
         if let idx = tabs.firstIndex(where: { $0.id == activeTabId }) {
+            if case .document = destination {
+                if case .document = tabs[idx].destination { /* Keep the original library for nested notes. */ }
+                else { tabs[idx].documentReturnDestination = tabs[idx].destination }
+            } else {
+                tabs[idx].documentReturnDestination = nil
+            }
             tabs[idx].destination = destination
         } else {
             let tab = BrowserTab(destination: destination)
@@ -693,15 +785,37 @@ public final class WorkspaceStore {
     }
 
     public func goBack() {
+        // External callers can replace the current tab/route without recording history.
+        if case .document = currentDestination,
+           !canGoBack || !navigationHistory.indices.contains(navigationHistoryIndex) || navigationHistory[navigationHistoryIndex] != currentDestination {
+            resetNavigationHistory(for: currentDestination)
+        }
         guard canGoBack else { return }
-        navigationHistoryIndex -= 1
-        navigate(to: navigationHistory[navigationHistoryIndex], recordHistory: false)
+        while navigationHistoryIndex > 0 {
+            navigationHistoryIndex -= 1
+            let previous = navigationHistory[navigationHistoryIndex]
+            if isRestorable(previous), previous != currentDestination {
+                navigate(to: previous, recordHistory: false)
+                return
+            }
+        }
+        if case .document = currentDestination {
+            resetNavigationHistory(for: currentDestination)
+            navigationHistoryIndex = 0
+            navigate(to: navigationHistory[0], recordHistory: false)
+        }
     }
 
     public func goForward() {
         guard canGoForward else { return }
-        navigationHistoryIndex += 1
-        navigate(to: navigationHistory[navigationHistoryIndex], recordHistory: false)
+        for index in (navigationHistoryIndex + 1)..<navigationHistory.count {
+            if isRestorable(navigationHistory[index]), navigationHistory[index] != currentDestination {
+                navigationHistoryIndex = index
+                navigate(to: navigationHistory[index], recordHistory: false)
+                return
+            }
+        }
+        navigationHistory.removeSubrange((navigationHistoryIndex + 1)..<navigationHistory.count)
     }
 
     /// Debounced toggle preventing double-fires between AppKit menu equivalents and local key monitors.
@@ -714,24 +828,31 @@ public final class WorkspaceStore {
     }
 
     public func openNewTab(destination: WorkspaceDestination = .allDocs) {
+        rememberActiveTabHistory()
         let tab = BrowserTab(destination: destination)
         tabs.append(tab)
         activeTabId = tab.id
+        resetNavigationHistory(for: destination)
         persistNavigationStateLocally()
     }
 
     public func closeTab(id: String) {
         guard tabs.count > 1, let idx = tabs.firstIndex(where: { $0.id == id }) else { return }
+        inactiveTabHistory.removeValue(forKey: id)
         tabs.remove(at: idx)
         if activeTabId == id {
             activeTabId = tabs[max(0, idx - 1)].id
+            restoreActiveTabHistory()
         }
         persistNavigationStateLocally()
     }
 
     public func switchToTab(index: Int) {
         guard index >= 0, index < tabs.count else { return }
+        guard activeTabId != tabs[index].id else { return }
+        rememberActiveTabHistory()
         activeTabId = tabs[index].id
+        restoreActiveTabHistory()
         persistNavigationStateLocally()
     }
 
@@ -781,6 +902,9 @@ public final class WorkspaceStore {
 
     /// Discards completely blank untitled notes so empty drafts are never saved or synced.
     public func pruneEmptyDocumentIfNeeded(docId: String) {
+        // The native editor may still own the first 140ms of text in an untitled note.
+        // Both navigation and iOS onDisappear can arrive before its debounce timer.
+        flushPendingTextEdit()
         guard let doc = document(for: docId), isDocumentEmpty(doc) else { return }
         dirtyDocumentIds.remove(docId)
         documents.removeAll(where: { $0.id == docId })
@@ -4406,19 +4530,20 @@ public final class WorkspaceStore {
 
     /// Immediately flushes any pending local edits to disk and cloud (called on macOS resign/terminate/popover close).
     public func flushPendingSyncImmediately() {
+        guard hasLoadedFromDisk else { return }
         let snapshot = makeSnapshot()
         Task {
             await database.flushNow(snapshot)
         }
         guard isSignedIn, !dirtyDocumentIds.isEmpty || !pendingRemoteDeleteIds.isEmpty else { return }
-        syncDebounceTask?.cancel()
-        syncDebounceTask = nil
+        delayedCloudSync.cancelPending()
         Task { @MainActor [weak self] in
             await self?.syncWithBackend()
         }
     }
 
     public func handleAppBecameActive() {
+        guard hasLoadedFromDisk else { return }
         rolloverOverduePendingTasksToToday()
         if isSignedIn {
             // Always restart SSE on foreground resume so dead background sockets reconnect immediately.
@@ -4563,11 +4688,8 @@ public final class WorkspaceStore {
         let elapsed = now.timeIntervalSince(firstDirtyAt ?? now)
         let delaySeconds: Double = delayOverride ?? (elapsed >= 2.0 ? 0.15 : 0.35)
 
-        syncDebounceTask?.cancel()
-        syncDebounceTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(delaySeconds * 1_000_000_000))
-            guard !Task.isCancelled, let self else { return }
-            await self.syncWithBackend(forceFullPull: false, pullRequested: false)
+        delayedCloudSync.schedule(afterNanoseconds: UInt64(delaySeconds * 1_000_000_000)) { [weak self] in
+            await self?.syncWithBackend(forceFullPull: false, pullRequested: false)
         }
     }
 
@@ -4585,13 +4707,28 @@ public final class WorkspaceStore {
     }
 
     public func flushPendingPersistenceNow() async {
+        guard hasLoadedFromDisk else { return }
         flushPendingTextEdit()
         persistenceFlushTask?.cancel()
         persistenceFlushTask = nil
         await performCoalescedPersistenceFlush()
     }
 
-    private func performCoalescedPersistenceFlush() async {
+    /// Wait only for local bytes: search indexing, stats and the network must
+    /// not delay quitting. An unread/unavailable workspace is never replaced.
+    public func saveLocallyForQuit() async -> Bool {
+        guard hasLoadedFromDisk else { return true }
+        flushPendingTextEdit()
+        persistenceFlushTask?.cancel()
+        persistenceFlushTask = nil
+        return await performCoalescedPersistenceFlush(includeDerivedWork: false)
+    }
+
+    @discardableResult
+    private func performCoalescedPersistenceFlush(includeDerivedWork: Bool = true) async -> Bool {
+        guard hasLoadedFromDisk else { return false }
+        localFlushGeneration &+= 1
+        let generation = localFlushGeneration
         let docs = self.documents
         let unlockedIds = self.unlockedDocumentIds
         let vaultKey = self.unlockedVaultKey
@@ -4606,12 +4743,15 @@ public final class WorkspaceStore {
             sealedDocs = Self.sealDocumentsForPersistenceOffMain(docs, unlockedIds: unlockedIds, vaultKey: nil)
         }
 
+        // An older suspended flush must not overwrite a newer quit snapshot.
+        guard generation == localFlushGeneration else { return false }
         let snapshot = makeSnapshot(sealedDocuments: sealedDocs)
+        if !includeDerivedWork { return await database.flushConfirmed(snapshot) }
         let idsToReindex = self.pendingReindexDocIds
         self.pendingReindexDocIds.removeAll()
         let docsToReindex = idsToReindex.isEmpty ? [] : docs.filter { idsToReindex.contains($0.id) }
 
-        await database.flushNow(snapshot)
+        let saved = await database.flushConfirmed(snapshot)
         for doc in docsToReindex {
             await searchIndex.indexDocument(doc)
         }
@@ -4619,6 +4759,7 @@ public final class WorkspaceStore {
         if self.stats != updatedStats {
             self.stats = updatedStats
         }
+        return saved
     }
 
     // MARK: - Auth & Backend Sync
@@ -5222,8 +5363,7 @@ public final class WorkspaceStore {
         }
         let syncId = String(UUID().uuidString.prefix(6))
         isSyncing = true
-        syncDebounceTask?.cancel()
-        syncDebounceTask = nil
+        delayedCloudSync.cancelPending()
         defer {
             isSyncing = false
             if needsFollowUpSync {
@@ -5239,6 +5379,9 @@ public final class WorkspaceStore {
         }
 
         do {
+            var cleanNotModified = false
+            let hadDeletes = !pendingRemoteDeleteIds.isEmpty
+            let startingWatermark = lastSyncServerTimeMs
             // Flush any queued permanent deletes before pulling so deleted docs never resurrect.
             if !pendingRemoteDeleteIds.isEmpty {
                 let deviceId = self.deviceId
@@ -5320,6 +5463,7 @@ public final class WorkspaceStore {
                         }
                     }
                 } else {
+                    cleanNotModified = true
                     SyncDiagnosticLogger.shared.log("PULL", "id=\(syncId) 304 Not Modified")
                 }
             } else {
@@ -5484,7 +5628,11 @@ public final class WorkspaceStore {
                        let remoteVault = try? await self.withAuthorizedSession({ sess in
                            try await self.backendClient.getVault(serverURL: sess.serverURL, accessToken: sess.accessToken)
                        }) {
-                        self.vaultEnvelope = remoteVault
+                        guard self.achievementScope == requestedScope else { return }
+                        if self.vaultEnvelope != remoteVault {
+                            self.vaultEnvelope = remoteVault
+                            self.schedulePersistence()
+                        }
                     }
                     if forceFullPull && self.focusBehavior.isEnabled {
                         await self.pullFocusStateFromBackend()
@@ -5517,7 +5665,11 @@ public final class WorkspaceStore {
                 "SYNC",
                 "DONE id=\(syncId) newWatermarkMs=\(lastSyncServerTimeMs) remainingDirty=\(dirtyDocumentIds.count) followUp=\(needsFollowUpSync)"
             )
-            await database.scheduleSave(makeSnapshot())
+            // A clean HTTP 304 only changes the transient status label. It must not
+            // re-seal, serialize and atomically replace the entire workspace file.
+            if !cleanNotModified || hadDeletes || !pendingIds.isEmpty || startingWatermark != lastSyncServerTimeMs {
+                await database.scheduleSave(makeSnapshot())
+            }
         } catch BackendError.unauthorized {
             consecutiveSyncFailures = 0
             lastSyncStatusMessage = "Session expired — please sign in again"
@@ -5531,9 +5683,8 @@ public final class WorkspaceStore {
             } else {
                 lastSyncStatusMessage = "Offline · retrying in \(Int(backoffSecs))s"
             }
-            syncDebounceTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: UInt64(backoffSecs * 1_000_000_000))
-                guard !Task.isCancelled, let self, self.isSignedIn else { return }
+            delayedCloudSync.schedule(afterNanoseconds: UInt64(backoffSecs * 1_000_000_000)) { [weak self] in
+                guard let self, self.isSignedIn else { return }
                 await self.syncWithBackend(forceFullPull: forceFullPull)
             }
         }

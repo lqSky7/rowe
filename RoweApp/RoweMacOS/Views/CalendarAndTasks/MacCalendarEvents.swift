@@ -18,6 +18,7 @@ struct MacCalendarEvents: View {
     let store: WorkspaceStore
     @Binding var showEvents: Bool
     @Environment(\.scenePhase) private var phase
+    @State private var calendarIsVisible = false
     @State private var date = Calendar.current.startOfDay(for: Date())
     @State private var manager = RoweEventKitManager()
 
@@ -33,13 +34,17 @@ struct MacCalendarEvents: View {
             RoweEventsView(store: store, manager: manager, date: $date)
         }
         .onAppear {
-            manager.loadEvents(for: date, force: true)
-            manager.startObserving()
+            calendarIsVisible = true
+            if phase == .active { manager.startObserving(for: date) }
         }
-        .onDisappear { manager.stopObserving() }
+        .onDisappear {
+            calendarIsVisible = false
+            manager.stopObserving()
+        }
         .onChange(of: date) { _, day in manager.loadEvents(for: day) }
         .onChange(of: phase) { _, phase in
-            if phase == .active { manager.loadEvents(for: date, force: true) }
+            if phase == .active, calendarIsVisible { manager.startObserving(for: date) }
+            else { manager.stopObserving() }
         }
     }
 }

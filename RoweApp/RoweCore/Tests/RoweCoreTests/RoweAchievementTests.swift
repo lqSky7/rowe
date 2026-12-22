@@ -76,6 +76,25 @@ final class RoweAchievementTests: XCTestCase {
         XCTAssertNil(ledger.evidence["notes"])
     }
 
+    func testWearEligibilityMatchesTheCatalogAtEveryMilestone() {
+        var ledger = RoweAchievementLedger()
+        for count in 0...30 {
+            if count > 0 {
+                for metric in ["notes", "tasks", "pins", "classes", "habits"] {
+                    ledger.record(metric, identity: String(count), at: stamp, now: stamp)
+                }
+            }
+            for badge in ledger.achievements {
+                var copy = ledger
+                XCTAssertEqual(copy.setWorn(badge.id), badge.isUnlocked, badge.id)
+                XCTAssertEqual(copy.wornAchievementID, badge.isUnlocked ? badge.id : nil)
+            }
+        }
+        for id in ["", "notes.01", "Notes.1", "notes.3", "notes.1.extra", "other.1"] {
+            XCTAssertFalse(ledger.setWorn(id))
+        }
+    }
+
     func testWornSelectionRequiresAwardAndRemovalWinsOverStaleDevice() {
         var a = RoweAchievementLedger()
         XCTAssertFalse(a.setWorn("notes.1"))

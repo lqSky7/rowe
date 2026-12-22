@@ -31,8 +31,10 @@ struct RoweEventsView: View {
     private var month: Int { cal.component(.month, from: date) - 1 }
     private var first: Date { cal.dateInterval(of: .month, for: date)?.start ?? date }
     private var days: [Date] {
-        (0..<(cal.range(of: .day, in: .month, for: date)?.count ?? 0)).compactMap {
-            cal.date(byAdding: .day, value: $0, to: first)
+        let calendar = cal
+        let start = first
+        return (0..<(calendar.range(of: .day, in: .month, for: date)?.count ?? 0)).compactMap {
+            calendar.date(byAdding: .day, value: $0, to: start)
         }
     }
     private var offset: Int { (cal.component(.weekday, from: first) - cal.firstWeekday + 7) % 7 }
@@ -43,9 +45,9 @@ struct RoweEventsView: View {
     }
     private var theme: Color { CalendarPaper.tint(month) }
     private var summary: String {
-        guard manager.hasAccess else { return "\(days.count) days" }
-        let count = Set(days.flatMap { items($0).map(\.id) }).count
-        return "\(days.count) days, \(count) \(count == 1 ? "event" : "events")"
+        let dayCount = cal.range(of: .day, in: .month, for: date)?.count ?? 0
+        guard manager.hasAccess, let count = manager.count(forMonthStarting: first) else { return "\(dayCount) days" }
+        return "\(dayCount) days, \(count) \(count == 1 ? "event" : "events")"
     }
 
     var body: some View {
@@ -79,8 +81,8 @@ struct RoweEventsView: View {
         #if os(iOS)
         .sensoryFeedback(.selection, trigger: month)
         #endif
-        .onChange(of: events) { _, next in
-            if !next.contains(where: { $0.id == expanded }) { expanded = nil }
+        .onChange(of: expanded.map { id in !events.contains { $0.id == id } } ?? false) { _, isMissing in
+            if isMissing { expanded = nil }
         }
     }
 
@@ -157,7 +159,7 @@ struct RoweEventsView: View {
                 if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars") { openURL(url) }
                 #endif
             } else {
-                Task { await manager.requestAccess(thenLoad: date) }
+                Task { await manager.requestAccess() }
             }
         } label: {
             Label(denied ? "Calendar access off · Open Settings" : "Connect Apple Calendar", systemImage: "calendar.badge.plus")

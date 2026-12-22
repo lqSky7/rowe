@@ -324,6 +324,9 @@ public struct RoweIsometricArtwork: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.roweArtworkSuspended) private var artworkSuspended
+    @State private var appeared = false
 
     public init(
         kind: RoweIsometricKind,
@@ -350,7 +353,7 @@ public struct RoweIsometricArtwork: View {
     }
 
     public var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: shouldPause)) { timeline in
+        TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: shouldPause || artworkSuspended || !appeared || scenePhase != .active)) { timeline in
             let elapsed = shouldPause ? 0.85 : timeline.date.timeIntervalSinceReferenceDate
             Canvas { ctx, sz in
                 let dim = min(sz.width, sz.height)
@@ -413,6 +416,8 @@ public struct RoweIsometricArtwork: View {
             }
         }
         .frame(width: size, height: size)
+        .onAppear { appeared = true }
+        .onDisappear { appeared = false }
         .accessibilityHidden(true)
     }
 
@@ -1383,6 +1388,9 @@ public struct RoweIsometricLoader: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.roweArtworkSuspended) private var artworkSuspended
+    @State private var appeared = false
 
     public init(size: CGFloat = 18, tint: Color? = nil) {
         self.size = size
@@ -1390,7 +1398,7 @@ public struct RoweIsometricLoader: View {
     }
 
     public var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: reduceMotion)) { timeline in
+        TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: reduceMotion || artworkSuspended || !appeared || scenePhase != .active)) { timeline in
             let t = reduceMotion ? 0.35 : timeline.date.timeIntervalSinceReferenceDate
             Canvas { ctx, sz in
                 let dim = min(sz.width, sz.height)
@@ -1415,6 +1423,8 @@ public struct RoweIsometricLoader: View {
             }
         }
         .frame(width: size, height: size)
+        .onAppear { appeared = true }
+        .onDisappear { appeared = false }
         .accessibilityLabel("Loading")
     }
 }

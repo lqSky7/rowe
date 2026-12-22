@@ -102,6 +102,7 @@ struct IOSDayCalendarView: View {
     let zoomNamespace: Namespace.ID
     var onOpenSettings: @MainActor () -> Void
 
+    @State private var calendarIsVisible = false
     @State private var timeline = false
     @State private var eventManager = RoweEventKitManager()
     @State private var anchorDate: Date = Calendar.current.startOfDay(for: Date())
@@ -234,23 +235,19 @@ struct IOSDayCalendarView: View {
             }
         }
         .onAppear {
-            eventManager.refreshAuthorizationStatus()
-            if eventManager.hasAccess {
-                eventManager.loadEvents(for: selectedDate, force: true)
-            }
-            eventManager.startObserving()
+            calendarIsVisible = true
+            if scenePhase == .active { eventManager.startObserving(for: selectedDate) }
         }
         .onDisappear {
+            calendarIsVisible = false
             isDatePickerLifted = false
             eventManager.stopObserving()
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active {
-                eventManager.refreshAuthorizationStatus()
-                if eventManager.hasAccess {
-                    eventManager.loadEvents(for: selectedDate, force: true)
-                }
+            if phase == .active, calendarIsVisible {
+                eventManager.startObserving(for: selectedDate)
             } else {
+                eventManager.stopObserving()
                 isDatePickerLifted = false
             }
         }
@@ -352,7 +349,7 @@ struct IOSDayCalendarView: View {
                     }
                 } else {
                     Task {
-                        await eventManager.requestAccess(thenLoad: selectedDate)
+                        await eventManager.requestAccess()
                     }
                 }
             }
