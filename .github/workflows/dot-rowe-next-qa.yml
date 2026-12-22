@@ -1,0 +1,90 @@
+name: Rowe feature and efficiency QA
+on:
+  push:
+    branches: ['dot/rowe-next-qa-114-exclusive-open']
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify exact product tree
+        run: |
+          test "$(git rev-parse HEAD^)" = "4a3e015626257cf1714b0a6455f58a38d8f9f7c9"
+          test "$(git rev-parse HEAD^^{tree})" = "1d277f9336add0fff834b101d5089de32a25da15"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/dot-rowe-next-qa.yml"
+      - name: All Core tests (including offline vault, PIN, receipt, theme and search)
+        env:
+          ROWE_FOCUS_BENCHMARK: '1'
+        working-directory: RoweApp/RoweCore
+        run: swift test
+      - name: Repeat privacy regressions (3 additional runs)
+        working-directory: RoweApp/RoweCore
+        shell: bash
+        run: |
+          set -euo pipefail
+          for i in 1 2 3; do
+            swift test --skip-build --filter 'OfflineDocumentVaultTests|OfflineLockPresentationTests' 2>&1 | tee "$RUNNER_TEMP/privacy-$i.log"
+            grep -E 'Test run with [1-9][0-9]* tests.*passed' "$RUNNER_TEMP/privacy-$i.log"
+          done
+      - name: Mascot parity, voice and strike checks
+        run: |
+          xcrun swiftc -O -parse-as-library RoweApp/RoweShared/Artwork/BloubMascotEngine.swift RoweApp/Tests/bloub_render_frames_test.swift -o "$RUNNER_TEMP/rowe-bloub-test"
+          "$RUNNER_TEMP/rowe-bloub-test"
+          xcrun swiftc -O -parse-as-library RoweApp/RoweShared/Media/RoweVoiceTransport.swift RoweApp/Tests/voice_transport_test.swift -o "$RUNNER_TEMP/rowe-voice-test"
+          "$RUNNER_TEMP/rowe-voice-test"
+          xcrun swiftc -parse-as-library RoweApp/RoweShared/MicroInteractions/RoweTaskStrikeRenderer.swift RoweApp/Tests/task_strike_frames_test.swift -o "$RUNNER_TEMP/rowe-strike-test"
+          "$RUNNER_TEMP/rowe-strike-test"
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Native Mac build and isolated install
+        run: |
+          mkdir -p "$RUNNER_TEMP/Applications"
+          cd RoweApp
+          ./install.sh --install-dir="$RUNNER_TEMP/Applications"
+          codesign --verify --deep --strict "$RUNNER_TEMP/Applications/Rowe.app"
+          find "$RUNNER_TEMP/Applications/Rowe.app/Contents/Resources" -name 'RowePlate*.jpg' | wc -l | grep -E '^ *6$'
+      - name: Native Mac editor geometry/regressions
+        run: bash RoweApp/Tests/run_mac_editor_tests.sh
+      - name: Reduce Motion
+        run: python3 RoweApp/Tests/test_macos_modal_motion.py
+  ios:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash RoweApp/Tests/run_ios_syntax_tests.sh
+      - run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then brew install xcodegen; fi
+          bash scripts/build-ipa.sh release
+      - name: Check original artwork packaged
+        run: unzip -l Rowe-1.0.114-unsigned.ipa | grep -c 'RowePlate.*\.jpg$' | grep -E '^6$'
+  go:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: RoweServer/go.mod
+          cache-dependency-path: RoweServer/go.sum
+      - name: Server tests
+        working-directory: RoweServer
+        run: go test -count=1 ./...
+      - name: Race checks of private deletion, competing writes and rollback
+        working-directory: RoweServer
+        run: go test -race -count=3 -run Offline ./internal/store ./internal/httpapi
