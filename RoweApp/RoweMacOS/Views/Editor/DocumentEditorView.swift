@@ -356,7 +356,7 @@ struct DocumentEditorView: View {
                         .transition(.opacity.combined(with: .scale(scale: 0.985)))
                     }
                 }
-                .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: store.isDocumentUnlocked(document.id))
+                .animation(nil, value: store.isDocumentUnlocked(document.id))
 
                 if !document.isLocked || store.isDocumentUnlocked(document.id) {
                     VStack {
@@ -366,7 +366,7 @@ struct DocumentEditorView: View {
                 }
 
                 // Cursor-anchored, keyboard-navigable Liquid Glass Slash Menu
-                if isSlashMenuOpen {
+                if isSlashMenuOpen && store.isDocumentUnlocked(document.id) {
                     GeometryReader { editorGeo in
                         ZStack(alignment: .topLeading) {
                             Color.clear
@@ -390,15 +390,15 @@ struct DocumentEditorView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background {
-                documentBackdrop
+                if store.isDocumentUnlocked(document.id) { documentBackdrop
                     .clipped()
-                    .allowsHitTesting(false)
+                    .allowsHitTesting(false) } else { Color(nsColor: .textBackgroundColor) }
             }
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
             // Overlay right inspector so opening/closing never resizes or re-lays out large docs
-            if store.isRightInspectorVisible {
+            if store.isRightInspectorVisible && store.isDocumentUnlocked(document.id) {
                 HStack(spacing: 0) {
                     Divider().opacity(0.35)
                     RightInspectorView(
@@ -438,6 +438,14 @@ struct DocumentEditorView: View {
             decodeCustomBackdropIfNeeded()
             installBlockSelectionKeyMonitor()
         }
+        .onChange(of: store.isDocumentUnlocked(document.id)) { _, open in
+            if !open {
+                isSharePopoverOpen = false
+                isSlashMenuOpen = false
+                store.isStyleGalleryPresented = false
+            }
+            decodeCustomBackdropIfNeeded()
+        }
         .onChange(of: document.style.customBackdropBase64) { _, _ in
             decodeCustomBackdropIfNeeded()
         }
@@ -445,19 +453,25 @@ struct DocumentEditorView: View {
     }
 
     private func decodeCustomBackdropIfNeeded() {
-        guard let b64 = document.style.customBackdropBase64, !b64.isEmpty else {
+        guard store.isDocumentUnlocked(document.id), let b64 = document.style.customBackdropBase64, !b64.isEmpty else {
             cachedCustomBackdropImage = nil
             return
         }
         let cacheId = "mac-doc-backdrop-\(document.id)-\(b64.count)-\(b64.prefix(16))"
-        if let cached = PinDecodedImageCache.shared.cachedCGImage(id: cacheId, maxPixel: 1800) {
+        let allowsSharedCache = store.documentAllowsPreview(document.id)
+        if allowsSharedCache, let cached = PinDecodedImageCache.shared.cachedCGImage(id: cacheId, maxPixel: 1800) {
             cachedCustomBackdropImage = NSImage(cgImage: cached, size: NSSize(width: cached.width, height: cached.height))
             return
         }
         Task {
-            let cg = await PinDecodedImageCache.shared.decodeIfNeeded(id: cacheId, base64: b64, maxPixel: 1800)
+            let cg: CGImage?
+            if allowsSharedCache {
+                cg = await PinDecodedImageCache.shared.decodeIfNeeded(id: cacheId, base64: b64, maxPixel: 1800)
+            } else {
+                cg = await PinDecodedImageCache.decodePrivateThumbnail(base64: b64, maxPixel: 1800)
+            }
             await MainActor.run {
-                guard document.style.customBackdropBase64 == b64 else { return }
+                guard store.isDocumentUnlocked(document.id), store.document(for: document.id)?.style.customBackdropBase64 == b64 else { return }
                 cachedCustomBackdropImage = cg.map { NSImage(cgImage: $0, size: NSSize(width: $0.width, height: $0.height)) }
             }
         }
@@ -469,7 +483,7 @@ struct DocumentEditorView: View {
         removeBlockSelectionKeyMonitor()
         blockKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             guard !isSlashMenuOpen, !store.isQuickOpenPresented, store.activeTaskEditor == nil,
-                  store.pinPromptRequest == nil, !store.isLoginSheetPresented else {
+                  store.offlineLockRequest == nil, store.isDocumentUnlocked(document.id), store.pinPromptRequest == nil, !store.isLoginSheetPresented else {
                 return event
             }
             if isTitleFocused && event.keyCode == 125 && event.modifierFlags.intersection([.command, .option, .control]).isEmpty {
@@ -673,7 +687,7 @@ struct DocumentEditorView: View {
                 }
             }
 
-            let ancestors = store.ancestorChain(for: document.id)
+            let ancestors = store.ancestorChain(for: document.id).map(store.cardPresentation(for:))
             if ancestors.count > 1 {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 4) {
@@ -715,6 +729,7 @@ struct DocumentEditorView: View {
 
             lockToggleButton
 
+            if store.documentAllowsPreview(document.id) {
             Button {
                 HapticsManager.shared.tap()
                 isSharePopoverOpen.toggle()
@@ -733,6 +748,7 @@ struct DocumentEditorView: View {
             .roweGlassCapsule(interactive: true)
             .popover(isPresented: $isSharePopoverOpen, arrowEdge: .bottom) {
                 SharePopoverView(store: store, document: document)
+            }
             }
 
             HStack(spacing: 3) {
@@ -803,7 +819,7 @@ struct DocumentEditorView: View {
             Spacer(minLength: 40)
             RoweIsometricEmptyStateView(
                 kind: .vaultLock,
-                title: document.displayTitle,
+                title: "Locked Document",
                 subtitleHeadline: "Locked with zero-knowledge PIN.",
                 message: "End-to-end encrypted on your device. Enter your PIN to unlock.",
                 actionTitle: "Enter PIN to Unlock",

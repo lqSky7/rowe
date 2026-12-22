@@ -6,7 +6,7 @@ struct SharedWithMeView: View {
     @Bindable var store: WorkspaceStore
 
     var body: some View {
-        let count = store.sharedDocuments.count
+        let count = store.sharedDocumentPreviews.count
         VStack(spacing: 0) {
             RowePageHeader(
                 title: "Shared with Me",
@@ -15,7 +15,7 @@ struct SharedWithMeView: View {
                 reduceMotion: macMotionReduced
             )
 
-            if store.sharedDocuments.isEmpty {
+            if store.sharedDocumentPreviews.isEmpty {
                 VStack {
                     Spacer()
                     RoweIsometricEmptyStateView(
@@ -47,7 +47,7 @@ struct SharedWithMeView: View {
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        ForEach(store.sharedDocuments) { item in
+                        ForEach(store.sharedDocumentPreviews) { item in
                             HStack(spacing: 12) {
                                 RoundedRectangle(cornerRadius: 5, style: .continuous)
                                     .fill(Color(hex: "#F4F0E8"))

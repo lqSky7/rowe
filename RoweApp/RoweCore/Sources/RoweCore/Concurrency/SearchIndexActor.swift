@@ -262,6 +262,7 @@ public actor SearchIndexActor {
         for id in added {
             removeOwnedRecords(id)
             removeSharedAliases(id)
+
         }
         clearCache()
     }
@@ -568,7 +569,7 @@ public actor SearchIndexActor {
     // MARK: - Record Builders
 
     private func makeDocumentRecords(_ doc: RoweDocument) -> [IndexedRecord] {
-        if doc.isHiddenPreferencesDocument { return [] }
+        if doc.isHiddenPreferencesDocument || doc.isLocked || doc.encryptedPayload != nil || privacyExcludedIDs.contains(doc.id) { return [] }
         var result: [IndexedRecord] = []
         if doc.isHabitCard, let habit = doc.habitMetadata {
             let todayContent = habit.resolvedContent(for: Date())

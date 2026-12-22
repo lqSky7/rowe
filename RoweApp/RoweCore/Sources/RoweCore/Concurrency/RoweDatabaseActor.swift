@@ -20,6 +20,12 @@ public struct WorkspaceSnapshot: Codable, Sendable {
     public var pendingRemoteDeleteIds: [String]
     public var focusBehavior: FocusBehaviorState
     public var achievementLedgers: [String: RoweAchievementLedger]
+    var privacyGeneration: UInt64 = 0
+    var offlineRecords: [String: OfflineDocumentRecord] = [:]
+    var retiredOfflineIDs: [String: String] = [:]
+    var offlineCleanup: Set<UUID> = []
+    var cloudOwnerByID: [String: String] = [:]
+    var neverCloudIDs: Set<String> = []
     public var savedTabs: [BrowserTab]?
     public var savedActiveTabId: String?
     public var savedLeftSidebarVisible: Bool?
@@ -75,6 +81,7 @@ public struct WorkspaceSnapshot: Codable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, space, folders, tags, sidebarSections, documents, sharedDocuments, connections, settings
         case vaultEnvelope, authSession, serverURL, lastSyncServerTimeMs, lastServerUpdatedAtByDoc, lastServerVersionByDoc, dirtyDocumentIds, pendingRemoteDeleteIds, focusBehavior
+        case cloudOwnerByID, offlineRecords, retiredOfflineIDs, offlineCleanup, privacyGeneration, neverCloudIDs
         case achievementLedgers, savedTabs, savedActiveTabId, savedLeftSidebarVisible
     }
 
@@ -99,6 +106,12 @@ public struct WorkspaceSnapshot: Codable, Sendable {
         pendingRemoteDeleteIds = try c.decodeIfPresent([String].self, forKey: .pendingRemoteDeleteIds) ?? []
         focusBehavior = try c.decodeIfPresent(FocusBehaviorState.self, forKey: .focusBehavior) ?? FocusBehaviorState()
         achievementLedgers = try c.decodeIfPresent([String: RoweAchievementLedger].self, forKey: .achievementLedgers) ?? [:]
+        offlineRecords = try c.decodeIfPresent([String: OfflineDocumentRecord].self, forKey: .offlineRecords) ?? [:]
+        retiredOfflineIDs = try c.decodeIfPresent([String: String].self, forKey: .retiredOfflineIDs) ?? [:]
+        offlineCleanup = try c.decodeIfPresent(Set<UUID>.self, forKey: .offlineCleanup) ?? []
+        privacyGeneration = try c.decodeIfPresent(UInt64.self, forKey: .privacyGeneration) ?? 0
+        cloudOwnerByID = try c.decodeIfPresent([String: String].self, forKey: .cloudOwnerByID) ?? [:]
+        neverCloudIDs = try c.decodeIfPresent(Set<String>.self, forKey: .neverCloudIDs) ?? []
         savedTabs = try? c.decodeIfPresent([BrowserTab].self, forKey: .savedTabs)
         savedActiveTabId = try? c.decodeIfPresent(String.self, forKey: .savedActiveTabId)
         savedLeftSidebarVisible = try? c.decodeIfPresent(Bool.self, forKey: .savedLeftSidebarVisible)
@@ -107,6 +120,26 @@ public struct WorkspaceSnapshot: Codable, Sendable {
 
 /// Actor-isolated persistence layer using atomic file replacement and coalesced background writes.
 public actor RoweDatabaseActor {
+    nonisolated let offlineFiles: OfflineDocumentFiles
+    private var durablePrivacyGeneration: UInt64 = 0
+    private var durableRevisions: Set<UUID> = []
+    private var durablePrivateIDs: Set<String> = []
+    private var durableRetiredIDs: Set<String> = []
+    private var cleanedRetirements: Set<UUID> = []
+    private func discardRevisions(_ revisions: Set<UUID>) {
+        for revision in revisions.subtracting(cleanedRetirements) {
+            do {
+                try offlineFiles.remove(revision)
+                cleanedRetirements.insert(revision)
+            } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
+                cleanedRetirements.insert(revision)
+            } catch {
+                // Future saves retry only failed unlinks, not every successful retirement.
+            }
+        }
+    }
+    func hasCommittedOfflineRevision(_ revision: UUID) -> Bool { durableRevisions.contains(revision) }
+    private var initializedRevisions: Set<UUID> = []
     private let fileURL: URL
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
@@ -124,6 +157,7 @@ public actor RoweDatabaseActor {
             baseDir = appSupport.appendingPathComponent("Rowe", isDirectory: true)
         }
         try? FileManager.default.createDirectory(at: baseDir, withIntermediateDirectories: true)
+        self.offlineFiles = OfflineDocumentFiles(directory: baseDir.appendingPathComponent("PrivateDeviceVault", isDirectory: true))
         self.fileURL = baseDir.appendingPathComponent("workspace.json")
 
         nonisolated(unsafe) let encFmt = ISO8601DateFormatter()
@@ -167,10 +201,30 @@ public actor RoweDatabaseActor {
             return nil
         }
         lastEncodedWorkspaceBytes = Int64(data.count)
-        return try decoder.decode(WorkspaceSnapshot.self, from: data)
+        let loaded = try decoder.decode(WorkspaceSnapshot.self, from: data)
+        durablePrivacyGeneration = loaded.privacyGeneration
+        durableRevisions = Set(loaded.offlineRecords.values.map(\.revision))
+        durableRetiredIDs = Set(loaded.retiredOfflineIDs.keys)
+        durablePrivateIDs = Set(loaded.offlineRecords.keys).union(durableRetiredIDs)
+        discardRevisions(loaded.offlineCleanup.subtracting(durableRevisions))
+        return loaded
+    }
+
+    func stageOfflineRecord(_ record: OfflineDocumentRecord) throws {
+        try offlineFiles.install(record)
+    }
+
+    func verifyDurableOfflineRecord(id: String, owner: String, revision: UUID) throws {
+        let snap = try decoder.decode(WorkspaceSnapshot.self, from: Data(contentsOf: fileURL))
+        guard let record = snap.offlineRecords[id], record.owner == owner,
+              record.revision == revision, record.status == .pendingCloudRemoval,
+              !snap.documents.contains(where: { $0.id == id }) else { throw OfflineLockError.notDurable }
+        _ = try offlineFiles.read(record)
     }
 
     public func scheduleSave(_ snapshot: WorkspaceSnapshot, debounceNanoseconds: UInt64 = 250_000_000) {
+        guard snapshot.privacyGeneration >= durablePrivacyGeneration,
+              snapshot.privacyGeneration >= (latestPendingSnapshot?.privacyGeneration ?? 0) else { return }
         latestPendingSnapshot = snapshot
         pendingSaveTask?.cancel()
         pendingSaveTask = Task {
@@ -191,6 +245,8 @@ public actor RoweDatabaseActor {
     /// Unlike ordinary background saves, a graceful quit must know whether the
     /// atomic write succeeded before it can tell AppKit to exit.
     func flushConfirmed(_ snapshot: WorkspaceSnapshot) -> Bool {
+        guard snapshot.privacyGeneration >= durablePrivacyGeneration,
+              snapshot.privacyGeneration >= (latestPendingSnapshot?.privacyGeneration ?? 0) else { return false }
         pendingSaveTask?.cancel()
         pendingSaveTask = nil
         latestPendingSnapshot = nil
@@ -200,9 +256,28 @@ public actor RoweDatabaseActor {
     @discardableResult
     private func writeAtomic(_ snapshot: WorkspaceSnapshot) -> Bool {
         do {
+            let retired = Set(snapshot.retiredOfflineIDs.keys)
+            let privateIDs = Set(snapshot.offlineRecords.keys).union(retired)
+            // Privacy is monotonic, even when two asynchronous callers reserve the same generation.
+            guard snapshot.privacyGeneration >= durablePrivacyGeneration,
+                  durablePrivateIDs.isSubset(of: privateIDs), durableRetiredIDs.isSubset(of: retired),
+                  Set(snapshot.offlineRecords.keys).isDisjoint(with: retired),
+                  privateIDs.isEmpty || !snapshot.documents.contains(where: { privateIDs.contains($0.id) }) else { return false }
+            for record in snapshot.offlineRecords.values where record.staged != nil && !initializedRevisions.contains(record.revision) {
+                try offlineFiles.install(record)
+                initializedRevisions.insert(record.revision)
+            }
             let data = try encoder.encode(snapshot)
             lastEncodedWorkspaceBytes = Int64(data.count)
             try data.write(to: fileURL, options: .atomic)
+            durablePrivacyGeneration = snapshot.privacyGeneration
+            durablePrivateIDs = privateIDs
+            durableRetiredIDs = retired
+            let revisions = Set(snapshot.offlineRecords.values.map(\.revision))
+            discardRevisions(durableRevisions.union(snapshot.offlineCleanup).subtracting(revisions))
+            cleanedRetirements.formIntersection(snapshot.offlineCleanup)
+            durableRevisions = revisions
+            initializedRevisions.formIntersection(revisions)
             return true
         } catch {
             // Preserve previous intact snapshot on disk if encoding or disk write fails.

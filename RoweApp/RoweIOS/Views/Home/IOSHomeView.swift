@@ -55,7 +55,7 @@ struct IOSHomeView: View {
     }
 
     var body: some View {
-        let visible = store.visibleDocuments
+        let visible = store.documentCards
         let trashedIds = Set(visible.lazy.filter(\.isTrashed).map(\.id))
         let summary: (unfiltered: [RoweDocument], trashed: [RoweDocument], folderDocCounts: [String: Int]) = {
             var unfiltered: [RoweDocument] = []
@@ -619,7 +619,7 @@ struct IOSHomeView: View {
                         }
                         .matchedTransitionSource(id: "row-connections", in: zoomNamespace)
                         Divider().opacity(0.25).padding(.leading, 50)
-                        homeRow(icon: "person.2.wave.2", title: "Shared with Me", count: store.sharedDocuments.count) {
+                        homeRow(icon: "person.2.wave.2", title: "Shared with Me", count: store.sharedDocumentPreviews.count) {
                             onOpenShared()
                         }
                         .matchedTransitionSource(id: "row-shared", in: zoomNamespace)
@@ -728,6 +728,11 @@ struct IOSHomeView: View {
 
     @ViewBuilder
     private func documentContextMenu(_ doc: RoweDocument) -> some View {
+        if store.offlineLockStatus(for: doc.id) != nil {
+            Button("Open", systemImage: "doc") { onOpenDoc(doc.id) }
+            Button(store.unlockedDocumentIds.contains(doc.id) ? "Re-lock" : "Unlock", systemImage: "lock") { store.requestToggleLock(for: doc.id) }
+            RoweOfflineLockMenuItem(store: store, id: doc.id)
+        } else {
         Section {
             Button("Open", systemImage: "arrow.right.circle.fill") {
                 IOSHaptics.shared.tap()
@@ -743,6 +748,7 @@ struct IOSHomeView: View {
                     store.toggleStarDocument(docId: doc.id)
                 }
             }
+            RoweOfflineLockMenuItem(store: store, id: doc.id)
             Button(doc.isLocked ? "Unlock / Re-lock" : "Lock with PIN", systemImage: doc.isLocked ? "lock.open" : "lock") {
                 IOSHaptics.shared.tap()
                 store.requestToggleLock(for: doc.id)
@@ -781,6 +787,7 @@ struct IOSHomeView: View {
                     store.moveDocumentToTrash(docId: doc.id)
                 }
             }
+        }
         }
     }
 

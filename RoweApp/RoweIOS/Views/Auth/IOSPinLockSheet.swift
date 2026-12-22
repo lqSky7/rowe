@@ -112,7 +112,11 @@ struct IOSPinLockSheet: View {
         }
         .coordinateSpace(name: "pinWaveSpace")
         .onAppear {
-            if let len = store.vaultEnvelope?.pinLength, len == 4 || len == 6 {
+            let targetLength: Int? = {
+                if case .unlockDocument(let id) = request, let length = store.offlinePinLength(for: id) { return length }
+                return store.vaultEnvelope?.pinLength
+            }()
+            if let len = targetLength, len == 4 || len == 6 {
                 pinLength = len
             }
         }
@@ -318,11 +322,26 @@ struct IOSPinLockSheet: View {
             }
 
         case .unlockDocument(let docId):
-            do {
-                try store.verifyPinAndUnlock(docId: docId, pin: pin)
-                succeedAndClose()
-            } catch {
-                fail("Incorrect PIN")
+            guard !isProcessing else { return }
+            let generation = store.voiceOwnerGeneration
+            isProcessing = true
+            Task { @MainActor in
+                do {
+                    try await store.verifyPinAndUnlockForPresentation(docId: docId, pin: pin)
+                    guard generation == store.voiceOwnerGeneration, store.pinPromptRequest?.id == request.id else { return }
+                    succeedAndClose()
+                } catch {
+                    guard generation == store.voiceOwnerGeneration, store.pinPromptRequest?.id == request.id else { return }
+                    isProcessing = false
+                    if let until = store.pinLockoutUntil, until > Date() {
+                        let secs = max(1, Int(ceil(until.timeIntervalSinceNow)))
+                        fail("Too many attempts · wait \(secs)s")
+                    } else if case NoteCryptoError.invalidPin = error {
+                        fail("Incorrect PIN")
+                    } else {
+                        fail("Couldn’t open the document. Try again.")
+                    }
+                }
             }
 
         case .changePin:

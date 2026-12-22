@@ -319,6 +319,11 @@ struct CraftWindowShell: View {
                     .transition(.opacity)
                 }
             }
+            .sheet(item: $store.offlineLockRequest) { req in
+                RoweOfflineLockSheet(store: store, request: req) { id in
+                    if store.currentDestination == .document(id) { store.navigate(to: .allDocs) }
+                }
+            }
             .overlayPreferenceValue(MacFlightAnchors.self) { anchors in
                 if store.activeTaskEditor != nil || taskFlightCoordinator.needsGeometry {
                     GeometryReader { proxy in
@@ -435,6 +440,7 @@ struct CraftWindowShell: View {
             store.handleAppBecameActive()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            store.sealOfflineDocumentsForPrivacy()
             store.flushPendingSyncImmediately()
         }
         .onDisappear {
@@ -479,7 +485,7 @@ struct CraftWindowShell: View {
     @ViewBuilder
     private var leftSidebarContent: some View {
         if case .document(let docId) = store.currentDestination,
-           let doc = store.document(for: docId) {
+           let doc = store.document(for: docId), store.isDocumentUnlocked(docId) {
             MacDocumentSidebarPager(page: $sidebarPage, reduceMotion: shellReducedMotion) {
                 WorkspaceSidebarView(store: store, flightCoordinator: taskFlightCoordinator)
             } document: {
@@ -526,7 +532,7 @@ struct CraftWindowShell: View {
             if let doc = store.document(for: docId) {
                 DocumentEditorView(
                     store: store,
-                    document: doc,
+                    document: store.editorPresentation(for: doc),
                     inspectorTab: $inspectorTab,
                     documentSidebarTab: $documentSidebarTab,
                     scrollTargetBlockId: $scrollTargetBlockId

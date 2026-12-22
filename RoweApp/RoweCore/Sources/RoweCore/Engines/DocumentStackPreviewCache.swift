@@ -62,6 +62,8 @@ public actor DocumentStackPreviewCache {
     private nonisolated let storage = Storage()
     public init() {}
 
+    public func invalidateForDocumentPrivacy() { storage.entries.removeAllObjects() }
+
     public nonisolated func cached(_ key: Key) -> Preview? {
         guard !key.locked else { return nil }
         return storage.entries.object(forKey: Lookup(key))?.preview

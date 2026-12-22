@@ -27,7 +27,7 @@ struct WorkspaceSidebarView: View {
     }
 
     private var activeVisibleDocs: [RoweDocument] {
-        store.visibleDocuments.filter { !$0.isTrashed && !$0.isClassDocument && !$0.isSubdocument }
+        store.documentCards.filter { !$0.isTrashed && !$0.isClassDocument && !$0.isSubdocument }
     }
 
     var body: some View {
@@ -182,6 +182,7 @@ struct WorkspaceSidebarView: View {
                                     return true
                                 }
                                 .contextMenu {
+                                    RoweOfflineLockMenuItem(store: store, id: doc.id)
                                     Button("Open in New Tab") { store.openNewTab(destination: .document(doc.id)) }
                                     Button("Unpin from Starred") {
                                         HapticsManager.shared.toggle()

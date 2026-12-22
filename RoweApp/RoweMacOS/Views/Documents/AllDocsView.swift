@@ -96,7 +96,7 @@ struct AllDocsView: View {
     }
 
     private var filteredDocuments: [RoweDocument] {
-        var list = store.visibleDocuments.filter {
+        var list = store.documentCards.filter {
             $0.isTrashed == isTrashMode && (isTrashMode || (!$0.isClassDocument && !$0.isSubdocument))
         }
         if let folderId {
@@ -1051,7 +1051,11 @@ struct AllDocsView: View {
         let targetIds: Set<String> = selectedDocIds.contains(doc.id) ? selectedDocIds : [doc.id]
         let isBatch = targetIds.count > 1
 
-        if isTrashMode {
+        if store.offlineLockStatus(for: doc.id) != nil {
+            Button("Open", systemImage: "doc") { store.navigate(to: .document(doc.id)) }
+            Button(store.unlockedDocumentIds.contains(doc.id) ? "Re-lock" : "Unlock", systemImage: "lock") { store.requestToggleLock(for: doc.id) }
+            RoweOfflineLockMenuItem(store: store, id: doc.id)
+        } else if isTrashMode {
             Button(isBatch ? "Restore \(targetIds.count) Documents" : "Restore Document") {
                 HapticsManager.shared.tap()
                 store.restoreDocuments(docIds: targetIds)
@@ -1083,6 +1087,7 @@ struct AllDocsView: View {
             }
 
             if !isBatch {
+                RoweOfflineLockMenuItem(store: store, id: doc.id)
                 Button(doc.isLocked ? "Unlock / Re-lock Note" : "Lock with PIN") {
                     HapticsManager.shared.tap()
                     store.requestToggleLock(for: doc.id)

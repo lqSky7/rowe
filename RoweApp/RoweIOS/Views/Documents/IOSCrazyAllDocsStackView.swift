@@ -11,7 +11,7 @@ private extension EnvironmentValues {
         set { self[StackPhotoOwner.self] = newValue }
     }
 }
-private let stackPreviewCache = DocumentStackPreviewCache()
+let stackPreviewCache = DocumentStackPreviewCache()
 
 private struct StackPreviewReader<Content: View>: View {
     let doc: RoweDocument
@@ -152,7 +152,7 @@ struct IOSCrazyAllDocsStackView: View {
     @State private var focusedDocId: String? = nil
     @State private var pinchingDocId: String? = nil
     @State private var pinchProgress: CGFloat = 0
-    @State private var dynamicIslandSplit: (title: String, progress: CGFloat, tintHex: String)? = nil
+    @State private var dynamicIslandSplit: (documentID: String, progress: CGFloat, tintHex: String)? = nil
     @State private var lastFocusHapticId: String? = nil
     @State private var isPinchingToOverview: Bool = false
     @State private var pinchToOverviewLastProgress: CGFloat = 0
@@ -219,7 +219,7 @@ struct IOSCrazyAllDocsStackView: View {
                 // Dynamic Island split mini-pill fragments when the top card scrolls beneath the notch
                 if let split = dynamicIslandSplit, split.progress > 0.04, activeZoomProgress < 0.25 {
                     dynamicIslandSplitOverlay(
-                        title: split.title,
+                        title: docs.first(where: { $0.id == split.documentID }).map { store.cardPresentation(for: $0).displayTitle } ?? "Locked Document",
                         progress: split.progress,
                         tintHex: split.tintHex
                     )
@@ -451,11 +451,11 @@ struct IOSCrazyAllDocsStackView: View {
             guard activeZoomDocId == nil, !isPinchingToOverview, accordionSpread >= 0.99 else { return }
             if minY < 14 && minY > -54 {
                 let p = min(max((14 - minY) / 42, 0), 1)
-                if let current = dynamicIslandSplit, current.title == doc.displayTitle, abs(current.progress - p) < 0.06 {
+                if let current = dynamicIslandSplit, current.documentID == doc.id, abs(current.progress - p) < 0.06 {
                     return
                 }
-                dynamicIslandSplit = (doc.displayTitle, p, auraHex)
-            } else if dynamicIslandSplit?.title == doc.displayTitle && (minY >= 14 || minY <= -54) {
+                dynamicIslandSplit = (doc.id, p, auraHex)
+            } else if dynamicIslandSplit?.documentID == doc.id && (minY >= 14 || minY <= -54) {
                 dynamicIslandSplit = nil
             }
         }
@@ -521,7 +521,11 @@ struct IOSCrazyAllDocsStackView: View {
                 }
         )
         .contextMenu {
-            if isTrashMode {
+            if store.offlineLockStatus(for: doc.id) != nil {
+            Button("Open", systemImage: "doc") { onOpenDoc(doc.id) }
+            Button(store.unlockedDocumentIds.contains(doc.id) ? "Re-lock" : "Unlock", systemImage: "lock") { store.requestToggleLock(for: doc.id) }
+            RoweOfflineLockMenuItem(store: store, id: doc.id)
+        } else if isTrashMode {
                 Button("Restore Document", systemImage: "arrow.uturn.backward") {
                     IOSHaptics.shared.tap()
                     store.restoreDocument(docId: doc.id)
@@ -555,6 +559,7 @@ struct IOSCrazyAllDocsStackView: View {
                     store.moveDocumentToTrash(docId: doc.id)
                 }
             } else {
+                RoweOfflineLockMenuItem(store: store, id: doc.id)
                 Button("Open", systemImage: "doc.text") {
                     onOpenDoc(doc.id)
                 }
@@ -1252,7 +1257,7 @@ struct IOSCrazyHomeSectionsStackView: View {
         case .allDocs: return allDocs.count
         case .folder(let folder): return allDocs.filter { $0.folderId == folder.id }.count
         case .connections: return store.connections.count
-        case .shared: return store.sharedDocuments.count
+        case .shared: return store.sharedDocumentPreviews.count
         case .trash: return trashedDocs.count
         }
     }
@@ -1314,7 +1319,7 @@ struct IOSCrazyHomeSectionsStackView: View {
             count: count,
             previewDocs: previewDocs,
             connections: store.connections,
-            sharedDocs: store.sharedDocuments,
+            sharedDocs: store.sharedDocumentPreviews,
             zoomProgress: isZoomTarget ? zoom : 0,
             isDark: isDark
         )

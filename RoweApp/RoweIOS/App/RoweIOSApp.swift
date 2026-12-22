@@ -5,6 +5,7 @@ import RoweCore
 struct RoweIOSApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @State private var store = WorkspaceStore()
+    @State private var concealInactiveDocument = false
 
     var body: some Scene {
         WindowGroup {
@@ -28,14 +29,23 @@ struct RoweIOSApp: App {
                             IOSFocusManager.shared.stopScreenTimeMonitoring()
                         }
                     }
+                    .overlay {
+                        if concealInactiveDocument && scenePhase != .active {
+                            Color(uiColor: .systemBackground).ignoresSafeArea()
+                                .overlay { Image(systemName: "lock.fill").accessibilityLabel("Locked Document") }
+                        }
+                    }
                     .onChange(of: scenePhase) { _, phase in
                         switch phase {
                         case .active:
+                            concealInactiveDocument = false
                             store.handleAppBecameActive()
                             if store.focusBehavior.isEnabled {
                                 IOSFocusManager.shared.importSharedDeviceActivityEvents()
                             }
                         case .background, .inactive:
+                            if !store.unlockedDocumentIds.isEmpty { concealInactiveDocument = true }
+                            store.sealOfflineDocumentsForPrivacy()
                             Task { @MainActor in
                                 await store.flushPendingPersistenceNow()
                             }

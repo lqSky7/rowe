@@ -38,7 +38,20 @@ final class IOSLiveActivitySyncManager {
         runProtectedBackgroundSync(store: store, taskTitle: lastSyncedTaskTitle)
     }
 
+    private var previewGeneration: UInt64 = 0
+
+    func invalidateDocumentPreviews() async {
+        previewGeneration &+= 1
+        lastSyncedTaskTitle = "Calendar Tasks"
+        let old = Activity<RoweSyncActivityAttributes>.activities
+        activeActivityId = nil
+        for activity in old {
+            await activity.end(nil, dismissalPolicy: .immediate)
+        }
+    }
+
     private func runProtectedBackgroundSync(store: WorkspaceStore, taskTitle: String) {
+        let generation = previewGeneration
         var bgTaskId: UIBackgroundTaskIdentifier = .invalid
         bgTaskId = UIApplication.shared.beginBackgroundTask(withName: "RoweTaskSync") {
             if bgTaskId != .invalid {
@@ -50,10 +63,10 @@ final class IOSLiveActivitySyncManager {
         Task { @MainActor in
             await store.syncWithBackend(forceFullPull: false, pullRequested: false)
             let succeeded = !store.hasPendingCloudSync
-            self.finishActivity(
+            if generation == previewGeneration { self.finishActivity(
                 phase: succeeded ? .synced : .offline,
                 taskTitle: taskTitle
-            )
+            ) }
             if bgTaskId != .invalid {
                 UIApplication.shared.endBackgroundTask(bgTaskId)
                 bgTaskId = .invalid
