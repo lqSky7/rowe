@@ -522,10 +522,30 @@ public struct FocusBehaviorState: Codable, Hashable, Sendable {
         self.updatedAt = updatedAt
     }
 
+    /// Keep the retained order and accept each new source ID once. The caller persists
+    /// once for the whole import; a replay must not dirty or sync an unchanged state.
+    @discardableResult
+    mutating func ingestIntervals(_ incoming: [UsageInterval], now: Date) -> Bool {
+        guard !incoming.isEmpty else { return false }
+        let cutoff = now.addingTimeInterval(-45 * 86400)
+        var known = Set(intervals.lazy.filter { $0.endUTC >= cutoff }.map(\.id))
+        let additions = incoming.filter {
+            $0.durationSeconds >= 5 && $0.endUTC >= cutoff && known.insert($0.id).inserted
+        }
+        let needsPrune = intervals.contains { $0.endUTC < cutoff }
+        guard needsPrune || !additions.isEmpty else { return false }
+        if needsPrune { intervals.removeAll { $0.endUTC < cutoff } }
+        intervals.append(contentsOf: additions)
+        updatedAt = now
+        return true
+    }
+
     /// Merges remote cross-device focus state cleanly (union of intervals, latest receptivity & leases).
     public mutating func merge(with remote: FocusBehaviorState) {
         // Union usage intervals by ID, keeping rolling 45-day window
-        var byId = Dictionary(uniqueKeysWithValues: intervals.map { ($0.id, $0) })
+        var byId = Dictionary(intervals.map { ($0.id, $0) }, uniquingKeysWith: { lhs, rhs in
+            lhs.endUTC >= rhs.endUTC ? lhs : rhs
+        })
         for item in remote.intervals {
             if let existing = byId[item.id] {
                 if item.endUTC > existing.endUTC { byId[item.id] = item }

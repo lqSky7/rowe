@@ -49,8 +49,10 @@ public final class IOSFocusManager: NSObject, UNUserNotificationCenterDelegate {
 
     public var activitySelection: FamilyActivitySelection = FamilyActivitySelection() {
         didSet {
-            persistSelection()
-            if screenTimeStatus == .approved {
+            // Persist the whole picker value even if only metadata changed. The
+            // DeviceActivity schedule depends solely on these three token sets.
+            if !isRestoringSelection { persistSelection() }
+            if store != nil && screenTimeStatus == .approved && !Self.sameTargets(activitySelection, oldValue) {
                 startScreenTimeMonitoring()
             }
         }
@@ -59,6 +61,14 @@ public final class IOSFocusManager: NSObject, UNUserNotificationCenterDelegate {
     @ObservationIgnored private weak var store: WorkspaceStore?
     @ObservationIgnored private var pendingSuggestionsById: [String: FocusSuggestion] = [:]
     @ObservationIgnored private let activityCenter = DeviceActivityCenter()
+
+    @ObservationIgnored private var isRestoringSelection = false
+    @ObservationIgnored private var registeredSelection: FamilyActivitySelection?
+
+    private static func sameTargets(_ a: FamilyActivitySelection, _ b: FamilyActivitySelection) -> Bool {
+        a.applicationTokens == b.applicationTokens && a.categoryTokens == b.categoryTokens
+            && a.webDomainTokens == b.webDomainTokens
+    }
 
     private override init() {
         super.init()
@@ -85,7 +95,7 @@ public final class IOSFocusManager: NSObject, UNUserNotificationCenterDelegate {
         center.delegate = self
         registerNotificationCategories()
         refreshScreenTimeStatus()
-        syncQuickTaskCacheForExtension()
+        if !isScreenTimeAuthorized { syncQuickTaskCacheForExtension() }
         Task {
             await refreshNotificationStatus()
             importSharedDeviceActivityEvents()
@@ -141,12 +151,14 @@ public final class IOSFocusManager: NSObject, UNUserNotificationCenterDelegate {
 
     public func startScreenTimeMonitoring() {
         guard screenTimeStatus == .approved else { return }
-        guard store?.focusBehavior.isEnabled ?? true else {
+        guard store?.focusBehavior.isEnabled == true else {
             stopScreenTimeMonitoring()
             return
         }
 
         syncQuickTaskCacheForExtension()
+        if let registeredSelection, Self.sameTargets(registeredSelection, activitySelection),
+           activityCenter.activities.contains(.roweDailyFocus) { return }
 
         let schedule = DeviceActivitySchedule(
             intervalStart: DateComponents(hour: 0, minute: 0),
@@ -182,10 +194,18 @@ public final class IOSFocusManager: NSObject, UNUserNotificationCenterDelegate {
         }
 
         activityCenter.stopMonitoring([.roweDailyFocus])
-        try? activityCenter.startMonitoring(.roweDailyFocus, during: schedule, events: events)
+        registeredSelection = nil
+        do {
+            try activityCenter.startMonitoring(.roweDailyFocus, during: schedule, events: events)
+            registeredSelection = activitySelection
+        } catch {
+            // Leave unregistered so an authorization or settings retry can recover.
+        }
     }
 
     public func stopScreenTimeMonitoring() {
+        registeredSelection = nil
+        guard activityCenter.activities.contains(.roweDailyFocus) else { return }
         activityCenter.stopMonitoring([.roweDailyFocus])
     }
 
@@ -193,12 +213,13 @@ public final class IOSFocusManager: NSObject, UNUserNotificationCenterDelegate {
     /// `RoweDeviceActivityMonitor` can include it in zero-blocking background banners.
     public func syncQuickTaskCacheForExtension() {
         guard let store, let defaults = UserDefaults(suiteName: Self.appGroupSuite) else { return }
-        defaults.set(store.deviceId, forKey: Self.cachedDeviceIdKey)
-        if let top = store.unlockedNudgeCandidateTasks().first {
-            defaults.set(top.title, forKey: Self.cachedTopTaskKey)
-        } else {
-            defaults.removeObject(forKey: Self.cachedTopTaskKey)
+        if defaults.string(forKey: Self.cachedDeviceIdKey) != store.deviceId {
+            defaults.set(store.deviceId, forKey: Self.cachedDeviceIdKey)
         }
+        let title = store.firstUnlockedNudgeCandidateTask()?.title
+        guard defaults.string(forKey: Self.cachedTopTaskKey) != title else { return }
+        if let title { defaults.set(title, forKey: Self.cachedTopTaskKey) }
+        else { defaults.removeObject(forKey: Self.cachedTopTaskKey) }
     }
 
     /// Imports threshold intervals recorded by `RoweDeviceActivityMonitor` into `WorkspaceStore`
@@ -211,9 +232,7 @@ public final class IOSFocusManager: NSObject, UNUserNotificationCenterDelegate {
               !queued.isEmpty else {
             return
         }
-        for interval in queued {
-            store.recordFocusInterval(interval)
-        }
+        store.recordFocusIntervals(queued)
         defaults.removeObject(forKey: Self.pendingDeviceActivityKey)
     }
 
@@ -229,6 +248,8 @@ public final class IOSFocusManager: NSObject, UNUserNotificationCenterDelegate {
         guard let defaults = UserDefaults(suiteName: Self.appGroupSuite),
               let data = defaults.data(forKey: Self.selectionKey),
               let decoded = try? JSONDecoder().decode(FamilyActivitySelection.self, from: data) else { return }
+        isRestoringSelection = true
+        defer { isRestoringSelection = false }
         activitySelection = decoded
     }
 

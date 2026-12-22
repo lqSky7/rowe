@@ -116,6 +116,10 @@ func (h *SyncHandler) Push(w http.ResponseWriter, r *http.Request) {
 	toSave := make([]model.SyncDocument, 0, len(req.Documents))
 	for i := range req.Documents {
 		doc := req.Documents[i]
+		if doc.OfflinePurged {
+			writeError(w, http.StatusBadRequest, "offlinePurged is server-managed")
+			return
+		}
 		if doc.ID == "" {
 			writeError(w, http.StatusBadRequest, "every document must have an id")
 			return
@@ -194,7 +198,7 @@ func (h *SyncHandler) Push(w http.ResponseWriter, r *http.Request) {
 func (h *SyncHandler) GetDocument(w http.ResponseWriter, r *http.Request) {
 	userID := middleware.UserIDFromContext(r.Context())
 	docID := r.PathValue("id")
-	doc, err := h.store.GetDocument(r.Context(), userID, docID)
+	doc, err := h.store.GetSyncDocument(r.Context(), userID, docID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "document not found")
@@ -226,6 +230,10 @@ func (h *SyncHandler) DeleteDocument(w http.ResponseWriter, r *http.Request) {
 	userID := middleware.UserIDFromContext(r.Context())
 	docID := r.PathValue("id")
 	if err := h.store.DeleteDocument(r.Context(), userID, docID); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "document not found")
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "could not delete document")
 		return
 	}

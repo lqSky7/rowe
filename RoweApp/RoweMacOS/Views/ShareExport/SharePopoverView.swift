@@ -11,7 +11,9 @@ enum SharePopoverTab: String, CaseIterable {
 }
 
 struct SharePopoverView: View {
+    @Environment(\.colorScheme) private var colorScheme
     @Bindable var store: WorkspaceStore
+    private var displayStyle: DocumentStyle { document.style.resolved(forDarkAppearance: colorScheme == .dark) }
     let document: RoweDocument
 
     @State private var selectedTab: SharePopoverTab = .share
@@ -113,13 +115,13 @@ struct SharePopoverView: View {
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
 
-            let previewInk = Color(hex: document.style.safeTextColorHex ?? "#1F2225")
+            let previewInk = displayStyle.safeTextColorHex.map(Color.init(hex:)) ?? Color.primary
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(Color.primary.opacity(0.06))
                 .frame(height: 180)
                 .overlay {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(document.style.documentColorHex.map(Color.init(hex:)) ?? Color.white)
+                        .fill(displayStyle.documentColorHex.map(Color.init(hex:)) ?? Color(nsColor: .textBackgroundColor))
                         .padding(16)
                         .overlay(alignment: .topLeading) {
                             VStack(alignment: .leading, spacing: 6) {

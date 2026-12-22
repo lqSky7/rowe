@@ -38,9 +38,13 @@ enum MacScreenTimeReader {
         var db: OpaquePointer?
         guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nil) == SQLITE_OK,
               let db else {
+            if let db { sqlite3_close(db) }
             return []
         }
         defer { sqlite3_close(db) }
+        // Cancellation must also interrupt the initial ORDER BY before the first
+        // row is available, not merely stop the subsequent classification loop.
+        sqlite3_progress_handler(db, 4096, { _ in Task.isCancelled ? 1 : 0 }, nil)
 
         let cutoffUnix = Date().addingTimeInterval(-Double(daysBack) * 86400.0).timeIntervalSince1970
         let cutoffCoreData = cutoffUnix - coreDataEpochOffset
@@ -53,7 +57,7 @@ enum MacScreenTimeReader {
               AND ZSTARTDATE >= ?
               AND ZENDDATE > ZSTARTDATE
               AND ZVALUESTRING IS NOT NULL
-            ORDER BY ZSTARTDATE ASC
+            ORDER BY ZSTARTDATE DESC, Z_PK DESC
             LIMIT 12000;
             """
 
@@ -67,7 +71,7 @@ enum MacScreenTimeReader {
         let lowerAllow = Set(allowlistedDomains.map { $0.lowercased() })
         var results: [UsageInterval] = []
 
-        while sqlite3_step(stmt) == SQLITE_ROW {
+        while !Task.isCancelled, sqlite3_step(stmt) == SQLITE_ROW {
             let pk = sqlite3_column_int64(stmt, 0)
             guard let streamC = sqlite3_column_text(stmt, 1),
                   let valC = sqlite3_column_text(stmt, 2) else { continue }
@@ -114,7 +118,7 @@ enum MacScreenTimeReader {
             results.append(interval)
         }
 
-        return results
+        return results.reversed() // Chronological within the newest bounded window.
     }
 }
 
@@ -128,7 +132,7 @@ enum MacScreenTimeReader {
 public final class MacFocusTracker {
     public static let shared = MacFocusTracker()
 
-    public private(set) var hasScreenTimeAccess: Bool = MacScreenTimeReader.canReadScreenTimeDatabase
+    public private(set) var hasScreenTimeAccess = false
     public private(set) var lastImportedSessionCount: Int = 0
     public private(set) var lastImportDate: Date? = nil
 
@@ -139,19 +143,41 @@ public final class MacFocusTracker {
     @ObservationIgnored private var lastNudgedBundleId: String?
     @ObservationIgnored private var lastNudgedAt: Date = .distantPast
 
+    private struct ImportScope: Equatable, Sendable {
+        let ownerGeneration: UInt64
+        let device: String
+        let allowlist: Set<String>
+        let customTargets: [String]
+
+        @MainActor init(_ store: WorkspaceStore) {
+            ownerGeneration = store.voiceOwnerGeneration
+            device = store.deviceId
+            allowlist = Set(store.focusBehavior.allowlistedDomains)
+            customTargets = store.focusBehavior.customDistractionTargets
+        }
+    }
+
+    @ObservationIgnored private var importTask: Task<Void, Never>?
+    @ObservationIgnored private var importGeneration: UInt64 = 0
+    @ObservationIgnored private var activeScope: ImportScope?
+    @ObservationIgnored private var activeDays = 0
+    @ObservationIgnored private var completedScope: ImportScope?
+    @ObservationIgnored private var completedDays = 0
+
     private init() {
         // Observers are attached only when Focus Patterns (Beta) is explicitly enabled via start(with:).
     }
 
     public func start(with store: WorkspaceStore) {
+        if self.store !== store { stop() }
         self.store = store
         guard store.focusBehavior.isEnabled else {
             stop()
             return
         }
-        refreshScreenTimeStatus(importIfAvailable: true)
         guard !isRunning else { return }
         isRunning = true
+        refreshScreenTimeStatus(importIfAvailable: true)
 
         if activeObserver == nil {
             activeObserver = NotificationCenter.default.addObserver(
@@ -179,6 +205,9 @@ public final class MacFocusTracker {
     }
 
     public func stop() {
+        cancelImport()
+        completedScope = nil
+        completedDays = 0
         let wsCenter = NSWorkspace.shared.notificationCenter
         for obs in workspaceObservers {
             wsCenter.removeObserver(obs)
@@ -194,8 +223,9 @@ public final class MacFocusTracker {
     public func refreshScreenTimeStatus(importIfAvailable: Bool = false) {
         let readable = MacScreenTimeReader.canReadScreenTimeDatabase
         hasScreenTimeAccess = readable
+        if !readable { cancelImport(); completedScope = nil }
         if readable && importIfAvailable {
-            importScreenTimeHistory()
+            scheduleImport(daysBack: 30, force: false)
         }
     }
 
@@ -214,39 +244,52 @@ public final class MacFocusTracker {
 
     /// Reads the last 30 days of Apple Screen Time history and merges any new sessions into `WorkspaceStore`.
     public func importScreenTimeHistory(daysBack: Int = 30) {
-        guard let store else { return }
-        guard MacScreenTimeReader.canReadScreenTimeDatabase else {
-            hasScreenTimeAccess = false
-            return
-        }
-        hasScreenTimeAccess = true
+        guard store?.focusBehavior.isEnabled == true else { return }
+        refreshScreenTimeStatus()
+        if hasScreenTimeAccess { scheduleImport(daysBack: daysBack, force: true) }
+    }
 
-        let deviceId = store.deviceId
-        let allowlist = Set(store.focusBehavior.allowlistedDomains)
-        let customTargets = store.focusBehavior.customDistractionTargets
+    private func cancelImport() {
+        importGeneration &+= 1
+        importTask?.cancel()
+        importTask = nil
+        activeScope = nil
+        activeDays = 0
+    }
 
-        Task.detached(priority: .utility) {
+    private func scheduleImport(daysBack: Int, force: Bool) {
+        guard isRunning, let store, store.focusBehavior.isEnabled else { return }
+        let scope = ImportScope(store)
+        if activeScope == scope, activeDays >= daysBack { return }
+        if !force, completedScope == scope, completedDays >= daysBack,
+           let lastImportDate, Date().timeIntervalSince(lastImportDate) < 300 { return }
+
+        // A larger window or changed owner/target configuration supersedes the old request.
+        cancelImport()
+        let generation = importGeneration
+        activeScope = scope
+        activeDays = daysBack
+        importTask = Task.detached(priority: .utility) { [weak self] in
             let imported = MacScreenTimeReader.readHistoricalIntervals(
-                daysBack: daysBack,
-                deviceId: deviceId,
-                allowlistedDomains: allowlist,
-                customTargets: customTargets
+                daysBack: daysBack, deviceId: scope.device,
+                allowlistedDomains: scope.allowlist, customTargets: scope.customTargets
             )
-            await MainActor.run { [weak self] in
-                guard let self, let store = self.store else { return }
-                let existingIds = Set(store.focusBehavior.intervals.map(\.id))
-                var added = 0
-                for interval in imported where !existingIds.contains(interval.id) {
-                    store.recordFocusInterval(interval)
-                    added += 1
-                }
-                self.lastImportedSessionCount = imported.count
-                self.lastImportDate = Date()
-                if added > 0 {
-                    // Already persisted via recordFocusInterval
-                }
-            }
+            guard !Task.isCancelled else { return }
+            await self?.finishImport(imported, generation: generation, scope: scope, days: daysBack)
         }
+    }
+
+    private func finishImport(_ intervals: [UsageInterval], generation: UInt64, scope: ImportScope, days: Int) {
+        guard generation == importGeneration else { return }
+        activeScope = nil
+        activeDays = 0
+        importTask = nil
+        guard let store, store.focusBehavior.isEnabled, scope == ImportScope(store) else { return }
+        store.recordFocusIntervals(intervals)
+        completedScope = scope
+        completedDays = days
+        lastImportedSessionCount = intervals.count
+        lastImportDate = Date()
     }
 
     private func handleAppActivated(_ frontApp: NSRunningApplication?) {
@@ -258,9 +301,7 @@ public final class MacFocusTracker {
         }
 
         // Refresh latest Screen Time history silently on app switch (throttled to every 5 mins)
-        if hasScreenTimeAccess, Date().timeIntervalSince(lastImportDate ?? .distantPast) > 300 {
-            importScreenTimeHistory(daysBack: 7)
-        }
+        if hasScreenTimeAccess { scheduleImport(daysBack: 7, force: false) }
 
         let allowlist = Set(store.focusBehavior.allowlistedDomains.map { $0.lowercased() })
         let appLower = app.localizedName?.lowercased() ?? ""

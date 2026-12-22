@@ -29,6 +29,19 @@ public struct FormulaEngine: Sendable {
     public init() {}
 
     public func evaluate(table: TableData) -> [[EvaluatedTableCell]] {
+        evaluate(table: table, isCancelled: { false }) ?? []
+    }
+
+    /// The editor uses structured cancellation; non-UI callers retain synchronous semantics.
+    public func evaluateVisible(table: TableData) async -> [[EvaluatedTableCell]]? {
+        await withTaskGroup(of: [[EvaluatedTableCell]]?.self) { group in
+            group.addTask { self.evaluate(table: table, isCancelled: { Task.isCancelled }) }
+            return await group.next() ?? nil
+        }
+    }
+
+    func evaluate(table: TableData, isCancelled: () -> Bool) -> [[EvaluatedTableCell]]? {
+        guard !isCancelled() else { return nil }
         let rowCount = table.cells.count
         let colCount = table.cells.first?.count ?? 0
         guard rowCount > 0, colCount > 0 else { return [] }
@@ -40,6 +53,7 @@ public struct FormulaEngine: Sendable {
         )
 
         for r in 0..<rowCount {
+            guard !isCancelled() else { return nil }
             for c in 0..<colCount {
                 let coord = CellCoord(row: r, col: c)
                 var visiting = Set<CellCoord>()

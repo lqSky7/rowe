@@ -628,10 +628,11 @@ struct IOSCrazyAllDocsStackView: View {
     }
 
     private func ambientHex(for doc: RoweDocument) -> String {
-        if let firstBackdrop = doc.style.backdropColorsHex.first, !firstBackdrop.isEmpty {
+        let swatch = doc.style.resolved(forDarkAppearance: isDark)
+        if let firstBackdrop = swatch.backdropColorsHex.first, !firstBackdrop.isEmpty {
             return firstBackdrop
         }
-        if let docColor = doc.style.documentColorHex,
+        if let docColor = swatch.documentColorHex,
            docColor.lowercased() != "#ffffff",
            docColor.lowercased() != "#000000" {
             return docColor

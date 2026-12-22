@@ -22,12 +22,14 @@ struct IOSStyleGallerySheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @Bindable var store: WorkspaceStore
+    private var displayStyle: DocumentStyle { document.style.resolved(forDarkAppearance: colorScheme == .dark) }
     let document: RoweDocument
     @Binding var preferredHeight: CGFloat
     @Binding var selectedDetent: PresentationDetent
 
     @State private var page: IOSStyleSheetPage = .hub
     @State private var isNavigatingForward: Bool = true
+    @State private var editionShelf: EditionShelf = .all
     @State private var styleSearch: String = ""
     @State private var backdropEffectFaded: Bool = false
     @State private var customColor: Color = .accentColor
@@ -72,7 +74,7 @@ struct IOSStyleGallerySheet: View {
         case .hub: 478
         case .textColor: 276
         case .paper: 360
-        case .font: 316
+        case .font: 478
         case .separators: 492
         case .backdrop:
             (document.style.customBackdropBase64 != nil || document.style.coverImageName != nil) ? 482 : 428
@@ -125,7 +127,7 @@ struct IOSStyleGallerySheet: View {
                         .id(IOSStyleSheetPage.styles)
                         .transition(contentTransition)
                 case .font:
-                    fontPickerView
+                    ScrollView { fontPickerView }
                         .id(IOSStyleSheetPage.font)
                         .transition(contentTransition)
                 case .textColor:
@@ -207,12 +209,12 @@ struct IOSStyleGallerySheet: View {
     // MARK: - 1. Main Style Hub (Expressive, Distinct, Tactile Preview Tiles)
 
     private var hubGridView: some View {
-        let activeTextInk: Color = document.style.safeTextColorHex.map(Color.init(hex:)) ?? .primary
-        let activePaperColor: Color = document.style.documentColorHex.map(Color.init(hex:))
+        let activeTextInk: Color = displayStyle.safeTextColorHex.map(Color.init(hex:)) ?? .primary
+        let activePaperColor: Color = displayStyle.documentColorHex.map(Color.init(hex:))
             ?? (colorScheme == .dark ? Color(hex: "#262830") : Color(hex: "#FAF6EE"))
         let activeBackdropColors: [Color] = {
             if !document.style.backdropColorsHex.isEmpty {
-                let mapped = document.style.backdropColorsHex.map(Color.init(hex:))
+                let mapped = displayStyle.backdropColorsHex.map(Color.init(hex:))
                 return mapped.count >= 2 ? mapped : [mapped[0], mapped[0].opacity(0.65)]
             }
             return [Color(hex: "#F5CBA7"), Color(hex: "#C5B4FF")]
@@ -433,7 +435,7 @@ struct IOSStyleGallerySheet: View {
                             Text("Styles")
                                 .font(.system(size: 15, weight: .semibold))
                                 .foregroundStyle(.primary)
-                            Text(ThemePreset.builtInPresets.first(where: { $0.id == document.style.themeId })?.name ?? "Original")
+                            Text(ThemePreset.named(document.style.themeId)?.name ?? "Custom")
                                 .font(.system(size: 12.5))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
@@ -653,7 +655,7 @@ struct IOSStyleGallerySheet: View {
 
     private var styleGalleryView: some View {
         let presets = ThemePreset.builtInPresets.filter {
-            styleSearch.isEmpty || $0.name.localizedCaseInsensitiveContains(styleSearch)
+            editionShelf.includes($0) && (styleSearch.isEmpty || $0.name.localizedCaseInsensitiveContains(styleSearch))
         }
         return VStack(spacing: 12) {
             subviewHeader("Style Gallery", showReset: false) {}
@@ -679,9 +681,15 @@ struct IOSStyleGallerySheet: View {
             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.08)))
             .padding(.horizontal, 18)
 
+            Picker("Theme collection", selection: $editionShelf) {
+                ForEach(EditionShelf.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 18)
+
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("ROWE STYLES")
+                    Text(presets.isEmpty ? "NO MATCHING STYLES" : "ROWE STYLES · \(presets.count)")
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 18)
@@ -689,26 +697,30 @@ struct IOSStyleGallerySheet: View {
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 16) {
                         ForEach(presets) { preset in
                             let selected = document.style.themeId == preset.id
+                            let swatch = preset.style.resolved(forDarkAppearance: colorScheme == .dark)
                             Button {
                                 IOSHaptics.shared.tap()
                                 store.updateDocumentStyle(docId: document.id) { $0 = preset.style }
                             } label: {
                                 VStack(alignment: .leading, spacing: 6) {
                                     ZStack {
-                                        if let cover = preset.style.coverImageName {
+                                        if let cover = swatch.coverImageName {
                                             IOSCoverArtwork(artworkName: cover)
+                                        } else if !swatch.backdropColorsHex.isEmpty {
+                                            LinearGradient(colors: swatch.backdropColorsHex.map(Color.init(hex:)), startPoint: .topLeading, endPoint: .bottomTrailing)
                                         } else {
                                             Color(uiColor: .secondarySystemBackground)
                                         }
 
                                         RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                            .fill(preset.style.documentColorHex.map(Color.init(hex:)) ?? Color(uiColor: .systemBackground))
+                                            .fill(swatch.documentColorHex.map(Color.init(hex:)) ?? Color(uiColor: .systemBackground))
                                             .frame(width: 82, height: 108)
+                                            .overlay { RowePaperPatternOverlay(pattern: swatch.paperPattern, inkColor: swatch.safeTextColorHex.map(Color.init(hex:)) ?? .primary, spacing: 7) }
                                             .shadow(color: .black.opacity(0.18), radius: 6, y: 3)
                                             .overlay(alignment: .topLeading) {
                                                 Text(preset.name)
-                                                    .font(.system(size: 11, weight: .bold))
-                                                    .foregroundStyle(preset.style.safeTextColorHex.map(Color.init(hex:)) ?? .primary)
+                                                    .font(IOSTheme.specimenFont(swatch.fontFamily, size: 11, weight: .bold))
+                                                    .foregroundStyle(swatch.safeTextColorHex.map(Color.init(hex:)) ?? .primary)
                                                     .padding(8)
                                             }
                                     }
@@ -809,8 +821,8 @@ struct IOSStyleGallerySheet: View {
     }
 
     private var paperPickerView: some View {
-        let previewPaper: Color = document.style.documentColorHex.map(Color.init(hex:)) ?? Color(uiColor: .secondarySystemBackground)
-        let previewInk: Color = document.style.safeTextColorHex.map(Color.init(hex:)) ?? .primary
+        let previewPaper: Color = displayStyle.documentColorHex.map(Color.init(hex:)) ?? Color(uiColor: .secondarySystemBackground)
+        let previewInk: Color = displayStyle.safeTextColorHex.map(Color.init(hex:)) ?? .primary
 
         return VStack(alignment: .leading, spacing: 14) {
             subviewHeader("Paper & Pattern", showReset: true) {

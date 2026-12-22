@@ -763,8 +763,9 @@ struct IOSAllDocsView: View {
     }
 
     private func gridCard(_ doc: RoweDocument, in docs: [RoweDocument], height: CGFloat) -> some View {
-        let surface = doc.style.documentColorHex.map(Color.init(hex:)) ?? (colorScheme == .dark ? Color(hex: "#1E1F24") : .white)
-        let ink = doc.style.textColorHex.map(Color.init(hex:)) ?? (colorScheme == .dark ? Color(hex: "#F2F3F5") : Color(hex: "#1C1E22"))
+        let swatch = doc.style.resolved(forDarkAppearance: colorScheme == .dark)
+        let surface = swatch.documentColorHex.map(Color.init(hex:)) ?? (colorScheme == .dark ? Color(hex: "#1E1F24") : .white)
+        let ink = swatch.safeTextColorHex.map(Color.init(hex:)) ?? (colorScheme == .dark ? Color(hex: "#F2F3F5") : Color(hex: "#1C1E22"))
         let isPicked = selectedIds.contains(doc.id)
         let isDropTarget = dropTargetDocId == doc.id
         let subCount = isTrashMode ? 0 : store.subdocumentCount(for: doc.id)
@@ -790,7 +791,7 @@ struct IOSAllDocsView: View {
                                     .foregroundStyle(.yellow)
                             }
                             Text(doc.displayTitle)
-                                .font(.system(size: 16, weight: .bold))
+                                .font(IOSTheme.specimenFont(doc.style.fontFamily, size: 16, weight: .bold))
                                 .foregroundStyle(ink)
                                 .lineLimit(2)
                         }

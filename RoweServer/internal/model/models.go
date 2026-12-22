@@ -42,17 +42,18 @@ type VaultKeyEnvelope struct {
 // When IsLocked is true, PayloadJSON MUST be empty and EncryptedPayload holds
 // opaque client-encrypted AES-256-GCM ciphertext so nobody with DB access can read it.
 type SyncDocument struct {
-	ID               string    `json:"id"`
-	UserID           string    `json:"userId,omitempty"`
-	SpaceID          string    `json:"spaceId"`
-	FolderID         string    `json:"folderId,omitempty"`
-	Title            string    `json:"title"`
-	IsLocked         bool      `json:"isLocked"`
-	PayloadJSON      string    `json:"payloadJson,omitempty"`
-	EncryptedPayload string    `json:"encryptedPayload,omitempty"`
+	ID               string     `json:"id"`
+	UserID           string     `json:"userId,omitempty"`
+	SpaceID          string     `json:"spaceId"`
+	FolderID         string     `json:"folderId,omitempty"`
+	Title            string     `json:"title"`
+	IsLocked         bool       `json:"isLocked"`
+	PayloadJSON      string     `json:"payloadJson,omitempty"`
+	EncryptedPayload string     `json:"encryptedPayload,omitempty"`
 	IsStarred        bool       `json:"isStarred"`
 	IsTrashed        bool       `json:"isTrashed"`
 	Version          int64      `json:"version"`
+	OfflinePurged    bool       `json:"offlinePurged,omitempty"`
 	BaseVersion      int64      `json:"baseVersion,omitempty"`
 	UpdatedAt        time.Time  `json:"updatedAt"`
 	DeletedAt        *time.Time `json:"deletedAt,omitempty"`
@@ -76,13 +77,13 @@ type SyncFolder struct {
 type Connection struct {
 	ID                string     `json:"id"`
 	UserID            string     `json:"userId,omitempty"`
-	Kind              string     `json:"kind"`              // "MCP" | "API"
+	Kind              string     `json:"kind"` // "MCP" | "API"
 	Name              string     `json:"name"`
-	EndpointURL       string     `json:"endpointURL"`       // Computed external URL for the client
-	DocumentScope     string     `json:"documentScope"`     // "All Documents" | "Tasks Only" | "Selected Folders"
+	EndpointURL       string     `json:"endpointURL"`   // Computed external URL for the client
+	DocumentScope     string     `json:"documentScope"` // "All Documents" | "Tasks Only" | "Selected Folders"
 	SelectedFolderIDs []string   `json:"selectedFolderIds,omitempty"`
-	Permission        string     `json:"permission"`        // "Read Only" | "Read and Write"
-	AccessMode        string     `json:"accessMode"`        // "Public" | "Token Required" | "OAuth (Sign-In Required)"
+	Permission        string     `json:"permission"` // "Read Only" | "Read and Write"
+	AccessMode        string     `json:"accessMode"` // "Public" | "Token Required" | "OAuth (Sign-In Required)"
 	EndpointSlug      string     `json:"endpointSlug,omitempty"`
 	TokenPrefix       string     `json:"tokenPrefix,omitempty"`
 	SecretHash        string     `json:"-"`

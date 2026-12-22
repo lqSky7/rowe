@@ -145,7 +145,7 @@ public struct BlockCaretRequest: Equatable, Sendable {
 public final class WorkspaceStore {
     public var space: Space
     public var folders: [Folder] {
-        didSet { _foldersVersion &+= 1 }
+        didSet { _foldersVersion &+= 1; searchMetadataDirty = true }
     }
     @ObservationIgnored private var _foldersVersion: UInt64 = 0
     @ObservationIgnored private var _cachedSortedFolders: (version: UInt64, value: [Folder])? = nil
@@ -159,7 +159,7 @@ public final class WorkspaceStore {
         _cachedSortedFolders = (ver, sorted)
         return sorted
     }
-    public var tags: [TagItem]
+    public var tags: [TagItem] { didSet { searchMetadataDirty = true } }
     public var sidebarSections: [SidebarSectionState]
     public var documents: [RoweDocument] {
         didSet { _documentsVersion &+= 1 }
@@ -201,8 +201,8 @@ public final class WorkspaceStore {
         guard let idx = documentIndex(for: id) else { return nil }
         return documents[idx]
     }
-    public var sharedDocuments: [SharedDocumentItem]
-    public var connections: [ConnectionItem]
+    public var sharedDocuments: [SharedDocumentItem] { didSet { searchMetadataDirty = true } }
+    public var connections: [ConnectionItem] { didSet { searchMetadataDirty = true } }
     public var settings: AppSettings
 
     public var tabs: [BrowserTab] = []
@@ -462,7 +462,6 @@ public final class WorkspaceStore {
     public var contextualSearchResponse: ContextualSearchResponse = ContextualSearchResponse()
     public var searchIndexStats: SearchIndexStats = SearchIndexStats()
     public var inDocumentMatches: [InDocumentMatch] = []
-    public var evaluatedTables: [String: [[EvaluatedTableCell]]] = [:]
 
     /// In-memory one-time secret tokens returned by RoweServer when creating or rotating
     /// a `Token Required` connection (never persisted to SQLite in plaintext).
@@ -475,13 +474,10 @@ public final class WorkspaceStore {
     private let syncScheduler: SyncSchedulerActor
     private let exportService: ExportServiceActor
     private let backendClient = RoweBackendClient()
-    private let formulaEngine = FormulaEngine()
     private let pinIntelligence = PinIntelligenceActor()
     private var linkPreviewAttemptedPinIds: Set<String> = []
     private var linkPreviewBackfillInFlight: Bool = false
     private var docUndoStacks: [String: UndoCoordinator<EditorUndoSnapshot>] = [:]
-    private var formulaTasks: [String: Task<Void, Never>] = [:]
-    private var lastTableSnapshotByBlockId: [String: TableData] = [:]
     private var persistenceFlushTask: Task<Void, Never>?
     @ObservationIgnored private var localFlushGeneration: UInt64 = 0
     private var pendingReindexDocIds: Set<String> = []
@@ -648,15 +644,10 @@ public final class WorkspaceStore {
         }
 
         let docs = self.documents
-        let folders = self.folders
-        let tags = self.tags
-        let connections = self.connections
-        let sharedDocs = self.sharedDocuments
         let cacheLimit = self.settings.searchCacheLimit
         let signedIn = self.isSignedIn
         let avatarB64 = self.space.avatarImageBase64
 
-        recomputeAllTables()
         knownAchievementDocumentIDs = Set(docs.map(\.id))
         self.hasLoadedFromDisk = true
         // Seed once when upgrading this workspace, never on account switch. No historical toasts.
@@ -680,17 +671,9 @@ public final class WorkspaceStore {
             guard let self else { return }
             async let statsResult = self.database.computeStats(for: docs, isSignedIn: signedIn, avatarBase64: avatarB64)
             await self.searchIndex.setCacheLimit(cacheLimit)
-            await self.searchIndex.rebuildFullIndex(
-                documents: docs,
-                folders: folders,
-                tags: tags,
-                connections: connections,
-                sharedDocuments: sharedDocs
-            )
-            let idxStats = await self.searchIndex.currentStats()
+            await self.refreshFullSearchIndex()
             let computedStats = await statsResult
             await MainActor.run {
-                self.searchIndexStats = idxStats
                 self.stats = computedStats
             }
         }
@@ -769,7 +752,6 @@ public final class WorkspaceStore {
             if documents[docIdx].isClassDocument {
                 ensureDailyClassPageIfNeeded(docId: docId)
             }
-            recomputeTables(in: documents[docIdx])
         }
 
         if recordHistory {
@@ -909,7 +891,7 @@ public final class WorkspaceStore {
         dirtyDocumentIds.remove(docId)
         documents.removeAll(where: { $0.id == docId })
         schedulePersistence()
-        rebuildSearchIndex()
+        scheduleSearchRefresh(for: [docId])
     }
 
     @discardableResult
@@ -1424,7 +1406,7 @@ public final class WorkspaceStore {
             navigate(to: .allDocs)
         }
         schedulePersistence()
-        rebuildSearchIndex()
+        scheduleSearchRefresh(for: idSet)
         if authSession != nil {
             Task {
                 for id in allIds {
@@ -1578,7 +1560,7 @@ public final class WorkspaceStore {
             navigate(to: .allDocs)
         }
         schedulePersistence(debounceMs: 80)
-        rebuildSearchIndex()
+        scheduleSearchRefresh(for: docIds)
         if authSession != nil {
             Task {
                 for id in docIds {
@@ -1709,7 +1691,6 @@ public final class WorkspaceStore {
     public func mutateBlocks(
         in docId: String,
         coalesceUndo: Bool = false,
-        recomputeTables shouldRecomputeTables: Bool = true,
         _ transform: (inout [Block]) -> Void
     ) {
         if !isFlushingPendingText {
@@ -1737,9 +1718,6 @@ public final class WorkspaceStore {
             activeBlockId = fresh.id
         }
         documents[idx].updatedAt = max(Date(), documents[idx].updatedAt.addingTimeInterval(0.005))
-        if shouldRecomputeTables {
-            recomputeTables(in: documents[idx])
-        }
         persistAndReindex(documents[idx])
     }
 
@@ -1782,7 +1760,6 @@ public final class WorkspaceStore {
         } else {
             editorSelectionMode = .noSelection
         }
-        recomputeTables(in: documents[docIndex])
         persistAndReindex(documents[docIndex])
     }
 
@@ -2146,17 +2123,12 @@ public final class WorkspaceStore {
         var mutatedTaskTitle: String? = nil
         var completedTaskAt: Date?
         var updatedScheduleDate: Date? = nil
-        var mutatedTableBlock = false
-        mutateBlocks(in: docId, coalesceUndo: coalesceUndo, recomputeTables: false) { blocks in
+        mutateBlocks(in: docId, coalesceUndo: coalesceUndo) { blocks in
             _ = Self.mutateBlockRecursive(in: &blocks, id: blockId) { block in
-                let wasTable = block.kind == .table
                 let wasCompleted = block.task?.state == .completed
                 mutate(&block)
                 if !wasCompleted, block.isTask, block.task?.state == .completed {
                     completedTaskAt = block.task?.checkedDate ?? Date()
-                }
-                if wasTable || block.kind == .table {
-                    mutatedTableBlock = true
                 }
                 if block.isTask {
                     mutatedTaskTitle = block.content.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2166,9 +2138,6 @@ public final class WorkspaceStore {
         }
         if let completedTaskAt, let doc = document(for: docId), !doc.isTrashed, !doc.isLocked, !doc.isHiddenPreferencesDocument {
             captureAchievement("tasks", identity: blockId, at: completedTaskAt)
-        }
-        if mutatedTableBlock, let doc = document(for: docId) {
-            recomputeTables(in: doc)
         }
         if let newDate = updatedScheduleDate,
            let doc = document(for: docId),
@@ -4148,21 +4117,62 @@ public final class WorkspaceStore {
     }
 
     public func rebuildSearchIndex() {
-        let docs = self.documents
-        let folders = self.folders
-        let tags = self.tags
-        let connections = self.connections
-        let shared = self.sharedDocuments
-        Task {
-            await searchIndex.rebuildFullIndex(
-                documents: docs,
-                folders: folders,
-                tags: tags,
-                connections: connections,
-                sharedDocuments: shared
-            )
-            self.searchIndexStats = await searchIndex.currentStats()
+        Task { await refreshFullSearchIndex() }
+    }
+
+    @ObservationIgnored private var searchMetadataDirty = false
+    @ObservationIgnored private var searchSnapshotVersion: UInt64 = 0
+    private func nextSearchVersion() -> UInt64 {
+        searchSnapshotVersion &+= 1
+        return searchSnapshotVersion
+    }
+
+    private func refreshFullSearchIndex() async {
+        while true {
+            let version = nextSearchVersion()
+            if await searchIndex.rebuildFullIndex(
+                documents: documents, folders: folders, tags: tags,
+                connections: connections, sharedDocuments: sharedDocuments, snapshotVersion: version
+            ) {
+                await publishSearchStats()
+                return
+            }
         }
+    }
+
+    private func scheduleSearchRefresh(for ids: Set<String>) {
+        guard !ids.isEmpty else { return }
+        Task { await refreshSearchRecords(for: ids) }
+    }
+
+    private func refreshSearchRecords(for ids: Set<String>) async {
+        guard !ids.isEmpty else { return }
+        // Do not publish plaintext or renamed/removed content captured before a disk flush.
+        while true {
+            let version = nextSearchVersion()
+            let docs = ids.compactMap { document(for: $0) }
+            if await searchIndex.applyDocumentChanges(docs, deleting: ids.subtracting(docs.map(\.id)),
+                                                       sharedDocuments: sharedDocuments, snapshotVersion: version) {
+                await publishSearchStats()
+                return
+            }
+        }
+    }
+
+    private func refreshSearchMetadata() async {
+        while true {
+            let version = nextSearchVersion()
+            if await searchIndex.replaceMetadata(folders: folders, tags: tags, connections: connections,
+                                                 sharedDocuments: sharedDocuments, snapshotVersion: version) {
+                await publishSearchStats()
+                return
+            }
+        }
+    }
+
+    private func publishSearchStats() async {
+        let stats = await searchIndex.currentStats()
+        if searchIndexStats != stats { searchIndexStats = stats }
     }
 
     public func performInDocumentFind(docId: String, query: String, options: SearchOptions) {
@@ -4626,35 +4636,6 @@ public final class WorkspaceStore {
 
     // MARK: - Private Helpers
 
-    private func recomputeAllTables() {
-        for doc in documents where !doc.isTrashed {
-            recomputeTables(in: doc)
-        }
-    }
-
-    private func recomputeTables(in doc: RoweDocument) {
-        for block in doc.blocks where block.kind == .table && block.deletedAt == nil {
-            guard let tableData = block.tableData else { continue }
-            if lastTableSnapshotByBlockId[block.id] == tableData && evaluatedTables[block.id] != nil {
-                continue
-            }
-            lastTableSnapshotByBlockId[block.id] = tableData
-            let blockId = block.id
-            let engine = self.formulaEngine
-            formulaTasks[blockId]?.cancel()
-            formulaTasks[blockId] = Task.detached(priority: .userInitiated) {
-                let evaluated = engine.evaluate(table: tableData)
-                guard !Task.isCancelled else { return }
-                await MainActor.run { [weak self] in
-                    guard let self else { return }
-                    if self.evaluatedTables[blockId] != evaluated {
-                        self.evaluatedTables[blockId] = evaluated
-                    }
-                }
-            }
-        }
-    }
-
     private func captureCreatedAchievement(for doc: RoweDocument) {
         if hasLoadedFromDisk, !knownAchievementDocumentIDs.contains(doc.id),
            let metric = RoweAchievementLedger.primaryMetric(for: doc) {
@@ -4749,12 +4730,12 @@ public final class WorkspaceStore {
         if !includeDerivedWork { return await database.flushConfirmed(snapshot) }
         let idsToReindex = self.pendingReindexDocIds
         self.pendingReindexDocIds.removeAll()
-        let docsToReindex = idsToReindex.isEmpty ? [] : docs.filter { idsToReindex.contains($0.id) }
 
+        let refreshMetadata = searchMetadataDirty
+        searchMetadataDirty = false
         let saved = await database.flushConfirmed(snapshot)
-        for doc in docsToReindex {
-            await searchIndex.indexDocument(doc)
-        }
+        await refreshSearchRecords(for: idsToReindex)
+        if refreshMetadata { await refreshSearchMetadata() }
         let updatedStats = await database.computeStats(for: docs, isSignedIn: self.isSignedIn, avatarBase64: self.space.avatarImageBase64)
         if self.stats != updatedStats {
             self.stats = updatedStats
@@ -5187,23 +5168,7 @@ public final class WorkspaceStore {
     }
 
     private func reindexDocumentsIncrementally(changedIds: Set<String>, deletedIds: Set<String>) {
-        let totalTouched = changedIds.count + deletedIds.count
-        guard totalTouched > 0 else { return }
-        if totalTouched > 12 {
-            rebuildSearchIndex()
-            return
-        }
-        let docsToIndex = documents.filter { changedIds.contains($0.id) }
-        let removedIds = Array(deletedIds)
-        Task {
-            for id in removedIds {
-                await searchIndex.removeDocument(id: id)
-            }
-            for doc in docsToIndex {
-                await searchIndex.indexDocument(doc)
-            }
-            self.searchIndexStats = await searchIndex.currentStats()
-        }
+        scheduleSearchRefresh(for: changedIds.union(deletedIds))
     }
 
     /// Seals and JSON-encodes ONLY the dirty documents off the main thread so upsync never stalls UI or encrypts clean docs.
@@ -6685,6 +6650,7 @@ public final class WorkspaceStore {
         guard let cipher = try? NoteCryptoService.encryptBlocks(documents[idx].blocks, with: key) else { return }
         documents[idx].encryptedPayload = cipher
         documents[idx].isLocked = true
+        scheduleSearchRefresh(for: [docId])
         documents[idx].blocks = []
         documents[idx].updatedAt = max(Date(), documents[idx].updatedAt.addingTimeInterval(0.005))
         unlockedDocumentIds.remove(docId)
@@ -6765,9 +6731,18 @@ public final class WorkspaceStore {
 
     /// Returns ONLY unlocked, non-trashed pending tasks — enforcing the Zero-Knowledge firewall.
     public func unlockedNudgeCandidateTasks() -> [NudgeCandidateTask] {
+        nudgeCandidateTasks(firstOnly: false)
+    }
+
+    /// The Screen Time extension uses just one title; do not enumerate the remaining workspace.
+    public func firstUnlockedNudgeCandidateTask() -> NudgeCandidateTask? {
+        nudgeCandidateTasks(firstOnly: true).first
+    }
+
+    private func nudgeCandidateTasks(firstOnly: Bool) -> [NudgeCandidateTask] {
         var candidates: [NudgeCandidateTask] = []
         for doc in documents where !doc.isLocked && doc.encryptedPayload == nil && !doc.isTrashed {
-            func collect(_ blocks: [Block]) {
+            func collect(_ blocks: [Block]) -> Bool {
                 for b in blocks {
                     if b.isTask {
                         let item = ResolvedTaskItem(
@@ -6778,22 +6753,28 @@ public final class WorkspaceStore {
                         )
                         if let candidate = NudgeCandidateTask(from: item, in: doc) {
                             candidates.append(candidate)
+                            if firstOnly { return true }
                         }
                     }
-                    collect(b.subblocks)
+                    if collect(b.subblocks) { return true }
                 }
+                return false
             }
-            collect(doc.blocks)
+            if collect(doc.blocks) { break }
         }
         return candidates
     }
 
     public func recordFocusInterval(_ interval: UsageInterval) {
-        guard interval.durationSeconds >= 5 else { return }
-        focusBehavior.intervals.append(interval)
-        let cutoff = Date().addingTimeInterval(-45 * 86400)
-        focusBehavior.intervals = focusBehavior.intervals.filter { $0.endUTC >= cutoff }
-        focusBehavior.updatedAt = Date()
+        recordFocusIntervals([interval])
+    }
+
+    public func recordFocusIntervals(_ incoming: [UsageInterval]) {
+        guard !incoming.isEmpty else { return }
+        // Avoid a write to the observed value (and its invalidations) for repeated imports.
+        var state = focusBehavior
+        guard state.ingestIntervals(incoming, now: Date()) else { return }
+        focusBehavior = state
         schedulePersistence()
         scheduleDebouncedFocusSync()
     }
@@ -6804,10 +6785,9 @@ public final class WorkspaceStore {
         at now: Date = Date(),
         bypassColdStartForPreview: Bool = false
     ) -> FocusSuggestion? {
-        let candidates = unlockedNudgeCandidateTasks()
         let suggestion = focusEngine.evaluateNudge(
             target: canonicalTarget,
-            candidates: candidates,
+            candidates: unlockedNudgeCandidateTasks(),
             state: focusBehavior,
             now: now,
             bypassColdStartForPreview: bypassColdStartForPreview
@@ -6896,10 +6876,9 @@ public final class WorkspaceStore {
 
     /// Generates a realistic live preview suggestion using an actual unlocked pending task (or a calm fallback).
     public func makePreviewFocusSuggestion() -> FocusSuggestion {
-        let candidates = unlockedNudgeCandidateTasks()
         if let real = focusEngine.evaluateNudge(
             target: "canon:instagram",
-            candidates: candidates,
+            candidates: unlockedNudgeCandidateTasks(),
             state: focusBehavior,
             now: Date(),
             bypassColdStartForPreview: true

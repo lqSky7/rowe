@@ -135,21 +135,13 @@ public struct FocusNudgeEngine: Sendable {
 
     public func evaluateNudge(
         target: String,
-        candidates: [NudgeCandidateTask],
+        candidates: @autoclosure () -> [NudgeCandidateTask],
         state: FocusBehaviorState,
         now: Date = Date(),
         tzOffsetMinutes: Int = TimeZone.current.secondsFromGMT() / 60,
         bypassColdStartForPreview: Bool = false
     ) -> FocusSuggestion? {
         guard state.isEnabled else { return nil }
-
-        // User choice: stay completely silent when no quick (<= 25m) pending tasks exist.
-        guard let picked = selectBestQuickTask(from: candidates, state: state, now: now) else {
-            return nil
-        }
-
-        let slotKey = FocusSlotKey.from(date: now, tzOffsetMinutes: tzOffsetMinutes, target: target)
-        let baseline = slotBaseline(for: slotKey, in: state, now: now)
 
         if !bypassColdStartForPreview {
             // Daily cap & consecutive-dismiss circuit breaker
@@ -168,7 +160,17 @@ public struct FocusNudgeEngine: Sendable {
             if let lease = state.leases.first(where: { $0.canonicalTarget == target }), now < lease.cooldownUntilUTC {
                 return nil
             }
+        }
 
+        // User choice: stay completely silent when no quick (<= 25m) pending tasks exist.
+        guard let picked = selectBestQuickTask(from: candidates(), state: state, now: now) else {
+            return nil
+        }
+
+        let slotKey = FocusSlotKey.from(date: now, tzOffsetMinutes: tzOffsetMinutes, target: target)
+        let baseline = slotBaseline(for: slotKey, in: state, now: now)
+
+        if !bypassColdStartForPreview {
             // Phase 0 Cold Start: observe silently until at least 3 total sessions exist for this target
             if baseline.totalTargetSamples < 3 {
                 return nil

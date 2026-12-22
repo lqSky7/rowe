@@ -900,12 +900,12 @@ struct IOSHomeRecentCard: View, Equatable {
     }
 
     private var surfaceColor: Color {
-        if let hex = doc.style.documentColorHex { return Color(hex: hex) }
+        if let hex = doc.style.resolved(forDarkAppearance: colorScheme == .dark).documentColorHex { return Color(hex: hex) }
         return colorScheme == .dark ? Color(hex: "#1E1F24") : .white
     }
 
     private var inkColor: Color {
-        if let hex = doc.style.textColorHex { return Color(hex: hex) }
+        if let hex = doc.style.resolved(forDarkAppearance: colorScheme == .dark).safeTextColorHex { return Color(hex: hex) }
         return colorScheme == .dark ? Color(hex: "#F2F3F5") : Color(hex: "#1C1E22")
     }
 
@@ -925,7 +925,7 @@ struct IOSHomeRecentCard: View, Equatable {
                                 .foregroundStyle(.yellow)
                         }
                         Text(doc.displayTitle)
-                            .font(.system(size: 14.5, weight: .bold))
+                            .font(IOSTheme.specimenFont(doc.style.fontFamily, size: 14.5, weight: .bold))
                             .foregroundStyle(inkColor)
                             .lineLimit(2)
                     }

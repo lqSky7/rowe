@@ -81,8 +81,10 @@ struct IOSDocumentEditorView: View {
             : .spring(response: 0.36, dampingFraction: 0.78)
     }
 
+    private var displayStyle: DocumentStyle { document.style.resolved(forDarkAppearance: appColorScheme == .dark) }
+
     private var paperColorScheme: ColorScheme {
-        guard let isLight = document.style.explicitPaperIsLight else { return appColorScheme }
+        guard let isLight = displayStyle.explicitPaperIsLight else { return appColorScheme }
         return isLight ? .light : .dark
     }
 
@@ -91,10 +93,13 @@ struct IOSDocumentEditorView: View {
             return .dark
         }
         if let cover = document.style.coverImageName {
+            // The observatory print is night-blue even on light writing paper.
+            if cover == "RowePlateObservatory" { return .dark }
+            if cover.hasPrefix("RowePlate") { return appColorScheme }
             return cover == "obsidian_silk" ? .dark : .light
         }
         if (document.style.backdropKind == .solid || document.style.backdropKind == .gradient),
-           let firstHex = document.style.backdropColorsHex.first {
+           let firstHex = displayStyle.backdropColorsHex.first {
             return DocumentStyle.isHexLight(firstHex) ? .light : .dark
         }
         return paperColorScheme
@@ -107,12 +112,12 @@ struct IOSDocumentEditorView: View {
     }
 
     private var pageSurfaceColor: Color {
-        if let hex = document.style.documentColorHex { return Color(hex: hex) }
+        if let hex = displayStyle.documentColorHex { return Color(hex: hex) }
         return Color(uiColor: .systemBackground)
     }
 
     private var pageInkColor: Color {
-        if let hex = document.style.safeTextColorHex { return Color(hex: hex) }
+        if let hex = displayStyle.safeTextColorHex { return Color(hex: hex) }
         return .primary
     }
 
@@ -680,6 +685,7 @@ struct IOSDocumentEditorView: View {
         let listNumbers = computeAllListIndices(in: blocks)
         let segments = splitIntoPageSegments(blocks)
         let isSingleBlockDoc = blocks.count == 1
+        let rowStyle = displayStyle
         let hasCardSurface = document.style.backdropKind != .none || document.style.coverImageName != nil || cachedCustomBackdropImage != nil || segments.count > 1
         let selectedIds = store.selectedBlockIds
         let caretReq = store.caretRequest
@@ -745,7 +751,7 @@ struct IOSDocumentEditorView: View {
                                     IOSBlockRowView(
                                         store: store,
                                         documentId: document.id,
-                                        documentStyle: document.style,
+                                        documentStyle: rowStyle,
                                         block: block,
                                         childDocument: childDoc,
                                         childSubdocCount: childSubCount,
@@ -756,7 +762,6 @@ struct IOSDocumentEditorView: View {
                                         isRetiringFocused: retiringFocusedBlockId == block.id,
                                         isBlockSelectionMode: isBlockSelectionMode,
                                         targetedCaretRequest: (caretReq?.blockId == block.id) ? caretReq : nil,
-                                        evaluatedTableCells: block.kind == .table ? store.evaluatedTables[block.id] : nil,
                                         pageInkColor: pageInkColor,
                                         accentColorChoice: store.settings.accentColor,
                                         isDarkAppearance: appColorScheme == .dark,
@@ -2520,12 +2525,12 @@ struct IOSDocumentEditorView: View {
                     .clipped()
             }
         } else if let cover = document.style.coverImageName {
-            IOSCoverArtwork(artworkName: cover)
-        } else if document.style.backdropKind == .solid, let first = document.style.backdropColorsHex.first {
+            IOSCoverArtwork(artworkName: cover, fullSize: true)
+        } else if document.style.backdropKind == .solid, let first = displayStyle.backdropColorsHex.first {
             Color(hex: first)
-        } else if document.style.backdropColorsHex.count >= 2 {
+        } else if displayStyle.backdropColorsHex.count >= 2 {
             LinearGradient(
-                colors: document.style.backdropColorsHex.map(Color.init(hex:)),
+                colors: displayStyle.backdropColorsHex.map(Color.init(hex:)),
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
@@ -2554,7 +2559,6 @@ private struct IOSBlockRowView: View, Equatable {
     let isRetiringFocused: Bool
     let isBlockSelectionMode: Bool
     let targetedCaretRequest: BlockCaretRequest?
-    let evaluatedTableCells: [[EvaluatedTableCell]]?
     let pageInkColor: Color
     let accentColorChoice: AccentColorChoice
     let isDarkAppearance: Bool
@@ -2576,7 +2580,6 @@ private struct IOSBlockRowView: View, Equatable {
         lhs.isRetiringFocused == rhs.isRetiringFocused &&
         lhs.isBlockSelectionMode == rhs.isBlockSelectionMode &&
         lhs.targetedCaretRequest?.id == rhs.targetedCaretRequest?.id &&
-        lhs.evaluatedTableCells == rhs.evaluatedTableCells &&
         lhs.accentColorChoice == rhs.accentColorChoice &&
         lhs.isDarkAppearance == rhs.isDarkAppearance &&
         lhs.reduceMotion == rhs.reduceMotion &&
@@ -3243,7 +3246,15 @@ private struct IOSBlockRowView: View, Equatable {
     @ViewBuilder
     private var iosTableBlockView: some View {
         if let table = block.tableData {
-            let evaluated = evaluatedTableCells
+            RoweEvaluatedTable(table: table) { evaluated in
+                renderedTable(evaluated: evaluated)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func renderedTable(evaluated: [[EvaluatedTableCell]]?) -> some View {
+        if let table = block.tableData {
             let rowCount = table.cells.count
             let colCount = table.cells.first?.count ?? 1
             let colWidths = computedIOSTableColumnWidths(table: table, evaluated: evaluated)

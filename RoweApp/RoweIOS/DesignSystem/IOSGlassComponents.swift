@@ -339,42 +339,12 @@ func iosSettingsAvatarToolbarItem(
     #endif
 }
 
-/// In-memory cache for bundled JPEG wallpapers so iOS carousels and grids scroll at 120fps ProMotion.
-@MainActor
-private enum IOSWallpaperCache {
-    static let cache: NSCache<NSString, UIImage> = {
-        let c = NSCache<NSString, UIImage>()
-        c.countLimit = 20
-        return c
-    }()
-
-    static func image(named name: String) -> UIImage? {
-        if let cached = cache.object(forKey: name as NSString) {
-            return cached
-        }
-        guard let url = Bundle.main.url(forResource: name, withExtension: "jpg", subdirectory: "Wallpapers")
-                ?? Bundle.main.url(forResource: name, withExtension: "jpg"),
-              let img = UIImage(contentsOfFile: url.path) else {
-            return nil
-        }
-        cache.setObject(img, forKey: name as NSString)
-        return img
-    }
-}
-
 struct IOSCoverArtwork: View {
     let artworkName: String
+    var fullSize = false
 
     var body: some View {
-        if let wallpaper = IOSWallpaperCache.image(named: artworkName) {
-            GeometryReader { geo in
-                Image(uiImage: wallpaper)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-                    .frame(width: geo.size.width, height: geo.size.height)
-                    .clipped()
-            }
-        } else {
+        RoweBundledWallpaper(name: artworkName, fullSize: fullSize) {
             LinearGradient(
                 colors: fallbackColors(for: artworkName),
                 startPoint: .topLeading,
