@@ -6765,9 +6765,18 @@ public final class WorkspaceStore {
 
     /// Returns ONLY unlocked, non-trashed pending tasks — enforcing the Zero-Knowledge firewall.
     public func unlockedNudgeCandidateTasks() -> [NudgeCandidateTask] {
+        nudgeCandidateTasks(firstOnly: false)
+    }
+
+    /// The Screen Time extension uses just one title; do not enumerate the remaining workspace.
+    public func firstUnlockedNudgeCandidateTask() -> NudgeCandidateTask? {
+        nudgeCandidateTasks(firstOnly: true).first
+    }
+
+    private func nudgeCandidateTasks(firstOnly: Bool) -> [NudgeCandidateTask] {
         var candidates: [NudgeCandidateTask] = []
         for doc in documents where !doc.isLocked && doc.encryptedPayload == nil && !doc.isTrashed {
-            func collect(_ blocks: [Block]) {
+            func collect(_ blocks: [Block]) -> Bool {
                 for b in blocks {
                     if b.isTask {
                         let item = ResolvedTaskItem(
@@ -6778,22 +6787,28 @@ public final class WorkspaceStore {
                         )
                         if let candidate = NudgeCandidateTask(from: item, in: doc) {
                             candidates.append(candidate)
+                            if firstOnly { return true }
                         }
                     }
-                    collect(b.subblocks)
+                    if collect(b.subblocks) { return true }
                 }
+                return false
             }
-            collect(doc.blocks)
+            if collect(doc.blocks) { break }
         }
         return candidates
     }
 
     public func recordFocusInterval(_ interval: UsageInterval) {
-        guard interval.durationSeconds >= 5 else { return }
-        focusBehavior.intervals.append(interval)
-        let cutoff = Date().addingTimeInterval(-45 * 86400)
-        focusBehavior.intervals = focusBehavior.intervals.filter { $0.endUTC >= cutoff }
-        focusBehavior.updatedAt = Date()
+        recordFocusIntervals([interval])
+    }
+
+    public func recordFocusIntervals(_ incoming: [UsageInterval]) {
+        guard !incoming.isEmpty else { return }
+        // Avoid a write to the observed value (and its invalidations) for repeated imports.
+        var state = focusBehavior
+        guard state.ingestIntervals(incoming, now: Date()) else { return }
+        focusBehavior = state
         schedulePersistence()
         scheduleDebouncedFocusSync()
     }
@@ -6804,10 +6819,9 @@ public final class WorkspaceStore {
         at now: Date = Date(),
         bypassColdStartForPreview: Bool = false
     ) -> FocusSuggestion? {
-        let candidates = unlockedNudgeCandidateTasks()
         let suggestion = focusEngine.evaluateNudge(
             target: canonicalTarget,
-            candidates: candidates,
+            candidates: unlockedNudgeCandidateTasks(),
             state: focusBehavior,
             now: now,
             bypassColdStartForPreview: bypassColdStartForPreview
@@ -6896,10 +6910,9 @@ public final class WorkspaceStore {
 
     /// Generates a realistic live preview suggestion using an actual unlocked pending task (or a calm fallback).
     public func makePreviewFocusSuggestion() -> FocusSuggestion {
-        let candidates = unlockedNudgeCandidateTasks()
         if let real = focusEngine.evaluateNudge(
             target: "canon:instagram",
-            candidates: candidates,
+            candidates: unlockedNudgeCandidateTasks(),
             state: focusBehavior,
             now: Date(),
             bypassColdStartForPreview: true

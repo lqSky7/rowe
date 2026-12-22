@@ -12,6 +12,8 @@ struct IOSFocusPatternsView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     @State private var focusManager = IOSFocusManager.shared
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var reportAsOf = Date()
     @State private var bannerSent: Bool = false
     @State private var activeInfo: FocusInfoTopic?
     @State private var showActivityPicker: Bool = false
@@ -53,7 +55,7 @@ struct IOSFocusPatternsView: View {
     }
 
     private var sevenDayFilter: DeviceActivityFilter {
-        let now = Date()
+        let now = reportAsOf
         let weekAgo = Calendar.current.date(byAdding: .day, value: -7, to: now) ?? now
         return DeviceActivityFilter(
             segment: .hourly(during: DateInterval(start: weekAgo, end: now)),
@@ -104,6 +106,9 @@ struct IOSFocusPatternsView: View {
             Button("OK", role: .cancel) {}
         } message: { topic in
             Text(topic.message)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { reportAsOf = Date() }
         }
         .task {
             guard store.focusBehavior.isEnabled else { return }
@@ -193,12 +198,6 @@ struct IOSFocusPatternsView: View {
                 set: { val in
                     IOSHaptics.shared.toggle()
                     store.toggleFocusEnabled(val)
-                    if val {
-                        focusManager.configure(with: store)
-                        Task { await focusManager.refreshNotificationStatus() }
-                    } else {
-                        focusManager.stopScreenTimeMonitoring()
-                    }
                 }
             ))
 
