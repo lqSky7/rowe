@@ -1,0 +1,73 @@
+name: Validate changed-owner search and mounted tables
+on:
+  push:
+    branches: ['dot/rowe-search-qa-*']
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: swift test --package-path RoweApp/RoweCore
+  go:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: RoweServer/go.mod
+          cache-dependency-path: RoweServer/go.sum
+      - run: cd RoweServer && go test ./...
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          mkdir -p "$RUNNER_TEMP/Applications"
+          bash RoweApp/install.sh --install-dir="$RUNNER_TEMP/Applications"
+          codesign --verify --deep --strict "$RUNNER_TEMP/Applications/Rowe.app"
+      - run: bash RoweApp/Tests/run_mac_editor_tests.sh
+  ios:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: xcrun swiftc -parse RoweApp/RoweIOS/Views/Editor/IOSDocumentEditorView.swift RoweApp/RoweShared/Views/RoweEvaluatedTable.swift
+      - run: command -v xcodegen || brew install xcodegen
+      - run: bash scripts/build-ipa.sh release
+  bench:
+    runs-on: macos-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: candidate
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: 82d34f9e23616f972c69a3a877c98b119c798ede
+          path: baseline
+      - name: Compare the production search update paths on the same Mac
+        run: |
+          for tree in baseline candidate; do
+            cp candidate/bench/search-index/SearchIndexTimingBenchmark.swift "$tree/RoweApp/RoweCore/Tests/RoweCoreTests/"
+            if [[ "$tree" = candidate ]]; then
+              swift test --package-path "$tree/RoweApp/RoweCore" -c release -Xswiftc -DROWE_BATCH_SEARCH --filter SearchIndexTimingBenchmark | tee "$RUNNER_TEMP/$tree.log"
+            else
+              swift test --package-path "$tree/RoweApp/RoweCore" -c release --filter SearchIndexTimingBenchmark | tee "$RUNNER_TEMP/$tree.log"
+            fi
+            echo "$tree: $(grep INDEX_BENCH "$RUNNER_TEMP/$tree.log")" >> "$GITHUB_STEP_SUMMARY"
+          done
