@@ -20,6 +20,11 @@ public struct WorkspaceSnapshot: Codable, Sendable {
     public var pendingRemoteDeleteIds: [String]
     public var focusBehavior: FocusBehaviorState
     public var achievementLedgers: [String: RoweAchievementLedger]
+    var privacyGeneration: UInt64 = 0
+    var offlineRecords: [String: OfflineDocumentRecord] = [:]
+    var retiredOfflineIDs: [String: String] = [:]
+    var offlineCleanup: Set<UUID> = []
+    var neverCloudIDs: Set<String> = []
     public var savedTabs: [BrowserTab]?
     public var savedActiveTabId: String?
     public var savedLeftSidebarVisible: Bool?
@@ -75,6 +80,7 @@ public struct WorkspaceSnapshot: Codable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, space, folders, tags, sidebarSections, documents, sharedDocuments, connections, settings
         case vaultEnvelope, authSession, serverURL, lastSyncServerTimeMs, lastServerUpdatedAtByDoc, lastServerVersionByDoc, dirtyDocumentIds, pendingRemoteDeleteIds, focusBehavior
+        case offlineRecords, retiredOfflineIDs, offlineCleanup, privacyGeneration, neverCloudIDs
         case achievementLedgers, savedTabs, savedActiveTabId, savedLeftSidebarVisible
     }
 
@@ -99,6 +105,11 @@ public struct WorkspaceSnapshot: Codable, Sendable {
         pendingRemoteDeleteIds = try c.decodeIfPresent([String].self, forKey: .pendingRemoteDeleteIds) ?? []
         focusBehavior = try c.decodeIfPresent(FocusBehaviorState.self, forKey: .focusBehavior) ?? FocusBehaviorState()
         achievementLedgers = try c.decodeIfPresent([String: RoweAchievementLedger].self, forKey: .achievementLedgers) ?? [:]
+        offlineRecords = try c.decodeIfPresent([String: OfflineDocumentRecord].self, forKey: .offlineRecords) ?? [:]
+        retiredOfflineIDs = try c.decodeIfPresent([String: String].self, forKey: .retiredOfflineIDs) ?? [:]
+        offlineCleanup = try c.decodeIfPresent(Set<UUID>.self, forKey: .offlineCleanup) ?? []
+        privacyGeneration = try c.decodeIfPresent(UInt64.self, forKey: .privacyGeneration) ?? 0
+        neverCloudIDs = try c.decodeIfPresent(Set<String>.self, forKey: .neverCloudIDs) ?? []
         savedTabs = try? c.decodeIfPresent([BrowserTab].self, forKey: .savedTabs)
         savedActiveTabId = try? c.decodeIfPresent(String.self, forKey: .savedActiveTabId)
         savedLeftSidebarVisible = try? c.decodeIfPresent(Bool.self, forKey: .savedLeftSidebarVisible)
@@ -107,6 +118,10 @@ public struct WorkspaceSnapshot: Codable, Sendable {
 
 /// Actor-isolated persistence layer using atomic file replacement and coalesced background writes.
 public actor RoweDatabaseActor {
+    nonisolated let offlineFiles: OfflineDocumentFiles
+    private var durablePrivacyGeneration: UInt64 = 0
+    private var durableRevisions: Set<UUID> = []
+    private var initializedRevisions: Set<UUID> = []
     private let fileURL: URL
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
@@ -124,6 +139,7 @@ public actor RoweDatabaseActor {
             baseDir = appSupport.appendingPathComponent("Rowe", isDirectory: true)
         }
         try? FileManager.default.createDirectory(at: baseDir, withIntermediateDirectories: true)
+        self.offlineFiles = OfflineDocumentFiles(directory: baseDir.appendingPathComponent("PrivateDeviceVault", isDirectory: true))
         self.fileURL = baseDir.appendingPathComponent("workspace.json")
 
         nonisolated(unsafe) let encFmt = ISO8601DateFormatter()
@@ -167,10 +183,16 @@ public actor RoweDatabaseActor {
             return nil
         }
         lastEncodedWorkspaceBytes = Int64(data.count)
-        return try decoder.decode(WorkspaceSnapshot.self, from: data)
+        let loaded = try decoder.decode(WorkspaceSnapshot.self, from: data)
+        durablePrivacyGeneration = loaded.privacyGeneration
+        durableRevisions = Set(loaded.offlineRecords.values.map(\.revision))
+        for id in loaded.offlineCleanup.subtracting(durableRevisions) { try? offlineFiles.remove(id) }
+        return loaded
     }
 
     public func scheduleSave(_ snapshot: WorkspaceSnapshot, debounceNanoseconds: UInt64 = 250_000_000) {
+        guard snapshot.privacyGeneration >= durablePrivacyGeneration,
+              snapshot.privacyGeneration >= (latestPendingSnapshot?.privacyGeneration ?? 0) else { return }
         latestPendingSnapshot = snapshot
         pendingSaveTask?.cancel()
         pendingSaveTask = Task {
@@ -191,6 +213,8 @@ public actor RoweDatabaseActor {
     /// Unlike ordinary background saves, a graceful quit must know whether the
     /// atomic write succeeded before it can tell AppKit to exit.
     func flushConfirmed(_ snapshot: WorkspaceSnapshot) -> Bool {
+        guard snapshot.privacyGeneration >= durablePrivacyGeneration,
+              snapshot.privacyGeneration >= (latestPendingSnapshot?.privacyGeneration ?? 0) else { return false }
         pendingSaveTask?.cancel()
         pendingSaveTask = nil
         latestPendingSnapshot = nil
@@ -200,9 +224,19 @@ public actor RoweDatabaseActor {
     @discardableResult
     private func writeAtomic(_ snapshot: WorkspaceSnapshot) -> Bool {
         do {
+            guard snapshot.privacyGeneration >= durablePrivacyGeneration else { return false }
+            for record in snapshot.offlineRecords.values where record.staged != nil && !initializedRevisions.contains(record.revision) {
+                try offlineFiles.install(record)
+                initializedRevisions.insert(record.revision)
+            }
             let data = try encoder.encode(snapshot)
             lastEncodedWorkspaceBytes = Int64(data.count)
             try data.write(to: fileURL, options: .atomic)
+            durablePrivacyGeneration = snapshot.privacyGeneration
+            let revisions = Set(snapshot.offlineRecords.values.map(\.revision))
+            for old in durableRevisions.union(snapshot.offlineCleanup).subtracting(revisions) { try? offlineFiles.remove(old) }
+            durableRevisions = revisions
+            initializedRevisions.formIntersection(revisions)
             return true
         } catch {
             // Preserve previous intact snapshot on disk if encoding or disk write fails.
