@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 public struct WorkspaceSnapshot: Codable, Sendable {
     public var schemaVersion: Int
@@ -118,9 +119,41 @@ public struct WorkspaceSnapshot: Codable, Sendable {
     }
 }
 
+/// A separate stable lock inode is required because workspace.json is atomically replaced.
+/// The opaque transaction stamp changes only on privacy transitions, not ordinary autosaves.
+/// It is written *before* the manifest: interrupted commits can invalidate a writer, never
+/// authorize an obsolete one. Loading the actual manifest under the lock re-establishes a lease.
+private struct WorkspaceCommitGate: Sendable {
+    let url: URL
+
+    func locked<T>(_ body: (Int32, Data) throws -> T) throws -> T {
+        let fd = Darwin.open(url.path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, mode_t(0o600))
+        guard fd >= 0 else { throw OfflineLockError.notDurable }
+        defer { _ = Darwin.close(fd) }
+        while Darwin.flock(fd, LOCK_EX) != 0 {
+            guard errno == EINTR else { throw OfflineLockError.notDurable }
+        }
+        defer { _ = Darwin.flock(fd, LOCK_UN) }
+        var buffer = [UInt8](repeating: 0, count: 36)
+        let n = buffer.withUnsafeMutableBytes { Darwin.pread(fd, $0.baseAddress!, $0.count, 0) }
+        guard n >= 0 else { throw OfflineLockError.notDurable }
+        return try body(fd, Data(buffer.prefix(n)))
+    }
+
+    func advance(_ fd: Int32) throws -> Data {
+        let token = Data(UUID().uuidString.utf8)
+        let n = token.withUnsafeBytes { Darwin.pwrite(fd, $0.baseAddress!, $0.count, 0) }
+        guard n == token.count, Darwin.fsync(fd) == 0 else { throw OfflineLockError.notDurable }
+        return token
+    }
+}
+
 /// Actor-isolated persistence layer using atomic file replacement and coalesced background writes.
 public actor RoweDatabaseActor {
     nonisolated let offlineFiles: OfflineDocumentFiles
+    private let commitGate: WorkspaceCommitGate
+    private var observedPrivacyStamp: Data?
+    private struct PrivacyHeader: Decodable { let privacyGeneration: UInt64? }
     private var durablePrivacyGeneration: UInt64 = 0
     private var durableRevisions: Set<UUID> = []
     private var durablePrivateIDs: Set<String> = []
@@ -138,7 +171,13 @@ public actor RoweDatabaseActor {
             }
         }
     }
-    func hasCommittedOfflineRevision(_ revision: UUID) -> Bool { durableRevisions.contains(revision) }
+    func hasCommittedOfflineRevision(_ revision: UUID) -> Bool {
+        // Only queried on a failed admission; an old instance's RAM is not a receipt.
+        (try? commitGate.locked { _, _ in
+            let snap = try decoder.decode(WorkspaceSnapshot.self, from: Data(contentsOf: fileURL))
+            return snap.offlineRecords.values.contains { $0.revision == revision }
+        }) == true
+    }
     private var initializedRevisions: Set<UUID> = []
     private let fileURL: URL
     private let encoder: JSONEncoder
@@ -159,6 +198,7 @@ public actor RoweDatabaseActor {
         try? FileManager.default.createDirectory(at: baseDir, withIntermediateDirectories: true)
         self.offlineFiles = OfflineDocumentFiles(directory: baseDir.appendingPathComponent("PrivateDeviceVault", isDirectory: true))
         self.fileURL = baseDir.appendingPathComponent("workspace.json")
+        self.commitGate = WorkspaceCommitGate(url: baseDir.appendingPathComponent(".workspace-commit.lock"))
 
         nonisolated(unsafe) let encFmt = ISO8601DateFormatter()
         encFmt.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -194,6 +234,17 @@ public actor RoweDatabaseActor {
     /// Absence is the *only* reason to create a new workspace. In particular, a
     /// protected or undecodable file is not a fresh install; leave it untouched.
     func loadIfPresent() throws -> WorkspaceSnapshot? {
+        try commitGate.locked { fd, stamp in
+            let loaded = try loadUnderCommitLock()
+            guard loaded != nil || stamp.isEmpty else { throw OfflineLockError.notDurable }
+            // A restored private manifest may arrive without the device-local lock file.
+            observedPrivacyStamp = (stamp.isEmpty && (loaded?.privacyGeneration ?? 0) > 0)
+                ? try commitGate.advance(fd) : stamp
+            return loaded
+        }
+    }
+
+    private func loadUnderCommitLock() throws -> WorkspaceSnapshot? {
         let data: Data
         do {
             data = try Data(contentsOf: fileURL)
@@ -211,10 +262,20 @@ public actor RoweDatabaseActor {
     }
 
     func stageOfflineRecord(_ record: OfflineDocumentRecord) throws {
-        try offlineFiles.install(record)
+        try commitGate.locked { _, stamp in
+            guard observedPrivacyStamp == stamp else { throw OfflineLockError.changed }
+            try offlineFiles.install(record)
+        }
     }
 
     func verifyDurableOfflineRecord(id: String, owner: String, revision: UUID) throws {
+        try commitGate.locked { _, stamp in
+            guard observedPrivacyStamp == stamp else { throw OfflineLockError.changed }
+            try verifyPrivateManifest(id: id, owner: owner, revision: revision)
+        }
+    }
+
+    private func verifyPrivateManifest(id: String, owner: String, revision: UUID) throws {
         let snap = try decoder.decode(WorkspaceSnapshot.self, from: Data(contentsOf: fileURL))
         guard let record = snap.offlineRecords[id], record.owner == owner,
               record.revision == revision, record.status == .pendingCloudRemoval,
@@ -255,7 +316,19 @@ public actor RoweDatabaseActor {
 
     @discardableResult
     private func writeAtomic(_ snapshot: WorkspaceSnapshot) -> Bool {
-        do {
+        (try? commitGate.locked { fd, stamp in
+            if let observedPrivacyStamp {
+                // Treat even a numerically higher proposed generation from a stale base as stale.
+                guard observedPrivacyStamp == stamp else { return false }
+            } else {
+                // Direct first save into a new/legacy sandbox is supported; a private
+                // workspace must first be loaded to acquire its actual current policy.
+                guard stamp.isEmpty else { return false }
+                if let data = try? Data(contentsOf: fileURL),
+                   let header = try? decoder.decode(PrivacyHeader.self, from: data),
+                   (header.privacyGeneration ?? 0) > 0 { return false }
+                observedPrivacyStamp = stamp
+            }
             let retired = Set(snapshot.retiredOfflineIDs.keys)
             let privateIDs = Set(snapshot.offlineRecords.keys).union(retired)
             // Privacy is monotonic, even when two asynchronous callers reserve the same generation.
@@ -269,6 +342,9 @@ public actor RoweDatabaseActor {
             }
             let data = try encoder.encode(snapshot)
             lastEncodedWorkspaceBytes = Int64(data.count)
+            if snapshot.privacyGeneration != durablePrivacyGeneration {
+                observedPrivacyStamp = try commitGate.advance(fd)
+            }
             try data.write(to: fileURL, options: .atomic)
             durablePrivacyGeneration = snapshot.privacyGeneration
             durablePrivateIDs = privateIDs
@@ -279,10 +355,7 @@ public actor RoweDatabaseActor {
             durableRevisions = revisions
             initializedRevisions.formIntersection(revisions)
             return true
-        } catch {
-            // Preserve previous intact snapshot on disk if encoding or disk write fails.
-            return false
-        }
+        }) == true
     }
 
     private struct Counts {

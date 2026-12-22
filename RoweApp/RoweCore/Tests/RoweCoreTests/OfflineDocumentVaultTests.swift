@@ -131,4 +131,51 @@ struct OfflineDocumentVaultTests {
         #expect(store.document(for: d.id)?.isLocked == true)
         #expect(!store.isDocumentUnlocked(d.id))
     }
+    @Test func anotherLiveWriterCannotRestoreTheOldPINOrRetireTheNewCiphertext() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let writerA = RoweDatabaseActor(directoryURL: dir)
+        var old = SeedDataFactory.makeInitialWorkspace()
+        let d = RoweDocument(spaceId: old.space.id, title: "synthetic version one")
+        let (key, firstPIN) = try NoteCryptoService.createVault(pin: "123456")
+        var oldRecord = OfflineDocumentRecord(owner: "local", status: .deviceOnly, envelope: firstPIN,
+                                               revision: UUID(), digest: Data())
+        try oldRecord.reseal(d, key: key)
+        old.offlineRecords[d.id] = oldRecord
+        old.vaultEnvelope = firstPIN
+        old.privacyGeneration = 1
+        #expect(await writerA.flushConfirmed(old))
+
+        // B loads what A committed while A and its possible delayed saves are still alive.
+        let writerB = RoweDatabaseActor(directoryURL: dir)
+        var updated = try #require(try await writerB.loadIfPresent())
+        let freshPIN = try NoteCryptoService.wrapVaultKey(key, withPin: "5678", pinLength: 4)
+        var newRecord = oldRecord
+        newRecord.envelope = freshPIN
+        var edited = d
+        edited.title = "synthetic version two"
+        try newRecord.reseal(edited, key: key)
+        updated.vaultEnvelope = freshPIN
+        updated.offlineRecords[d.id] = newRecord
+        updated.privacyGeneration = 2
+        #expect(await writerB.flushConfirmed(updated))
+
+        // No sleeps: explicitly deliver the delayed save after rotation. A must neither
+        // overwrite the wrap nor unlink B's only current media file, even if its own
+        // unrelated transitions have inflated its local counter above B's.
+        #expect(await writerA.flushConfirmed(old) == false)
+        old.privacyGeneration = 99
+        old.offlineCleanup.insert(newRecord.revision)
+        #expect(await writerA.flushConfirmed(old) == false)
+        #expect(await writerA.hasCommittedOfflineRevision(oldRecord.revision) == false)
+        let reader = RoweDatabaseActor(directoryURL: dir)
+        let onDisk = try #require(try await reader.loadIfPresent())
+        let kept = try #require(onDisk.offlineRecords[d.id])
+        #expect(onDisk.privacyGeneration == 2)
+        #expect(kept.revision == newRecord.revision && kept.envelope.pinLength == 4)
+        let openedKey = try NoteCryptoService.unwrapVaultKey(pin: "5678", envelope: kept.envelope)
+        let bytes = try reader.offlineFiles.read(kept)
+        #expect(try kept.open(bytes, id: d.id, key: openedKey).title == edited.title)
+    }
+
 }
