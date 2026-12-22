@@ -1,0 +1,69 @@
+name: Rowe panel spring QA
+on:
+  push:
+    branches: ['dot/rowe-panel-spring-qa-28']
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 7e6f5707646f3cefd5d7471900697d0b567d7a37
+          persist-credentials: false
+      - name: Verify exact reviewed source
+        run: |
+          test "$(git rev-parse HEAD)" = "7e6f5707646f3cefd5d7471900697d0b567d7a37"
+          test "$(git rev-parse HEAD^{tree})" = "b9a884cb63fc5aa27cbf10cf5e432dac3b565ef3"
+      - name: Build and verify native Mac app
+        run: |
+          mkdir -p "$RUNNER_TEMP/Applications"
+          cd RoweApp
+          ./install.sh --install-dir="$RUNNER_TEMP/Applications"
+          codesign --verify --deep --strict "$RUNNER_TEMP/Applications/Rowe.app"
+      - name: Sample production spring models and exercise native document editor
+        run: bash RoweApp/Tests/run_mac_editor_tests.sh
+      - name: Accessibility and shared regression tests
+        run: |
+          python3 RoweApp/Tests/test_macos_modal_motion.py
+          cd RoweApp/RoweCore
+          swift test
+  ios:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 7e6f5707646f3cefd5d7471900697d0b567d7a37
+          persist-credentials: false
+      - name: Verify exact reviewed source
+        run: |
+          test "$(git rev-parse HEAD)" = "7e6f5707646f3cefd5d7471900697d0b567d7a37"
+          test "$(git rev-parse HEAD^{tree})" = "b9a884cb63fc5aa27cbf10cf5e432dac3b565ef3"
+      - name: Native syntax and device-target Release build (no simulator or publishing)
+        run: |
+          bash RoweApp/Tests/run_ios_syntax_tests.sh
+          if ! command -v xcodegen >/dev/null 2>&1; then brew install xcodegen; fi
+          bash scripts/build-ipa.sh release
+          unzip -tq Rowe-1.0.114-unsigned.ipa
+  server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 7e6f5707646f3cefd5d7471900697d0b567d7a37
+          persist-credentials: false
+      - name: Verify exact reviewed source
+        run: |
+          test "$(git rev-parse HEAD)" = "7e6f5707646f3cefd5d7471900697d0b567d7a37"
+          test "$(git rev-parse HEAD^{tree})" = "b9a884cb63fc5aa27cbf10cf5e432dac3b565ef3"
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: RoweServer/go.mod
+          cache: false
+      - name: Unchanged server suite
+        working-directory: RoweServer
+        run: go test ./...
