@@ -127,13 +127,14 @@ private struct WorkspaceCommitGate: Sendable {
     let url: URL
 
     func locked<T>(_ body: (Int32, Data) throws -> T) throws -> T {
-        let fd = Darwin.open(url.path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, mode_t(0o600))
+        // Darwin's O_EXLOCK obtains an exclusive flock atomically with open;
+        // closing this descriptor releases it even on a thrown write.
+        var fd: Int32
+        repeat {
+            fd = Darwin.open(url.path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_EXLOCK, mode_t(0o600))
+        } while fd < 0 && errno == EINTR
         guard fd >= 0 else { throw OfflineLockError.notDurable }
         defer { _ = Darwin.close(fd) }
-        while Darwin.flock(fd, LOCK_EX) != 0 {
-            guard errno == EINTR else { throw OfflineLockError.notDurable }
-        }
-        defer { _ = Darwin.flock(fd, LOCK_UN) }
         var buffer = [UInt8](repeating: 0, count: 36)
         let n = buffer.withUnsafeMutableBytes { Darwin.pread(fd, $0.baseAddress!, $0.count, 0) }
         guard n >= 0 else { throw OfflineLockError.notDurable }
