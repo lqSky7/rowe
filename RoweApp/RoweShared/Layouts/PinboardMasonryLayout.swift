@@ -224,6 +224,59 @@ public struct PinCachedCGImageView: View {
     }
 }
 
+// The workspace photo is reused in toolbars, Home and Settings. Use exact source
+// identity (two different JPEGs can have the same length and header). Do not hash
+// or decode the payload in a view body or while animating the sync pulse.
+private actor WorkspaceAvatarDecoder {
+    static let shared = WorkspaceAvatarDecoder()
+    private let images: NSCache<NSString, CGImage> = {
+        let cache = NSCache<NSString, CGImage>()
+        cache.countLimit = 16
+        cache.totalCostLimit = 8 * 1024 * 1024
+        return cache
+    }()
+
+    func image(for payload: String) -> CGImage? {
+        guard !Task.isCancelled else { return nil }
+        let key = payload as NSString
+        if let image = images.object(forKey: key) { return image }
+        guard let bytes = Data(base64Encoded: payload),
+              let source = CGImageSourceCreateWithData(bytes as CFData,
+                  [kCGImageSourceShouldCache: false] as CFDictionary),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                  kCGImageSourceCreateThumbnailFromImageAlways: true,
+                  kCGImageSourceCreateThumbnailWithTransform: true,
+                  kCGImageSourceShouldCacheImmediately: true,
+                  kCGImageSourceThumbnailMaxPixelSize: 512
+              ] as CFDictionary) else { return nil }
+        images.setObject(image, forKey: key, cost: payload.utf8.count + image.bytesPerRow * image.height)
+        return image
+    }
+}
+
+struct WorkspaceAvatarImage<Fallback: View>: View {
+    let payload: String?
+    @ViewBuilder let fallback: () -> Fallback
+    @State private var decoded: (source: String, image: CGImage)?
+
+    var body: some View {
+        Group {
+            if let decoded, decoded.source == payload {
+                Image(decorative: decoded.image, scale: 1, orientation: .up)
+                    .resizable().aspectRatio(contentMode: .fill)
+            } else {
+                fallback()
+            }
+        }
+        .task(id: payload) {
+            guard let payload, !payload.isEmpty else { decoded = nil; return }
+            let image = await WorkspaceAvatarDecoder.shared.image(for: payload)
+            guard !Task.isCancelled else { return }
+            decoded = image.map { (payload, $0) }
+        }
+    }
+}
+
 // MARK: - Coupled VectorArithmetic Lens Metrics & Empirical SpringBoard Physics
 
 /// Packs all 8 optical & geometric bubble parameters into a single `SIMD8<Double>`

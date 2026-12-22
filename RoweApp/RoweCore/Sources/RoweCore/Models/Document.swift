@@ -466,12 +466,26 @@ public struct ClassCardStyle: Codable, Hashable, Sendable {
     }
 }
 
+/// In-memory identity of the inputs to word/block counting. Never persisted, and
+/// never participates in document value equality or hashing. Identity, rather than
+/// updatedAt, also invalidates same-timestamp merges and edits to a copied value.
+final class DocumentCountRevision: Hashable, Sendable {
+    static func == (lhs: DocumentCountRevision, rhs: DocumentCountRevision) -> Bool { true }
+    func hash(into hasher: inout Hasher) {}
+}
+
 public struct RoweDocument: Identifiable, Codable, Hashable, Sendable {
     public var id: String
     public var spaceId: String
     public var folderId: String?
-    public var title: String
-    public var blocks: [Block]
+    private(set) var countRevision = DocumentCountRevision()
+    public var title: String { didSet { invalidateCounts() } }
+    public var blocks: [Block] { didSet { invalidateCounts() } }
+
+    private mutating func invalidateCounts() {
+        // A uniquely held token has never been cached or copied: no allocation needed.
+        if !isKnownUniquelyReferenced(&countRevision) { countRevision = DocumentCountRevision() }
+    }
     public var style: DocumentStyle
     public var tags: [String]
     public var isStarred: Bool

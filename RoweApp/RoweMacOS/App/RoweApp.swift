@@ -6,141 +6,160 @@ import RoweCore
 struct RoweApp: App {
     @Environment(\.accessibilityReduceMotion) private var systemMotionReduced
     private var macMotionReduced: Bool { systemMotionReduced || store.settings.reduceAnimations }
+    @NSApplicationDelegateAdaptor(RoweQuitDelegate.self) private var quitDelegate
     @State private var store = WorkspaceStore()
 
     var body: some Scene {
         WindowGroup("Rowe") {
-            CraftWindowShell(store: store)
-                .modifier(RoweMascotActivityScope(store: store))
+            RoweWorkspaceLaunchGate(store: store) {
+                CraftWindowShell(store: store)
+                    .modifier(RoweMascotActivityScope(store: store))
+            }
+                .onAppear { quitDelegate.store = store }
                 .frame(minWidth: 900, minHeight: 620)
                 .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
         }
         .windowStyle(.hiddenTitleBar)
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("New Document") {
-                    HapticsManager.shared.tap()
-                    store.createDocument()
-                }
-                .keyboardShortcut("n", modifiers: .command)
-
-                Button("New Tab") {
-                    HapticsManager.shared.tap()
-                    store.openNewTab()
-                }
-                .keyboardShortcut("t", modifiers: .command)
-
-                Button("New Task") {
-                    HapticsManager.shared.tap()
-                    withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
-                        store.activeTaskEditor = .create(defaultDate: Calendar.current.startOfDay(for: Date()))
+                Group {
+                    Button("New Document") {
+                        HapticsManager.shared.tap()
+                        store.createDocument()
                     }
-                }
-                .keyboardShortcut("j", modifiers: .command)
+                    .keyboardShortcut("n", modifiers: .command)
 
-                Button("New Task on Calendar") {
-                    HapticsManager.shared.tap()
-                    withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
-                        if store.currentDestination == .pinboard {
-                            store.isPinComposerPresented.toggle()
-                        } else if store.activeTaskEditor != nil {
-                            store.activeTaskEditor = nil
-                        } else {
+                    Button("New Tab") {
+                        HapticsManager.shared.tap()
+                        store.openNewTab()
+                    }
+                    .keyboardShortcut("t", modifiers: .command)
+
+                    Button("New Task") {
+                        HapticsManager.shared.tap()
+                        withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
                             store.activeTaskEditor = .create(defaultDate: Calendar.current.startOfDay(for: Date()))
                         }
                     }
-                }
-                .keyboardShortcut("l", modifiers: .command)
+                    .keyboardShortcut("j", modifiers: .command)
 
-                Divider()
+                    Button("New Task on Calendar") {
+                        HapticsManager.shared.tap()
+                        withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
+                            if store.currentDestination == .pinboard {
+                                store.isPinComposerPresented.toggle()
+                            } else if store.activeTaskEditor != nil {
+                                store.activeTaskEditor = nil
+                            } else {
+                                store.activeTaskEditor = .create(defaultDate: Calendar.current.startOfDay(for: Date()))
+                            }
+                        }
+                    }
+                    .keyboardShortcut("l", modifiers: .command)
 
-                Button("Sync Now") {
-                    guard store.isSignedIn else { return }
-                    HapticsManager.shared.tap()
-                    store.triggerManualSync()
-                }
-                .keyboardShortcut("r", modifiers: .command)
-                .disabled(!store.isSignedIn)
+                    Divider()
 
-                Button("Close Tab") {
-                    HapticsManager.shared.tap()
-                    store.closeTab(id: store.activeTabId)
+                    Button("Sync Now") {
+                        guard store.isSignedIn else { return }
+                        HapticsManager.shared.tap()
+                        store.triggerManualSync()
+                    }
+                    .keyboardShortcut("r", modifiers: .command)
+                    .disabled(!store.isSignedIn)
+
+                    Button("Close Tab") {
+                        HapticsManager.shared.tap()
+                        store.closeTab(id: store.activeTabId)
+                    }
+                    .keyboardShortcut("w", modifiers: .command)
                 }
-                .keyboardShortcut("w", modifiers: .command)
+                .disabled(!store.hasLoadedFromDisk)
             }
 
             CommandGroup(replacing: .undoRedo) {
-                Button("Undo") {
-                    performContextAwareUndo()
-                }
-                .keyboardShortcut("z", modifiers: .command)
+                Group {
+                    Button("Undo") {
+                        performContextAwareUndo()
+                    }
+                    .keyboardShortcut("z", modifiers: .command)
 
-                Button("Redo") {
-                    performContextAwareRedo()
+                    Button("Redo") {
+                        performContextAwareRedo()
+                    }
+                    .keyboardShortcut("z", modifiers: [.command, .shift])
                 }
-                .keyboardShortcut("z", modifiers: [.command, .shift])
+                .disabled(!store.hasLoadedFromDisk)
             }
 
             CommandMenu("Navigate") {
-                Button("Global Search") {
-                    HapticsManager.shared.tap()
-                    withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
-                        store.isQuickOpenPresented.toggle()
+                Group {
+                    Button("Global Search") {
+                        HapticsManager.shared.tap()
+                        withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
+                            store.isQuickOpenPresented.toggle()
+                        }
                     }
-                }
-                .keyboardShortcut("k", modifiers: .command)
+                    .keyboardShortcut("k", modifiers: .command)
 
-                Button("Quick Open") {
-                    HapticsManager.shared.tap()
-                    withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
-                        store.isQuickOpenPresented.toggle()
+                    Button("Quick Open") {
+                        HapticsManager.shared.tap()
+                        withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
+                            store.isQuickOpenPresented.toggle()
+                        }
                     }
+                    .keyboardShortcut("o", modifiers: .command)
+
+                    Divider()
+
+                    Button("All Documents") { store.navigate(to: .allDocs) }
+                        .keyboardShortcut("1", modifiers: [.command, .option])
+                    Button("Shared with Me") { store.navigate(to: .sharedWithMe) }
+                        .keyboardShortcut("3", modifiers: [.command, .option])
+                    Button("Tasks") { store.navigate(to: .tasks) }
+                        .keyboardShortcut("4", modifiers: [.command, .option])
+                    Button("Calendar") { store.navigate(to: .calendar) }
+                        .keyboardShortcut("5", modifiers: [.command, .option])
+
+                    Divider()
+
+                    Button("Back") { store.goBack() }
+                        .keyboardShortcut(.leftArrow, modifiers: .command)
+                    Button("Forward") { store.goForward() }
+                        .keyboardShortcut(.rightArrow, modifiers: .command)
                 }
-                .keyboardShortcut("o", modifiers: .command)
-
-                Divider()
-
-                Button("All Documents") { store.navigate(to: .allDocs) }
-                    .keyboardShortcut("1", modifiers: [.command, .option])
-                Button("Shared with Me") { store.navigate(to: .sharedWithMe) }
-                    .keyboardShortcut("3", modifiers: [.command, .option])
-                Button("Tasks") { store.navigate(to: .tasks) }
-                    .keyboardShortcut("4", modifiers: [.command, .option])
-                Button("Calendar") { store.navigate(to: .calendar) }
-                    .keyboardShortcut("5", modifiers: [.command, .option])
-
-                Divider()
-
-                Button("Back") { store.goBack() }
-                    .keyboardShortcut(.leftArrow, modifiers: .command)
-                Button("Forward") { store.goForward() }
-                    .keyboardShortcut(.rightArrow, modifiers: .command)
+                .disabled(!store.hasLoadedFromDisk)
             }
 
             CommandMenu("View") {
-                Button("Toggle Left Sidebar") {
-                    HapticsManager.shared.toggle()
-                    withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
-                        store.toggleLeftSidebar()
+                Group {
+                    Button("Toggle Left Sidebar") {
+                        HapticsManager.shared.toggle()
+                        withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
+                            store.toggleLeftSidebar()
+                        }
                     }
-                }
-                .keyboardShortcut("[", modifiers: .command)
+                    .keyboardShortcut("[", modifiers: .command)
 
-                Button("Focus Mode") {
-                    HapticsManager.shared.toggle()
-                    withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
-                        store.isFocusMode.toggle()
+                    Button("Focus Mode") {
+                        HapticsManager.shared.toggle()
+                        withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
+                            store.isFocusMode.toggle()
+                        }
                     }
+                    .keyboardShortcut(".", modifiers: .command)
                 }
-                .keyboardShortcut(".", modifiers: .command)
+                .disabled(!store.hasLoadedFromDisk)
             }
 
             CommandGroup(replacing: .appSettings) {
-                Button("Settings…") {
-                    HapticsManager.shared.tap()
-                    store.navigate(to: .settings)
+                Group {
+                    Button("Settings…") {
+                        HapticsManager.shared.tap()
+                        store.navigate(to: .settings)
+                    }
+                    .keyboardShortcut(",", modifiers: .command)
                 }
-                .keyboardShortcut(",", modifiers: .command)
+                .disabled(!store.hasLoadedFromDisk)
             }
         }
     }
@@ -175,6 +194,49 @@ struct RoweApp: App {
             NSApp.sendAction(Selector(("redo:")), to: nil, from: nil)
         } else if let doc = store.activeDocument {
             store.redo(in: doc.id)
+        }
+    }
+}
+
+/// A willTerminate notification is too late to start an async disk write.
+/// Defer once, then explicitly reply to AppKit. On error/timeout stay open;
+/// a late completion can never acknowledge a later quit attempt.
+@MainActor
+private final class RoweQuitDelegate: NSObject, NSApplicationDelegate {
+    weak var store: WorkspaceStore?
+    private var attempt: UUID?
+    private var watchdog: Task<Void, Never>?
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if attempt != nil { return .terminateLater }
+        guard let store, store.hasLoadedFromDisk else { return .terminateNow }
+        let id = UUID()
+        attempt = id
+        watchdog = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .seconds(15)) } catch { return }
+            self?.finish(id, sender: sender, saved: false)
+        }
+        Task { @MainActor [weak self] in
+            let saved = await store.saveLocallyForQuit()
+            self?.finish(id, sender: sender, saved: saved)
+        }
+        return .terminateLater
+    }
+
+    private func finish(_ id: UUID, sender: NSApplication, saved: Bool) {
+        guard id == attempt else { return }
+        attempt = nil
+        watchdog?.cancel()
+        watchdog = nil
+        sender.reply(toApplicationShouldTerminate: saved)
+        guard !saved else { return }
+        let alert = NSAlert()
+        alert.messageText = "Rowe stayed open to protect your changes."
+        alert.informativeText = "The local save didn’t finish. Check that your disk has space and try quitting again."
+        if let window = sender.keyWindow ?? sender.mainWindow {
+            alert.beginSheetModal(for: window, completionHandler: nil)
+        } else {
+            alert.runModal()
         }
     }
 }

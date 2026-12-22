@@ -1,6 +1,18 @@
 import SwiftUI
 import RoweCore
 
+/// An opaque destination may keep its source mounted for the return morph. Its
+/// artwork must retain state/layout without continuing to schedule invisible frames.
+private struct RoweArtworkSuspendedKey: EnvironmentKey {
+    static let defaultValue = false
+}
+extension EnvironmentValues {
+    var roweArtworkSuspended: Bool {
+        get { self[RoweArtworkSuspendedKey.self] }
+        set { self[RoweArtworkSuspendedKey.self] = newValue }
+    }
+}
+
 // MARK: - Reactive Mascot Bus (Settings, Tasks, Sidebar)
 
 public struct BloubReactionPayload: Equatable, Sendable {
@@ -424,6 +436,18 @@ struct RoweMascotActivityScope: ViewModifier {
     func body(content: Content) -> some View {
         content
             .environment(\.bloubRoom, room)
+            .background { BloubActivityObserver(store: store, room: room) }
+    }
+}
+
+/// Reads of the active document (including typing) register on this leaf, not the
+/// ancestor that wraps the entire iOS or macOS shell. This view never handles input.
+private struct BloubActivityObserver: View {
+    let store: WorkspaceStore
+    let room: BloubRoom
+
+    var body: some View {
+        Color.clear.frame(width: 0, height: 0).allowsHitTesting(false).accessibilityHidden(true)
             .onChange(of: store.currentDestination) { _, _ in room.send(.activity) }
             .onChange(of: store.activeDocument?.updatedAt) { _, _ in room.send(.activity) }
             .onChange(of: store.isQuickOpenPresented) { _, open in room.send(open ? .inspect : .activity) }
@@ -471,6 +495,7 @@ public struct BloubMascotView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.roweArtworkSuspended) private var artworkSuspended
     @Environment(\.bloubRoom) private var room
     @State private var choreography = MascotChoreography()
     @State private var wakingFace: BloubFrame?
@@ -482,6 +507,7 @@ public struct BloubMascotView: View {
     @State private var tapBounceAt: Double = -10
     @State private var isHovered: Bool = false
     @State private var lastHoverActivity = -Double.infinity
+    @State private var appeared = false
 
     public init(
         state: BloubStateId = .idle,
@@ -521,6 +547,8 @@ public struct BloubMascotView: View {
     public static func resolvedColor(for choice: BloubColorId, accent: Color, isDark: Bool) -> Color {
         accent
     }
+
+    private static let notifBlue = colorFromHex(BloubGeometry.notifBlueHex)
 
     private static func colorFromHex(_ hex: String) -> Color {
         let cleaned = hex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
@@ -590,8 +618,8 @@ public struct BloubMascotView: View {
         .onChange(of: shape) { _, newShape in
             rendering.currentEngine?.setShape(newShape, now: elapsedNow)
         }
-        .onAppear { resetPerformance() }
-        .onDisappear { rendering.discardStill() }
+        .onAppear { appeared = true; resetPerformance() }
+        .onDisappear { appeared = false; rendering.discardStill() }
         #if os(macOS)
         .onContinuousHover { phase in
             guard interactive, frozenAt == nil, !calm, scenePhase == .active else { return }
@@ -627,10 +655,10 @@ public struct BloubMascotView: View {
             } else if calm || scenePhase != .active {
                 still(at: state.previewPoseTime)
             } else {
-                TimelineView(.animation(minimumInterval: state == .idle && !isHovered ? 1 / 24.0 : 1 / 48.0)) { _ in
+                TimelineView(.animation(minimumInterval: state == .idle && !isHovered ? 1 / 24.0 : 1 / 48.0, paused: artworkSuspended || !appeared)) { _ in
                     let t = elapsedNow
                     let pose = isLiveCompanion ? choreography.sample(at: t, ambient: state == .idle) : .init()
-                    let frame = (pose.beat == .wake ? wakingFace : nil) ?? engine.sample(now: t)
+                    let frame = (pose.beat == .wake ? wakingFace : nil) ?? engine.sample(now: t, reusingContours: true)
                     canvasView(at: t, frame: frame, pose: pose)
                 }
             }
@@ -698,6 +726,7 @@ public struct BloubMascotView: View {
             ? CGFloat(1.0 + 0.08 * sin(tapProgress * Double.pi))
             : 1.0
 
+        let bodyPath = frame.bodyAlpha > 0.01 ? Self.bodyPath(for: frame) : nil
         return Canvas { context, canvasSize in
             let scaleFactor = min(canvasSize.width, canvasSize.height) / CGFloat(BloubGeometry.halfViewBox * 2)
             let center = CGPoint(x: canvasSize.width / 2, y: canvasSize.height / 2)
@@ -716,41 +745,35 @@ public struct BloubMascotView: View {
             }
 
             let baseInk = color
-            let paperColor: Color = colorScheme == .dark
-                ? Color(red: 0.10, green: 0.10, blue: 0.12)
-                : Color(red: 0.97, green: 0.97, blue: 0.98)
 
             // 1. Back arcs
             drawArcs(in: &context, arcs: frame.arcs, back: true)
 
             // 2. Dots behind body
             if frame.dotsBehind {
-                drawDots(in: &context, dots: frame.dots, tearPoly: frame.tearPolygon, ink: baseInk, paper: paperColor)
+                drawDots(in: &context, dots: frame.dots, tearPoly: frame.tearPolygon, ink: baseInk)
             }
 
             // 3. Body + Eyes + Notch
-            if frame.bodyAlpha > 0.01 {
-                let bodyPath = smoothClosedPath(points: frame.bodyPoints)
+            if let bodyPath {
                 drawBody(
                     in: &context,
                     bodyPath: bodyPath,
                     frame: frame,
                     ink: baseInk,
-                    paper: paperColor,
                     pose: pose
                 )
             }
 
             // 4. Dots in front of body
             if !frame.dotsBehind {
-                drawDots(in: &context, dots: frame.dots, tearPoly: frame.tearPolygon, ink: baseInk, paper: paperColor)
+                drawDots(in: &context, dots: frame.dots, tearPoly: frame.tearPolygon, ink: baseInk)
             }
 
             // 5. Notification badge
             if let notif = frame.notif, notif.r > 0.2 {
                 let rect = CGRect(x: notif.x - notif.r, y: notif.y - notif.r, width: notif.r * 2, height: notif.r * 2)
-                let notifBlue = Self.colorFromHex(BloubGeometry.notifBlueHex)
-                context.fill(Path(ellipseIn: rect), with: .color(notifBlue))
+                context.fill(Path(ellipseIn: rect), with: .color(Self.notifBlue))
                 if style == .plush {
                     let sheenRect = CGRect(
                         x: notif.x - notif.r * 0.55,
@@ -787,21 +810,50 @@ public struct BloubMascotView: View {
         }
     }
 
+    /// Immutable drawing instructions, not rasterized art. The same gradients are
+    /// still sampled in the original coordinates and the actual live contour is
+    /// still used as the shadow mask at every frame.
+    @MainActor private struct PlushPaint {
+        static let light = PlushPaint(dark: false)
+        static let dark = PlushPaint(dark: true)
+
+        let shadow: GraphicsContext.Filter
+        let dome: GraphicsContext.Shading
+        let lower: GraphicsContext.Shading
+        let rim: GraphicsContext.Shading
+
+        init(dark: Bool) {
+            shadow = .shadow(color: .black.opacity(dark ? 0.36 : 0.16), radius: 14, x: 0, y: 10)
+            dome = .radialGradient(
+                Gradient(colors: [.white.opacity(dark ? 0.34 : 0.42), .white.opacity(0.08), .clear]),
+                center: CGPoint(x: -36, y: -44), startRadius: 6, endRadius: 125
+            )
+            lower = .linearGradient(
+                Gradient(colors: [.clear, .black.opacity(0.08), .black.opacity(dark ? 0.32 : 0.22)]),
+                startPoint: CGPoint(x: -60, y: -70), endPoint: CGPoint(x: 75, y: 95)
+            )
+            rim = .linearGradient(
+                Gradient(colors: [.white.opacity(0.42), .clear, .black.opacity(0.14)]),
+                startPoint: CGPoint(x: -80, y: -90), endPoint: CGPoint(x: 80, y: 90)
+            )
+        }
+    }
+
     private func drawBody(
         in context: inout GraphicsContext,
         bodyPath: Path,
         frame: BloubFrame,
         ink: Color,
-        paper: Color,
         pose: MascotChoreography.Pose
     ) {
         context.drawLayer { layer in
             layer.opacity = frame.bodyAlpha
 
             if style == .plush {
+                let paint = colorScheme == .dark ? PlushPaint.dark : PlushPaint.light
                 // Soft ambient drop shadow
                 layer.drawLayer { shadowCtx in
-                    shadowCtx.addFilter(.shadow(color: .black.opacity(colorScheme == .dark ? 0.36 : 0.16), radius: 14, x: 0, y: 10))
+                    shadowCtx.addFilter(paint.shadow)
                     shadowCtx.fill(bodyPath, with: .color(ink))
                 }
 
@@ -809,47 +861,9 @@ public struct BloubMascotView: View {
                 layer.fill(bodyPath, with: .color(ink))
                 layer.clip(to: bodyPath)
 
-                // Top-left plush dome highlight
-                let topLight = Gradient(colors: [
-                    Color.white.opacity(colorScheme == .dark ? 0.34 : 0.42),
-                    Color.white.opacity(0.08),
-                    Color.clear
-                ])
-                layer.fill(
-                    bodyPath,
-                    with: .radialGradient(
-                        topLight,
-                        center: CGPoint(x: -36, y: -44),
-                        startRadius: 6,
-                        endRadius: 125
-                    )
-                )
-
-                // Bottom-right plush ambient occlusion rim
-                let bottomShade = Gradient(colors: [
-                    Color.clear,
-                    Color.black.opacity(0.08),
-                    Color.black.opacity(colorScheme == .dark ? 0.32 : 0.22)
-                ])
-                layer.fill(
-                    bodyPath,
-                    with: .linearGradient(
-                        bottomShade,
-                        startPoint: CGPoint(x: -60, y: -70),
-                        endPoint: CGPoint(x: 75, y: 95)
-                    )
-                )
-
-                // Subtle specular rim stroke
-                layer.stroke(
-                    bodyPath,
-                    with: .linearGradient(
-                        Gradient(colors: [Color.white.opacity(0.42), Color.clear, Color.black.opacity(0.14)]),
-                        startPoint: CGPoint(x: -80, y: -90),
-                        endPoint: CGPoint(x: 80, y: 90)
-                    ),
-                    lineWidth: 3.0
-                )
+                layer.fill(bodyPath, with: paint.dome)
+                layer.fill(bodyPath, with: paint.lower)
+                layer.stroke(bodyPath, with: paint.rim, lineWidth: 3.0)
             } else {
                 // Flat style (exact Bloub flat silhouette)
                 layer.fill(bodyPath, with: .color(ink))
@@ -967,8 +981,7 @@ public struct BloubMascotView: View {
         in context: inout GraphicsContext,
         dots: [BloubDotRender],
         tearPoly: [CGPoint],
-        ink: Color,
-        paper: Color
+        ink: Color
     ) {
         for dot in dots {
             var dotCtx = context
@@ -1032,7 +1045,23 @@ public struct BloubMascotView: View {
         }
     }
 
-    private func smoothClosedPath(points pts: [CGPoint], tension: CGFloat = 1.0 / 6.0) -> Path {
+    // Bounded by the 14 catalog shapes. Cache geometry only, never theme,
+    // expression, pose, view size, account data or a rendered animation frame.
+    @MainActor private static var unitBodyPaths: [BloubShapeId: Path] = [:]
+
+    @MainActor private static func bodyPath(for frame: BloubFrame) -> Path {
+        guard let affine = frame.affineBody else { return smoothClosedPath(points: frame.bodyPoints) }
+        let unit: Path
+        if let existing = unitBodyPaths[affine.shape] {
+            unit = existing
+        } else {
+            unit = smoothClosedPath(points: BloubAffineBody.unitPoints(for: affine.shape))
+            unitBodyPaths[affine.shape] = unit
+        }
+        return unit.applying(affine.transform)
+    }
+
+    private static func smoothClosedPath(points pts: [CGPoint], tension: CGFloat = 1.0 / 6.0) -> Path {
         let n = pts.count
         var path = Path()
         guard n >= 3 else { return path }

@@ -23,12 +23,12 @@ public struct RoweAchievementLedger: Codable, Equatable, Sendable {
     }
     public private(set) var wear: WearChoice?
     public var wornAchievementID: String? {
-        guard let id = wear?.badgeId, achievements.contains(where: { $0.id == id && $0.isUnlocked }) else { return nil }
+        guard let id = wear?.badgeId, isUnlocked(id) else { return nil }
         return id
     }
     @discardableResult
     public mutating func setWorn(_ id: String?, now: Date = Date()) -> Bool {
-        guard id == nil || achievements.contains(where: { $0.id == id && $0.isUnlocked }),
+        guard id.map(isUnlocked) ?? true,
               wornAchievementID != id else { return false }
         let ms = max((wear?.changedAt ?? 0) + 1, Int64(now.timeIntervalSince1970 * 1_000))
         wear = WearChoice(badgeId: id, changedAt: ms)
@@ -52,10 +52,25 @@ public struct RoweAchievementLedger: Codable, Equatable, Sendable {
         Definition(metric: "habits", category: "Habits", noun: "habit check-ins", verb: "Log", names: ["Day One", "Steady Steps", "Habit Hero", "In Orbit"]),
         Definition(metric: "classes", category: "Classes", noun: "classes", verb: "Create", names: ["Class of One", "Study Buddy", "Campus Guide", "Dean’s List"])
     ]
+    private static let targets = [1, 5, 15, 30]
+    private static let requirements: [String: (metric: String, count: Int)] =
+        Dictionary(uniqueKeysWithValues: catalog.flatMap { def in
+            zip(targets, def.names).map { target, _ in
+                ("\(def.metric).\(target)", (metric: def.metric, count: target))
+            }
+        })
+
+    /// Toolbar labels query this on ordinary document updates. Eligibility depends on
+    /// the number of distinct evidence items, not on sorting their earned dates.
+    private func isUnlocked(_ id: String) -> Bool {
+        guard let requirement = Self.requirements[id] else { return false }
+        return (evidence[requirement.metric]?.count ?? 0) >= requirement.count
+    }
+
     public var achievements: [RoweAchievementProgress] {
         Self.catalog.flatMap { def in
             let dates = (evidence[def.metric] ?? [:]).values.sorted()
-            return zip([1, 5, 15, 30], def.names).map { target, name in
+            return zip(Self.targets, def.names).map { target, name in
                 let singular = ["notes":"note", "tasks":"task", "pins":"pin", "habits":"habit check-in", "classes":"class"][def.metric] ?? def.noun
                 return RoweAchievementProgress(
                     id: "\(def.metric).\(target)", title: name,

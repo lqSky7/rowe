@@ -43,6 +43,34 @@ enum VoiceTransportTest {
         precondition(!touched && f.fileExists(atPath: temp.path))
         precondition(lease.accept(lease.generation, original: temp) { true })
         precondition(!f.fileExists(atPath: temp.path))
+        // No real device audio: verify that competing playback/capture owners
+        // never deactivate each other, and failed startup restores the prior mode.
+        var transitions: [RoweAudioSessionOwners.Mode?] = []
+        var failCapture = false
+        let sessions = RoweAudioSessionOwners { mode in
+            transitions.append(mode)
+            if mode == .capture && failCapture { throw CocoaError(.fileWriteUnknown) }
+        }
+        let playerID = UUID(), recorderID = UUID()
+        try sessions.acquire(playerID, mode: .playback)
+        try sessions.acquire(recorderID, mode: .capture)
+        sessions.release(playerID)
+        sessions.release(playerID)
+        precondition(transitions == [.playback, .capture])
+        sessions.release(recorderID)
+        precondition(transitions == [.playback, .capture, nil])
+        try sessions.acquire(recorderID, mode: .capture)
+        try sessions.acquire(playerID, mode: .playback)
+        sessions.release(recorderID)
+        sessions.release(playerID)
+        precondition(Array(transitions.suffix(3)) == [.capture, .playback, nil])
+        try sessions.acquire(playerID, mode: .playback)
+        failCapture = true
+        do { try sessions.acquire(recorderID, mode: .capture); preconditionFailure("partial acquisition") }
+        catch { }
+        sessions.release(recorderID)
+        sessions.release(playerID)
+        precondition(Array(transitions.suffix(4)) == [.playback, .capture, .playback, nil])
         let transport = RoweVoiceTransport()
         let start = ProcessInfo.processInfo.systemUptime
         let ready = try await transport.prepare(encoded, epoch: 2)

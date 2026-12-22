@@ -8,6 +8,7 @@ import RoweCore
 /// Uses Portal `Lift` + `.spring(response: 0.4, dampingFraction: 0.78)` + dot scale bounce.
 struct IOSWorkspaceStatusPill: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
 
     @Bindable var store: WorkspaceStore
@@ -208,8 +209,8 @@ struct IOSWorkspaceStatusPill: View {
             .liftDismissal(.outsideInteraction)
             .liftAvoidance(.automatic, .tabBar)
         }
-        .onAppear {
-            coordinator.refreshAmbientEventsIfAuthorized(force: true)
+        .task(id: scenePhase) {
+            if scenePhase == .active { coordinator.refreshAmbientEventsIfAuthorized() }
         }
     }
 

@@ -960,18 +960,27 @@ struct IOSDocumentEditorView: View {
                 self.scrollState = scrollState
             }
 
+            private func recordScrollPosition() {
+                guard let sv = scrollView, !scrollState.activeDocumentId.isEmpty,
+                      !scrollState.isRestoringScroll else { return }
+                let y = max(0, Double(sv.contentOffset.y + sv.adjustedContentInset.top))
+                scrollState.currentScrollY = y
+                DocumentScrollPositionStore.shared.save(offset: y, for: scrollState.activeDocumentId)
+            }
+
             func attachIfNeeded(to view: UIView, documentId: String, hasExplicitScrollTarget: Bool) {
                 if scrollView == nil {
                     var cur: UIView? = view.superview
                     while let v = cur {
                         if let sv = v as? UIScrollView {
                             scrollView = sv
-                            offsetObserver = sv.observe(\.contentOffset, options: [.new]) { [weak self, weak sv] _, _ in
-                                Task { @MainActor in
-                                    guard let self, let sv, !self.scrollState.isRestoringScroll else { return }
-                                    let y = max(0, Double(sv.contentOffset.y + sv.adjustedContentInset.top))
-                                    self.scrollState.currentScrollY = y
-                                    DocumentScrollPositionStore.shared.save(offset: y, for: self.scrollState.activeDocumentId)
+                            offsetObserver = sv.observe(\.contentOffset, options: [.new]) { [weak self] _, _ in
+                                // UIKit normally changes scroll geometry on the main thread.
+                                // Record it inline there rather than scheduling another task per frame.
+                                if Thread.isMainThread {
+                                    MainActor.assumeIsolated { self?.recordScrollPosition() }
+                                } else {
+                                    Task { @MainActor [weak self] in self?.recordScrollPosition() }
                                 }
                             }
                             break
@@ -1217,21 +1226,16 @@ struct IOSDocumentEditorView: View {
     }
 
     private func updateSlashTrigger(for text: String, blockId: String) {
-        if text.contains("/"), let slashIdx = text.lastIndex(of: "/") {
-            let after = String(text[text.index(after: slashIdx)...])
-            let isAtStart = (slashIdx == text.startIndex)
-            let precededBySpace = !isAtStart && text[text.index(before: slashIdx)].isWhitespace
-            if (isAtStart || precededBySpace) && !after.contains(" ") && !after.contains("\n") && after.count <= 20 {
-                slashTargetBlockId = blockId
-                slashQuery = after
-                if !isSlashMenuOpen {
-                    IOSHaptics.shared.tap()
-                    withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
-                        isSlashMenuOpen = true
-                    }
+        if let after = EditorSlashTrigger.query(in: text) {
+            slashTargetBlockId = blockId
+            slashQuery = after
+            if !isSlashMenuOpen {
+                IOSHaptics.shared.tap()
+                withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+                    isSlashMenuOpen = true
                 }
-                return
             }
+            return
         }
         if isSlashMenuOpen {
             withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
@@ -4229,6 +4233,7 @@ private struct IOSBlockTextView: UIViewRepresentable {
         private var pendingCommitWork: DispatchWorkItem?
         private var pendingEdit: (blockId: String, content: String)?
         private var lastWasEmpty: Bool = false
+        private var hadLiveSlash = false
 
         init(parent: IOSBlockTextView) {
             self.parent = parent
@@ -4278,6 +4283,7 @@ private struct IOSBlockTextView: UIViewRepresentable {
             if !force && textMatches && styleMatches { return }
             lastStyleSignature = styleSig
             lastWasEmpty = parent.block.content.isEmpty
+            hadLiveSlash = EditorSlashTrigger.query(in: parent.block.content) != nil
 
             isApplyingModelSync = true
             defer { isApplyingModelSync = false }
@@ -4376,7 +4382,12 @@ private struct IOSBlockTextView: UIViewRepresentable {
 
             // Commit immediately when height wraps to a new line, empty toggles, slash menu could trigger, or LaTeX '$' is present;
             // coalesce same-line plain-text keystrokes so large docs stay butter-smooth without full re-diffs.
-            if heightChanged || emptyToggled || text.contains("/") || text.contains("$") {
+            // A live command (or the edit that closes it) needs immediate feedback.
+            // A slash earlier in ordinary prose/URLs does not.
+            let liveSlash = EditorSlashTrigger.query(in: text) != nil
+            let slashNeedsUpdate = liveSlash || hadLiveSlash
+            hadLiveSlash = liveSlash
+            if heightChanged || emptyToggled || slashNeedsUpdate || text.contains("$") {
                 pendingCommitWork?.cancel()
                 pendingCommitWork = nil
                 pendingEdit = nil
@@ -4443,11 +4454,14 @@ private final class RoweIOSUITextView: UITextView {
 
     func applyWrappingStyleForCurrentText() {
         let current = text ?? ""
-        let needsCharWrap = IOSBlockTextStyleHelper.containsLongUnbrokenToken(current)
+        // paragraphStyle already determines the wrap mode; do not rescan the block.
         let p = IOSBlockTextStyleHelper.paragraphStyle(for: current, textStyle: currentTextStyle)
-        typingAttributes[.paragraphStyle] = p
-        guard lastAppliedCharWrap != needsCharWrap || textStorage.length > 0 else { return }
-        if textStorage.length > 0, lastAppliedCharWrap != needsCharWrap {
+        let needsCharWrap = p.lineBreakMode == .byCharWrapping
+        if (typingAttributes[.paragraphStyle] as? NSParagraphStyle)?.isEqual(p) != true {
+            typingAttributes[.paragraphStyle] = p
+        }
+        guard lastAppliedCharWrap != needsCharWrap else { return }
+        if textStorage.length > 0 {
             let fullRange = NSRange(location: 0, length: textStorage.length)
             textStorage.beginEditing()
             textStorage.addAttribute(.paragraphStyle, value: p, range: fullRange)

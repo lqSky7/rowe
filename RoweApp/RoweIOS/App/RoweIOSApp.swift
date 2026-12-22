@@ -8,41 +8,43 @@ struct RoweIOSApp: App {
 
     var body: some Scene {
         WindowGroup {
-            IOSRootShellView(store: store)
-                .modifier(RoweMascotActivityScope(store: store))
-                .onAppear {
-                    if store.focusBehavior.isEnabled {
-                        IOSFocusManager.shared.configure(with: store)
-                    } else {
-                        IOSFocusManager.shared.stopScreenTimeMonitoring()
-                    }
-                    store.onTaskMutatedForLiveSync = { title in
-                        IOSLiveActivitySyncManager.shared.syncTaskInBackground(store: store, taskTitle: title)
-                    }
-                }
-                .onChange(of: store.focusBehavior.isEnabled) { _, enabled in
-                    if enabled {
-                        IOSFocusManager.shared.configure(with: store)
-                    } else {
-                        IOSFocusManager.shared.stopScreenTimeMonitoring()
-                    }
-                }
-                .onChange(of: scenePhase) { _, phase in
-                    switch phase {
-                    case .active:
-                        store.handleAppBecameActive()
+            RoweWorkspaceLaunchGate(store: store) {
+                IOSRootShellView(store: store)
+                    .modifier(RoweMascotActivityScope(store: store))
+                    .onAppear {
                         if store.focusBehavior.isEnabled {
-                            IOSFocusManager.shared.importSharedDeviceActivityEvents()
+                            IOSFocusManager.shared.configure(with: store)
+                        } else {
+                            IOSFocusManager.shared.stopScreenTimeMonitoring()
                         }
-                    case .background, .inactive:
-                        Task { @MainActor in
-                            await store.flushPendingPersistenceNow()
+                        store.onTaskMutatedForLiveSync = { title in
+                            IOSLiveActivitySyncManager.shared.syncTaskInBackground(store: store, taskTitle: title)
                         }
-                        IOSLiveActivitySyncManager.shared.flushPendingOnBackground(store: store)
-                    @unknown default:
-                        break
                     }
-                }
+                    .onChange(of: store.focusBehavior.isEnabled) { _, enabled in
+                        if enabled {
+                            IOSFocusManager.shared.configure(with: store)
+                        } else {
+                            IOSFocusManager.shared.stopScreenTimeMonitoring()
+                        }
+                    }
+                    .onChange(of: scenePhase) { _, phase in
+                        switch phase {
+                        case .active:
+                            store.handleAppBecameActive()
+                            if store.focusBehavior.isEnabled {
+                                IOSFocusManager.shared.importSharedDeviceActivityEvents()
+                            }
+                        case .background, .inactive:
+                            Task { @MainActor in
+                                await store.flushPendingPersistenceNow()
+                            }
+                            IOSLiveActivitySyncManager.shared.flushPendingOnBackground(store: store)
+                        @unknown default:
+                            break
+                        }
+                    }
+            }
         }
     }
 }

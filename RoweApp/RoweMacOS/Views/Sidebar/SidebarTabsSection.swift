@@ -73,7 +73,9 @@ struct SidebarTabsSection: View {
                     .contentShape(Rectangle())
                     .onTapGesture {
                         HapticsManager.shared.tap()
-                        store.activeTabId = tab.id
+                        if let index = store.tabs.firstIndex(where: { $0.id == tab.id }) {
+                            store.switchToTab(index: index)
+                        }
                     }
                     .onHover { hovering in
                         hoveredTabId = hovering ? tab.id : (hoveredTabId == tab.id ? nil : hoveredTabId)

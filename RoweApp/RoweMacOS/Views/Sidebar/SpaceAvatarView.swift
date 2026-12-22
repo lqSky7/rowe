@@ -16,33 +16,24 @@ struct SpaceAvatarView: View {
     }
 
     var body: some View {
-        ZStack {
-            if let b64 = space.avatarImageBase64, !b64.isEmpty {
-                PinCachedCGImageView(
-                    attachmentId: "space-avatar-\(space.id)-\(b64.count)-\(b64.prefix(16))",
-                    base64: b64,
-                    maxPixel: max(128, Int(size * 3)),
-                    contentMode: .fill
+        WorkspaceAvatarImage(payload: space.avatarImageBase64) {
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [Color(hex: "#EDE7DA"), Color(hex: "#D2CBB9")],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
                 )
                 .frame(width: size, height: size)
-                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            } else {
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [Color(hex: "#EDE7DA"), Color(hex: "#D2CBB9")],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                    .frame(width: size, height: size)
-                    .overlay(
-                        Text(String(space.name.prefix(1)).uppercased())
-                            .font(.system(size: size * 0.46, weight: .bold, design: .rounded))
-                            .foregroundStyle(Color(hex: "#1F2225"))
-                    )
-            }
+                .overlay(
+                    Text(String(space.name.prefix(1)).uppercased())
+                        .font(.system(size: size * 0.46, weight: .bold, design: .rounded))
+                        .foregroundStyle(Color(hex: "#1F2225"))
+                )
         }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
     }
 
     /// Opens a native macOS image picker and returns a compact 256px JPEG base64 string for fast local storage.

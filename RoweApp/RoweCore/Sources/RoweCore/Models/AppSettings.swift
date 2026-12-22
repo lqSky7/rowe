@@ -441,9 +441,26 @@ public final class DocumentScrollPositionStore {
     private static let maxEntries = 500
     private var offsets: [String: Double]
     private var flushWorkItem: DispatchWorkItem?
+    private var flushDeadline: DispatchTime = .now()
+    private let now: () -> DispatchTime
+    private let enqueue: (DispatchTime, DispatchWorkItem) -> Void
+    private let persist: ([String: Double]) -> Void
 
-    private init() {
-        self.offsets = (UserDefaults.standard.dictionary(forKey: Self.storageKey) as? [String: Double]) ?? [:]
+    private convenience init() {
+        self.init(offsets: (UserDefaults.standard.dictionary(forKey: Self.storageKey) as? [String: Double]) ?? [:],
+                  now: { .now() },
+                  enqueue: { DispatchQueue.main.asyncAfter(deadline: $0, execute: $1) },
+                  persist: { UserDefaults.standard.set($0, forKey: Self.storageKey) })
+    }
+
+    // Injectable monotonic clock and main-queue scheduler keep debounce behavior testable.
+    init(offsets: [String: Double], now: @escaping () -> DispatchTime,
+         enqueue: @escaping (DispatchTime, DispatchWorkItem) -> Void,
+         persist: @escaping ([String: Double]) -> Void) {
+        self.offsets = offsets
+        self.now = now
+        self.enqueue = enqueue
+        self.persist = persist
     }
 
     public func offset(for documentId: String) -> Double {
@@ -463,16 +480,29 @@ public final class DocumentScrollPositionStore {
                 offsets.removeValue(forKey: firstKey)
             }
         }
-        flushWorkItem?.cancel()
         if immediate {
-            UserDefaults.standard.set(offsets, forKey: Self.storageKey)
+            flushWorkItem?.cancel()
+            flushWorkItem = nil
+            persist(offsets)
         } else {
-            let work = DispatchWorkItem { [weak self] in
-                guard let self else { return }
-                UserDefaults.standard.set(self.offsets, forKey: Self.storageKey)
-            }
-            flushWorkItem = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
+            // Extend the quiet deadline without enqueuing a cancelled closure for every frame.
+            flushDeadline = now() + .milliseconds(350)
+            scheduleFlushIfNeeded()
         }
+    }
+
+    private func scheduleFlushIfNeeded() {
+        guard flushWorkItem == nil else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.flushWorkItem = nil
+            if self.now() < self.flushDeadline {
+                self.scheduleFlushIfNeeded()
+            } else {
+                self.persist(self.offsets)
+            }
+        }
+        flushWorkItem = work
+        enqueue(flushDeadline, work)
     }
 }

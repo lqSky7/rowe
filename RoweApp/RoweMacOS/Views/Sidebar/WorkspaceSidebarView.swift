@@ -709,16 +709,8 @@ struct WorkspaceSidebarView: View {
         }
     }
 
-    @ViewBuilder
     private var sidebarAvatarGraphic: some View {
-        if let b64 = store.space.avatarImageBase64, !b64.isEmpty {
-            PinCachedCGImageView(
-                attachmentId: "sidebar-avatar-\(store.space.id)-\(b64.count)-\(b64.prefix(16))",
-                base64: b64,
-                maxPixel: 128,
-                contentMode: .fill
-            )
-        } else {
+        WorkspaceAvatarImage(payload: store.space.avatarImageBase64) {
             ZStack {
                 LinearGradient(
                     colors: [Color(hex: "#2D323E"), Color(hex: "#191C24")],

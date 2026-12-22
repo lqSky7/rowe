@@ -31,7 +31,6 @@ struct AllDocsView: View {
     @State private var selectedDocIds: Set<String> = []
     @State private var selectionAnchorDocId: String? = nil
     @State private var marqueeInitialSelection: Set<String> = []
-    @State private var docFrames: [String: CGRect] = [:]
     @State private var dragStartPoint: CGPoint? = nil
     @State private var dragCurrentPoint: CGPoint? = nil
     @State private var keyMonitor: Any? = nil
@@ -88,7 +87,7 @@ struct AllDocsView: View {
     // Marquee rectangles live in scroll content coordinates; flight/visibility
     // live in the window's own (possibly user-scaled) logical coordinates.
     private func origin(for id: String) -> PinFlightOrigin? {
-        guard let frame = docFrames[id], let canvas = viewport.canvas, let clip = viewport.clip else { return nil }
+        guard let frame = viewport.frames[id], let canvas = viewport.canvas, let clip = viewport.clip else { return nil }
         return PinFlightOrigin(card: frame.offsetBy(dx: canvas.minX, dy: canvas.minY), viewport: clip)
     }
 
@@ -199,7 +198,7 @@ struct AllDocsView: View {
                                 .onChanged { value in
                                     // Do not start marquee drag on top of a card (let card drag-reorder / drag-to-folder win)
                                     if dragStartPoint == nil {
-                                        let startedOnCard = docFrames.values.contains { $0.contains(value.startLocation) }
+                                        let startedOnCard = viewport.frames.values.contains { $0.contains(value.startLocation) }
                                         guard !startedOnCard else { return }
                                         dragStartPoint = value.startLocation
                                         let additive = NSEvent.modifierFlags.intersection([.command, .shift]).isEmpty == false
@@ -207,7 +206,7 @@ struct AllDocsView: View {
                                     }
                                     dragCurrentPoint = value.location
                                     if let marquee = selectionMarqueeRect {
-                                        let hitIds = Set(docFrames.compactMap { id, frame in
+                                        let hitIds = Set(viewport.frames.compactMap { id, frame in
                                             frame.intersects(marquee) ? id : nil
                                         })
                                         selectedDocIds = marqueeInitialSelection.union(hitIds)
@@ -367,9 +366,10 @@ struct AllDocsView: View {
     }
 
     private func dropDelegate(for doc: RoweDocument, in docs: [RoweDocument], horizontal: Bool) -> MacDocumentDrop {
-        let frame = docFrames[doc.id] ?? .zero
-        return MacDocumentDrop(horizontal: horizontal, extent: horizontal ? frame.width : frame.height,
-                               enabled: !isTrashMode) { edge in
+        return MacDocumentDrop(horizontal: horizontal, extent: { [viewport, id = doc.id] in
+            let frame = viewport.frames[id] ?? .zero
+            return horizontal ? frame.width : frame.height
+        }, enabled: !isTrashMode) { edge in
             if let after = edge {
                 guard dropTargetDocId != doc.id || dropTargetAfter != after else { return }
                 dropTargetDocId = doc.id
@@ -406,19 +406,19 @@ struct AllDocsView: View {
             if NSApp.keyWindow?.firstResponder is NSText {
                 return event
             }
-            let docs = filteredDocuments
             let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
             let ch = event.charactersIgnoringModifiers?.lowercased()
 
             if mods == .command, ch == "a" {
                 HapticsManager.shared.tap()
+                let docs = filteredDocuments
                 selectedDocIds = Set(docs.map(\.id))
                 selectionAnchorDocId = docs.first?.id
                 return nil
             }
             if mods == .command, ch == "d", !selectedDocIds.isEmpty, !isTrashMode {
                 HapticsManager.shared.tap()
-                let orderedIds = docs.filter { selectedDocIds.contains($0.id) }.map(\.id)
+                let orderedIds = filteredDocuments.filter { selectedDocIds.contains($0.id) }.map(\.id)
                 _ = store.duplicateDocuments(docIds: orderedIds)
                 return nil
             }
@@ -426,13 +426,13 @@ struct AllDocsView: View {
                 if event.keyCode == 126 || event.keyCode == 123 { // Up or Left
                     HapticsManager.shared.tap()
                     withAnimation(CraftTheme.craftSpring(reduceMotion: reducedReorderMotion)) {
-                        store.moveDocumentByOffset(docId: onlyId, delta: -1, in: docs)
+                        store.moveDocumentByOffset(docId: onlyId, delta: -1, in: filteredDocuments)
                     }
                     return nil
                 } else if event.keyCode == 125 || event.keyCode == 124 { // Down or Right
                     HapticsManager.shared.tap()
                     withAnimation(CraftTheme.craftSpring(reduceMotion: reducedReorderMotion)) {
-                        store.moveDocumentByOffset(docId: onlyId, delta: 1, in: docs)
+                        store.moveDocumentByOffset(docId: onlyId, delta: 1, in: filteredDocuments)
                     }
                     return nil
                 }
@@ -747,7 +747,7 @@ struct AllDocsView: View {
             dragPreviewBadge(for: doc)
         }
         .onDrop(of: [.roweDocumentReorder], delegate: dropDelegate(for: doc, in: docs, horizontal: false))
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("allDocsCanvas")) } action: { docFrames[doc.id] = $0 }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("allDocsCanvas")) } action: { viewport.frames[doc.id] = $0 }
         .onHover { hovering in
             hoveredDocId = hovering ? doc.id : (hoveredDocId == doc.id ? nil : hoveredDocId)
         }
@@ -927,7 +927,7 @@ struct AllDocsView: View {
         .onHover { hovering in
             hoveredDocId = hovering ? doc.id : (hoveredDocId == doc.id ? nil : hoveredDocId)
         }
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("allDocsCanvas")) } action: { docFrames[doc.id] = $0 }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("allDocsCanvas")) } action: { viewport.frames[doc.id] = $0 }
         .contextMenu { documentContextMenu(doc, in: docs) }
     }
 
@@ -1363,6 +1363,9 @@ struct AllDocsView: View {
 
 @MainActor
 private final class MacDocumentViewport {
+    // Input geometry for clicks, marquee selection and drop edges, not UI
+    // state. Publishing every row's rectangle used to invalidate the library.
+    var frames: [String: CGRect] = [:]
     var canvas: CGRect?
     var clip: CGRect?
 }
@@ -1375,16 +1378,16 @@ private extension UTType {
 @MainActor
 private struct MacDocumentDrop: @preconcurrency DropDelegate {
     let horizontal: Bool
-    let extent: CGFloat
+    let extent: @MainActor () -> CGFloat
     let enabled: Bool
     let preview: @MainActor (Bool?) -> Void
     let commit: @MainActor @Sendable (String, Bool) -> Void
 
     private func edge(_ info: DropInfo) -> Bool {
-        RoweDesktopMotion.insertsAfter(pointer: horizontal ? info.location.x : info.location.y, extent: extent)
+        RoweDesktopMotion.insertsAfter(pointer: horizontal ? info.location.x : info.location.y, extent: extent())
     }
 
-    func validateDrop(info: DropInfo) -> Bool { enabled && extent > 0 && info.hasItemsConforming(to: [.roweDocumentReorder]) }
+    func validateDrop(info: DropInfo) -> Bool { enabled && extent() > 0 && info.hasItemsConforming(to: [.roweDocumentReorder]) }
     func dropEntered(info: DropInfo) { preview(edge(info)) }
     func dropUpdated(info: DropInfo) -> DropProposal? {
         preview(edge(info))
