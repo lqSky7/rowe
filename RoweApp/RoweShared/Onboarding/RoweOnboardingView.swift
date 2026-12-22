@@ -258,15 +258,15 @@ public struct RoweOnboardingView: View {
                     MacShortcutLesson(calm: calm)
                 }
                 #else
-                VStack(spacing: 22) {
+                VStack(spacing: 10) {
                     guide
                     heading(currentSlide.title, currentSlide.subtitle)
                     OnboardingRecording(name: "pull-search", replay: searchAttempts, calm: calm)
-                        .aspectRatio(1180.0 / 398, contentMode: .fit)
+                        .aspectRatio(1180.0 / 1340, contentMode: .fit)
                         .clipShape(.rect(cornerRadius: 18))
                         .overlay(RoundedRectangle(cornerRadius: 18).stroke(.primary.opacity(0.12)))
                         .shadow(color: .black.opacity(0.12), radius: 12, y: 5)
-                        .frame(maxWidth: 460)
+                        .frame(maxWidth: 310)
                         .padding(.horizontal, 24)
                     Button {
                         searchAttempts += 1
