@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.108",
+          "buildVersion": "104",
+          "date": "2026-12-22",
+          "localizedDescription": "Fixed an empty collapsed badge tray and blinking stickers. Badges now move smoothly from the tray into the carousel and back.",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.108/Rowe-1.0.108.ipa",
+          "size": 48203855,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.107",
           "buildVersion": "103",
           "date": "2026-12-22",
