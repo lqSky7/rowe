@@ -1,0 +1,83 @@
+name: Rowe performance and restoration QA
+on:
+  push:
+    branches: ['dot/rowe-perf-qa-*']
+permissions:
+  contents: read
+jobs:
+  swift:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify product tree
+        run: |
+          test "$(git rev-parse HEAD^)" = "d195db759dadc040d40deac9aba481004438b962"
+          test "$(git rev-parse HEAD^'^{tree}')" = "33b5e531077e641fbbef4c2224ea3be3aaeff638"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/dot-rowe-perf-qa.yml"
+      - name: Core Swift tests
+        working-directory: RoweApp/RoweCore
+        run: swift test
+      - name: Bloub contour and choreography parity
+        run: |
+          xcrun swiftc -O -parse-as-library RoweApp/RoweShared/Artwork/BloubMascotEngine.swift RoweApp/Tests/bloub_render_frames_test.swift -o "$RUNNER_TEMP/rowe-bloub-test"
+          "$RUNNER_TEMP/rowe-bloub-test" --bench
+      - name: Silent voice transport and lease tests
+        run: |
+          xcrun swiftc -O -parse-as-library RoweApp/RoweShared/Media/RoweVoiceTransport.swift RoweApp/Tests/voice_transport_test.swift -o "$RUNNER_TEMP/rowe-voice-test"
+          "$RUNNER_TEMP/rowe-voice-test"
+      - name: Task strike pixel regression
+        run: |
+          xcrun swiftc -parse-as-library RoweApp/RoweShared/MicroInteractions/RoweTaskStrikeRenderer.swift RoweApp/Tests/task_strike_frames_test.swift -o "$RUNNER_TEMP/rowe-strike-test"
+          "$RUNNER_TEMP/rowe-strike-test"
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Build and install native Mac app to isolated runner location
+        run: |
+          mkdir -p "$RUNNER_TEMP/Applications"
+          cd RoweApp
+          ./install.sh --install-dir="$RUNNER_TEMP/Applications"
+          codesign --verify --deep --strict "$RUNNER_TEMP/Applications/Rowe.app"
+      - name: Native macOS editor regression
+        run: bash RoweApp/Tests/run_mac_editor_tests.sh
+      - name: Reduce Motion source checks
+        run: python3 RoweApp/Tests/test_macos_modal_motion.py
+  ios:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: iOS syntax (no simulator)
+        run: bash RoweApp/Tests/run_ios_syntax_tests.sh
+      - name: XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then brew install xcodegen; fi
+      - name: Native unsigned iOS device build
+        run: bash scripts/build-ipa.sh release
+  go:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: RoweServer/go.mod
+          cache-dependency-path: RoweServer/go.sum
+      - name: Server tests
+        working-directory: RoweServer
+        run: go test ./...
