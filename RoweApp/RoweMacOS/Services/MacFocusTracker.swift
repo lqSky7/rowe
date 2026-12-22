@@ -42,6 +42,9 @@ enum MacScreenTimeReader {
             return []
         }
         defer { sqlite3_close(db) }
+        // Cancellation must also interrupt the initial ORDER BY before the first
+        // row is available, not merely stop the subsequent classification loop.
+        sqlite3_progress_handler(db, 4096, { _ in Task.isCancelled ? 1 : 0 }, nil)
 
         let cutoffUnix = Date().addingTimeInterval(-Double(daysBack) * 86400.0).timeIntervalSince1970
         let cutoffCoreData = cutoffUnix - coreDataEpochOffset

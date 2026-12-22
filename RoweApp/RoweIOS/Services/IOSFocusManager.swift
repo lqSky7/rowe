@@ -49,9 +49,10 @@ public final class IOSFocusManager: NSObject, UNUserNotificationCenterDelegate {
 
     public var activitySelection: FamilyActivitySelection = FamilyActivitySelection() {
         didSet {
-            guard !Self.sameTargets(activitySelection, oldValue) else { return }
-            persistSelection()
-            if store != nil && screenTimeStatus == .approved {
+            // Persist the whole picker value even if only metadata changed. The
+            // DeviceActivity schedule depends solely on these three token sets.
+            if !isRestoringSelection { persistSelection() }
+            if store != nil && screenTimeStatus == .approved && !Self.sameTargets(activitySelection, oldValue) {
                 startScreenTimeMonitoring()
             }
         }
@@ -61,6 +62,7 @@ public final class IOSFocusManager: NSObject, UNUserNotificationCenterDelegate {
     @ObservationIgnored private var pendingSuggestionsById: [String: FocusSuggestion] = [:]
     @ObservationIgnored private let activityCenter = DeviceActivityCenter()
 
+    @ObservationIgnored private var isRestoringSelection = false
     @ObservationIgnored private var registeredSelection: FamilyActivitySelection?
 
     private static func sameTargets(_ a: FamilyActivitySelection, _ b: FamilyActivitySelection) -> Bool {
@@ -246,6 +248,8 @@ public final class IOSFocusManager: NSObject, UNUserNotificationCenterDelegate {
         guard let defaults = UserDefaults(suiteName: Self.appGroupSuite),
               let data = defaults.data(forKey: Self.selectionKey),
               let decoded = try? JSONDecoder().decode(FamilyActivitySelection.self, from: data) else { return }
+        isRestoringSelection = true
+        defer { isRestoringSelection = false }
         activitySelection = decoded
     }
 
