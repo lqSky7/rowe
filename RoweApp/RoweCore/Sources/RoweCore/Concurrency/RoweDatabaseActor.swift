@@ -24,6 +24,7 @@ public struct WorkspaceSnapshot: Codable, Sendable {
     var offlineRecords: [String: OfflineDocumentRecord] = [:]
     var retiredOfflineIDs: [String: String] = [:]
     var offlineCleanup: Set<UUID> = []
+    var cloudOwnerByID: [String: String] = [:]
     var neverCloudIDs: Set<String> = []
     public var savedTabs: [BrowserTab]?
     public var savedActiveTabId: String?
@@ -80,7 +81,7 @@ public struct WorkspaceSnapshot: Codable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, space, folders, tags, sidebarSections, documents, sharedDocuments, connections, settings
         case vaultEnvelope, authSession, serverURL, lastSyncServerTimeMs, lastServerUpdatedAtByDoc, lastServerVersionByDoc, dirtyDocumentIds, pendingRemoteDeleteIds, focusBehavior
-        case offlineRecords, retiredOfflineIDs, offlineCleanup, privacyGeneration, neverCloudIDs
+        case cloudOwnerByID, offlineRecords, retiredOfflineIDs, offlineCleanup, privacyGeneration, neverCloudIDs
         case achievementLedgers, savedTabs, savedActiveTabId, savedLeftSidebarVisible
     }
 
@@ -109,6 +110,7 @@ public struct WorkspaceSnapshot: Codable, Sendable {
         retiredOfflineIDs = try c.decodeIfPresent([String: String].self, forKey: .retiredOfflineIDs) ?? [:]
         offlineCleanup = try c.decodeIfPresent(Set<UUID>.self, forKey: .offlineCleanup) ?? []
         privacyGeneration = try c.decodeIfPresent(UInt64.self, forKey: .privacyGeneration) ?? 0
+        cloudOwnerByID = try c.decodeIfPresent([String: String].self, forKey: .cloudOwnerByID) ?? [:]
         neverCloudIDs = try c.decodeIfPresent(Set<String>.self, forKey: .neverCloudIDs) ?? []
         savedTabs = try? c.decodeIfPresent([BrowserTab].self, forKey: .savedTabs)
         savedActiveTabId = try? c.decodeIfPresent(String.self, forKey: .savedActiveTabId)
@@ -188,6 +190,19 @@ public actor RoweDatabaseActor {
         durableRevisions = Set(loaded.offlineRecords.values.map(\.revision))
         for id in loaded.offlineCleanup.subtracting(durableRevisions) { try? offlineFiles.remove(id) }
         return loaded
+    }
+
+    func stageOfflineRecord(_ record: OfflineDocumentRecord) throws {
+        try offlineFiles.install(record)
+        initializedRevisions.insert(record.revision)
+    }
+
+    func verifyDurableOfflineRecord(id: String, owner: String, revision: UUID) throws {
+        let snap = try decoder.decode(WorkspaceSnapshot.self, from: Data(contentsOf: fileURL))
+        guard let record = snap.offlineRecords[id], record.owner == owner,
+              record.revision == revision, record.status == .pendingCloudRemoval,
+              !snap.documents.contains(where: { $0.id == id }) else { throw OfflineLockError.notDurable }
+        _ = try offlineFiles.read(record)
     }
 
     public func scheduleSave(_ snapshot: WorkspaceSnapshot, debounceNanoseconds: UInt64 = 250_000_000) {

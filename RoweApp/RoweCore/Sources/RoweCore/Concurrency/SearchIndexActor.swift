@@ -97,6 +97,16 @@ public struct InDocumentMatch: Identifiable, Hashable, Sendable {
 /// Off-main-thread inverted-token search engine with bounded LRU query caching
 /// and contextual tiered deepening (Current View -> Related -> Everything).
 public actor SearchIndexActor {
+    // Permanent admission fence: a delayed index task may carry a snapshot from before locking.
+    private var excludedPrivateDocuments: Set<String> = []
+    func excludePrivateDocuments(_ ids: Set<String>) {
+        let new = ids.subtracting(excludedPrivateDocuments)
+        guard !new.isEmpty else { return }
+        excludedPrivateDocuments.formUnion(new)
+        for id in new { removeDocument(id: id) }
+        clearCache()
+    }
+
     private struct IndexedRecord: Sendable {
         let id: String
         let kind: GlobalSearchHitKind
@@ -194,7 +204,7 @@ public actor SearchIndexActor {
         for conn in connections {
             insertRecord(makeConnectionRecord(conn))
         }
-        for shared in sharedDocuments {
+        for shared in sharedDocuments where !excludedPrivateDocuments.contains(shared.documentId ?? shared.id) {
             insertRecord(makeSharedRecord(shared))
         }
         for rec in makeSettingsRecords() {
@@ -489,7 +499,7 @@ public actor SearchIndexActor {
     // MARK: - Record Builders
 
     private func makeDocumentRecords(_ doc: RoweDocument) -> [IndexedRecord] {
-        if doc.isHiddenPreferencesDocument { return [] }
+        if doc.isHiddenPreferencesDocument || doc.isLocked || excludedPrivateDocuments.contains(doc.id) { return [] }
         var result: [IndexedRecord] = []
         if doc.isHabitCard, let habit = doc.habitMetadata {
             let todayContent = habit.resolvedContent(for: Date())
