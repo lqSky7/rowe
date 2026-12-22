@@ -230,6 +230,10 @@ func (h *SyncHandler) DeleteDocument(w http.ResponseWriter, r *http.Request) {
 	userID := middleware.UserIDFromContext(r.Context())
 	docID := r.PathValue("id")
 	if err := h.store.DeleteDocument(r.Context(), userID, docID); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "document not found")
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "could not delete document")
 		return
 	}

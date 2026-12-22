@@ -1123,6 +1123,14 @@ func (s *SQLiteStore) ListDocumentsSinceSnapshot(_ context.Context, userID strin
 func (s *SQLiteStore) DeleteDocument(_ context.Context, userID, docID string) error {
 	var commitMs int64
 	err := s.db.withTxAfterCommit(func() error {
+		// A late ordinary delete must neither alter the permanent marker nor
+		// publish a fictitious version/timestamp into the write-through cache.
+		if err := s.db.queryRowsLocked(
+			"SELECT 1 FROM documents WHERE user_id=? AND id=? AND offline_purged=1",
+			[]any{userID, docID}, func([]any) error { return ErrNotFound },
+		); err != nil {
+			return err
+		}
 		_, nextMs, err := s.nextCommitTimestampLocked(userID)
 		if err != nil {
 			return err
