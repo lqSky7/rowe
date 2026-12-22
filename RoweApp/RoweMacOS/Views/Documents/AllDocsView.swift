@@ -96,7 +96,7 @@ struct AllDocsView: View {
     }
 
     private var filteredDocuments: [RoweDocument] {
-        var list = store.visibleDocuments.filter {
+        var list = store.visibleDocuments.map(store.cardPresentation(for:)).filter {
             $0.isTrashed == isTrashMode && (isTrashMode || (!$0.isClassDocument && !$0.isSubdocument))
         }
         if let folderId {

@@ -115,7 +115,7 @@ struct IOSAllDocsView: View {
     }
 
     private var filteredDocs: [RoweDocument] {
-        let visible = store.visibleDocuments
+        let visible = store.visibleDocuments.map(store.cardPresentation(for:))
         let trashedIds = isTrashMode ? Set(visible.lazy.filter(\.isTrashed).map(\.id)) : []
         var list = visible.filter { doc in
             guard doc.isTrashed == isTrashMode else { return false }

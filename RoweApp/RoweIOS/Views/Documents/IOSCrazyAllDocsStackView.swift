@@ -1251,7 +1251,7 @@ struct IOSCrazyHomeSectionsStackView: View {
         case .allDocs: return allDocs.count
         case .folder(let folder): return allDocs.filter { $0.folderId == folder.id }.count
         case .connections: return store.connections.count
-        case .shared: return store.sharedDocuments.count
+        case .shared: return store.sharedDocumentPreviews.count
         case .trash: return trashedDocs.count
         }
     }
@@ -1313,7 +1313,7 @@ struct IOSCrazyHomeSectionsStackView: View {
             count: count,
             previewDocs: previewDocs,
             connections: store.connections,
-            sharedDocs: store.sharedDocuments,
+            sharedDocs: store.sharedDocumentPreviews,
             zoomProgress: isZoomTarget ? zoom : 0,
             isDark: isDark
         )

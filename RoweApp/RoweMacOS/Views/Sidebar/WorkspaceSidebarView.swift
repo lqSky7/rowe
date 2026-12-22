@@ -27,7 +27,7 @@ struct WorkspaceSidebarView: View {
     }
 
     private var activeVisibleDocs: [RoweDocument] {
-        store.visibleDocuments.filter { !$0.isTrashed && !$0.isClassDocument && !$0.isSubdocument }
+        store.visibleDocuments.map(store.cardPresentation(for:)).filter { !$0.isTrashed && !$0.isClassDocument && !$0.isSubdocument }
     }
 
     var body: some View {

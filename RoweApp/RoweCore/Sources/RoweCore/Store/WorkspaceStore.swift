@@ -220,6 +220,7 @@ public final class WorkspaceStore {
     public var isStyleGalleryPresented: Bool = false
     public var isLoginSheetPresented: Bool = false
     public var pinPromptRequest: PinPromptRequest?
+    public var offlineLockRequest: OfflineLockRequest?
     public var activeTaskEditor: TaskEditorRequest?
     public var activeHabitEditor: HabitEditorRequest?
     public var isPinComposerPresented: Bool = false
@@ -878,6 +879,7 @@ public final class WorkspaceStore {
         case .trash: return "Trash"
         case .settings: return "Settings"
         case .document(let id):
+            if !documentAllowsPreview(id) { return "Locked Document" }
             let doc = document(for: id)
             let title = doc?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             return title.isEmpty ? "Untitled" : title

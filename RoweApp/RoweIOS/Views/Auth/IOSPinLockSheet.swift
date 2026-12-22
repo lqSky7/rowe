@@ -112,7 +112,11 @@ struct IOSPinLockSheet: View {
         }
         .coordinateSpace(name: "pinWaveSpace")
         .onAppear {
-            if let len = store.vaultEnvelope?.pinLength, len == 4 || len == 6 {
+            let targetLength: Int? = {
+                if case .unlockDocument(let id) = request, let length = store.offlinePinLength(for: id) { return length }
+                return store.vaultEnvelope?.pinLength
+            }()
+            if let len = targetLength, len == 4 || len == 6 {
                 pinLength = len
             }
         }

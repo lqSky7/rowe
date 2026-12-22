@@ -173,7 +173,11 @@ struct PinLockSheet: View {
         .background(RoweNativeGlassBackdrop(cornerRadius: 22))
         .shadow(color: .black.opacity(0.28), radius: 28, y: 14)
         .onAppear {
-            if let existingLen = store.vaultEnvelope?.pinLength, existingLen == 4 || existingLen == 6 {
+            let targetLength: Int? = {
+                if case .unlockDocument(let id) = request, let length = store.offlinePinLength(for: id) { return length }
+                return store.vaultEnvelope?.pinLength
+            }()
+            if let existingLen = targetLength, existingLen == 4 || existingLen == 6 {
                 pinLength = existingLen
             }
             installKeyMonitor()

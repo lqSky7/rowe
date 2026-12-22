@@ -55,7 +55,7 @@ struct IOSHomeView: View {
     }
 
     var body: some View {
-        let visible = store.visibleDocuments
+        let visible = store.visibleDocuments.map(store.cardPresentation(for:))
         let trashedIds = Set(visible.lazy.filter(\.isTrashed).map(\.id))
         let summary: (unfiltered: [RoweDocument], trashed: [RoweDocument], folderDocCounts: [String: Int]) = {
             var unfiltered: [RoweDocument] = []
@@ -619,7 +619,7 @@ struct IOSHomeView: View {
                         }
                         .matchedTransitionSource(id: "row-connections", in: zoomNamespace)
                         Divider().opacity(0.25).padding(.leading, 50)
-                        homeRow(icon: "person.2.wave.2", title: "Shared with Me", count: store.sharedDocuments.count) {
+                        homeRow(icon: "person.2.wave.2", title: "Shared with Me", count: store.sharedDocumentPreviews.count) {
                             onOpenShared()
                         }
                         .matchedTransitionSource(id: "row-shared", in: zoomNamespace)

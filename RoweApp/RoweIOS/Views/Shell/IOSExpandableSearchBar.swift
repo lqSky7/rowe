@@ -42,10 +42,10 @@ struct IOSExpandableSearchBar: View {
         let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
             var list: [IOSQuickOpenItem] = [.newDocument]
-            list.append(contentsOf: store.visibleDocuments.filter { !$0.isTrashed }.prefix(8).map { .recentDoc($0) })
+            list.append(contentsOf: store.visibleDocuments.map(store.cardPresentation(for:)).filter { !$0.isTrashed }.prefix(8).map { .recentDoc($0) })
             return list
         }
-        var list: [IOSQuickOpenItem] = store.contextualSearchResponse.hits.map { .searchHit($0) }
+        var list: [IOSQuickOpenItem] = store.contextualSearchResponse.hits.filter { store.allowsSearchHit($0) }.map { .searchHit($0) }
         if list.isEmpty {
             list.append(.createDoc(trimmed))
             list.append(.createTask(trimmed))
