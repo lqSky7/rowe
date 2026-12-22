@@ -521,7 +521,7 @@ public struct RoweOnboardingView: View {
             craftImportDone = false
         }
         isMovingForward = clamped > step
-        withAnimation(calm ? nil : .spring(response: 0.42, dampingFraction: 0.84)) {
+        withAnimation(calm ? nil : .spring(.rowePanel(duration: 0.42))) {
             step = clamped
         }
     }

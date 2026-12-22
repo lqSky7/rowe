@@ -7,6 +7,7 @@ import RoweCore
 /// Title, Notes, Schedule Date (graphical calendar + Clear Date), Reminder time, Repeat frequency,
 /// Deadline Date (graphical calendar + Clear Date), and multi-image photo attachments.
 struct IOSTaskEditorSheet: View {
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.colorScheme) private var colorScheme
     @Bindable var store: WorkspaceStore
     let item: ResolvedTaskItem
@@ -29,6 +30,10 @@ struct IOSTaskEditorSheet: View {
     private enum ActivePicker {
         case schedule
         case deadline
+    }
+
+    private var pickerSettle: Animation? {
+        systemReduceMotion || store.settings.reduceAnimations ? nil : .spring(.rowePanel(duration: 0.40))
     }
 
     private var selectedAccent: Color {
@@ -203,7 +208,7 @@ struct IOSTaskEditorSheet: View {
                     HStack(spacing: 10) {
                         Button {
                             IOSHaptics.shared.tap()
-                            withAnimation(store.settings.reduceAnimations ? .easeInOut(duration: 0.18) : .interactiveSpring(response: 0.50, dampingFraction: 0.80)) {
+                            withAnimation(pickerSettle) {
                                 expandedPicker = (expandedPicker == .schedule) ? nil : .schedule
                             }
                         } label: {
@@ -221,7 +226,7 @@ struct IOSTaskEditorSheet: View {
 
                         Button {
                             IOSHaptics.shared.tap()
-                            withAnimation(store.settings.reduceAnimations ? .easeInOut(duration: 0.18) : .interactiveSpring(response: 0.50, dampingFraction: 0.80)) {
+                            withAnimation(pickerSettle) {
                                 expandedPicker = (expandedPicker == .deadline) ? nil : .deadline
                             }
                         } label: {

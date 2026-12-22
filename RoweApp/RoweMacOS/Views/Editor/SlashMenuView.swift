@@ -129,6 +129,10 @@ struct SlashMenuView: View {
     private let rowSpacing: CGFloat = 2
     private let maxListHeight: CGFloat = 270
 
+    private var submenuSettle: Animation? {
+        reduceMotion ? nil : .spring(.rowePanel(duration: 0.28))
+    }
+
     private var entries: [SlashMenuEntry] {
         let q = filterText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if !q.isEmpty {
@@ -265,7 +269,7 @@ struct SlashMenuView: View {
                 .onChange(of: keyboardScrollToken) { _, _ in
                     let items = entries
                     if selectedIndex >= 0 && selectedIndex < items.count {
-                        withAnimation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.85)) {
+                        withAnimation(reduceMotion ? nil : .spring(.rowePanel(duration: 0.22))) {
                             proxy.scrollTo(items[selectedIndex].id, anchor: .center)
                         }
                     }
@@ -280,7 +284,7 @@ struct SlashMenuView: View {
                 .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75)
         )
         .shadow(color: .black.opacity(0.16), radius: 18, y: 8)
-        .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.88), value: submenu)
+        .animation(submenuSettle, value: submenu)
         // Filter updates are direct: keep the menu attached to its caret as results change.
         .onAppear {
             installKeyMonitor()
@@ -387,7 +391,7 @@ struct SlashMenuView: View {
     private func enterSubmenu(_ target: SlashSubmenu) {
         HapticsManager.shared.tap()
         savedRootIndex = selectedIndex
-        withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.8)) {
+        withAnimation(submenuSettle) {
             filterText = ""
             submenu = target
             selectedIndex = 0
@@ -397,7 +401,7 @@ struct SlashMenuView: View {
 
     private func popSubmenu() {
         HapticsManager.shared.tap()
-        withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.8)) {
+        withAnimation(submenuSettle) {
             filterText = ""
             submenu = .root
             selectedIndex = min(savedRootIndex, max(0, entriesFor(.root).count - 1))
