@@ -102,7 +102,6 @@ public actor SearchIndexActor {
         let kind: GlobalSearchHitKind
         let title: String
         let subtitle: String
-        let foldedSearchText: String
         let tokens: Set<String>
         let ownerDocumentId: String?
         let parentDocumentId: String?
@@ -116,7 +115,6 @@ public actor SearchIndexActor {
             kind: GlobalSearchHitKind,
             title: String,
             subtitle: String,
-            foldedSearchText: String,
             tokens: Set<String>,
             ownerDocumentId: String?,
             parentDocumentId: String? = nil,
@@ -129,7 +127,6 @@ public actor SearchIndexActor {
             self.kind = kind
             self.title = title
             self.subtitle = subtitle
-            self.foldedSearchText = foldedSearchText
             self.tokens = tokens
             self.ownerDocumentId = ownerDocumentId
             self.parentDocumentId = parentDocumentId
@@ -145,9 +142,17 @@ public actor SearchIndexActor {
         let context: WorkspaceDestination
         let maxDepth: SearchMaxDepth
         let autoDeepen: Bool
+        let limit: Int
     }
 
     private var records: [String: IndexedRecord] = [:]
+    // nil owns workspace metadata, never document blocks.
+    private var idsByOwner: [String?: Set<String>] = [:]
+    private var sharedTargetByRecord: [String: String] = [:]
+    private var sharedRecordsByTarget: [String: Set<String>] = [:]
+    private var lockedIDs: Set<String> = []
+    private var privacyExcludedIDs: Set<String> = []
+    private var latestSnapshotVersion: UInt64 = 0
     private var invertedIndex: [String: Set<String>] = [:]
     private var queryCache: [CacheKey: ContextualSearchResponse] = [:]
     private var cacheOrder: [CacheKey] = []
@@ -174,62 +179,115 @@ public actor SearchIndexActor {
         )
     }
 
+    /// Return false if a newer delivery won the race; the store retries with live inputs.
+    private func accept(_ version: UInt64?) -> Bool {
+        guard let version else { return true }
+        guard version >= latestSnapshotVersion else { return false }
+        latestSnapshotVersion = version
+        return true
+    }
+
+    @discardableResult
     public func rebuildFullIndex(
         documents: [RoweDocument],
         folders: [Folder],
         tags: [TagItem],
         connections: [ConnectionItem],
-        sharedDocuments: [SharedDocumentItem]
-    ) {
+        sharedDocuments: [SharedDocumentItem],
+        snapshotVersion: UInt64? = nil
+    ) -> Bool {
+        guard accept(snapshotVersion) else { return false }
         records.removeAll(keepingCapacity: true)
+        idsByOwner.removeAll(keepingCapacity: true)
         invertedIndex.removeAll(keepingCapacity: true)
+        sharedTargetByRecord.removeAll(keepingCapacity: true)
+        sharedRecordsByTarget.removeAll(keepingCapacity: true)
+        lockedIDs = Set(documents.lazy.filter { $0.isLocked || $0.encryptedPayload != nil }.map(\.id))
         clearCache()
 
-        for folder in folders {
-            insertRecord(makeFolderRecord(folder))
-        }
-        for tag in tags {
-            insertRecord(makeTagRecord(tag))
-        }
-        for conn in connections {
-            insertRecord(makeConnectionRecord(conn))
-        }
-        for shared in sharedDocuments {
-            insertRecord(makeSharedRecord(shared))
-        }
-        for rec in makeSettingsRecords() {
-            insertRecord(rec)
-        }
-        for doc in documents where !doc.isTrashed {
-            for rec in makeDocumentRecords(doc) {
-                insertRecord(rec)
-            }
-        }
+        for folder in folders { insertRecord(makeFolderRecord(folder)) }
+        for tag in tags { insertRecord(makeTagRecord(tag)) }
+        for connection in connections { insertRecord(makeConnectionRecord(connection)) }
+        for shared in sharedDocuments { insertShared(shared) }
+        for rec in makeSettingsRecords() { insertRecord(rec) }
+        for doc in documents { indexIfVisible(doc) }
+        return true
     }
 
-    /// Incrementally updates only the records belonging to a single document.
+    private func insertShared(_ item: SharedDocumentItem) {
+        let target = item.documentId ?? item.id
+        guard !lockedIDs.contains(target), !privacyExcludedIDs.contains(target),
+              !lockedIDs.contains(item.id), !privacyExcludedIDs.contains(item.id) else { return }
+        let record = makeSharedRecord(item)
+        insertRecord(record)
+        sharedTargetByRecord[record.id] = target
+        sharedRecordsByTarget[target, default: []].insert(record.id)
+    }
+
+    private func indexIfVisible(_ doc: RoweDocument) {
+        guard !doc.isTrashed, !doc.isLocked, doc.encryptedPayload == nil,
+              !privacyExcludedIDs.contains(doc.id) else { return }
+        for record in makeDocumentRecords(doc) { insertRecord(record) }
+    }
+
+    private func removeOwnedRecords(_ id: String) {
+        for record in idsByOwner[id] ?? [] { removeRecord(id: record) }
+    }
+
+    private func removeSharedAliases(_ id: String) {
+        for record in sharedRecordsByTarget[id] ?? [] { removeRecord(id: record) }
+        removeRecord(id: "shared:\(id)")
+    }
+
+    /// Device-only and retired cloud IDs cannot re-enter from a delayed snapshot.
+    public func setPrivacyExcludedIDs(_ ids: Set<String>) {
+        let added = ids.subtracting(privacyExcludedIDs)
+        guard !added.isEmpty else { return }
+        privacyExcludedIDs.formUnion(added)
+        for id in added {
+            removeOwnedRecords(id)
+            removeSharedAliases(id)
+        }
+        clearCache()
+    }
+
+    /// Clear all old owners before inserting, so moving a stable block ID is order-independent.
+    @discardableResult
+    public func applyDocumentChanges(_ documents: [RoweDocument], deleting ids: Set<String>,
+                                     sharedDocuments: [SharedDocumentItem] = [],
+                                     snapshotVersion: UInt64? = nil) -> Bool {
+        guard accept(snapshotVersion) else { return false }
+        var unlocked = Set<String>()
+        for id in ids {
+            removeOwnedRecords(id)
+            removeSharedAliases(id)
+            lockedIDs.remove(id)
+        }
+        for doc in documents {
+            removeOwnedRecords(doc.id)
+            if doc.isLocked || doc.encryptedPayload != nil {
+                lockedIDs.insert(doc.id)
+                removeSharedAliases(doc.id)
+            } else if lockedIDs.remove(doc.id) != nil {
+                unlocked.insert(doc.id)
+            }
+        }
+        for doc in documents { indexIfVisible(doc) }
+        if !unlocked.isEmpty {
+            for shared in sharedDocuments where unlocked.contains(shared.documentId ?? shared.id) || unlocked.contains(shared.id) {
+                insertShared(shared)
+            }
+        }
+        clearCache()
+        return true
+    }
+
     public func indexDocument(_ doc: RoweDocument) {
-        let toRemove = records.values.filter { $0.ownerDocumentId == doc.id }.map(\.id)
-        for id in toRemove {
-            removeRecord(id: id)
-        }
-        if !doc.isTrashed {
-            for rec in makeDocumentRecords(doc) {
-                insertRecord(rec)
-            }
-        }
-        clearCache()
+        applyDocumentChanges([doc], deleting: [])
     }
 
-    /// Incrementally removes all search records belonging to a permanently deleted document.
     public func removeDocument(id docId: String) {
-        let toRemove = records.values.filter { $0.ownerDocumentId == docId }.map(\.id)
-        for id in toRemove {
-            removeRecord(id: id)
-        }
-        if !toRemove.isEmpty {
-            clearCache()
-        }
+        applyDocumentChanges([], deleting: [docId])
     }
 
     /// Executes contextual tiered search:
@@ -252,7 +310,8 @@ public actor SearchIndexActor {
             normalizedQuery: normalized,
             context: context,
             maxDepth: maxDepth,
-            autoDeepen: autoDeepen
+            autoDeepen: autoDeepen,
+            limit: max(0, limit)
         )
 
         if cacheLimit > 0, let cached = queryCache[cacheKey] {
@@ -260,8 +319,7 @@ public actor SearchIndexActor {
             return ContextualSearchResponse(hits: cached.hits, reachedDepth: cached.reachedDepth, servedFromCache: true)
         }
 
-        let candidateIds = candidateRecordIDs(for: normalized)
-        let queryTerms = tokenize(normalized)
+        let candidateIds = candidateRecordIDs(for: tokenize(normalized))
 
         var collected: [GlobalSearchHit] = []
         var seenIds = Set<String>()
@@ -272,7 +330,7 @@ public actor SearchIndexActor {
             for recId in candidateIds where !seenIds.contains(recId) {
                 guard let rec = records[recId] else { continue }
                 guard matchesTier(rec, tier: tier, context: context) else { continue }
-                guard let matchScore = scoreMatch(rec, fullQuery: normalized, terms: queryTerms, tier: tier) else { continue }
+                let matchScore = scoreMatch(rec, fullQuery: normalized, tier: tier)
                 seenIds.insert(recId)
                 collected.append(GlobalSearchHit(
                     id: rec.id,
@@ -306,7 +364,7 @@ public actor SearchIndexActor {
         }
 
         let response = ContextualSearchResponse(
-            hits: Array(collected.prefix(limit)),
+            hits: Array(collected.prefix(cacheKey.limit)),
             reachedDepth: reachedDepth,
             servedFromCache: false
         )
@@ -379,7 +437,9 @@ public actor SearchIndexActor {
     // MARK: - Inverted Index Mechanics
 
     private func insertRecord(_ rec: IndexedRecord) {
+        if records[rec.id] != nil { removeRecord(id: rec.id) }
         records[rec.id] = rec
+        idsByOwner[rec.ownerDocumentId, default: []].insert(rec.id)
         for token in rec.tokens {
             invertedIndex[token, default: []].insert(rec.id)
         }
@@ -387,6 +447,12 @@ public actor SearchIndexActor {
 
     private func removeRecord(id: String) {
         guard let existing = records.removeValue(forKey: id) else { return }
+        idsByOwner[existing.ownerDocumentId]?.remove(id)
+        if idsByOwner[existing.ownerDocumentId]?.isEmpty == true { idsByOwner.removeValue(forKey: existing.ownerDocumentId) }
+        if let target = sharedTargetByRecord.removeValue(forKey: id) {
+            sharedRecordsByTarget[target]?.remove(id)
+            if sharedRecordsByTarget[target]?.isEmpty == true { sharedRecordsByTarget.removeValue(forKey: target) }
+        }
         for token in existing.tokens {
             invertedIndex[token]?.remove(id)
             if invertedIndex[token]?.isEmpty == true {
@@ -396,14 +462,13 @@ public actor SearchIndexActor {
     }
 
     /// Uses inverted token prefix intersection so queries avoid scanning unrelated documents.
-    private func candidateRecordIDs(for foldedQuery: String) -> Set<String> {
-        let terms = tokenize(foldedQuery)
+    private func candidateRecordIDs(for terms: [String]) -> Set<String> {
         guard !terms.isEmpty else { return Set(records.keys) }
 
         var intersection: Set<String>?
         for term in terms {
             var termMatches = Set<String>()
-            for (indexedToken, ids) in invertedIndex where indexedToken.hasPrefix(term) || indexedToken.contains(term) {
+            for (indexedToken, ids) in invertedIndex where indexedToken.contains(term) {
                 termMatches.formUnion(ids)
             }
             if let current = intersection {
@@ -459,8 +524,7 @@ public actor SearchIndexActor {
         }
     }
 
-    private func scoreMatch(_ rec: IndexedRecord, fullQuery: String, terms: [String], tier: SearchMaxDepth) -> Int? {
-        guard terms.allSatisfy({ rec.foldedSearchText.contains($0) }) else { return nil }
+    private func scoreMatch(_ rec: IndexedRecord, fullQuery: String, tier: SearchMaxDepth) -> Int {
         let foldedTitle = fold(rec.title)
         var score = 20
         if foldedTitle == fullQuery { score += 120 }
@@ -501,7 +565,6 @@ public actor SearchIndexActor {
                 kind: .habit(habitDocumentId: doc.id),
                 title: habit.displayTitle,
                 subtitle: subtitle,
-                foldedSearchText: folded,
                 tokens: Set(tokenize(folded)),
                 ownerDocumentId: doc.id,
                 folderId: nil,
@@ -542,7 +605,6 @@ public actor SearchIndexActor {
                 kind: .pin(pinDocumentId: doc.id),
                 title: pin.displayTitle,
                 subtitle: subtitleParts.isEmpty ? "Pinboard" : subtitleParts.joined(separator: " · "),
-                foldedSearchText: folded,
                 tokens: Set(tokenize(folded)),
                 ownerDocumentId: doc.id,
                 folderId: nil,
@@ -561,16 +623,16 @@ public actor SearchIndexActor {
             let classSub = doc.classCardStyle?.subtitle ?? ""
             let classKeywords = doc.isClassDocument ? "class course \(courseCode) \(classSub)" : ""
             let subKeywords = doc.isSubdocument ? "subpage nested" : ""
-            let docText = fold("\(docTitle) \(classKeywords) \(subKeywords) \(doc.tags.joined(separator: " ")) \(doc.previewSnippet)")
+            let snippet = doc.previewSnippet
+            let docText = fold("\(docTitle) \(classKeywords) \(subKeywords) \(doc.tags.joined(separator: " ")) \(snippet)")
             let displaySub = doc.isClassDocument && !courseCode.isEmpty
-                ? "Class · \(courseCode) · \(doc.previewSnippet)"
-                : (doc.isClassDocument ? "Class · \(doc.previewSnippet)" : (doc.isSubdocument ? "Subpage · \(doc.previewSnippet)" : doc.previewSnippet))
+                ? "Class · \(courseCode) · \(snippet)"
+                : (doc.isClassDocument ? "Class · \(snippet)" : (doc.isSubdocument ? "Subpage · \(snippet)" : snippet))
             result.append(IndexedRecord(
                 id: "doc:\(doc.id)",
                 kind: .document(documentId: doc.id),
                 title: docTitle,
                 subtitle: displaySub,
-                foldedSearchText: docText,
                 tokens: Set(tokenize(docText)),
                 ownerDocumentId: doc.id,
                 parentDocumentId: doc.parentDocumentId,
@@ -621,7 +683,6 @@ public actor SearchIndexActor {
                         kind: .task(documentId: doc.id, blockId: b.id),
                         title: b.content.isEmpty ? "Untitled Task" : b.content,
                         subtitle: subParts.joined(separator: " · "),
-                        foldedSearchText: folded,
                         tokens: Set(tokenize(folded)),
                         ownerDocumentId: doc.id,
                         folderId: doc.folderId,
@@ -661,7 +722,6 @@ public actor SearchIndexActor {
                             kind: .block(documentId: doc.id, blockId: b.id),
                             title: displayTitle,
                             subtitle: docTitle,
-                            foldedSearchText: folded,
                             tokens: Set(tokenize(folded)),
                             ownerDocumentId: doc.id,
                             folderId: doc.folderId,
@@ -685,7 +745,6 @@ public actor SearchIndexActor {
             kind: .folder(folderId: folder.id),
             title: folder.name,
             subtitle: "Folder",
-            foldedSearchText: folded,
             tokens: Set(tokenize(folded)),
             ownerDocumentId: nil,
             folderId: folder.id,
@@ -702,7 +761,6 @@ public actor SearchIndexActor {
             kind: .tag(name: tag.name),
             title: "#\(tag.name)",
             subtitle: tag.isPinned ? "Pinned Tag" : "Tag",
-            foldedSearchText: folded,
             tokens: Set(tokenize(folded)),
             ownerDocumentId: nil,
             folderId: nil,
@@ -719,7 +777,6 @@ public actor SearchIndexActor {
             kind: .connection(connectionId: conn.id),
             title: conn.name,
             subtitle: "\(conn.kind.rawValue) · \(conn.documentScope.rawValue)",
-            foldedSearchText: folded,
             tokens: Set(tokenize(folded)),
             ownerDocumentId: nil,
             folderId: nil,
@@ -736,7 +793,6 @@ public actor SearchIndexActor {
             kind: .sharedDocument(sharedId: item.id),
             title: item.title,
             subtitle: "Shared by \(item.sharedByName)",
-            foldedSearchText: folded,
             tokens: Set(tokenize(folded)),
             ownerDocumentId: nil,
             folderId: nil,
@@ -765,7 +821,6 @@ public actor SearchIndexActor {
                 kind: .settingsSection(sectionId: spec.id),
                 title: spec.id,
                 subtitle: spec.subtitle,
-                foldedSearchText: folded,
                 tokens: Set(tokenize(folded)),
                 ownerDocumentId: nil,
                 folderId: nil,
