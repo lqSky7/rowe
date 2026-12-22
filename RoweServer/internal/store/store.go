@@ -64,6 +64,8 @@ type Store interface {
 	GetUserWatermark(ctx context.Context, userID string) (int64, uint64, error)
 	HasOtherDocumentsSince(ctx context.Context, userID, excludeDocID string, sinceMs int64) (bool, error)
 	GetDocument(ctx context.Context, userID, docID string) (*model.SyncDocument, error)
+	GetSyncDocument(ctx context.Context, userID, docID string) (*model.SyncDocument, error)
+	PurgeOfflineDocument(ctx context.Context, userID, docID string) (marker model.SyncDocument, changed bool, err error)
 	DeleteDocument(ctx context.Context, userID, docID string) error
 
 	// Private per-user achievement journal (bounded union, not last-writer-wins).
