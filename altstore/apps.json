@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.112",
+          "buildVersion": "108",
+          "date": "2026-12-22",
+          "localizedDescription": "Explore Apple Calendar with a spinning month wheel, illustrated covers, a tiled year and expandable event cards. Tap Bloub’s glass thought clouds for onboarding tips.",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.112/Rowe-1.0.112.ipa",
+          "size": 62389833,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.111",
           "buildVersion": "107",
           "date": "2026-12-22",
