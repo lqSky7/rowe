@@ -17,8 +17,13 @@ public final class FocusNudgeHUDController {
 
     private init() {}
 
+    public func hidePreview(for documentID: String) {
+        if currentSuggestion?.task.documentId == documentID { dismiss(recordIgnored: false) }
+    }
+
     public func show(suggestion: FocusSuggestion, store: WorkspaceStore, isPreview: Bool = false) {
         dismiss(recordIgnored: false)
+        guard store.documentAllowsPreview(suggestion.task.documentId) else { return }
 
         self.currentSuggestion = suggestion
         self.currentStore = store

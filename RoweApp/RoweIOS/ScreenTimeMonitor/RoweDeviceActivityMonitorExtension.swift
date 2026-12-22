@@ -8,7 +8,6 @@ import UserNotifications
 final class RoweDeviceActivityMonitorExtension: DeviceActivityMonitor {
     private static let appGroupSuite = "group.com.rowe.shared"
     private static let pendingKey = "rowe.focus.deviceActivityQueue"
-    private static let cachedTopTaskKey = "rowe.focus.cachedTopTask"
     private static let cachedDeviceIdKey = "rowe.focus.deviceId"
 
     override func eventDidReachThreshold(_ event: DeviceActivityEvent.Name, activity: DeviceActivityName) {
@@ -74,14 +73,13 @@ final class RoweDeviceActivityMonitorExtension: DeviceActivityMonitor {
 
     private func postNonBlockingBanner(minutes: Int) {
         guard let defaults = UserDefaults(suiteName: Self.appGroupSuite),
-              let taskTitle = defaults.string(forKey: Self.cachedTopTaskKey),
-              !taskTitle.isEmpty else {
+              defaults.bool(forKey: "rowe.focus.hasQuickTask") else {
             return
         }
 
         let content = UNMutableNotificationContent()
         content.title = "\(minutes)m into your scroll session"
-        content.body = "Knock out \"\(taskTitle)\" first, then scroll freely?"
+        content.body = "Finish a quick task first, then scroll freely?"
         content.categoryIdentifier = "ROWE_FOCUS_NUDGE"
         content.sound = .default
         content.interruptionLevel = .timeSensitive

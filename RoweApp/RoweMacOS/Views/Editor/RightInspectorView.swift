@@ -481,7 +481,8 @@ struct RightInspectorView: View {
                 ) {
                     store.requestToggleLock(for: document.id)
                 }
-                if document.isLocked && store.isDocumentUnlocked(document.id) {
+                RoweOfflineLockMenuItem(store: store, id: document.id)
+                if store.offlineLockStatus(for: document.id) == nil && document.isLocked && store.isDocumentUnlocked(document.id) {
                     infoActionButton("Remove Lock Permanently", icon: "lock.slash") {
                         store.removeLockPermanently(docId: document.id)
                     }
@@ -489,12 +490,14 @@ struct RightInspectorView: View {
                 infoActionButton(document.isStarred ? "Unstar Document" : "Star Document", icon: document.isStarred ? "star.fill" : "star") {
                     store.toggleStarDocument(docId: document.id)
                 }
+                if store.offlineLockStatus(for: document.id) == nil {
                 infoActionButton("Duplicate Document", icon: "plus.square.on.square") {
                     store.duplicateDocument(docId: document.id)
                 }
                 infoActionButton("Delete", icon: "trash", isDestructive: true) {
                     HapticsManager.shared.destructive()
                     store.moveDocumentToTrash(docId: document.id)
+                }
                 }
             }
 

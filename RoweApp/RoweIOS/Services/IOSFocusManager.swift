@@ -194,11 +194,9 @@ public final class IOSFocusManager: NSObject, UNUserNotificationCenterDelegate {
     public func syncQuickTaskCacheForExtension() {
         guard let store, let defaults = UserDefaults(suiteName: Self.appGroupSuite) else { return }
         defaults.set(store.deviceId, forKey: Self.cachedDeviceIdKey)
-        if let top = store.unlockedNudgeCandidateTasks().first {
-            defaults.set(top.title, forKey: Self.cachedTopTaskKey)
-        } else {
-            defaults.removeObject(forKey: Self.cachedTopTaskKey)
-        }
+        // The extension cannot check live lock state. Never transfer task text to its container.
+        defaults.removeObject(forKey: Self.cachedTopTaskKey)
+        defaults.set(!store.unlockedNudgeCandidateTasks().isEmpty, forKey: "rowe.focus.hasQuickTask")
     }
 
     /// Imports threshold intervals recorded by `RoweDeviceActivityMonitor` into `WorkspaceStore`
@@ -267,7 +265,23 @@ public final class IOSFocusManager: NSObject, UNUserNotificationCenterDelegate {
         await postBanner(for: suggestion, isPreview: true)
     }
 
+    public func invalidatePreview(for id: String) async {
+        pendingSuggestionsById = pendingSuggestionsById.filter { $0.value.task.documentId != id }
+        let defaults = UserDefaults(suiteName: Self.appGroupSuite)
+        defaults?.removeObject(forKey: Self.cachedTopTaskKey)
+        syncQuickTaskCacheForExtension()
+        let center = UNUserNotificationCenter.current()
+        func affected(_ request: UNNotificationRequest) -> Bool {
+            request.content.userInfo["documentId"] as? String == id || request.identifier.hasPrefix("rowe-st-nudge-")
+        }
+        let pending = await center.pendingNotificationRequests()
+        center.removePendingNotificationRequests(withIdentifiers: pending.filter(affected).map(\.identifier))
+        let delivered = await center.deliveredNotifications()
+        center.removeDeliveredNotifications(withIdentifiers: delivered.map(\.request).filter(affected).map(\.identifier))
+    }
+
     public func postBanner(for suggestion: FocusSuggestion, isPreview: Bool) async {
+        guard store?.documentAllowsPreview(suggestion.task.documentId) != false else { return }
         pendingSuggestionsById[suggestion.id] = suggestion
 
         let content = UNMutableNotificationContent()
@@ -284,7 +298,12 @@ public final class IOSFocusManager: NSObject, UNUserNotificationCenterDelegate {
 
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 0.4, repeats: false)
         let request = UNNotificationRequest(identifier: "rowe-focus-\(suggestion.id)", content: content, trigger: trigger)
-        try? await UNUserNotificationCenter.current().add(request)
+        let center = UNUserNotificationCenter.current()
+        try? await center.add(request)
+        if store?.documentAllowsPreview(suggestion.task.documentId) == false {
+            center.removePendingNotificationRequests(withIdentifiers: [request.identifier])
+            center.removeDeliveredNotifications(withIdentifiers: [request.identifier])
+        }
     }
 
     // MARK: - UNUserNotificationCenterDelegate

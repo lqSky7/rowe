@@ -115,7 +115,7 @@ struct IOSAllDocsView: View {
     }
 
     private var filteredDocs: [RoweDocument] {
-        let visible = store.visibleDocuments
+        let visible = store.documentCards
         let trashedIds = isTrashMode ? Set(visible.lazy.filter(\.isTrashed).map(\.id)) : []
         var list = visible.filter { doc in
             guard doc.isTrashed == isTrashMode else { return false }
@@ -864,7 +864,11 @@ struct IOSAllDocsView: View {
 
     @ViewBuilder
     private func documentContextMenu(_ doc: RoweDocument, in docs: [RoweDocument]) -> some View {
-        if isTrashMode {
+        if store.offlineLockStatus(for: doc.id) != nil {
+            Button("Open", systemImage: "doc") { onOpenDoc(doc.id) }
+            Button(store.unlockedDocumentIds.contains(doc.id) ? "Re-lock" : "Unlock", systemImage: "lock") { store.requestToggleLock(for: doc.id) }
+            RoweOfflineLockMenuItem(store: store, id: doc.id)
+        } else if isTrashMode {
             Section {
                 Button("Restore", systemImage: "arrow.uturn.backward") {
                     IOSHaptics.shared.tap()
@@ -901,6 +905,7 @@ struct IOSAllDocsView: View {
                         store.toggleStarDocument(docId: doc.id)
                     }
                 }
+                RoweOfflineLockMenuItem(store: store, id: doc.id)
                 Button(doc.isLocked ? "Unlock / Re-lock" : "Lock with PIN", systemImage: doc.isLocked ? "lock.open" : "lock") {
                     IOSHaptics.shared.tap()
                     store.requestToggleLock(for: doc.id)

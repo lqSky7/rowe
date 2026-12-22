@@ -124,11 +124,13 @@ struct IOSDocumentEditorView: View {
 
     var body: some View {
         ZStack {
-            documentBackdrop.ignoresSafeArea()
+            if !document.isLocked || store.isDocumentUnlocked(document.id) {
+                documentBackdrop.ignoresSafeArea()
+            } else { Color(uiColor: .systemBackground).ignoresSafeArea() }
             if document.isLocked && !store.isDocumentUnlocked(document.id) {
-                lockedCoverView.transition(.opacity)
+                lockedCoverView
             } else {
-                editorScrollBody.transition(.opacity)
+                editorScrollBody.transition(document.isLocked ? .identity : .opacity)
             }
         }
         // Native zoom owns the continuous gesture and its cancellation. Keep the
@@ -140,7 +142,7 @@ struct IOSDocumentEditorView: View {
             },
             including: ownsNativeZoom ? .none : .all
         )
-        .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: store.isDocumentUnlocked(document.id))
+        .animation(nil, value: store.isDocumentUnlocked(document.id))
         .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: showFindBar)
         .navigationTitle(isBlockSelectionMode ? "\(store.selectedBlockIds.count) selected" : "")
         .navigationBarTitleDisplayMode(.inline)
@@ -276,6 +278,18 @@ struct IOSDocumentEditorView: View {
                 DocumentScrollPositionStore.shared.save(offset: scrollState.currentScrollY, for: document.id, immediate: true)
             }
         }
+        .onChange(of: store.isDocumentUnlocked(document.id)) { _, open in
+            if !open {
+                previewImage = nil
+                showPhotoPopover = false
+                showStyleSheet = false
+                showTOCSheet = false
+                showInsertSheet = false
+                showFindBar = false
+                isBlockSelectionMode = false
+            }
+            decodeCustomBackdropIfNeeded()
+        }
         .onChange(of: document.style.customBackdropBase64) { _, _ in
             decodeCustomBackdropIfNeeded()
         }
@@ -379,6 +393,7 @@ struct IOSDocumentEditorView: View {
                 }
                 .tint(.primary)
 
+                if store.documentAllowsPreview(document.id) {
                 Menu {
                     Button("Export as PDF", systemImage: "doc.richtext") {
                         exportAndSharePDF()
@@ -392,6 +407,7 @@ struct IOSDocumentEditorView: View {
                 }
                 .tint(.primary)
 
+                }
                 editorMoreMenu
             }
         }
@@ -408,11 +424,13 @@ struct IOSDocumentEditorView: View {
                 if let first = visibleBlocks.first { store.selectSingleBlock(first.id) }
             }
             Divider()
+            if store.documentAllowsPreview(document.id) {
             Button("Export as PDF", systemImage: "doc.richtext") {
                 exportAndSharePDF()
             }
             Button("Export as Markdown", systemImage: "doc.text") {
                 exportAndShareMarkdown()
+            }
             }
             Divider()
             Button(document.isStarred ? "Unstar" : "Star Document", systemImage: document.isStarred ? "star.slash" : "star") {
@@ -431,17 +449,20 @@ struct IOSDocumentEditorView: View {
                     store.requestToggleLock(for: document.id)
                 }
             }
-            if document.isLocked && store.isDocumentUnlocked(document.id) {
+            RoweOfflineLockMenuItem(store: store, id: document.id)
+            if store.offlineLockStatus(for: document.id) == nil && document.isLocked && store.isDocumentUnlocked(document.id) {
                 Button("Remove Lock Permanently", systemImage: "lock.slash") {
                     IOSHaptics.shared.tap()
                     store.removeLockPermanently(docId: document.id)
                 }
             }
             Divider()
+            if store.offlineLockStatus(for: document.id) == nil {
             Button("Move to Trash", systemImage: "trash", role: .destructive) {
                 IOSHaptics.shared.destructive()
                 store.moveDocumentToTrash(docId: document.id)
                 dismiss()
+            }
             }
         } label: {
             RoweMoreArtwork(store: store, label: "Document options")
@@ -533,7 +554,7 @@ struct IOSDocumentEditorView: View {
     }
 
     private func decodeCustomBackdropIfNeeded() {
-        guard let b64 = document.style.customBackdropBase64, !b64.isEmpty else {
+        guard store.isDocumentUnlocked(document.id), let b64 = document.style.customBackdropBase64, !b64.isEmpty else {
             cachedCustomBackdropImage = nil
             return
         }
@@ -545,7 +566,7 @@ struct IOSDocumentEditorView: View {
         Task {
             let cg = await PinDecodedImageCache.shared.decodeIfNeeded(id: cacheId, base64: b64, maxPixel: 1600)
             await MainActor.run {
-                guard document.style.customBackdropBase64 == b64 else { return }
+                guard store.isDocumentUnlocked(document.id), store.document(for: document.id)?.style.customBackdropBase64 == b64 else { return }
                 cachedCustomBackdropImage = cg.map { UIImage(cgImage: $0) }
             }
         }
@@ -571,12 +592,14 @@ struct IOSDocumentEditorView: View {
     }
 
     private func exportAndSharePDF() {
+        guard store.documentAllowsPreview(document.id) else { return }
         IOSHaptics.shared.tap()
         IOSKeyboard.dismiss()
         let doc = document
         let filename = "\(sanitizedExportFilename(doc.displayTitle)).pdf"
         Task { @MainActor in
             let html = await store.exportDocumentHTML(doc)
+            guard store.document(for: doc.id) != nil, store.documentAllowsPreview(doc.id) else { return }
             let formatter = UIMarkupTextPrintFormatter(markupText: html)
             let renderer = UIPrintPageRenderer()
             renderer.addPrintFormatter(formatter, startingAtPageAt: 0)
@@ -591,6 +614,7 @@ struct IOSDocumentEditorView: View {
                     renderer.drawPage(at: i, in: ctx.pdfContextBounds)
                 }
             }
+            guard store.document(for: doc.id) != nil, store.documentAllowsPreview(doc.id) else { return }
             let url = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
             try? pdfData.write(to: url, options: .atomic)
             presentActivitySheet(items: [url])
@@ -598,12 +622,14 @@ struct IOSDocumentEditorView: View {
     }
 
     private func exportAndShareMarkdown() {
+        guard store.documentAllowsPreview(document.id) else { return }
         IOSHaptics.shared.tap()
         IOSKeyboard.dismiss()
         let doc = document
         let filename = "\(sanitizedExportFilename(doc.displayTitle)).md"
         Task { @MainActor in
             let md = await store.exportDocumentMarkdown(doc)
+            guard store.document(for: doc.id) != nil, store.documentAllowsPreview(doc.id) else { return }
             let url = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
             try? md.write(to: url, atomically: true, encoding: .utf8)
             presentActivitySheet(items: [url])
@@ -2229,7 +2255,7 @@ struct IOSDocumentEditorView: View {
             Spacer()
             RoweIsometricEmptyStateView(
                 kind: .vaultLock,
-                title: document.displayTitle,
+                title: "Locked Document",
                 subtitleHeadline: "Locked with zero-knowledge PIN.",
                 message: "Encrypted on your device with AES-256-GCM. Enter your PIN to unlock.",
                 actionTitle: "Enter PIN to Unlock",

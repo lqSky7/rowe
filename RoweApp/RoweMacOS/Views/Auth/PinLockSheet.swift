@@ -173,7 +173,11 @@ struct PinLockSheet: View {
         .background(RoweNativeGlassBackdrop(cornerRadius: 22))
         .shadow(color: .black.opacity(0.28), radius: 28, y: 14)
         .onAppear {
-            if let existingLen = store.vaultEnvelope?.pinLength, existingLen == 4 || existingLen == 6 {
+            let targetLength: Int? = {
+                if case .unlockDocument(let id) = request, let length = store.offlinePinLength(for: id) { return length }
+                return store.vaultEnvelope?.pinLength
+            }()
+            if let existingLen = targetLength, existingLen == 4 || existingLen == 6 {
                 pinLength = existingLen
             }
             installKeyMonitor()
@@ -258,15 +262,25 @@ struct PinLockSheet: View {
             }
 
         case .unlockDocument(let docId):
-            do {
-                try store.verifyPinAndUnlock(docId: docId, pin: pin)
-                celebrateAndClose()
-            } catch {
-                if let until = store.pinLockoutUntil, until > Date() {
-                    let secs = max(1, Int(ceil(until.timeIntervalSinceNow)))
-                    triggerError("Too many attempts · wait \(secs)s")
-                } else {
-                    triggerError("Incorrect PIN")
+            guard !isProcessing else { return }
+            let generation = store.voiceOwnerGeneration
+            isProcessing = true
+            Task { @MainActor in
+                do {
+                    try await store.verifyPinAndUnlockForPresentation(docId: docId, pin: pin)
+                    guard generation == store.voiceOwnerGeneration, store.pinPromptRequest?.id == request.id else { return }
+                    celebrateAndClose()
+                } catch {
+                    guard generation == store.voiceOwnerGeneration, store.pinPromptRequest?.id == request.id else { return }
+                    isProcessing = false
+                    if let until = store.pinLockoutUntil, until > Date() {
+                        let secs = max(1, Int(ceil(until.timeIntervalSinceNow)))
+                        triggerError("Too many attempts · wait \(secs)s")
+                    } else if case NoteCryptoError.invalidPin = error {
+                        triggerError("Incorrect PIN")
+                    } else {
+                        triggerError("Couldn’t open the document. Try again.")
+                    }
                 }
             }
 

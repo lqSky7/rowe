@@ -1124,7 +1124,7 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(store.hasVaultPin ? "PIN Lock Enabled (\(store.vaultEnvelope?.pinLength ?? 6)-Digit)" : "No Lock PIN Set")
                             .font(.system(size: 13, weight: .medium))
-                        Text("Locked notes are encrypted with AES-256-GCM on-device before syncing.")
+                        Text("PIN-locked notes sync encrypted. Choose Keep Offline & Lock in a document’s menu to keep its only copy on this device.")
                             .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
                     }

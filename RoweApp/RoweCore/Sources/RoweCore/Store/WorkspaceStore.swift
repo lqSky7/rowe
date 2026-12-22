@@ -166,6 +166,7 @@ public final class WorkspaceStore {
     }
     @ObservationIgnored private var _documentsVersion: UInt64 = 0
     @ObservationIgnored private var _cachedDocumentIndexById: (version: UInt64, value: [String: Int])? = nil
+    @ObservationIgnored private var _cachedCardDocs: (version: UInt64, excluded: Set<String>, value: [RoweDocument])?
     @ObservationIgnored private var _cachedVisibleDocs: (version: UInt64, value: [RoweDocument])? = nil
     @ObservationIgnored private var _cachedClassDocs: (version: UInt64, value: [RoweDocument])? = nil
     @ObservationIgnored private var _cachedAllPins: (version: UInt64, value: [RoweDocument])? = nil
@@ -220,6 +221,7 @@ public final class WorkspaceStore {
     public var isStyleGalleryPresented: Bool = false
     public var isLoginSheetPresented: Bool = false
     public var pinPromptRequest: PinPromptRequest?
+    public var offlineLockRequest: OfflineLockRequest?
     public var activeTaskEditor: TaskEditorRequest?
     public var activeHabitEditor: HabitEditorRequest?
     public var isPinComposerPresented: Bool = false
@@ -878,6 +880,7 @@ public final class WorkspaceStore {
         case .trash: return "Trash"
         case .settings: return "Settings"
         case .document(let id):
+            if !documentAllowsPreview(id) { return "Locked Document" }
             let doc = document(for: id)
             let title = doc?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             return title.isEmpty ? "Untitled" : title
@@ -2178,7 +2181,7 @@ public final class WorkspaceStore {
                 moveTaskBlock(blockId: blockId, fromDocId: docId, toDay: newDate)
             }
         }
-        if let title = mutatedTaskTitle {
+        if let title = mutatedTaskTitle, documentAllowsPreview(docId) {
             scheduleDebouncedCloudSync(delayOverride: 0.25)
             onTaskMutatedForLiveSync?(title.isEmpty ? "Task updated" : title)
         }
@@ -2217,7 +2220,7 @@ public final class WorkspaceStore {
                 fallbackBlock = liveBlocks[safeIdx]
             }
         }
-        if deletedAnyTask {
+        if deletedAnyTask, documentAllowsPreview(docId) {
             scheduleDebouncedCloudSync(delayOverride: 0.05)
             onTaskMutatedForLiveSync?("Task deleted")
         }
@@ -3067,6 +3070,16 @@ public final class WorkspaceStore {
         return computed
     }
 
+    /// Redacted cards are a separate cache from editor/domain models.
+    public var documentCards: [RoweDocument] {
+        let source = visibleDocuments // observe documents even when the cache is warm
+        let excluded = privacyExcludedDocumentIDs
+        if let cache = _cachedCardDocs, cache.version == _documentsVersion, cache.excluded == excluded { return cache.value }
+        let cards = source.map { $0.isLocked || $0.encryptedPayload != nil || excluded.contains($0.id) ? $0.lockedPresentationCard : $0 }
+        _cachedCardDocs = (_documentsVersion, excluded, cards)
+        return cards
+    }
+
     nonisolated public static func taskDayDateKey(for date: Date) -> String {
         let cal = Calendar.current
         let comps = cal.dateComponents([.year, .month, .day], from: date)
@@ -3786,7 +3799,7 @@ public final class WorkspaceStore {
 
         documents[sourceDocIdx].updatedAt = max(now, block.updatedAt)
         persistAndReindex(documents[sourceDocIdx], fastSync: true)
-        onTaskMutatedForLiveSync?(block.content.isEmpty ? "Task rescheduled" : block.content)
+        if documentAllowsPreview(sourceDoc.id) { onTaskMutatedForLiveSync?(block.content.isEmpty ? "Task rescheduled" : block.content) }
         return true
     }
 
