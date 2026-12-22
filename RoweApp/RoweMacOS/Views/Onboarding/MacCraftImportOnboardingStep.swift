@@ -152,7 +152,7 @@ public struct MacCraftImportOnboardingStep: View {
                 VStack(spacing: 14) {
                     Text("Scanning Craft workspace…")
                         .font(.system(size: 16, weight: .semibold, design: .rounded))
-                    Text("Reading documents, nested pages & cards, and tasks.")
+                    Text("Looking for pages and tasks.")
                         .font(.system(size: 13))
                         .foregroundStyle(.secondary)
                 }
@@ -545,7 +545,7 @@ public struct MacCraftImportOnboardingStep: View {
             VStack(spacing: 5) {
                 Text("Import from Craft")
                     .font(.system(size: 28, weight: .bold, design: .rounded))
-                Text("Bring in documents, nested pages & cards, and all tasks — pending, tickmarked, and crossed.")
+                Text("Scan this Mac or choose an export.")
                     .font(.system(size: 13.5))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -560,7 +560,7 @@ public struct MacCraftImportOnboardingStep: View {
                     }
                     Text(
                         preview?.localAccessStatus == .needsFullDiskAccess
-                            ? "macOS blocked auto-scan. Grant folder access directly or toggle Rowe off & on in Full Disk Access."
+                            ? "Allow access to the Craft folder to scan it."
                             : "Auto-scan Craft's local cache on this Mac."
                     )
                     .font(.system(size: 12))
@@ -622,7 +622,7 @@ public struct MacCraftImportOnboardingStep: View {
                         Text("Export / TextBundle")
                             .font(.system(size: 14, weight: .semibold))
                     }
-                    Text("Recommended for 100% of tasks & nested cards. Drop a Craft Export folder, .textbundle, .zip, or .md / .json files here.")
+                    Text("Drop a Craft export here to include tasks and nested cards.")
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                         .lineSpacing(2)

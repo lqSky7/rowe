@@ -44,17 +44,13 @@ public struct RoweRibbonMark: Shape {
     }
 }
 
-private struct OnboardingSlide: Identifiable {
-    let id: Int
-    let eyebrow: String
+private struct OnboardingSlide {
     let title: String
     let subtitle: String
-    let artwork: RoweArtworkKind
-    var previewImageName: String? = nil
+    let scene: RoweIsometricKind
+    var previews: [String] = []
 }
 
-/// Consistent, Metal-powered GlassGlow onboarding experience shared across iOS and macOS,
-/// with bespoke GlassGlow artworks reused across Settings, a detailed Permissions step, and integrated Auth.
 public struct RoweOnboardingView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
@@ -111,99 +107,25 @@ public struct RoweOnboardingView: View {
 
     #if os(macOS)
     private let slides: [OnboardingSlide] = [
-        OnboardingSlide(
-            id: 0,
-            eyebrow: "STEP 1 OF 6",
-            title: "Welcome to Rowe",
-            subtitle: "A calm, tactile workspace for crafted documents, daily planning, and effortless speed — built native for Apple devices.",
-            artwork: .welcome,
-            previewImageName: "onboarding_welcome"
-        ),
-        OnboardingSlide(
-            id: 1,
-            eyebrow: "STEP 2 OF 6",
-            title: "Documents That Feel Alive",
-            subtitle: "Pair custom wallpapers, editorial typography, nested pages & cards, and washi or doodle separators in seconds.",
-            artwork: .documents,
-            previewImageName: "onboarding_documents"
-        ),
-        OnboardingSlide(
-            id: 2,
-            eyebrow: "STEP 3 OF 6",
-            title: "Zero-Knowledge Locked Notes",
-            subtitle: "Lock private notes with a 4- or 6-digit PIN. Encrypted on-device with AES-256-GCM so nobody — not even the database — can read them.",
-            artwork: .vaultLock,
-            previewImageName: "onboarding_vault"
-        ),
-        OnboardingSlide(
-            id: 3,
-            eyebrow: "STEP 4 OF 6",
-            title: "Permissions",
-            subtitle: "Grant Full Disk Access so Rowe can read your local Craft workspace and keep everything private on your Mac.",
-            artwork: .focusPermissions
-        ),
-        OnboardingSlide(
-            id: 4,
-            eyebrow: "STEP 5 OF 6",
-            title: "Import from Craft",
-            subtitle: "Bring your Craft docs, nested pages & cards, and all tasks into Rowe.",
-            artwork: .documents
-        ),
-        OnboardingSlide(
-            id: 5,
-            eyebrow: "STEP 6 OF 6",
-            title: "Your Space, Everywhere",
-            subtitle: "Sync documents, profile, and your PIN-locked vault across Mac and iPhone.",
-            artwork: .syncOrbit
-        )
+        .init(title: "Welcome to Rowe", subtitle: "One space for notes, tasks and ideas.", scene: .welcome, previews: ["onboarding_welcome"]),
+        .init(title: "Build a page", subtitle: "Mix text, cards and nested pages.", scene: .documents,
+              previews: ["onboarding_documents"]),
+        .init(title: "Keep notes private", subtitle: "Lock a note with your PIN.", scene: .vaultLock,
+              previews: ["onboarding_vault"]),
+        .init(title: "Optional access", subtitle: "Choose what Rowe can use.", scene: .focusPatterns),
+        .init(title: "Import from Craft", subtitle: "Bring your pages and tasks into Rowe.", scene: .craftMacImport),
+        .init(title: "Sync your space", subtitle: "Pick up where you left off on any device.", scene: .syncOrbit)
     ]
     #else
     private let slides: [OnboardingSlide] = [
-        OnboardingSlide(
-            id: 0,
-            eyebrow: "STEP 1 OF 6",
-            title: "Welcome to Rowe",
-            subtitle: "A calm, tactile workspace for crafted documents, daily planning, and effortless speed — built native for Apple devices.",
-            artwork: .welcome,
-            previewImageName: "onboarding_welcome"
-        ),
-        OnboardingSlide(
-            id: 1,
-            eyebrow: "STEP 2 OF 6",
-            title: "Documents That Feel Alive",
-            subtitle: "Pair custom wallpapers, editorial typography, nested pages & cards, and washi or doodle separators in seconds.",
-            artwork: .documents,
-            previewImageName: "onboarding_documents"
-        ),
-        OnboardingSlide(
-            id: 2,
-            eyebrow: "STEP 3 OF 6",
-            title: "Zero-Knowledge Locked Notes",
-            subtitle: "Lock private notes with a 4- or 6-digit PIN. Encrypted on-device with AES-256-GCM so nobody — not even the database — can read them.",
-            artwork: .vaultLock,
-            previewImageName: "onboarding_vault"
-        ),
-        OnboardingSlide(
-            id: 3,
-            eyebrow: "STEP 4 OF 6",
-            title: "Adaptive Focus & Permissions",
-            subtitle: "Rowe learns your scroll rhythm and offers a quick task before long sessions — never blocking apps, and keeping everything private on-device.",
-            artwork: .focusPermissions
-        ),
-        OnboardingSlide(
-            id: 4,
-            eyebrow: "STEP 5 OF 6",
-            title: "Import from Craft",
-            subtitle: "Continue on Rowe for macOS to import your Craft documents, nested pages & cards, and all tasks.",
-            artwork: .documents
-        ),
-        OnboardingSlide(
-            id: 5,
-            eyebrow: "STEP 6 OF 6",
-            title: "Your Space, Everywhere",
-            subtitle: "Sync documents, profile, and your PIN-locked vault across Mac and iPhone.",
-            artwork: .syncOrbit
-        )
+        .init(title: "Welcome to Rowe", subtitle: "One space for notes, tasks and ideas.", scene: .welcome),
+        .init(title: "Make it yours", subtitle: "Pin ideas, find them fast and pick a theme.", scene: .pinboardEmpty,
+              previews: ["tour_pins", "tour_search", "tour_appearance"]),
+        .init(title: "Collect badges", subtitle: "Wear a favorite and track your progress.", scene: .spaceStats,
+              previews: ["tour_gallery", "tour_badge", "tour_stats"]),
+        .init(title: "Focus and reminders", subtitle: "Use Screen Time for task suggestions and notifications for reminders.", scene: .focusPatterns),
+        .init(title: "Import from Craft", subtitle: "Import on your Mac. Use the same account here to sync.", scene: .craftMacImport),
+        .init(title: "Sync your space", subtitle: "Pick up where you left off on any device.", scene: .syncOrbit)
     ]
     #endif
 
@@ -249,8 +171,38 @@ public struct RoweOnboardingView: View {
                         passwordFocused: focusedField == .password)
     }
 
+    private var signedInFinish: Bool { isAuthStep && store.isSignedIn }
+
     private var guide: some View {
-        BloubDeskNote(chapter: chapter, settings: store.settings, calm: calm)
+        let hero = step == 0 || signedInFinish
+        #if os(macOS)
+        let side: CGFloat = isCraftImportStep ? 92 : (hero ? 248 : 184)
+        #else
+        let side: CGFloat = hero ? 192 : 134
+        #endif
+        return HStack(spacing: hero ? -24 : -6) {
+            OnboardingMascot(size: side, chapter: signedInFinish ? .farewell : chapter,
+                             settings: store.settings, calm: calm)
+            RoweIsometricArtwork(kind: signedInFinish ? .tasksClear : currentSlide.scene,
+                                 size: side * 0.76, isPaused: calm)
+                .accessibilityHidden(true)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func heading(_ title: String, _ subtitle: String) -> some View {
+        VStack(spacing: 7) {
+            Text(title)
+                .font(.system(.largeTitle, design: .rounded, weight: .bold))
+                .accessibilityAddTraits(.isHeader)
+            Text(subtitle)
+                .font(.body)
+                .foregroundStyle(.secondary)
+        }
+        .multilineTextAlignment(.center)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: 440)
+        .padding(.horizontal, 20)
     }
 
     private var slideTransition: AnyTransition {
@@ -265,7 +217,9 @@ public struct RoweOnboardingView: View {
 
     @ViewBuilder private var slideContent: some View {
         Group {
-            if isAuthStep {
+            if signedInFinish {
+                heading("You’re already signed in", "Your space is ready.")
+            } else if isAuthStep {
                 integratedAuthSlide
             } else if isCraftImportStep {
                 #if os(macOS)
@@ -285,7 +239,7 @@ public struct RoweOnboardingView: View {
                 #endif
             } else if isIOSCraftImportStep {
                 #if !os(macOS)
-                iosCraftImportSlideContent
+                heading(currentSlide.title, currentSlide.subtitle)
                 #endif
             } else if isPermissionsStep {
                 permissionsSlideContent
@@ -293,6 +247,13 @@ public struct RoweOnboardingView: View {
                 introSlideContent
             }
         }
+    }
+
+    @ViewBuilder private var stackedSlide: some View {
+        guide
+        slideContent
+            .id(step)
+            .transition(slideTransition)
     }
 
     @ViewBuilder private var tourBody: some View {
@@ -308,10 +269,27 @@ public struct RoweOnboardingView: View {
                     ScrollView {
                         VStack(spacing: 16) {
                             Color.clear.frame(height: 0).id("tourTop").accessibilityHidden(true)
-                            guide
-                            slideContent
-                                .id(step)
-                                .transition(slideTransition)
+                            #if os(macOS)
+                            if !currentSlide.previews.isEmpty && geo.size.width >= 860 {
+                                HStack(spacing: 24) {
+                                    VStack(spacing: 16) {
+                                        guide
+                                        heading(currentSlide.title, currentSlide.subtitle)
+                                    }
+                                    .frame(width: 420)
+                                    onboardingPreviewImage(named: currentSlide.previews[0])
+                                        .frame(maxWidth: 720, maxHeight: 460)
+                                        .accessibilityHidden(true)
+                                        .id(step)
+                                        .transition(slideTransition)
+                                }
+                                .padding(.horizontal, 36)
+                            } else {
+                                stackedSlide
+                            }
+                            #else
+                            stackedSlide
+                            #endif
                         }
                         .padding(.bottom, 10)
                         .frame(maxWidth: .infinity)
@@ -334,62 +312,45 @@ public struct RoweOnboardingView: View {
                 .ignoresSafeArea()
 
             VStack(spacing: 0) {
-                HStack(spacing: 12) {
-                    if step > 0 {
-                        Button {
-                            goToStep(step - 1)
-                        } label: {
-                            HStack(spacing: 4) {
-                                RoweIcon("chevron.left", size: 11, weight: .semibold)
-                                Text("Back")
-                                    .font(.system(size: 12.5, weight: .medium))
-                            }
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(Capsule().fill(Color.primary.opacity(0.055)))
-                            .contentShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                    } else {
-                        Spacer().frame(width: 60)
+                HStack(spacing: 4) {
+                    Button { goToStep(step - 1) } label: {
+                        Label("Back", systemImage: "chevron.left")
+                            .frame(minWidth: 72, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
-
-                    Spacer()
-
-                    // Sleek segmented progress indicator
+                    .disabled(step == 0)
+                    .opacity(step == 0 ? 0 : 1)
+                    .accessibilityHidden(step == 0)
+                    #if os(macOS)
+                    .keyboardShortcut(.leftArrow, modifiers: .command)
+                    #endif
+                    Spacer(minLength: 2)
                     HStack(spacing: 5) {
-                        ForEach(slides) { s in
+                        ForEach(slides.indices, id: \.self) { index in
                             Capsule()
-                                .fill(s.id <= step ? Color.primary : Color.primary.opacity(0.14))
-                                .frame(width: s.id == step ? 28 : 12, height: 4.5)
-                                .contentShape(Rectangle().inset(by: -6))
-                                .onTapGesture {
-                                    goToStep(s.id)
-                                }
-                                .accessibilityElement()
-                                .accessibilityLabel("Step \(s.id + 1) of \(slides.count): \(s.title)")
-                                .accessibilityAddTraits(.isButton)
-                                .accessibilityAction { goToStep(s.id) }
+                                .fill(index <= step ? Color.primary : Color.primary.opacity(0.14))
+                                .frame(width: index == step ? 22 : 9, height: 5)
                         }
                     }
-                    .animation(calm ? nil : .spring(response: 0.36, dampingFraction: 0.8), value: step)
-
-                    Spacer()
-
-                    Button(isAuthStep ? "Offline" : "Skip") {
-                        finishOnboarding(animated: false)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Step \(step + 1) of \(slides.count)")
+                    Spacer(minLength: 2)
+                    Button { finishOnboarding(animated: false) } label: {
+                        Text("Skip")
+                            .frame(minWidth: 72, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(Capsule().fill(Color.primary.opacity(0.055)))
-                    .contentShape(Capsule())
+                    .disabled(isAuthStep)
+                    .opacity(isAuthStep ? 0 : 1)
+                    .accessibilityHidden(isAuthStep)
                 }
-                .padding(.horizontal, 28)
-                .padding(.top, 22)
+                .buttonStyle(.plain)
+                .font(.subheadline.weight(.semibold))
+                .disabled(store.isAuthBusy || craftImportBusy)
+                .padding(.horizontal, 16)
+                #if os(macOS)
+                .padding(.top, 30)
+                #endif
 
                 #if os(iOS)
                 if !showCompletionWave { tourBody }
@@ -397,12 +358,13 @@ public struct RoweOnboardingView: View {
                 tourBody
                 #endif
 
-                if !isAuthStep && !isCraftImportStep {
+                if signedInFinish || (!isAuthStep && !isCraftImportStep) {
                     Button {
-                        goToStep(step + 1)
+                        if signedInFinish { finishOnboarding(animated: false) }
+                        else { goToStep(step + 1) }
                     } label: {
                         HStack(spacing: 8) {
-                            Text("Continue")
+                            Text(signedInFinish ? "Open Rowe" : "Continue")
                                 .font(.system(size: 15.5, weight: .semibold))
                             RoweIcon("arrow.right", size: 14, weight: .semibold)
                         }
@@ -463,7 +425,7 @@ public struct RoweOnboardingView: View {
                     } revealed: {
                         VStack(spacing: 16) {
                             Spacer()
-                            BloubDeskNote(chapter: .farewell, settings: store.settings, calm: calm)
+                            RoweIsometricArtwork(kind: .tasksClear, size: 172, isPaused: calm)
                             Text("Your Space is Ready")
                                 .font(.system(size: 26, weight: .bold, design: .rounded))
                                 .foregroundStyle(.primary)
@@ -494,7 +456,9 @@ public struct RoweOnboardingView: View {
 
     private func goToStep(_ next: Int) {
         let clamped = max(0, min(slides.count - 1, next))
-        guard clamped != step else { return }
+        guard clamped != step, !store.isAuthBusy else { return }
+        focusedField = nil
+        if isAuthStep { password = "" }
         // An importer has view-local state; don't re-use an earlier visit's
         // finished pose when this new visit starts on its entry screen.
         if clamped == 4 {
@@ -537,133 +501,59 @@ public struct RoweOnboardingView: View {
     }
 
     private var introSlideContent: some View {
-        VStack(spacing: 18) {
-            if let imageName = currentSlide.previewImageName {
-                onboardingPreviewImage(named: imageName)
-                    #if os(macOS)
-                    .frame(maxWidth: 600, maxHeight: 300)
-                    #else
-                    .frame(maxHeight: 240)
-                    .padding(.horizontal, 16)
-                    #endif
+        VStack(spacing: 14) {
+            if !currentSlide.previews.isEmpty {
+                #if os(macOS)
+                if let name = currentSlide.previews.first {
+                    onboardingPreviewImage(named: name)
+                        .frame(maxWidth: 640, maxHeight: 310)
+                        .accessibilityHidden(true)
+                }
+                #else
+                ScrollView(.horizontal) {
+                    HStack(spacing: 16) {
+                        ForEach(currentSlide.previews, id: \.self) { name in
+                            onboardingPreviewImage(named: name)
+                                .frame(height: 342)
+                                .accessibilityLabel(previewLabel(name))
+                        }
+                    }
+                    .scrollTargetLayout()
+                    .padding(.vertical, 14)
+                }
+                .contentMargins(.horizontal, 24, for: .scrollContent)
+                .scrollTargetBehavior(.viewAligned)
+                .scrollIndicators(.hidden)
+                .frame(maxWidth: 560)
+                #endif
             }
-
-            VStack(alignment: .leading, spacing: 5) {
-                    Text(currentSlide.title)
-                        .font(.system(size: 26, weight: .bold, design: .rounded))
-                        .foregroundStyle(.primary)
-                        .contentTransition(.numericText())
-
-                    Text(currentSlide.subtitle)
-                        .font(.system(size: 14, weight: .regular))
-                        .foregroundStyle(.secondary)
-                        .lineSpacing(2.5)
-                        .frame(maxWidth: 460, alignment: .leading)
-                        .contentTransition(.numericText())
-            }
-            .padding(.horizontal, 28)
+            heading(currentSlide.title, currentSlide.subtitle)
         }
     }
 
-    #if !os(macOS)
-    private var iosCraftImportSlideContent: some View {
-        VStack(spacing: 20) {
-            RoweIsometricArtwork(
-                kind: .craftMacImport,
-                size: 164,
-                isPaused: calm
-            )
-            .frame(height: 156)
-
-            VStack(spacing: 10) {
-                Text("Import from Craft")
-                    .font(.system(size: 28, weight: .bold, design: .rounded))
-                    .foregroundStyle(.primary)
-                    .multilineTextAlignment(.center)
-
-                Text("Continue on Rowe for macOS to import your Craft documents, nested pages & cards, and all tasks.")
-                    .font(.system(size: 15, weight: .regular))
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .lineSpacing(3)
-                    .frame(maxWidth: 360)
-            }
-            .padding(.horizontal, 28)
-
-            HStack(alignment: .top, spacing: 14) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(Color.primary.opacity(0.08))
-                        .frame(width: 40, height: 40)
-                    RoweIcon("laptopcomputer", size: 17, weight: .semibold)
-                        .foregroundStyle(.primary)
-                }
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Continue on Rowe for macOS")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.primary)
-                    Text("Scan your local Craft workspace or drop a Craft export on your Mac. Everything syncs straight to your iPhone once you sign in.")
-                        .font(.system(size: 13))
-                        .foregroundStyle(.secondary)
-                        .lineSpacing(2.5)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .padding(16)
-            .frame(maxWidth: 400, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(Color.primary.opacity(0.045))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75)
-                    )
-            )
-            .padding(.horizontal, 24)
+    #if os(iOS)
+    private func previewLabel(_ name: String) -> String {
+        switch name {
+        case "tour_pins": return "Pinboard"
+        case "tour_search": return "Global Search and Index"
+        case "tour_appearance": return "Appearance and Sound"
+        case "tour_gallery": return "Badge gallery"
+        case "tour_badge": return "Wearing a badge"
+        default: return "Space statistics"
         }
     }
     #endif
 
     private var permissionsSlideContent: some View {
         VStack(spacing: 20) {
-
-            VStack(spacing: 10) {
-                #if os(macOS)
-                Text("Permissions")
-                    .font(.system(size: 28, weight: .bold, design: .rounded))
-                    .foregroundStyle(.primary)
-                    .multilineTextAlignment(.center)
-
-                Text("Grant Full Disk Access so Rowe can read your local Craft workspace — everything stays private on your Mac.")
-                    .font(.system(size: 14.5, weight: .regular))
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .lineSpacing(3)
-                    .frame(maxWidth: 410)
-                #else
-                Text("Adaptive Focus")
-                    .font(.system(size: 28, weight: .bold, design: .rounded))
-                    .foregroundStyle(.primary)
-                    .multilineTextAlignment(.center)
-
-                Text("Reads your Apple Screen Time rhythm to suggest a quick task before long sessions — never blocking apps or reading locked notes.")
-                    .font(.system(size: 15, weight: .regular))
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .lineSpacing(3)
-                    .frame(maxWidth: 380)
-                #endif
-            }
-            .padding(.horizontal, 28)
-
+            heading(currentSlide.title, currentSlide.subtitle)
             VStack(spacing: 10) {
                 #if os(macOS)
                 permissionCard(
                     title: screenTimeGranted ? "Full Disk Access On" : "Full Disk Access",
                     subtitle: screenTimeGranted
-                        ? "Granted — ready to scan local Craft data and focus insights."
-                        : "Required to read Craft's local data. Toggle Rowe off & on in System Settings → Privacy & Security → Full Disk Access.",
+                        ? "Ready to scan Craft."
+                        : "Lets Rowe scan local Craft files.",
                     icon: screenTimeGranted ? "checkmark.shield.fill" : "internaldrive",
                     isGranted: screenTimeGranted,
                     actionTitle: screenTimeGranted ? "Granted ✓" : "Open Settings"
@@ -675,7 +565,7 @@ public struct RoweOnboardingView: View {
                     title: notificationsGranted ? "Notifications On" : "Notifications",
                     subtitle: notificationsGranted
                         ? "Reminders and sync updates are enabled."
-                        : "Optional gentle reminders for scheduled tasks.",
+                        : "Get task reminders.",
                     icon: notificationsGranted ? "bell.badge.fill" : "bell",
                     isGranted: notificationsGranted,
                     actionTitle: notificationsGranted ? "Enabled ✓" : "Allow"
@@ -683,7 +573,7 @@ public struct RoweOnboardingView: View {
                     requestNotifications()
                 }
                 #else
-                HStack(spacing: 10) {
+                VStack(spacing: 10) {
                     minimalPermissionPill(
                         title: screenTimeGranted ? "Screen Time On" : "Allow Screen Time",
                         icon: screenTimeGranted ? "checkmark" : "hourglass",
@@ -743,7 +633,8 @@ public struct RoweOnboardingView: View {
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(isGranted ? Color.green : (colorScheme == .dark ? Color.black : Color.white))
                     .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
+                    .frame(minHeight: 32)
+                    .contentShape(Capsule())
                     .background(
                         Capsule()
                             .fill(isGranted ? Color.green.opacity(0.15) : Color.primary)
@@ -783,7 +674,7 @@ public struct RoweOnboardingView: View {
             }
             .foregroundStyle(isGranted ? .secondary : .primary)
             .padding(.horizontal, 14)
-            .padding(.vertical, 9)
+            .frame(minHeight: 44)
             .background(
                 Capsule()
                     .fill(Color.primary.opacity(isGranted ? 0.05 : 0.09))
@@ -884,7 +775,7 @@ public struct RoweOnboardingView: View {
                     .foregroundStyle(.primary)
                     .contentTransition(.numericText())
 
-                Text("Sync documents and zero-knowledge locked notes across your devices.")
+                Text("Sync your space across devices.")
                     .font(.system(size: 13.5))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -977,7 +868,7 @@ public struct RoweOnboardingView: View {
                                 tint: colorScheme == .dark ? .black : .white
                             )
                         }
-                        Text(isRegisterMode ? "Create Account & Start" : "Sign In & Continue")
+                        Text(isRegisterMode ? "Create account" : "Sign in")
                             .font(.system(size: 15, weight: .semibold))
                             .contentTransition(.numericText())
                     }
@@ -1002,10 +893,11 @@ public struct RoweOnboardingView: View {
                 Button {
                     finishOnboarding(animated: false)
                 } label: {
-                    Text("Continue Offline — Start Writing Locally")
-                        .font(.system(size: 13, weight: .medium))
+                    Text("Use Rowe offline")
+                        .font(.subheadline.weight(.medium))
                         .foregroundStyle(.secondary)
-                        .padding(.vertical, 6)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 #if os(iOS)
@@ -1028,7 +920,7 @@ public struct RoweOnboardingView: View {
                 .font(.system(size: 13, weight: active ? .semibold : .medium))
                 .foregroundStyle(active ? .primary : .secondary)
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 7)
+                .frame(minHeight: 44)
                 .background {
                     if active {
                         Capsule()
@@ -1064,7 +956,7 @@ public struct RoweOnboardingView: View {
     }
 
     private func submitAuth() {
-        guard canSubmitAuth, !store.isAuthBusy else { return }
+        guard !store.isSignedIn, canSubmitAuth, !store.isAuthBusy else { return }
         Task {
             if isRegisterMode {
                 await store.registerAccount(

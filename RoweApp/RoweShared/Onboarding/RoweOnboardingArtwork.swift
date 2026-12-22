@@ -335,11 +335,10 @@ public struct RoweEmptyStateArtwork: View {
     }
 }
 
-// MARK: - A desk note from Bloub
+// MARK: - Interactive tour companion
 
-/// One companion for the entire tour, outside the changing slides. Its voice
-/// and interaction state are local so a boop doesn't redraw the import gallery.
-struct BloubDeskNote: View {
+struct OnboardingMascot: View {
+    let size: CGFloat
     typealias Chapter = OnboardingCompanion.Scene
     let chapter: Chapter
     let settings: AppSettings
@@ -347,12 +346,8 @@ struct BloubDeskNote: View {
     @State private var guide = OnboardingCompanion()
     @State private var press = 0
     @State private var reaction = BloubReactionPayload(state: .idle, expression: .neutral)
-    @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiate
-
     private var privateMoment: Bool { chapter == .privacy }
     private var canGreet: Bool { !privateMoment && chapter != .farewell }
-    private var copy: String { guide.scene == chapter ? guide.line : chapter.line }
 
     private var expression: BloubExpressionId {
         switch chapter {
@@ -366,18 +361,6 @@ struct BloubDeskNote: View {
         }
     }
 
-    private var seal: String {
-        switch chapter {
-        case .welcome: return "envelope.open"
-        case .documents: return "doc.text"
-        case .vault, .privacy: return "lock"
-        case .permissions, .permissionsReady: return "switch.2"
-        case .importMac, .importPhone, .importBusy, .importDone: return "shippingbox"
-        case .signIn, .register: return "person.crop.circle"
-        case .farewell: return "paperplane"
-        }
-    }
-
     private var ink: Color {
         switch chapter {
         case .documents: return .orange
@@ -388,39 +371,10 @@ struct BloubDeskNote: View {
         }
     }
 
-    private var letter: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 5) {
-                Image(systemName: seal)
-                    .accessibilityHidden(true)
-                Text("FROM BLOUB")
-                    .tracking(1.1)
-            }
-            .font(.caption2.weight(.bold))
-            .foregroundStyle(.secondary)
-            Text(copy)
-                .font(.body.weight(.semibold))
-                .foregroundStyle(.primary)
-                .fixedSize(horizontal: false, vertical: true)
-            if chapter == .welcome {
-                #if os(macOS)
-                Text("Click to say hello. Press and hold to pet.")
-                    .font(.caption).foregroundStyle(.secondary)
-                #else
-                Text("Tap to say hello. Touch and hold to pet.")
-                    .font(.caption).foregroundStyle(.secondary)
-                #endif
-            }
-        }
-        .accessibilityElement(children: .combine)
-    }
-
     private var character: some View {
-        let size: CGFloat = chapter == .welcome ? 78 : 52
-        return ZStack {
-            Circle().fill(ink.opacity(0.10))
+        ZStack {
             BloubMascotView(
-                state: chapter == .farewell ? .play : .idle, expression: expression, shape: settings.mascotShape,
+                state: .idle, expression: expression, shape: settings.mascotShape,
                 style: settings.mascotStyle, plushTransition: settings.mascotPlushTransition,
                 color: .accentColor, size: size, frozenAt: privateMoment ? 0.35 : nil,
                 reducedMotion: calm, interactive: canGreet,
@@ -493,29 +447,10 @@ struct BloubDeskNote: View {
     }
 
     var body: some View {
-        let layout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
-            : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
-        layout {
-            character
-            letter
-        }
-        .padding(.vertical, 9)
-        .padding(.horizontal, 14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            RoundedRectangle(cornerRadius: 18, style: .continuous).fill(ink.opacity(0.055))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(differentiate ? 0.4 : 0.13),
-                                      style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                }
-        }
-        .frame(maxWidth: 480)
-        .padding(.horizontal, 22)
-        .onChange(of: chapter, initial: true) { _, arrived in
-            guide.visit(arrived)
-            reaction = BloubReactionPayload(state: .idle, expression: expression, cue: arrived.cue)
-        }
+        character
+            .onChange(of: chapter, initial: true) { _, arrived in
+                guide.visit(arrived)
+                reaction = BloubReactionPayload(state: .idle, expression: expression, cue: arrived.cue)
+            }
     }
 }

@@ -328,7 +328,6 @@ struct IOSRootShellView: View {
                             }
                         }
                     )
-                    .ignoresSafeArea()
                     .transition(.opacity)
                 }
             }
