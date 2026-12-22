@@ -214,11 +214,49 @@ struct RoweAchievementsView: View {
     @State private var studioOpen = false
     @State private var selectedID: String?
 
+    private var nextBadge: RoweAchievementProgress? {
+        achievements.filter { !$0.isUnlocked }.min {
+            ($0.target - $0.current, -$0.current) < ($1.target - $1.current, -$1.current)
+        }
+    }
+
     private var selected: RoweAchievementProgress? {
         achievements.first { $0.id == selectedID }
             ?? achievements.first { $0.id == equippedBadgeID && $0.isUnlocked }
+            ?? nextBadge
             ?? achievements.first
     }
+    private func nextMilestone(_ badge: RoweAchievementProgress) -> some View {
+        let finish = RoweBadgeFinish(id: badge.id)
+        return Button {
+            RoweMicroFeedback.tap(enabled: !reduceMotion)
+            withAnimation(sheetSpring) {
+                selectedID = badge.id
+                studioOpen = true
+            }
+        } label: {
+            HStack(spacing: 14) {
+                RoweAchievementArtwork(badgeID: badge.id, size: 58, isUnlocked: false)
+                    .background(Circle().fill(finish.light.opacity(0.46)))
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("Next up · \(badge.current) of \(badge.target)")
+                        .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    Text(badge.title).font(.system(.headline, design: .rounded, weight: .bold))
+                    Text(badge.detail).font(.subheadline).foregroundStyle(.secondary)
+                    ProgressView(value: Double(badge.current), total: Double(badge.target))
+                        .tint(scheme == .dark ? finish.light : finish.ink)
+                        .padding(.top, 4)
+                }
+                Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .roweAchievementGlassRoundedRect(radius: 24, interactive: true)
+    }
+
     private var canvas: Color { scheme == .dark ? Color(white: 0.065) : Color(white: 0.975) }
     private var sheetSpring: Animation? {
         reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.86)
@@ -241,7 +279,7 @@ struct RoweAchievementsView: View {
                                             .foregroundStyle(.secondary)
                                         Text("Achievements")
                                             .font(.system(.largeTitle, design: .rounded, weight: .bold))
-                                        Text("Your work, in little milestones.")
+                                        Text("\(achievements.filter(\.isUnlocked).count) of \(achievements.count) badges earned")
                                             .font(.subheadline)
                                             .foregroundStyle(.secondary)
                                     }
@@ -264,6 +302,9 @@ struct RoweAchievementsView: View {
                                         .accessibilityLabel("Wearing \(badge.title). View badge.")
                                     }
                                 }
+                            }
+                            if !showingCommunity, let nextBadge {
+                                nextMilestone(nextBadge)
                             }
                             if let store = communityStore, store.isSignedIn, let session = store.authSession {
                                 RoweCommunityBoardSection(
@@ -295,6 +336,7 @@ struct RoweAchievementsView: View {
                     }
                 }
                 .frame(maxWidth: width)
+                .blur(radius: studioOpen && !reduceMotion ? 5 : 0)
                 .allowsHitTesting(!studioOpen)
                 .accessibilityHidden(studioOpen)
 
@@ -416,10 +458,19 @@ private struct RoweBadgeCabinetPanel: View {
                 // the surface offset, opacity, and cached sticker transforms depend
                 // on the live drag. No panel/card frame is resized per gesture tick.
                 ZStack(alignment: .top) {
-                    shelfTray(dragGesture: dragGesture, projectsArtwork: useFlight)
-                        .opacity(Double(1 - reveal))
-                        .allowsHitTesting(!studioOpen && !isDragging)
-                        .accessibilityHidden(studioOpen)
+                    ScrollViewReader { tray in
+                        shelfTray(dragGesture: dragGesture, projectsArtwork: useFlight)
+                            .onChange(of: selected.id) { _, id in
+                                // Keep a return anchor on screen after browsing the book.
+                                guard studioOpen else { return }
+                                var transaction = Transaction()
+                                transaction.disablesAnimations = true
+                                withTransaction(transaction) { tray.scrollTo(id, anchor: .center) }
+                            }
+                    }
+                    .opacity(Double(1 - reveal))
+                    .allowsHitTesting(!studioOpen && !isDragging)
+                    .accessibilityHidden(studioOpen)
                     RoweBadgeStudio(
                         badges: achievements,
                         selected: selected,
@@ -527,6 +578,7 @@ private struct RoweBadgeCabinetPanel: View {
                         .buttonStyle(RoweAchievementCirclePressStyle())
                         .accessibilityLabel(badge.title)
                         .accessibilityValue(badge.isUnlocked ? "Earned" : "Locked")
+                        .id(badge.id)
                     }
                 }
                 .padding(.horizontal, 16)
@@ -711,6 +763,8 @@ private struct RoweBadgeStudio: View {
             HStack(spacing: 10) {
                 if let worn {
                     RoweAchievementArtwork(badgeID: worn.id, size: 44, isUnlocked: true)
+                        .id(worn.id)
+                        .transition(reduceMotion ? .identity : .scale.combined(with: .opacity))
                 } else {
                     BloubMascotView(
                         state: .wink,
@@ -734,7 +788,7 @@ private struct RoweBadgeStudio: View {
                 RoweAchievementGlassCircleButton(
                     systemImage: gallery ? "rectangle.stack" : "square.grid.2x2",
                     label: gallery ? "Show badge carousel" : "Show all badges",
-                    size: 40,
+                    size: 44,
                     iconSize: 15
                 ) {
                     withAnimation(spring) {
@@ -745,7 +799,7 @@ private struct RoweBadgeStudio: View {
                 RoweAchievementGlassCircleButton(
                     systemImage: "chevron.down",
                     label: "Close badges",
-                    size: 40,
+                    size: 44,
                     iconSize: 15,
                     action: close
                 )
@@ -768,15 +822,25 @@ private struct RoweBadgeStudio: View {
                                 namespace: galleryHero,
                                 select: change
                             )
-                            .frame(height: dynamicType.isAccessibilitySize ? 178 : 218)
+                            .frame(height: dynamicType.isAccessibilitySize ? 178 : 254)
+                            .background {
+                                if selected.isUnlocked {
+                                    Circle()
+                                        .fill(RadialGradient(colors: [RoweBadgeFinish(id: selected.id).body.opacity(0.24), .clear],
+                                                             center: .center, startRadius: 12, endRadius: 124))
+                                        .offset(y: -16)
+                                        .allowsHitTesting(false)
+                                }
+                            }
                             .anchorPreference(key: RoweCabinetAnchorKey.self, value: .bounds) { [.filmstrip: $0] }
                             .id("rowe-badge-filmstrip")
 
+                            #if os(macOS)
                             HStack(spacing: 12) {
                                 RoweAchievementGlassCircleButton(
                                     systemImage: "chevron.left",
                                     label: "Previous badge",
-                                    size: 40,
+                                    size: 44,
                                     iconSize: 14
                                 ) {
                                     change(index - 1)
@@ -793,13 +857,14 @@ private struct RoweBadgeStudio: View {
                                 RoweAchievementGlassCircleButton(
                                     systemImage: "chevron.right",
                                     label: "Next badge",
-                                    size: 40,
+                                    size: 44,
                                     iconSize: 14
                                 ) {
                                     change(index + 1)
                                 }
                                 .disabled(index + 1 >= badges.count)
                             }
+                            #endif
 
                             ZStack {
                                 VStack(spacing: 8) {
@@ -1131,7 +1196,7 @@ private struct RoweActivityShelf: View {
         VStack(alignment: .leading, spacing: 15) {
             Label("Badge podium", systemImage: "chart.bar.fill")
                 .font(.system(.title3, design: .rounded, weight: .bold))
-            Text("Badges you earned by category. Only visible to you.")
+            Text("Your top categories · Only visible to you")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             Picker("Activity period", selection: $period.animation(selectionAnimation)) {
@@ -1173,7 +1238,7 @@ private struct RoweActivityShelf: View {
                                         state: finish.pose,
                                         expression: active ? .proud : .happy,
                                         color: finish.ink,
-                                        size: active ? 66 : 52,
+                                        size: active ? 78 : 62,
                                         frozenAt: finish.pose.previewPoseTime,
                                         reducedMotion: true,
                                         interactive: false
@@ -1229,6 +1294,7 @@ private struct RoweActivityShelf: View {
                     .padding(.bottom, 3)
                 }
                 .scrollIndicators(.hidden)
+                .background(RowePodiumLandscape())
 
                 if let focused {
                     Text("\(focused.title) · \(focused.count) earned this \(period)")

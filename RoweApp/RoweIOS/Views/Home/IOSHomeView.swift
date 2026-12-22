@@ -216,7 +216,7 @@ struct IOSHomeView: View {
                         }
                     }
                 } label: {
-                    RoweIcon("ellipsis", size: 15)
+                    RoweMoreArtwork(store: store, label: "Home options")
                 }
             }
         }

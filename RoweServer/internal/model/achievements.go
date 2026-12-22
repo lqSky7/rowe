@@ -68,7 +68,7 @@ func (l AchievementLedger) Earned(id string) bool {
 		return false
 	}
 	switch raw {
-	case "1", "5", "15":
+	case "1", "5", "15", "30":
 	default:
 		return false
 	}

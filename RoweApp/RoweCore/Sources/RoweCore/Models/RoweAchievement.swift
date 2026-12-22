@@ -46,16 +46,16 @@ public struct RoweAchievementLedger: Codable, Equatable, Sendable {
         let names: [String]
     }
     private static let catalog = [
-        Definition(metric: "notes", category: "Writing", noun: "notes", verb: "Create", names: ["First Draft", "Page Turner", "Library Keeper"]),
-        Definition(metric: "tasks", category: "Tasks", noun: "tasks", verb: "Complete", names: ["Checkmate", "Getting Things Done", "Finish Line"]),
-        Definition(metric: "pins", category: "Pinboard", noun: "pins", verb: "Save", names: ["First Find", "Collector", "Curator"]),
-        Definition(metric: "habits", category: "Habits", noun: "habit check-ins", verb: "Log", names: ["Day One", "Steady Steps", "Habit Hero"]),
-        Definition(metric: "classes", category: "Classes", noun: "classes", verb: "Create", names: ["Class of One", "Study Buddy", "Campus Guide"])
+        Definition(metric: "notes", category: "Writing", noun: "notes", verb: "Create", names: ["First Draft", "Page Turner", "Library Keeper", "Prolific Pen"]),
+        Definition(metric: "tasks", category: "Tasks", noun: "tasks", verb: "Complete", names: ["Checkmate", "Getting Things Done", "Finish Line", "Victory Lap"]),
+        Definition(metric: "pins", category: "Pinboard", noun: "pins", verb: "Save", names: ["First Find", "Collector", "Curator", "Archivist"]),
+        Definition(metric: "habits", category: "Habits", noun: "habit check-ins", verb: "Log", names: ["Day One", "Steady Steps", "Habit Hero", "In Orbit"]),
+        Definition(metric: "classes", category: "Classes", noun: "classes", verb: "Create", names: ["Class of One", "Study Buddy", "Campus Guide", "Dean’s List"])
     ]
     public var achievements: [RoweAchievementProgress] {
         Self.catalog.flatMap { def in
             let dates = (evidence[def.metric] ?? [:]).values.sorted()
-            return zip([1, 5, 15], def.names).map { target, name in
+            return zip([1, 5, 15, 30], def.names).map { target, name in
                 let singular = ["notes":"note", "tasks":"task", "pins":"pin", "habits":"habit check-in", "classes":"class"][def.metric] ?? def.noun
                 return RoweAchievementProgress(
                     id: "\(def.metric).\(target)", title: name,

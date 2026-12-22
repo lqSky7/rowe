@@ -10,6 +10,7 @@ struct RoweCommunityBoardSection<PrivateShelf: View>: View {
     @ViewBuilder let privateShelf: () -> PrivateShelf
     @Environment(\.scenePhase) private var phase
     @State private var period: RoweBoardPeriod = .week
+    @State private var spotlight: String?
     @State private var offset = 0
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @State private var centerOnSelf = true
@@ -53,7 +54,7 @@ struct RoweCommunityBoardSection<PrivateShelf: View>: View {
                     RoweAchievementGlassCircleButton(
                         systemImage: "arrow.clockwise",
                         label: "Refresh leaderboard",
-                        size: 42,
+                        size: 44,
                         iconSize: 15
                     ) {
                         reload()
@@ -61,8 +62,8 @@ struct RoweCommunityBoardSection<PrivateShelf: View>: View {
                     .disabled(busy)
                 }
 
-                if joined == true, phase == .active, let me = page?.me {
-                    Text("You’re #\(me.rank) · \(me.activeDays) active days this \(period.rawValue)")
+                if joined == true, phase == .active, let page, let me = page.me {
+                    Text(standing(me, on: page))
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(.secondary)
                 }
@@ -182,7 +183,10 @@ struct RoweCommunityBoardSection<PrivateShelf: View>: View {
                         .buttonStyle(RoweAchievementGlassPillStyle(role: .primary))
                     }
                 } else if message == nil {
-                    ProgressView("Checking participation…").font(.footnote)
+                    HStack {
+                        RoweIsometricArtwork(kind: .spaceStats, size: 54, isPaused: quietMotion)
+                        Text("Checking participation…").font(.footnote)
+                    }
                 }
             }
             .padding(16)
@@ -197,9 +201,6 @@ struct RoweCommunityBoardSection<PrivateShelf: View>: View {
     }
 
     @ViewBuilder private var rankedContent: some View {
-        Text("Active days · One per UTC day with a synced edit")
-            .font(.footnote)
-            .foregroundStyle(.secondary)
         Picker(
             "Leaderboard period",
             selection: Binding(
@@ -219,14 +220,17 @@ struct RoweCommunityBoardSection<PrivateShelf: View>: View {
         .disabled(busy)
 
         if phase == .active, let page, page.period == period, page.offset == offset {
-            Text("From \(page.startUTC) until \(page.endUTC) (exclusive), UTC")
-                .font(.caption)
-                .foregroundStyle(.secondary)
             if !page.rows.isEmpty {
                 podium(page.rows)
                     .transition(quietMotion ? .identity : .opacity.combined(with: .offset(y: 4)))
             }
             if let me = page.me {
+                Text("Active days · One per UTC day with a synced edit")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Text("From \(page.startUTC) until \(page.endUTC) (exclusive), UTC")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 Text("Your alias: \(me.alias)")
                     .font(.subheadline.weight(.bold))
                 if page.meOffset != offset, page.meOffset <= 100_000 {
@@ -292,32 +296,57 @@ struct RoweCommunityBoardSection<PrivateShelf: View>: View {
                 }
             }
         } else if message == nil {
-            ProgressView("Loading ranks…").font(.footnote)
+            HStack {
+                RoweIsometricArtwork(kind: .spaceStats, size: 54, isPaused: quietMotion)
+                Text("Loading ranks…").font(.footnote)
+            }
         }
     }
 
+    private func standing(_ me: RoweBoardRow, on page: RoweBoardPage) -> String {
+        let place = "You’re #\(me.rank)"
+        // Only compare adjacent scores on the viewer’s own page. Ties share a rank.
+        if let index = page.rows.firstIndex(where: \.isMe),
+           let ahead = page.rows[..<index].last(where: { $0.activeDays > me.activeDays }) {
+            let gap = ahead.activeDays - me.activeDays
+            return "\(place) · \(gap) \(gap == 1 ? "day" : "days") behind \(ahead.alias)"
+        }
+        return "\(place) · \(me.activeDays) active \(me.activeDays == 1 ? "day" : "days") this \(period.rawValue)"
+    }
+
     private func podium(_ rows: [RoweBoardRow]) -> some View {
-        // Generic Bloub unless this member separately shares their one validated worn badge.
-        ScrollViewReader { proxy in
+        let maximum = max(1, rows.first?.activeDays ?? 1)
+        return GeometryReader { geo in
             ScrollView(.horizontal) {
-                LazyHStack(alignment: .bottom, spacing: 8) {
+                LazyHStack(alignment: .bottom, spacing: 10) {
                     ForEach(rows.reversed(), id: \.alias) { row in
-                        column(row, maximum: max(1, rows.first?.activeDays ?? 1))
-                            .id(row.alias)
+                        Button {
+                            RoweMicroFeedback.tap(enabled: !quietMotion)
+                            withAnimation(quietMotion ? nil : .snappy) { spotlight = row.alias }
+                        } label: {
+                            column(row, maximum: maximum)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .id(row.alias)
                     }
                 }
-                .padding(.horizontal, 4)
+                .scrollTargetLayout()
+                .frame(minHeight: geo.size.height, alignment: .bottom)
             }
+            .safeAreaPadding(.horizontal, max(0, (geo.size.width - 108) / 2))
+            .scrollTargetBehavior(.viewAligned)
+            .scrollPosition(id: $spotlight, anchor: .center)
             .scrollIndicators(.hidden)
-            .task(id: rows) {
-                await Task.yield()
-                guard !Task.isCancelled else { return }
-                if let focus = rows.first(where: \.isMe) ?? rows.first {
-                    proxy.scrollTo(focus.alias, anchor: .center)
-                }
+            .onChange(of: rows, initial: true) { _, values in
+                spotlight = (values.first(where: \.isMe) ?? values.first)?.alias
             }
         }
-        .accessibilityHidden(true) // The same ranks and exact counts are read in the list.
+        .frame(height: 340)
+        .background(RowePodiumLandscape())
+        .padding(.horizontal, -16)
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+        .accessibilityHidden(true) // Full-size text and counts are available in the list.
     }
 
     private func column(_ row: RoweBoardRow, maximum: Int) -> some View {
@@ -327,20 +356,22 @@ struct RoweCommunityBoardSection<PrivateShelf: View>: View {
             Color(red: 1, green: 0.82, blue: 0.74),
             Color(red: 0.98, green: 0.77, blue: 0.87)
         ]
-        let index = (max(1, row.rank) - 1) % colors.count
+        // Keep a participant’s costume stable when ranks change.
+        let index = row.alias.utf8.reduce(0) { ($0 * 31 + Int($1)) % colors.count }
+        let focused = spotlight == row.alias
         let fill = row.isMe ? Color(red: 0.74, green: 0.96, blue: 0.37) : colors[index]
-        let poses: [BloubStateId] = [.wink, .wide, .play, .thinking]
+        let poses: [BloubStateId] = [.wink, .wide, .idle, .notify]
         let pose = poses[index]
         return VStack(spacing: -4) {
             Group {
                 if let id = row.wornBadgeId {
-                    RoweAchievementArtwork(badgeID: id, size: row.isMe ? 60 : 52, isUnlocked: true)
+                    RoweAchievementArtwork(badgeID: id, size: 78, isUnlocked: true)
                 } else {
                     BloubMascotView(
                         state: pose,
                         expression: row.isMe ? .proud : .happy,
                         color: fill,
-                        size: row.isMe ? 60 : 52,
+                        size: 78,
                         frozenAt: pose.previewPoseTime,
                         reducedMotion: true,
                         interactive: false
@@ -348,6 +379,9 @@ struct RoweCommunityBoardSection<PrivateShelf: View>: View {
                 }
             }
             .allowsHitTesting(false)
+            .scaleEffect(focused ? 1.08 : 0.84, anchor: .bottom)
+            .rotationEffect(.degrees(quietMotion || focused ? 0 : (index.isMultiple(of: 2) ? 6 : -6)))
+            .animation(quietMotion ? nil : .spring(response: 0.36, dampingFraction: 0.64), value: focused)
             .zIndex(1)
 
             VStack(spacing: 4) {
@@ -359,25 +393,28 @@ struct RoweCommunityBoardSection<PrivateShelf: View>: View {
                     .padding(.vertical, 3)
                     .foregroundStyle(row.isMe ? Color.white : Color.black)
                     .background(row.isMe ? Color.black : Color.white.opacity(0.9), in: Capsule())
-                Text("#\(row.rank)").font(.system(.title2, design: .rounded, weight: .bold))
-                Text("\(row.activeDays) days").font(.caption.weight(.semibold))
+                Text("\(row.rank)")
+                    .font(.system(size: 40, weight: .heavy, design: .rounded))
+                    .minimumScaleFactor(0.5).lineLimit(1)
+                    .foregroundStyle(.black.opacity(focused ? 0.85 : 0.52))
+                Text("\(row.activeDays) \(row.activeDays == 1 ? "day" : "days")").font(.caption.weight(.semibold))
                 Spacer(minLength: 0)
             }
             .padding(.top, 5)
             .padding(.horizontal, 3)
             .foregroundStyle(.black)
             .frame(maxWidth: .infinity)
-            .frame(height: 88 + 64 * CGFloat(row.activeDays) / CGFloat(maximum))
+            .frame(height: 132 + 112 * CGFloat(row.activeDays) / CGFloat(maximum))
             .background(
                 LinearGradient(
-                    colors: [fill, fill.opacity(0.50), fill.opacity(0.12)],
+                    colors: [fill, fill.opacity(0.91), fill.opacity(0)],
                     startPoint: .top,
                     endPoint: .bottom
                 ),
-                in: UnevenRoundedRectangle(topLeadingRadius: 18, topTrailingRadius: 18)
+                in: UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28)
             )
         }
-        .frame(width: row.isMe ? 96 : 88)
+        .frame(width: 108)
     }
 
     private static func validAlias(_ value: String) -> Bool {
@@ -471,5 +508,39 @@ struct RoweCommunityBoardSection<PrivateShelf: View>: View {
                 }
             }
         }
+    }
+}
+
+/// A quiet horizon behind the podium, shared by the personal and public boards.
+struct RowePodiumLandscape: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width, h = geo.size.height
+            let mist = Color(roweMicroHex: "8CB1D0")
+            ZStack {
+                LinearGradient(colors: [.clear, mist.opacity(0.11), .clear], startPoint: .top, endPoint: .bottom)
+                ForEach(0..<3, id: \.self) { i in
+                    Image(systemName: "cloud.fill")
+                        .font(.system(size: i == 1 ? 28 : 44))
+                        .foregroundStyle(.white.opacity(scheme == .dark ? 0.07 : 0.92))
+                        .position(x: w * [0.12, 0.6, 0.91][i], y: h * [0.22, 0.11, 0.32][i])
+                }
+                Path { path in
+                    path.move(to: CGPoint(x: 0, y: h * 0.45))
+                    path.addCurve(to: CGPoint(x: w, y: h * 0.43),
+                                  control1: CGPoint(x: w * 0.35, y: h * 0.29),
+                                  control2: CGPoint(x: w * 0.65, y: h * 0.81))
+                    path.addLine(to: CGPoint(x: w, y: h))
+                    path.addLine(to: CGPoint(x: 0, y: h))
+                    path.closeSubpath()
+                }
+                .fill(LinearGradient(colors: [mist.opacity(0.16), .clear], startPoint: .top, endPoint: .bottom))
+            }
+        }
+        .clipped()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }

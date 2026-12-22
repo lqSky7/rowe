@@ -444,7 +444,7 @@ struct IOSDocumentEditorView: View {
                 dismiss()
             }
         } label: {
-            RoweIcon("ellipsis", size: 15)
+            RoweMoreArtwork(store: store, label: "Document options")
                 .foregroundStyle(.primary)
         }
         .tint(.primary)
@@ -2166,9 +2166,7 @@ struct IOSDocumentEditorView: View {
                         exitBlockSelection()
                     }
                 } label: {
-                    RoweIcon("ellipsis", size: 16, weight: .semibold)
-                        .foregroundStyle(.primary)
-                        .frame(width: 42, height: 44)
+                    RoweMoreArtwork(store: store, label: "Selected block actions")
                         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.08)))
                 }
             }

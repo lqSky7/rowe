@@ -600,6 +600,7 @@ struct RoweGlassCircleMenu: View {
     @RoweMacReducedMotion private var reduceMotion
     @Environment(\.roweAccentColor) private var roweAccentColor
 
+    let mascotStore: WorkspaceStore?
     let systemImage: String
     let helpText: String
     let size: CGFloat
@@ -614,8 +615,10 @@ struct RoweGlassCircleMenu: View {
         systemImage: String,
         helpText: String = "",
         size: CGFloat = 32,
+        mascotStore: WorkspaceStore? = nil,
         items: [RoweGlassActionMenuItem]
     ) {
+        self.mascotStore = mascotStore
         self.systemImage = systemImage
         self.helpText = helpText
         self.size = size
@@ -623,8 +626,24 @@ struct RoweGlassCircleMenu: View {
     }
 
     var body: some View {
-        GlassCircleButton(systemImage: systemImage, helpText: helpText, size: size) {
-            isOpen.toggle()
+        Group {
+            if let mascotStore {
+                Button {
+                    HapticsManager.shared.tap()
+                    isOpen.toggle()
+                } label: {
+                    RoweMoreArtwork(store: mascotStore, label: helpText, size: size - 4)
+                        .frame(width: size, height: size)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(RowePressScaleButtonStyle())
+                .roweGlass(in: Circle(), interactive: true)
+                .help(helpText)
+            } else {
+                GlassCircleButton(systemImage: systemImage, helpText: helpText, size: size) {
+                    isOpen.toggle()
+                }
+            }
         }
         .popover(isPresented: $isOpen, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 2) {

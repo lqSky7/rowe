@@ -35,7 +35,7 @@ go test -v ./...
 
 ### Private achievements
 
-The iOS and macOS clients track 1/5/15 milestones for writing, completed tasks,
+The iOS and macOS clients track 1/5/15/30 milestones for writing, completed tasks,
 pins, habit check-ins, and classes. Stable badge IDs and dated evidence support
 offline progress, earned dates, and wearing one earned badge at a time. Existing
 workspace snapshots upgrade locally; locked documents, trash and preference

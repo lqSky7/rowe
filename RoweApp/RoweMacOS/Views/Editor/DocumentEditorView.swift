@@ -1564,7 +1564,7 @@ struct DocumentEditorView: View {
                             store.isRightInspectorVisible.toggle()
                         }
                     } label: {
-                        RoweIcon("ellipsis", size: 15, weight: .semibold)
+                        RoweMoreArtwork(store: store, label: "Toggle inspector", size: 32)
                             .frame(width: 36, height: 32)
                             .contentShape(Capsule())
                     }

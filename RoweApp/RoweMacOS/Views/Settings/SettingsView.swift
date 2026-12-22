@@ -113,7 +113,7 @@ struct SettingsView: View {
                     ZStack(alignment: .bottomTrailing) {
                         SpaceAvatarView(space: store.space, size: 68, cornerRadius: 16)
                             .overlay(alignment: .topTrailing) {
-                                RoweWornAchievementMark(store: store).offset(x: 6, y: -4)
+                                RoweWornAchievementMark(store: store, size: 54).offset(x: 26, y: -6)
                             }
                         Text(store.isSignedIn ? "Synced" : "Local")
                             .font(.system(size: 9.5, weight: .bold))

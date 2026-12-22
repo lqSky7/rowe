@@ -115,7 +115,13 @@ struct IOSClassesView: View {
                         Label("Crazy Class View", systemImage: "sparkles.rectangle.stack")
                     }
                 } label: {
-                    RoweIcon(isCrazyClass ? "ellipsis" : "arrow.up.arrow.down", size: 15)
+                    if isCrazyClass {
+                        RoweMoreArtwork(store: store, label: "Class options")
+                    } else {
+                        RoweIcon("arrow.up.arrow.down", size: 15)
+                            .frame(width: 44, height: 44)
+                            .accessibilityLabel("Sort classes")
+                    }
                 }
                 Button {
                     IOSHaptics.shared.tap()

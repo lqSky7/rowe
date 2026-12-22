@@ -8,6 +8,24 @@ final class RoweAchievementTests: XCTestCase {
         RoweDocument(id: id, spaceId: "space", title: "A real note", createdAt: at ?? stamp)
     }
 
+    func testFourthTierFromExistingEvidence() throws {
+        var ledger = RoweAchievementLedger()
+        XCTAssertEqual(Set(ledger.achievements.map(\.id)).count, 20)
+        for metric in RoweAchievementLedger.metrics {
+            let id = metric + ".30"
+            for i in 0..<29 {
+                ledger.record(metric, identity: String(i), at: stamp, now: stamp)
+            }
+            XCTAssertFalse(ledger.setWorn(id))
+            let last = stamp.addingTimeInterval(1)
+            ledger.record(metric, identity: "last", at: last, now: last)
+            XCTAssertEqual(ledger.achievements.first { $0.id == id }?.unlockedAt, last)
+            XCTAssertTrue(ledger.setWorn(id))
+            let data = try JSONEncoder().encode(ledger)
+            XCTAssertEqual(try JSONDecoder().decode(RoweAchievementLedger.self, from: data).wornAchievementID, id)
+        }
+    }
+
     func testStableProgressAndEarliestEarnedDateAfterMerge() throws {
         var a = RoweAchievementLedger()
         var b = RoweAchievementLedger()

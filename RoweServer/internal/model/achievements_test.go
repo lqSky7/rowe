@@ -24,3 +24,21 @@ func TestAchievementBoundedUnion(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestFourthTierWear(t *testing.T) {
+	for _, metric := range []string{"notes", "tasks", "pins", "habits", "classes"} {
+		id := metric + ".30"
+		bucket := map[string]int64{}
+		l := AchievementLedger{Wear: &AchievementWear{BadgeID: &id, ChangedAt: 31}, Evidence: map[string]map[string]int64{metric: bucket}}
+		for i := 1; i < 30; i++ {
+			bucket[fmt.Sprintf("%064x", i)] = int64(i)
+		}
+		if l.Validate(time.Now()) == nil {
+			t.Fatalf("accepted premature %s", id)
+		}
+		bucket[fmt.Sprintf("%064x", 30)] = 30
+		if err := l.Validate(time.Now()); err != nil || l.Earned(metric+".29") {
+			t.Fatalf("invalid tier validation for %s: %v", id, err)
+		}
+	}
+}

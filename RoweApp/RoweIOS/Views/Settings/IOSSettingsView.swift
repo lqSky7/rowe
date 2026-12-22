@@ -17,7 +17,7 @@ struct IOSSettingsView: View {
                     ZStack(alignment: .bottomTrailing) {
                         IOSSpaceAvatar(space: store.space, size: 88, cornerRadius: 24)
                             .overlay(alignment: .topTrailing) {
-                                RoweWornAchievementMark(store: store).offset(x: 6, y: -4)
+                                RoweWornAchievementMark(store: store, size: 64).offset(x: 30, y: -6)
                             }
                         Text(store.isSignedIn ? "Synced" : "Local")
                             .font(.system(size: 11, weight: .bold))

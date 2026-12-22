@@ -309,7 +309,7 @@ struct IOSPinboardView: View {
                             }
                         }
                     } label: {
-                        RoweIcon("ellipsis.circle", size: 15)
+                        RoweMoreArtwork(store: store, label: "Pinboard options")
                     }
                 }
             }

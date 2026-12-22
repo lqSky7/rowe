@@ -749,7 +749,7 @@ public actor SearchIndexActor {
     private func makeSettingsRecords() -> [IndexedRecord] {
         let specs: [(id: String, subtitle: String, keywords: String)] = [
             ("Stats", "Settings · Storage, Documents, Blocks, Words, Reading Time", "stats storage documents blocks pages words characters reading time metrics"),
-            ("Achievements", "Settings · Badges, Milestones & Progress", "achievements badges awards trophy milestones progress podium leaderboard"),
+            ("Achievements", "Settings · Badges, Milestones & Progress", "achievements badges awards trophy milestones progress podium leaderboard " + RoweAchievementLedger().achievements.map { $0.title.lowercased() }.joined(separator: " ")),
             ("Space Settings", "Settings · Space Name & Profile Picture", "space settings name avatar picture photo icon"),
             ("Appearance & Sound", "Settings · Theme, Accent Color, Haptics, App Icon", "appearance sound haptics light dark clear tinted icon accent color animations"),
             ("Advanced", "Settings · Global Search Depth, Cache, Calendar, Tasks", "advanced search depth cache index calendar completed tasks date links week start"),

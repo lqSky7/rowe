@@ -13,7 +13,12 @@ struct RoweAchievementsDestination: View {
         Group {
             if store.hasLoadedFromDisk {
                 RoweAchievementsView(
-                    achievements: store.achievements,
+                    // Keep earned stickers together. Stable ties retain the catalog order.
+                    achievements: store.achievements.sorted { lhs, rhs in
+                        if lhs.isUnlocked != rhs.isUnlocked { return lhs.isUnlocked }
+                        if let a = lhs.unlockedAt, let b = rhs.unlockedAt { return a > b }
+                        return lhs.target < rhs.target
+                    },
                     equippedBadgeID: store.wornAchievementID,
                     activityByPeriod: activityByPeriod,
                     reduceAnimations: systemReduceMotion || store.settings.reduceAnimations,
@@ -77,11 +82,12 @@ struct RoweAchievementsDestination: View {
 /// A worn badge belongs to the current profile; do not decorate another account’s avatar.
 struct RoweWornAchievementMark: View {
     let store: WorkspaceStore
+    let size: CGFloat
 
     @ViewBuilder var body: some View {
         if let id = store.wornAchievementID,
            let badge = store.achievements.first(where: { $0.id == id && $0.isUnlocked }) {
-            RoweAchievementArtwork(badgeID: id, size: 32, isUnlocked: true)
+            RoweAchievementArtwork(badgeID: id, size: size, isUnlocked: true)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Wearing the \(badge.title) badge")
                 .allowsHitTesting(false)

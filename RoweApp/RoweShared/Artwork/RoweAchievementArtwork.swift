@@ -91,6 +91,11 @@ private struct RoweAchievementVectorArtwork: View {
                 LinearGradient(colors: [finish.light, finish.body, finish.ink], startPoint: .topLeading, endPoint: .bottomTrailing)
             )
             medallion.inset(by: size * 0.069).strokeBorder(.white.opacity(0.82), lineWidth: max(1, size * 0.009))
+            if finish.tier == 3 {
+                medallion.inset(by: size * 0.047)
+                    .strokeBorder(AngularGradient(colors: [.yellow, .white, .orange, .white, .yellow], center: .center),
+                                  lineWidth: size * 0.032)
+            }
             // Etched costume detail follows the silhouette, not a common circle.
             medallion.inset(by: size * 0.105)
                 .strokeBorder(finish.ink.opacity(0.26), lineWidth: max(0.7, size * 0.009))
@@ -100,7 +105,7 @@ private struct RoweAchievementVectorArtwork: View {
             }
             // Actual app mascot geometry, not an emoji or a raster copy of the reference.
             BloubMascotView(state: finish.pose, expression: finish.expression, shape: finish.shape, style: .plush,
-                            color: finish.ink, size: size * 0.68, frozenAt: finish.pose.previewPoseTime,
+                            color: finish.mascot, size: size * 0.78, frozenAt: finish.pose.previewPoseTime,
                             reducedMotion: true, interactive: false)
                 .rotationEffect(.degrees(finish.tilt))
                 .offset(x: finish.faceX * size, y: finish.faceY * size)
@@ -147,6 +152,7 @@ struct RoweBadgeFinish {
     let light: Color
     let body: Color
     let ink: Color
+    let mascot: Color
     let motif: RoweStickerMotif
     let prop: String
     let faceX: CGFloat
@@ -160,41 +166,44 @@ struct RoweBadgeFinish {
     init(id: String) {
         let bits = id.split(separator: ".")
         let amount = Int(bits.last ?? "") ?? 1
-        tier = amount >= 15 ? 2 : (amount >= 5 ? 1 : 0)
+        tier = amount >= 30 ? 3 : (amount >= 15 ? 2 : (amount >= 5 ? 1 : 0))
         // Stable keys; do not use Swift's process-randomized hashValue for artwork.
         let category = String(bits.first ?? "").lowercased()
         let colors: (String, String, String)
         switch category {
         case "notes", "writing":
             colors = ("FFF2A8", "FFBC55", "A54B0C"); motif = .paper; shape = .pebble
-            prop = ["pencil", "bookmark.fill", "text.book.closed.fill"][tier]; faceX = -0.015; faceY = 0.018
-            pose = [.thinking, .wink, .orbit][tier]
+            prop = ["pencil", "bookmark.fill", "text.book.closed.fill", "pencil.tip"][tier]; faceX = -0.015; faceY = 0.018
+            pose = [.idle, .wink, .wide, .notify][tier]
         case "tasks":
             colors = ("E7FF9D", "AAE975", "397B46"); motif = .task; shape = .squircle
-            prop = ["checkmark", "checkmark.shield.fill", "crown.fill"][tier]; faceX = 0; faceY = 0.01
-            pose = [.wide, .play, .burst][tier]
+            prop = ["checkmark", "checkmark.shield.fill", "crown.fill", "trophy.fill"][tier]; faceX = 0; faceY = 0.01
+            pose = [.wide, .idle, .wink, .wide][tier]
         case "pins", "pinboard":
             colors = ("FFE1F1", "FF80B7", "9C306F"); motif = .pin; shape = .droplet
-            prop = ["pin.fill", "flag.fill", "camera.fill"][tier]; faceX = 0; faceY = -0.038
-            pose = [.wink, .notify, .swirl][tier]
+            prop = ["pin.fill", "flag.fill", "camera.fill", "archivebox.fill"][tier]; faceX = 0; faceY = -0.038
+            pose = [.wink, .notify, .idle, .wide][tier]
         case "habits":
             colors = ("C0FDFA", "79D9E6", "286B8A"); motif = .habit; shape = .cloud
-            prop = ["leaf.fill", "flame.fill", "sun.max.fill"][tier]; faceX = 0; faceY = 0.035
-            pose = [.idle, .wide, .comet][tier]
+            prop = ["leaf.fill", "flame.fill", "sun.max.fill", "moon.stars.fill"][tier]; faceX = 0; faceY = 0.035
+            pose = [.idle, .wide, .notify, .wink][tier]
         case "classes":
             colors = ("E6DEFF", "B39DF9", "6247A8"); motif = .classroom; shape = .diamond
-            prop = ["graduationcap.fill", "building.columns.fill", "book.fill"][tier]; faceX = 0; faceY = 0.025
-            pose = [.thinking, .orbit, .burst][tier]
+            prop = ["graduationcap.fill", "building.columns.fill", "book.fill", "rosette"][tier]; faceX = 0; faceY = 0.025
+            pose = [.wide, .wink, .idle, .notify][tier]
         default:
             colors = ("FFE7AD", "F6B360", "A75C1F"); motif = .habit; shape = .circle
             prop = "star.fill"; faceX = 0; faceY = 0
             pose = .wink
         }
+        // Contrast the character with its backing, especially in the small tray.
+        let accents = ["FF884C", "56CB94", "FF567F", "52B4FF", "9366ED"]
+        mascot = Color(roweMicroHex: tier == 3 ? "FFD456" : accents[motif.rawValue])
         light = Color(roweMicroHex: colors.0)
         body = Color(roweMicroHex: colors.1)
         ink = Color(roweMicroHex: colors.2)
-        expression = [.curious, .happy, .proud][tier]
-        tilt = [-7, 6, -4][tier]
+        expression = [.curious, .happy, .excited, .surprised][tier]
+        tilt = [-7, 6, -4, 8][tier]
     }
 }
 
@@ -215,6 +224,11 @@ private struct RoweStickerContour: InsettableShape {
 
     private var outline: [(CGFloat, CGFloat)] {
         switch (motif, tier) {
+        case (.paper, 3): return [(4,25),(19,7),(82,6),(96,22),(92,77),(51,99),(8,78)]
+        case (.task, 3): return [(3,15),(20,17),(22,5),(78,5),(80,17),(97,15),(93,46),(76,58),(62,71),(64,82),(79,87),(78,97),(22,97),(21,87),(36,82),(38,71),(24,58),(7,46)]
+        case (.pin, 3): return [(2,24),(31,22),(42,9),(84,10),(94,20),(99,78),(90,91),(16,95),(5,88)]
+        case (.habit, 3): return [(2,50),(13,30),(31,18),(50,2),(69,18),(87,30),(98,50),(87,70),(69,82),(50,98),(31,82),(13,70)]
+        case (.classroom, 3): return [(4,40),(12,16),(35,5),(65,5),(88,16),(96,40),(89,63),(77,70),(86,98),(50,86),(14,98),(23,70),(11,63)]
         case (.paper, 0): return [(12,7),(64,4),(92,31),(88,92),(9,97),(5,21)]
         case (.paper, 1): return [(15,8),(79,3),(89,13),(92,97),(60,83),(22,98),(9,23)]
         case (.paper, _): return [(9,6),(84,4),(95,14),(94,28),(85,32),(87,74),(96,80),(92,95),(18,96),(6,87),(6,74),(14,69),(13,27),(3,20)]
@@ -233,17 +247,17 @@ private struct RoweStickerContour: InsettableShape {
         }
     }
 
-    // Build the fifteen original contours once rather than allocating points and
+    // Build the twenty original contours once rather than allocating points and
     // rebuilding every curve for every border at every fractional drag size.
     private static let unitContours: [Path] = RoweStickerMotif.allCases.flatMap { motif in
-        (0..<3).map { tier in RoweStickerContour(motif: motif, tier: tier).unitPath() }
+        (0..<4).map { tier in RoweStickerContour(motif: motif, tier: tier).unitPath() }
     }
 
     func path(in rect: CGRect) -> Path {
         let box = rect.insetBy(dx: insetAmount, dy: insetAmount)
         let transform = CGAffineTransform(a: max(0, box.width), b: 0, c: 0, d: max(0, box.height),
                                           tx: box.minX, ty: box.minY)
-        return Self.unitContours[motif.rawValue * 3 + min(max(0, tier), 2)].applying(transform)
+        return Self.unitContours[motif.rawValue * 4 + min(max(0, tier), 3)].applying(transform)
     }
 
     private func unitPath() -> Path {

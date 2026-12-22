@@ -560,7 +560,7 @@ struct IOSAllDocsView: View {
                 }
             }
         } label: {
-            RoweIcon("ellipsis", size: 15)
+            RoweMoreArtwork(store: store, label: "Document list options")
         }
     }
 

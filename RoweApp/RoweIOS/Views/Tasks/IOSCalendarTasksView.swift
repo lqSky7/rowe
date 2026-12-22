@@ -189,7 +189,7 @@ struct IOSCalendarTasksView: View {
                         store.activeHabitEditor = .create
                     }
                 } label: {
-                    RoweIcon("ellipsis", size: 15)
+                    RoweMoreArtwork(store: store, label: "Calendar options")
                 }
             }
         }

@@ -138,7 +138,8 @@ struct CalendarTasksView: View {
             RoweGlassCircleMenu(
                 systemImage: "ellipsis",
                 helpText: "Calendar Options",
-                size: 32,
+                size: 36,
+                mascotStore: store,
                 items: [
                     RoweGlassActionMenuItem(
                         title: "Show Completed",
