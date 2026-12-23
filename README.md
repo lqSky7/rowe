@@ -36,3 +36,7 @@ cd RoweApp
 - **Deploy Backend** (`.github/workflows/deploy-backend.yml`): Runs Go tests and deploys `RoweServer` to production over SSH.
 - **Release macOS App** (`.github/workflows/release-macos.yml`): Builds `Rowe.app`, packages `.zip` and `.dmg`, and publishes a GitHub Release.
 - **Release iOS IPA** (`.github/workflows/release-ios.yml`): Builds `Rowe-<version>.ipa`, publishes a GitHub Release, and updates `altstore/apps.json` for FlareStore.
+
+## License
+
+Original project work covered by the [license scope](LICENSE-SCOPE.md) is licensed under [MIT + NO CLAUDE (MITNC-1.0)](LICENSE), a source-available license. Existing third-party rights and notices are preserved.
