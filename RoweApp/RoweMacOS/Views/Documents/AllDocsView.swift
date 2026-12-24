@@ -184,7 +184,7 @@ struct AllDocsView: View {
                                     .allowsHitTesting(false)
                             }
                         }
-                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("macWindowSpace")) } action: { viewport.canvas = $0 }
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("macContentSpace")) } action: { viewport.canvas = $0 }
                         .coordinateSpace(name: "allDocsCanvas")
                         .contentShape(Rectangle())
                         .onTapGesture {
@@ -220,7 +220,7 @@ struct AllDocsView: View {
                     }
 
                     .onScrollPhaseChange { _, phase in if phase == .interacting { layoutFocus = nil } }
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("macWindowSpace")) } action: { viewport.clip = $0 }
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("macContentSpace")) } action: { viewport.clip = $0 }
                     .onChange(of: viewStyle) { _, _ in
                         guard let id = layoutFocus else { return }
                         var placement = Transaction()

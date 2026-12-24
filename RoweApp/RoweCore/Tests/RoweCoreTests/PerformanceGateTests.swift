@@ -146,6 +146,7 @@ struct PerformanceGateTests {
         let macFlight = try read("RoweMacOS/Views/CalendarAndTasks/MacTaskBubbleFlight.swift")
         let macShell = try read("RoweMacOS/DesignSystem/CraftWindowShell.swift")
         require(macFlight.contains("macCollectFlightAnchors") && macShell.contains("\\.macCollectFlightAnchors"), "MacFlightAnchors collection must be gated by macCollectFlightAnchors")
+        require(!macShell.contains(".padding(.top, DocumentEditorView.chromeHeight)"), "macOS sidebar must remain full-height in documents and never inset below editor chrome")
 
         let badgeArt = try read("RoweShared/Artwork/RoweAchievementArtwork.swift")
         let badgeView = try read("RoweShared/Views/RoweAchievementsView.swift")

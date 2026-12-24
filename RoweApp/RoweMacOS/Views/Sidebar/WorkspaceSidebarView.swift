@@ -42,7 +42,7 @@ struct WorkspaceSidebarView: View {
                 }
             }
             .padding(.horizontal, 12)
-            .padding(.top, 10)
+            .padding(.top, 14)
             .padding(.bottom, 8)
 
             ScrollView {

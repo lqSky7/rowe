@@ -49,7 +49,7 @@ struct DocumentSidebarView: View {
         VStack(alignment: .leading, spacing: 0) {
             topNavigationRow
                 .padding(.horizontal, 12)
-                .padding(.top, 22)
+                .padding(.top, 14)
                 .padding(.bottom, 8)
 
             headerCard

@@ -4,9 +4,9 @@ import UniformTypeIdentifiers
 import RoweCore
 
 struct DocumentEditorView: View {
-    /// The toolbar owns this row. The document scroll view and both overlay panels
+    /// The toolbar owns this row. The document scroll view and right inspector
     /// start below it, rather than floating (and intercepting clicks) over text.
-    static let chromeHeight: CGFloat = 58
+    static let chromeHeight: CGFloat = 60
 
     @RoweMacReducedMotion private var macMotionReduced
     @Environment(\.colorScheme) private var appColorScheme
@@ -76,10 +76,12 @@ struct DocumentEditorView: View {
         let maxPageWidth = document.style.isWidePage ? CraftTheme.widePageWidth : CraftTheme.normalPageWidth
         VStack(spacing: 0) {
             floatingEditorHeader
-                // Traffic lights when the sidebar is shown; sidebar reopen otherwise.
-                .padding(.leading, store.isLeftSidebarVisible && !store.isFocusMode ? 88 : 62)
+                // Docked full-height sidebar owns the traffic lights; collapsed state
+                // clears the floating sidebar-reopen button.
+                .padding(.leading, store.isLeftSidebarVisible && !store.isFocusMode ? 18 : 62)
                 .padding(.trailing, 18)
                 .frame(height: Self.chromeHeight)
+                .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: store.isLeftSidebarVisible)
                 .accessibilityElement(children: .contain)
 
             editorCanvas(maxPageWidth: maxPageWidth)
@@ -185,6 +187,7 @@ struct DocumentEditorView: View {
                         MacLazyPageScrollView(
                             documentId: document.id,
                             styleKey: styleKey,
+                            maxPageWidth: maxPageWidth,
                             segmentCount: segments.count,
                             pageStarts: segments.map(\.startsPage),
                             segmentSignatures: segmentSignatures,
@@ -1092,6 +1095,7 @@ struct DocumentEditorView: View {
     private struct MacLazyPageScrollView: NSViewRepresentable {
         let documentId: String
         let styleKey: String
+        let maxPageWidth: CGFloat
         let segmentCount: Int
         let pageStarts: [Bool]
         let segmentSignatures: [Int]
@@ -1222,10 +1226,21 @@ struct DocumentEditorView: View {
                 guard let sv = scrollView else { return }
                 let vw = max(320, sv.contentView.bounds.width)
                 guard abs(vw - lastViewportWidth) > 0.5 else { return }
+                let pageCap = (parent?.maxPageWidth ?? CraftTheme.normalPageWidth) + 56
+                let prevEffective = lastViewportWidth > 0 ? min(lastViewportWidth, pageCap) : 0
+                let nextEffective = min(vw, pageCap)
                 lastViewportWidth = vw
-                layoutNeedsRebuild = true
-                measuredHeights.removeAll(keepingCapacity: true)
-                syncVisibleSegments(refreshMountedContent: false, allowScrollCompensation: false)
+                if abs(nextEffective - prevEffective) > 0.5 {
+                    layoutNeedsRebuild = true
+                    measuredHeights.removeAll(keepingCapacity: true)
+                }
+                guard !scrollSyncQueued else { return }
+                scrollSyncQueued = true
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.scrollSyncQueued = false
+                    self.syncVisibleSegments(refreshMountedContent: false, allowScrollCompensation: false)
+                }
             }
 
             private func cachedHeight(for idx: Int) -> CGFloat {

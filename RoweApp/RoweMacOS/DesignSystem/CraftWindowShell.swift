@@ -63,6 +63,7 @@ struct CraftWindowShell: View {
             let containerWidth = scaledWidth
             let appliedSidebarWidth = computeAppliedSidebarWidth(containerWidth: containerWidth)
             let sidebarShown = store.isLeftSidebarVisible && !store.isFocusMode && appliedSidebarWidth > 0
+            let contentWidth = max(1, scaledWidth - (sidebarShown ? appliedSidebarWidth : 0))
 
             ZStack(alignment: .topLeading) {
                 // Keep elevated workspace chrome below modal scrims and dialogs.
@@ -71,11 +72,6 @@ struct CraftWindowShell: View {
                     .frame(width: 0, height: 0)
                     .allowsHitTesting(false)
 
-                let isDocumentDest: Bool = {
-                    if case .document = store.currentDestination { return true }
-                    return false
-                }()
-
                 let retained = docFlight.retains(store)
                 let connected = retained && docFlight.shown
                 let libraryRoute = retained ? (docFlight.trip?.library ?? store.currentDestination) : store.currentDestination
@@ -83,111 +79,101 @@ struct CraftWindowShell: View {
                     ? .easeOut(duration: 0.12) : .spring(duration: 0.43, bounce: 0.11)
 
                 HStack(spacing: 0) {
-                    if sidebarShown && isDocumentDest && retained {
-                        Color.clear.frame(width: appliedSidebarWidth)
-                    } else if sidebarShown && !isDocumentDest {
+                    if sidebarShown {
                         leftSidebarPane(width: appliedSidebarWidth, containerWidth: containerWidth)
+                            .overlay(alignment: .trailing) {
+                                Rectangle()
+                                    .fill(Color.primary.opacity(0.08))
+                                    .frame(width: 1)
+                            }
+                            .transition(.move(edge: .leading).combined(with: .opacity))
                             .zIndex(2)
-                            .ignoresSafeArea(edges: .top)
                     }
 
                     ZStack {
-                        mainContentRouter(for: libraryRoute)
-                            .id(libraryRoute)
-                            .transition(.opacity)
+                        ZStack {
+                            mainContentRouter(for: libraryRoute)
+                                .id(libraryRoute)
+                                .transition(.opacity)
 
-                        // Workspace-wide full-rainbow sync wave scoped strictly to the content pane
-                        // so the live NSVisualEffectView sidebar never turns gray or loses vibrancy
-                        if !showOnboarding && !connected {
-                            MacDownsyncWaveOverlay(
-                                waveCoordinator: downsyncWaveCoordinator,
-                                flightCoordinator: taskFlightCoordinator
-                            )
-                        }
-                    }
-                    .animation(
-                        docFlight.trip != nil && !retained ? nil : shellReducedMotion ? .linear(duration: 0.08) : .easeInOut(duration: 0.18),
-                        value: libraryRoute
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color(nsColor: .controlBackgroundColor).opacity(0.65))
-                    .background {
-                        if !connected {
-                            MacSyncCaptureAnchor { view in
-                                downsyncWaveCoordinator.captureAnchorView = view
-                                taskFlightCoordinator.windowAnchor = view
+                            // Workspace-wide full-rainbow sync wave scoped strictly to the content pane
+                            // so the live NSVisualEffectView sidebar never turns gray or loses vibrancy
+                            if !showOnboarding && !connected {
+                                MacDownsyncWaveOverlay(
+                                    waveCoordinator: downsyncWaveCoordinator,
+                                    flightCoordinator: taskFlightCoordinator
+                                )
                             }
                         }
-                    }
-                    .zIndex(1)
-                }
-                .ignoresSafeArea(edges: .top)
-
-                .environment(\.roweArtworkSuspended, connected || showOnboarding)
-                .allowsHitTesting(!connected)
-                .accessibilityHidden(connected)
-
-                // The library remains mounted at its original width, including its
-                // sidebar slot. The editor occupies the final window size throughout.
-                ZStack {
-                    if connected, let trip = docFlight.trip, let tile = docFlight.tile {
-                        mainContentRouter(for: .document(trip.document))
-                            .environment(\.roweArtworkSuspended, showOnboarding)
-                            .id(trip.document)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .background(Color(nsColor: .controlBackgroundColor))
-                            .background { MacSyncCaptureAnchor { view in
-                                downsyncWaveCoordinator.captureAnchorView = view
-                                taskFlightCoordinator.windowAnchor = view
-                            } }
-                            .overlay {
-                                if !showOnboarding {
-                                    MacDownsyncWaveOverlay(waveCoordinator: downsyncWaveCoordinator, flightCoordinator: taskFlightCoordinator)
+                        .animation(
+                            docFlight.trip != nil && !retained ? nil : shellReducedMotion ? .linear(duration: 0.08) : .easeInOut(duration: 0.18),
+                            value: libraryRoute
+                        )
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color(nsColor: .controlBackgroundColor).opacity(0.65))
+                        .background {
+                            if !connected {
+                                MacSyncCaptureAnchor { view in
+                                    downsyncWaveCoordinator.captureAnchorView = view
+                                    taskFlightCoordinator.windowAnchor = view
                                 }
                             }
-                            .transition(documentTransition(tile: tile, size: CGSize(width: scaledWidth, height: scaledHeight)))
-                    }
-                }
-                .frame(width: scaledWidth, height: scaledHeight)
-                .allowsHitTesting(connected)
-                .animation(docSpring, value: connected)
-                // Outside the animating subtree: a previous frame containing
-                // readable content must not finish flying after a lock/delete.
-                .opacity(retained ? 1 : 0)
-                .transaction { t in
-                    if !retained { t.animation = nil; t.disablesAnimations = true }
-                }
-                .onChange(of: store.currentDestination) { _, route in
-                    guard let trip = docFlight.trip else { return }
-                    if trip.presents(route, in: store.activeTabId) { return }
-                    if route == trip.library, trip.tab == store.activeTabId {
-                        let generation = docFlight.generation
-                        withAnimation(docSpring, completionCriteria: .removed) {
-                            docFlight.shown = false
-                        } completion: {
-                            if docFlight.generation == generation, !docFlight.shown { docFlight.end() }
                         }
-                    } else { docFlight.end() }
-                }
-                .onChange(of: store.activeTabId) { _, _ in docFlight.end() }
-                .onChange(of: retained) { _, valid in
-                    if !valid, docFlight.trip != nil { docFlight.end() }
-                }
+                        .environment(\.roweArtworkSuspended, connected || showOnboarding)
+                        .allowsHitTesting(!connected)
+                        .accessibilityHidden(connected)
 
-                // In Document views, float the left sidebar as a GPU-composited glass drawer so
-                // opening/closing it NEVER resizes or re-lays out large documents.
-                if sidebarShown && isDocumentDest {
-                    leftSidebarPane(width: appliedSidebarWidth, containerWidth: containerWidth)
-                        .overlay(alignment: .trailing) {
-                            Rectangle()
-                                .fill(Color.primary.opacity(0.08))
-                                .frame(width: 1)
+                        // The library remains mounted behind the editor in the exact same
+                        // content pane to the right of the full-height sidebar.
+                        ZStack {
+                            if connected, let trip = docFlight.trip, let tile = docFlight.tile {
+                                mainContentRouter(for: .document(trip.document))
+                                    .environment(\.roweArtworkSuspended, showOnboarding)
+                                    .id(trip.document)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                    .background(Color(nsColor: .controlBackgroundColor))
+                                    .background { MacSyncCaptureAnchor { view in
+                                        downsyncWaveCoordinator.captureAnchorView = view
+                                        taskFlightCoordinator.windowAnchor = view
+                                    } }
+                                    .overlay {
+                                        if !showOnboarding {
+                                            MacDownsyncWaveOverlay(waveCoordinator: downsyncWaveCoordinator, flightCoordinator: taskFlightCoordinator)
+                                        }
+                                    }
+                                    .transition(documentTransition(tile: tile, size: CGSize(width: contentWidth, height: scaledHeight)))
+                            }
                         }
-                        .shadow(color: .black.opacity(isDarkAppearance ? 0.42 : 0.14), radius: 22, x: 4, y: 0)
-                        .transition(.move(edge: .leading).combined(with: .opacity))
-                        .padding(.top, DocumentEditorView.chromeHeight)
-                        .zIndex(3)
-                        .ignoresSafeArea(edges: .top)
+                        .frame(width: contentWidth, height: scaledHeight)
+                        .allowsHitTesting(connected)
+                        .animation(docSpring, value: connected)
+                        // Outside the animating subtree: a previous frame containing
+                        // readable content must not finish flying after a lock/delete.
+                        .opacity(retained ? 1 : 0)
+                        .transaction { t in
+                            if !retained { t.animation = nil; t.disablesAnimations = true }
+                        }
+                        .onChange(of: store.currentDestination) { _, route in
+                            guard let trip = docFlight.trip else { return }
+                            if trip.presents(route, in: store.activeTabId) { return }
+                            if route == trip.library, trip.tab == store.activeTabId {
+                                let generation = docFlight.generation
+                                withAnimation(docSpring, completionCriteria: .removed) {
+                                    docFlight.shown = false
+                                } completion: {
+                                    if docFlight.generation == generation, !docFlight.shown { docFlight.end() }
+                                }
+                            } else { docFlight.end() }
+                        }
+                        .onChange(of: store.activeTabId) { _, _ in docFlight.end() }
+                        .onChange(of: retained) { _, valid in
+                            if !valid, docFlight.trip != nil { docFlight.end() }
+                        }
+                    }
+                    .coordinateSpace(name: "macContentSpace")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
+                    .zIndex(1)
                 }
 
                 // Floating glass sidebar-reopen button aligned dead-level with top bar buttons
@@ -199,7 +185,6 @@ struct CraftWindowShell: View {
                     }
                     .padding(.leading, 18)
                     .padding(.top, 14)
-                    .ignoresSafeArea(edges: .top)
                     .zIndex(4)
                 }
 
@@ -339,6 +324,7 @@ struct CraftWindowShell: View {
             .frame(width: scaledWidth, height: scaledHeight)
             .scaleEffect(uiScale, anchor: .topLeading)
         }
+        .ignoresSafeArea(edges: .top)
         .onDisappear { docFlight.end() }
         .environment(\.documentCardFlight, docFlight)
         .tint(resolvedAccentColor)
