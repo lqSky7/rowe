@@ -19,6 +19,7 @@ Whenever adding or modifying a domain feature, document subtype, entity, or bloc
    - Support every `BlockKind` in `exportMarkdown`, `exportPlainText`, and `exportHTML`.
 5. **Cross-Platform UI & Ergonomics (`RoweIOS` + `RoweMacOS` + `RoweShared`)**
    - Maintain visual parity and Liquid Glass materials on both platforms.
+   - Prefer overdamped SwiftUI springs (`bounce < 0`) for large surfaces that should settle without overshoot; preserve intentional tactile, hero, and celebratory bounce, and respect Reduce Motion.
    - **Mandatory Custom Glass Popups on macOS Only**:
      - **macOS**: Always use Rowe's custom Liquid Glass popup controls instead of SwiftUI's default popup `Picker` or dropdown `Menu`: `RoweGlassMenuPicker` for value pickers, `RoweGlassCircleMenu` for circular icon dropdowns, and `RoweGlassActionMenu` for custom-label dropdowns (all in `RoweApp/RoweMacOS/DesignSystem/GlassComponents.swift`).
      - **macOS Accent Color Rule**: Only the **selection highlight** and **checkmark** take from the app's resolved accent color (`@Environment(\.roweAccentColor)`). Popup item **text must always stay neutral (`.primary`)** — never tint popup labels with the accent color.

@@ -446,7 +446,7 @@ struct RightInspectorView: View {
             get: { document.style.isWidePage },
             set: { newVal in
                 HapticsManager.shared.toggle()
-                withAnimation(macMotionReduced ? .easeInOut(duration: 0.14) : .spring(response: 0.38, dampingFraction: 0.8)) {
+                withAnimation(macMotionReduced ? nil : .spring(.rowePanel(duration: 0.34))) {
                     store.updateDocumentStyle(docId: document.id) { $0.isWidePage = newVal }
                 }
             }

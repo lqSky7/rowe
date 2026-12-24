@@ -20,6 +20,7 @@ private enum IOSStyleSheetPage: Equatable {
 /// - Style Gallery subview: Search (auto-expands detent to .large) + 2-column visual style cards
 struct IOSStyleGallerySheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.colorScheme) private var colorScheme
     @Bindable var store: WorkspaceStore
     private var displayStyle: DocumentStyle { document.style.resolved(forDarkAppearance: colorScheme == .dark) }
@@ -38,7 +39,10 @@ struct IOSStyleGallerySheet: View {
     @State private var showBackdropPhotoPicker: Bool = false
     @FocusState private var isStyleSearchFocused: Bool
 
-    private var reduceMotion: Bool { store.settings.reduceAnimations }
+    private var reduceMotion: Bool { systemReduceMotion || store.settings.reduceAnimations }
+    private var pageAnimation: Animation {
+        reduceMotion ? .easeInOut(duration: 0.16) : .spring(.rowePanel(duration: 0.34))
+    }
 
     private let paletteHexes: [String] = [
         "#F5CBA7", "#F4B400", "#4A90E2", "#1D4ED8", "#00BFA5", "#045D44",
@@ -103,7 +107,7 @@ struct IOSStyleGallerySheet: View {
     private func navigateTo(_ target: IOSStyleSheetPage) {
         isNavigatingForward = (target != .hub)
         let h = detentHeight(for: target)
-        withAnimation(reduceMotion ? .easeInOut(duration: 0.16) : .spring(response: 0.34, dampingFraction: 0.86)) {
+        withAnimation(reduceMotion ? nil : pageAnimation) {
             page = target
             preferredHeight = h
             selectedDetent = .height(h)
@@ -145,7 +149,7 @@ struct IOSStyleGallerySheet: View {
                 }
             }
             .clipped()
-            .animation(reduceMotion ? .easeInOut(duration: 0.16) : .spring(response: 0.34, dampingFraction: 0.86), value: page)
+            .animation(pageAnimation, value: page)
         }
         .padding(.top, 22)
         .photosPicker(isPresented: $showBackdropPhotoPicker, selection: $pickedCoverItem, matching: .images, photoLibrary: .shared())
