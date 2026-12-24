@@ -144,9 +144,7 @@ struct IOSTaskEditorSheet: View {
                         .onChange(of: text) { _, newVal in
                             if newVal.contains("->") {
                                 text = newVal.replacingOccurrences(of: "->", with: "→")
-                                return
                             }
-                            persistChanges()
                         }
                 }
 
@@ -159,9 +157,18 @@ struct IOSTaskEditorSheet: View {
                     .onChange(of: notes) { _, newVal in
                         if newVal.contains("->") {
                             notes = newVal.replacingOccurrences(of: "->", with: "→")
-                            return
                         }
+                    }
+                    .task(id: "\(text)\u{1F}\(notes)") {
+                        guard text != item.block.content || notes != (item.block.task?.notes ?? "") else { return }
+                        try? await Task.sleep(nanoseconds: 250_000_000)
+                        guard !Task.isCancelled else { return }
                         persistChanges()
+                    }
+                    .onDisappear {
+                        if text != item.block.content || notes != (item.block.task?.notes ?? "") {
+                            persistChanges()
+                        }
                     }
 
                 // Attached images strip
@@ -171,7 +178,7 @@ struct IOSTaskEditorSheet: View {
                             ForEach(Array(attachedImages.enumerated()), id: \.offset) { idx, b64 in
                                 ZStack(alignment: .topTrailing) {
                                     PinCachedCGImageView(
-                                        attachmentId: "task-editor-thumb-\(idx)-\(b64.count)-\(b64.prefix(16))",
+                                        attachmentId: "task-editor-thumb-\(idx)-\(RoweImageDimensionProbe.fastBase64CacheId(b64))",
                                         base64: b64,
                                         maxPixel: 240,
                                         contentMode: .fill
@@ -528,8 +535,7 @@ struct IOSTaskEditorSheet: View {
     }
 
     private func persistChanges() {
-        let prevState = store.documents
-            .first(where: { $0.id == item.documentId })?
+        let prevState = store.document(for: item.documentId)?
             .blocks.first(where: { $0.id == item.block.id })?
             .task?.state ?? .pending
         store.updateBlock(in: item.documentId, blockId: item.block.id, coalesceUndo: true) { block in

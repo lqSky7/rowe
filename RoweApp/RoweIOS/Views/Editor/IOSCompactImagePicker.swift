@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreImage
+import ImageIO
 import Photos
 import PhotosUI
 import SwiftUI
@@ -477,7 +478,23 @@ struct IOSCompactImagePicker<Label: View, S: InsettableShape>: View {
 }
 
 enum IOSImageEncoding {
-    static func compressToBase64(_ image: UIImage, maxDimension: CGFloat = 1280, quality: CGFloat = 0.75) -> String? {
+    nonisolated static func compressDataToBase64(_ data: Data, maxDimension: Int = 1280, quality: CGFloat = 0.75) -> String? {
+        if let src = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) {
+            let opts: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: false,
+                kCGImageSourceThumbnailMaxPixelSize: maxDimension
+            ]
+            if let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) {
+                return UIImage(cgImage: cg).jpegData(compressionQuality: quality)?.base64EncodedString()
+            }
+        }
+        guard let img = UIImage(data: data) else { return nil }
+        return compressToBase64(img, maxDimension: CGFloat(maxDimension), quality: quality)
+    }
+
+    nonisolated static func compressToBase64(_ image: UIImage, maxDimension: CGFloat = 1280, quality: CGFloat = 0.75) -> String? {
         let orig = image.size
         guard orig.width > 0, orig.height > 0 else { return nil }
         let scale = min(1.0, maxDimension / max(orig.width, orig.height))

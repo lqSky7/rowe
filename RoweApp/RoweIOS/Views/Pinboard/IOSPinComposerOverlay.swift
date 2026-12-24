@@ -70,14 +70,9 @@ final class IOSPinBubbleCoordinator {
     }
 
     var detectedLinkDomain: String? {
-        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return nil }
-        let ns = draftText as NSString
-        let matches = detector.matches(in: draftText, options: [], range: NSRange(location: 0, length: ns.length))
-        guard let url = matches.first?.url,
-              let scheme = url.scheme?.lowercased(),
-              (scheme == "http" || scheme == "https"),
+        guard let url = PinMetadata.extractFirstURL(from: draftText),
               let host = url.host else { return nil }
-        return host.replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression)
+        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
 
     func captureBackdropIfNeeded() {

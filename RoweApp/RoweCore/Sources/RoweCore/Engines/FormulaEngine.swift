@@ -40,7 +40,10 @@ public struct FormulaEngine: Sendable {
         )
 
         for r in 0..<rowCount {
-            for c in 0..<colCount {
+            if Task.isCancelled { return results }
+            let rowCols = min(colCount, table.cells[r].count)
+            for c in 0..<rowCols {
+                if Task.isCancelled { return results }
                 let coord = CellCoord(row: r, col: c)
                 var visiting = Set<CellCoord>()
                 let value = evalCell(coord, in: table, cache: &cache, visiting: &visiting)
@@ -229,9 +232,24 @@ public struct FormulaEngine: Sendable {
                    let startCoord = parseCellRef(upper),
                    let endCoord = parseCellRef(endRaw.uppercased()) {
                     index += 3
+                    let maxRows = table.cells.count
+                    guard maxRows > 0 else { return .range([]) }
+                    let rLo = max(0, min(startCoord.row, endCoord.row))
+                    let rHi = min(maxRows - 1, max(startCoord.row, endCoord.row))
+                    guard rLo <= rHi else { return .range([]) }
+                    let maxColAcrossTable = table.cells[rLo...rHi].reduce(0) { max($0, $1.count) }
+                    let cLo = max(0, min(startCoord.col, endCoord.col))
+                    let cHi = min(maxColAcrossTable - 1, max(startCoord.col, endCoord.col))
+                    guard cLo <= cHi else { return .range([]) }
+                    let maxExpandedCells = 10_000
                     var vals: [EvalValue] = []
-                    for r in min(startCoord.row, endCoord.row)...max(startCoord.row, endCoord.row) {
-                        for c in min(startCoord.col, endCoord.col)...max(startCoord.col, endCoord.col) {
+                    vals.reserveCapacity(min(maxExpandedCells, (rHi - rLo + 1) * (cHi - cLo + 1)))
+                    outerLoop: for r in rLo...rHi {
+                        if Task.isCancelled { break }
+                        let rowLimit = min(cHi, table.cells[r].count - 1)
+                        guard cLo <= rowLimit else { continue }
+                        for c in cLo...rowLimit {
+                            if vals.count >= maxExpandedCells { break outerLoop }
                             vals.append(evalCell(CellCoord(row: r, col: c), in: table, cache: &cache, visiting: &visiting))
                         }
                     }
@@ -367,18 +385,21 @@ public struct FormulaEngine: Sendable {
         var letters = ""
         var digits = ""
         for ch in ident {
-            if ch.isLetter && digits.isEmpty {
+            if ch.isASCII && ch.isLetter && digits.isEmpty {
                 letters.append(ch)
-            } else if ch.isNumber {
+                if letters.count > 4 { return nil }
+            } else if ch.isASCII && ch.isNumber {
                 digits.append(ch)
+                if digits.count > 7 { return nil }
             } else {
                 return nil
             }
         }
         guard !letters.isEmpty, !digits.isEmpty, let row1 = Int(digits), row1 >= 1 else { return nil }
         var col = 0
-        for ch in letters.unicodeScalars {
-            col = col * 26 + Int(ch.value - 64)
+        for scalar in letters.unicodeScalars {
+            guard scalar.value >= 65 && scalar.value <= 90 else { return nil }
+            col = col * 26 + Int(scalar.value - 64)
         }
         return CellCoord(row: row1 - 1, col: col - 1)
     }

@@ -258,28 +258,44 @@ struct PinLockSheet: View {
             }
 
         case .unlockDocument(let docId):
-            do {
-                try store.verifyPinAndUnlock(docId: docId, pin: pin)
-                celebrateAndClose()
-            } catch {
-                if let until = store.pinLockoutUntil, until > Date() {
-                    let secs = max(1, Int(ceil(until.timeIntervalSinceNow)))
-                    triggerError("Too many attempts · wait \(secs)s")
-                } else {
-                    triggerError("Incorrect PIN")
+            isProcessing = true
+            Task {
+                do {
+                    try await store.verifyPinAndUnlockAsync(docId: docId, pin: pin)
+                    await MainActor.run { celebrateAndClose() }
+                } catch {
+                    await MainActor.run {
+                        isProcessing = false
+                        if let until = store.pinLockoutUntil, until > Date() {
+                            let secs = max(1, Int(ceil(until.timeIntervalSinceNow)))
+                            triggerError("Too many attempts · wait \(secs)s")
+                        } else {
+                            triggerError("Incorrect PIN")
+                        }
+                    }
                 }
             }
 
         case .changePin:
             if verifiedCurrentPin == nil {
-                if let env = store.vaultEnvelope,
-                   (try? NoteCryptoService.unwrapVaultKey(pin: pin, envelope: env)) != nil {
-                    withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
-                        verifiedCurrentPin = pin
-                        enteredPin = ""
-                    }
-                } else {
+                guard let env = store.vaultEnvelope else {
                     triggerError("Incorrect current PIN")
+                    return
+                }
+                isProcessing = true
+                Task {
+                    let ok = (try? await NoteCryptoService.unwrapVaultKeyAsync(pin: pin, envelope: env)) != nil
+                    await MainActor.run {
+                        isProcessing = false
+                        if ok {
+                            withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
+                                verifiedCurrentPin = pin
+                                enteredPin = ""
+                            }
+                        } else {
+                            triggerError("Incorrect current PIN")
+                        }
+                    }
                 }
             } else if let first = firstSetupPin {
                 if first == pin, let current = verifiedCurrentPin {

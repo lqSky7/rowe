@@ -25,6 +25,8 @@ struct BlockRowView: View, Equatable {
     let largeDocumentImages: Bool
     let prefersDarkCheckmark: Bool
     let reduceMotion: Bool
+    let childDocument: RoweDocument?
+    let childSubdocCount: Int
     var onOpenSlashMenu: (_ blockId: String, _ caretWindowRect: CGRect?) -> Void
 
     nonisolated static func == (lhs: BlockRowView, rhs: BlockRowView) -> Bool {
@@ -40,7 +42,11 @@ struct BlockRowView: View, Equatable {
         lhs.completedTaskStyle == rhs.completedTaskStyle &&
         lhs.largeDocumentImages == rhs.largeDocumentImages &&
         lhs.prefersDarkCheckmark == rhs.prefersDarkCheckmark &&
-        lhs.reduceMotion == rhs.reduceMotion
+        lhs.reduceMotion == rhs.reduceMotion &&
+        lhs.childDocument?.id == rhs.childDocument?.id &&
+        lhs.childDocument?.title == rhs.childDocument?.title &&
+        lhs.childDocument?.updatedAt == rhs.childDocument?.updatedAt &&
+        lhs.childSubdocCount == rhs.childSubdocCount
     }
 
     @State private var isHovered = false
@@ -122,8 +128,11 @@ struct BlockRowView: View, Equatable {
                             largeDocumentImages: largeDocumentImages,
                             prefersDarkCheckmark: prefersDarkCheckmark,
                             reduceMotion: reduceMotion,
+                            childDocument: nil,
+                            childSubdocCount: 0,
                             onOpenSlashMenu: onOpenSlashMenu
                         )
+                        .equatable()
                     }
                 }
                 .padding(.leading, 24)
@@ -285,14 +294,14 @@ struct BlockRowView: View, Equatable {
 
     @ViewBuilder
     private var subdocumentBlockView: some View {
-        let childDoc = block.subdocumentId.flatMap { store.document(for: $0) }
+        let childDoc = childDocument
         let titleText = {
             let t = (childDoc?.title ?? block.content).trimmingCharacters(in: .whitespacesAndNewlines)
             return t.isEmpty ? (block.textStyle == .pageCard ? "Untitled Card" : "Untitled Page") : t
         }()
         let isCard = block.textStyle == .pageCard
-        let subCount = childDoc.map { store.subdocumentCount(for: $0.id) } ?? 0
-        let blockCount = childDoc?.blocks.filter { $0.deletedAt == nil && !$0.isEmptyPlainBody }.count ?? 0
+        let subCount = childSubdocCount
+        let blockCount = childDoc?.blocks.reduce(0) { $0 + (($1.deletedAt == nil && !$1.isEmptyPlainBody) ? 1 : 0) } ?? 0
 
         Button {
             HapticsManager.shared.tap()
@@ -651,7 +660,7 @@ struct BlockRowView: View, Equatable {
             TaskCheckboxControl(
                 state: block.task?.state ?? .pending,
                 prefersDarkCheckmark: prefersDarkCheckmark,
-                reduceMotion: store.settings.reduceAnimations
+                reduceMotion: reduceMotion
             ) { newState in
                 store.setTaskState(docId: documentId, blockId: block.id, state: newState)
             }
@@ -1821,7 +1830,11 @@ struct BlockRowView: View, Equatable {
 
 private final class MacDocumentImageAspectCache: @unchecked Sendable {
     static let shared = MacDocumentImageAspectCache()
-    private let cache = NSCache<NSString, NSNumber>()
+    private let cache: NSCache<NSString, NSNumber> = {
+        let c = NSCache<NSString, NSNumber>()
+        c.countLimit = 1024
+        return c
+    }()
     func aspect(for key: String) -> CGFloat? { cache.object(forKey: key as NSString).map { CGFloat($0.doubleValue) } }
     func store(_ aspect: CGFloat, for key: String) { cache.setObject(NSNumber(value: Double(aspect)), forKey: key as NSString) }
 }
@@ -1838,7 +1851,7 @@ private struct MacCachedDocumentImageView: View {
     @State private var failedToDecode = false
 
     private var maxPixel: Int { largeDocumentImages ? 1800 : 960 }
-    private var cacheId: String { "mac-doc-img-\(blockId)-\(maxPixel)-\(base64.count)-\(base64.prefix(16))" }
+    private var cacheId: String { "mac-doc-img-\(blockId)-\(maxPixel)-\(RoweImageDimensionProbe.fastBase64CacheId(base64))" }
 
     var body: some View {
         let resolved = cgImage ?? PinDecodedImageCache.shared.cachedCGImage(id: cacheId, maxPixel: maxPixel)

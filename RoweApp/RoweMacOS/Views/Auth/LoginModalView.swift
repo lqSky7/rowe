@@ -17,7 +17,6 @@ struct LoginModalView: View {
     @State private var email: String = ""
     @State private var password: String = ""
     @FocusState private var focusedField: LoginField?
-    @Namespace private var modePillNS
 
     private var canSubmit: Bool {
         !email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && password.count >= 8
@@ -40,26 +39,19 @@ struct LoginModalView: View {
                         .multilineTextAlignment(.center)
                 }
 
-                HStack(spacing: 4) {
-                    modeTab("Sign In", active: !isRegisterMode) {
-                        withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
-                            isRegisterMode = false
-                            store.authErrorMessage = nil
+                LiquidGlassSegmentedControl(
+                    items: [false, true],
+                    selection: Binding(
+                        get: { isRegisterMode },
+                        set: { next in
+                            withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
+                                isRegisterMode = next
+                                store.authErrorMessage = nil
+                            }
                         }
-                    }
-                    modeTab("Create Account", active: isRegisterMode) {
-                        withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
-                            isRegisterMode = true
-                            store.authErrorMessage = nil
-                        }
-                    }
-                }
-                .padding(4)
-                .background(
-                    Capsule()
-                        .fill(Color.primary.opacity(0.07))
-                        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75))
-                )
+                    ),
+                    height: 36
+                ) { $0 ? "Create Account" : "Sign In" }
 
                 VStack(spacing: 10) {
                     if isRegisterMode {
@@ -158,26 +150,6 @@ struct LoginModalView: View {
             if email.isEmpty { email = store.space.email }
             store.authErrorMessage = nil
         }
-    }
-
-    private func modeTab(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 12.5, weight: active ? .semibold : .medium))
-                .foregroundStyle(active ? .primary : .secondary)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 7)
-                .background {
-                    if active {
-                        Capsule()
-                            .fill(Color.primary.opacity(0.13))
-                            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75))
-                            .matchedGeometryEffect(id: "loginModalPill", in: modePillNS)
-                    }
-                }
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
     }
 
     private func fieldRow<Content: View>(icon: String, @ViewBuilder content: () -> Content) -> some View {

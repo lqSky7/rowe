@@ -151,7 +151,20 @@ struct IOSPinboardView: View {
                             let hasImg = doc.pinMetadata?.link?.previewImageBase64 != nil ? 1 : 0
                             return "\(doc.id)-\(tagCount)-\(tagging)-\(previewVer)-\(hasImg)"
                         }
-                        PinboardMasonryLayout(columns: 2, spacing: 12) {
+                        let layoutFingerprint: Int = {
+                            var fpHasher = Hasher()
+                            for doc in pins {
+                                let meta = doc.pinMetadata
+                                fpHasher.combine(doc.id)
+                                fpHasher.combine(meta?.effectiveTags.count ?? 0)
+                                fpHasher.combine(meta?.isTaggingInFlight == true)
+                                fpHasher.combine(meta?.link?.previewVersion ?? 0)
+                                fpHasher.combine(meta?.link?.previewImageBase64 != nil)
+                                fpHasher.combine(meta?.text.utf8.count ?? 0)
+                            }
+                            return fpHasher.finalize()
+                        }()
+                        PinboardMasonryLayout(columns: 2, spacing: 12, layoutFingerprint: layoutFingerprint) {
                             ForEach(pins) { doc in
                                 if let pin = doc.pinMetadata {
                                     let isInFlight = bubbleCoordinator.inFlightPinId == doc.id
@@ -216,12 +229,16 @@ struct IOSPinboardView: View {
                             if rect.width > 120 {
                                 let innerW = rect.width - 28
                                 let colW = max(120, (innerW - 12) * 0.5)
-                                bubbleCoordinator.topLeftSlotRect = CGRect(
+                                let next = CGRect(
                                     x: rect.minX + 14,
                                     y: max(150, rect.minY),
                                     width: colW,
                                     height: 150
                                 )
+                                let prev = bubbleCoordinator.topLeftSlotRect
+                                if abs(prev.minX - next.minX) > 1.0 || abs(prev.minY - next.minY) > 1.0 || abs(prev.width - next.width) > 1.0 {
+                                    bubbleCoordinator.topLeftSlotRect = next
+                                }
                             }
                         }
                     }
@@ -1216,14 +1233,22 @@ private struct IOSPinDetailSheet: View {
                         linkBanner(link)
                     }
 
-                    // 4. Borderless Editorial Note directly on frosted surface (zero clunky box)
+                    // 4. Borderless Editorial Note directly on frosted surface (debounced to prevent per-keystroke fastSync)
                     TextField("Add a note…", text: $noteDraft, axis: .vertical)
                         .font(.system(size: pin.attachments.isEmpty ? 18 : 15.5, weight: pin.attachments.isEmpty ? .medium : .regular))
                         .foregroundStyle(.primary)
                         .lineLimit(1...8)
                         .padding(.horizontal, 2)
-                        .onChange(of: noteDraft) { _, updated in
-                            store.updatePin(id: doc.id) { $0.text = updated }
+                        .task(id: noteDraft) {
+                            guard noteDraft != (livePin?.text ?? "") else { return }
+                            try? await Task.sleep(nanoseconds: 250_000_000)
+                            guard !Task.isCancelled else { return }
+                            store.updatePin(id: doc.id) { $0.text = noteDraft }
+                        }
+                        .onDisappear {
+                            if noteDraft != (livePin?.text ?? "") {
+                                store.updatePin(id: doc.id) { $0.text = noteDraft }
+                            }
                         }
 
                     // 5. Compact Single-Row Inline Tag Strip (+ expands inline)
@@ -1652,6 +1677,7 @@ private struct IOSPinDetailSheet: View {
 }
 
 private struct IOSPinCardAppleGlowOverlay: View {
+    @Environment(\.scenePhase) private var scenePhase
     let cornerRadius: CGFloat
     let intensity: Double
     let expandScale: Double
@@ -1661,29 +1687,33 @@ private struct IOSPinCardAppleGlowOverlay: View {
     private let pad: CGFloat = 18
 
     var body: some View {
-        GeometryReader { geo in
-            let w = geo.size.width + pad * 2
-            let h = geo.size.height + pad * 2
-            TimelineView(.animation(paused: reduceMotion || intensity <= 0.002)) { timeline in
-                let phase = Float(timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 628.0) * 1.45)
-                Color.clear
-                    .frame(width: w, height: h)
-                    .colorEffect(
-                        ShaderLibrary.pinCardAppleGlow(
-                            .float2(Float(w), Float(h)),
-                            .float(Float(pad)),
-                            .float(Float(cornerRadius)),
-                            .float(phase),
-                            .float(Float(intensity)),
-                            .float(Float(expandScale)),
-                            .float(isDark ? 1.0 : 0.0)
+        if reduceMotion || intensity <= 0.002 || scenePhase != .active {
+            EmptyView()
+        } else {
+            GeometryReader { geo in
+                let w = geo.size.width + pad * 2
+                let h = geo.size.height + pad * 2
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+                    let phase = Float(timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 628.0) * 1.45)
+                    Color.clear
+                        .frame(width: w, height: h)
+                        .colorEffect(
+                            ShaderLibrary.pinCardAppleGlow(
+                                .float2(Float(w), Float(h)),
+                                .float(Float(pad)),
+                                .float(Float(cornerRadius)),
+                                .float(phase),
+                                .float(Float(intensity)),
+                                .float(Float(expandScale)),
+                                .float(isDark ? 1.0 : 0.0)
+                            )
                         )
-                    )
+                }
+                .frame(width: w, height: h)
+                .offset(x: -pad, y: -pad)
             }
-            .frame(width: w, height: h)
-            .offset(x: -pad, y: -pad)
+            .allowsHitTesting(false)
         }
-        .allowsHitTesting(false)
     }
 }
 

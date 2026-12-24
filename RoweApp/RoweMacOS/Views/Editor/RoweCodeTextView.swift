@@ -51,6 +51,38 @@ struct RoweCodeTextView: NSViewRepresentable {
         var parent: RoweCodeTextView
         private var isSyncing = false
         private var lastSignature = ""
+        private var pendingCommitWork: DispatchWorkItem?
+        private var pendingCode: String?
+
+        private static let regularFont = NSFont.monospacedSystemFont(ofSize: 12.8, weight: .regular)
+        private static let mediumFont = NSFont.monospacedSystemFont(ofSize: 12.8, weight: .medium)
+        private static let italicFont = NSFontManager.shared.convert(
+            NSFont.monospacedSystemFont(ofSize: 12.8, weight: .regular),
+            toHaveTrait: .italicFontMask
+        )
+        private static let sharedParagraphStyle: NSParagraphStyle = {
+            let p = NSMutableParagraphStyle()
+            p.lineHeightMultiple = 1.32
+            return p
+        }()
+        private static let lightColors: [SyntaxTokenKind: NSColor] = [
+            .keyword: NSColor(hex: "#7A5FA8"),
+            .typeName: NSColor(hex: "#3E7699"),
+            .string: NSColor(hex: "#448264"),
+            .number: NSColor(hex: "#B56B45"),
+            .comment: NSColor(hex: "#7D8590"),
+            .attribute: NSColor(hex: "#B05B78"),
+            .functionCall: NSColor(hex: "#4B7A8C")
+        ]
+        private static let darkColors: [SyntaxTokenKind: NSColor] = [
+            .keyword: NSColor(hex: "#C8B8F4"),
+            .typeName: NSColor(hex: "#A5D0F5"),
+            .string: NSColor(hex: "#AEE2C6"),
+            .number: NSColor(hex: "#F6C29F"),
+            .comment: NSColor(hex: "#8E99A8"),
+            .attribute: NSColor(hex: "#F2B1C8"),
+            .functionCall: NSColor(hex: "#B2DDE4")
+        ]
 
         init(parent: RoweCodeTextView) {
             self.parent = parent
@@ -60,7 +92,18 @@ struct RoweCodeTextView: NSViewRepresentable {
             "\(parent.code.hashValue)|\(parent.language)|\(parent.isLightPaper)|\(parent.baseInkColor.description)"
         }
 
+        func flushPendingCode() {
+            pendingCommitWork?.cancel()
+            pendingCommitWork = nil
+            if let pending = pendingCode {
+                pendingCode = nil
+                parent.onCodeChange(pending)
+            }
+        }
+
         func syncFromModel(_ tv: CodeNSTextView, force: Bool) {
+            // Never overwrite an active unsaved debounced keystroke with stale model text.
+            if pendingCode != nil && !force { return }
             let sig = signature
             guard force || sig != lastSignature else { return }
             lastSignature = sig
@@ -89,22 +132,38 @@ struct RoweCodeTextView: NSViewRepresentable {
             parent.onFocusGained()
         }
 
+        func textDidEndEditing(_ notification: Notification) {
+            flushPendingCode()
+        }
+
         func textDidChange(_ notification: Notification) {
             guard !isSyncing, let tv = notification.object as? CodeNSTextView else { return }
             let newCode = tv.string
-            parent.onCodeChange(newCode)
+            pendingCode = newCode
+            pendingCommitWork?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, let code = self.pendingCode else { return }
+                self.pendingCode = nil
+                self.pendingCommitWork = nil
+                self.parent.onCodeChange(code)
+            }
+            pendingCommitWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.14, execute: work)
 
-            // Re-apply pastel highlights live while preserving caret position
-            let saved = tv.selectedRange()
+            // Apply pastel highlights in-place on textStorage (preserving native NSTextView undo & avoiding full storage replacement)
             isSyncing = true
-            let attr = Self.highlightedAttributedString(
-                code: newCode,
-                language: parent.language,
-                isLightPaper: parent.isLightPaper,
-                baseInk: parent.baseInkColor
-            )
-            tv.textStorage?.setAttributedString(attr)
-            tv.setSelectedRange(saved)
+            if let storage = tv.textStorage {
+                let fullRange = NSRange(location: 0, length: storage.length)
+                storage.beginEditing()
+                storage.setAttributes(Self.baseAttributes(baseInk: parent.baseInkColor), range: fullRange)
+                Self.applySyntaxAttributes(
+                    to: storage,
+                    code: newCode,
+                    language: parent.language,
+                    isLightPaper: parent.isLightPaper
+                )
+                storage.endEditing()
+            }
             tv.typingAttributes = Self.baseAttributes(baseInk: parent.baseInkColor)
             lastSignature = "\(newCode.hashValue)|\(parent.language)|\(parent.isLightPaper)|\(parent.baseInkColor.description)"
             isSyncing = false
@@ -112,36 +171,32 @@ struct RoweCodeTextView: NSViewRepresentable {
         }
 
         private static func baseAttributes(baseInk: NSColor) -> [NSAttributedString.Key: Any] {
-            let paragraph = NSMutableParagraphStyle()
-            paragraph.lineHeightMultiple = 1.32
-            return [
-                .font: NSFont.monospacedSystemFont(ofSize: 12.8, weight: .regular),
+            [
+                .font: regularFont,
                 .foregroundColor: baseInk,
-                .paragraphStyle: paragraph
+                .paragraphStyle: sharedParagraphStyle
             ]
         }
 
-        /// Pastel syntax palette tuned for legibility on both light paper and dark paper.
         private static func pastelColor(for kind: SyntaxTokenKind, isLightPaper: Bool) -> NSColor {
-            if isLightPaper {
-                switch kind {
-                case .keyword: return NSColor(hex: "#7A5FA8")      // soft pastel lavender-plum
-                case .typeName: return NSColor(hex: "#3E7699")     // soft pastel slate-sky
-                case .string: return NSColor(hex: "#448264")       // soft pastel sage
-                case .number: return NSColor(hex: "#B56B45")       // soft pastel peach-terracotta
-                case .comment: return NSColor(hex: "#7D8590")      // soft cool grey
-                case .attribute: return NSColor(hex: "#B05B78")    // soft pastel dusty rose
-                case .functionCall: return NSColor(hex: "#4B7A8C") // soft pastel teal-blue
-                }
-            } else {
-                switch kind {
-                case .keyword: return NSColor(hex: "#C8B8F4")      // luminous pastel lavender
-                case .typeName: return NSColor(hex: "#A5D0F5")     // luminous pastel sky blue
-                case .string: return NSColor(hex: "#AEE2C6")       // luminous pastel mint-sage
-                case .number: return NSColor(hex: "#F6C29F")       // luminous pastel peach
-                case .comment: return NSColor(hex: "#8E99A8")      // muted pastel grey-blue
-                case .attribute: return NSColor(hex: "#F2B1C8")    // luminous pastel blush rose
-                case .functionCall: return NSColor(hex: "#B2DDE4") // luminous pastel aqua
+            (isLightPaper ? lightColors[kind] : darkColors[kind]) ?? .labelColor
+        }
+
+        private static func applySyntaxAttributes(
+            to storage: NSMutableAttributedString,
+            code: String,
+            language: String,
+            isLightPaper: Bool
+        ) {
+            let tokens = RoweSyntaxHighlighter.tokenize(code, language: language)
+            let storageLen = storage.length
+            for token in tokens {
+                guard token.range.location >= 0, token.range.location + token.range.length <= storageLen else { continue }
+                storage.addAttribute(.foregroundColor, value: pastelColor(for: token.kind, isLightPaper: isLightPaper), range: token.range)
+                if token.kind == .comment {
+                    storage.addAttribute(.font, value: italicFont, range: token.range)
+                } else if token.kind == .keyword {
+                    storage.addAttribute(.font, value: mediumFont, range: token.range)
                 }
             }
         }
@@ -153,22 +208,7 @@ struct RoweCodeTextView: NSViewRepresentable {
             baseInk: NSColor
         ) -> NSAttributedString {
             let result = NSMutableAttributedString(string: code, attributes: baseAttributes(baseInk: baseInk))
-            let tokens = RoweSyntaxHighlighter.tokenize(code, language: language)
-            let italicFont = NSFontManager.shared.convert(
-                NSFont.monospacedSystemFont(ofSize: 12.8, weight: .regular),
-                toHaveTrait: .italicFontMask
-            )
-            let mediumFont = NSFont.monospacedSystemFont(ofSize: 12.8, weight: .medium)
-
-            for token in tokens {
-                let color = pastelColor(for: token.kind, isLightPaper: isLightPaper)
-                result.addAttribute(.foregroundColor, value: color, range: token.range)
-                if token.kind == .comment {
-                    result.addAttribute(.font, value: italicFont, range: token.range)
-                } else if token.kind == .keyword {
-                    result.addAttribute(.font, value: mediumFont, range: token.range)
-                }
-            }
+            applySyntaxAttributes(to: result, code: code, language: language, isLightPaper: isLightPaper)
             return result
         }
     }

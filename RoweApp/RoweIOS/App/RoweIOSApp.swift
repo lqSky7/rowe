@@ -10,6 +10,8 @@ struct RoweIOSApp: App {
         WindowGroup {
             RoweWorkspaceLaunchGate(store: store) {
                 IOSRootShellView(store: store)
+                    .environment(\.roweReduceAnimations, store.settings.reduceAnimations)
+                    .environment(\.roweArtworkSuspended, scenePhase != .active)
                     .modifier(RoweMascotActivityScope(store: store))
                     .onAppear {
                         if store.focusBehavior.isEnabled {

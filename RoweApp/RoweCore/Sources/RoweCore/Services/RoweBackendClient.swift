@@ -185,19 +185,13 @@ public actor RoweBackendClient {
     private let session: URLSession
     private let sseSession: URLSession
     private var gzipSupportedServers: Set<String> = []
-    private let encoder: JSONEncoder
-    private let decoder: JSONDecoder
 
-    private static func makeFractionalISO8601Formatter() -> ISO8601DateFormatter {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return f
+    private nonisolated static func makeFastEncoder() -> JSONEncoder {
+        RoweDatabaseActor.makeFastJSONEncoder()
     }
 
-    private static func makePlainISO8601Formatter() -> ISO8601DateFormatter {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime]
-        return f
+    private nonisolated static func makeFastDecoder() -> JSONDecoder {
+        RoweDatabaseActor.makeFastJSONDecoder()
     }
 
     private static func makeStreamingSession() -> URLSession {
@@ -214,26 +208,6 @@ public actor RoweBackendClient {
     public init(session: URLSession = .shared) {
         self.session = session
         self.sseSession = Self.makeStreamingSession()
-        let enc = JSONEncoder()
-        nonisolated(unsafe) let encFmt = Self.makeFractionalISO8601Formatter()
-        enc.dateEncodingStrategy = .custom { date, encoder in
-            var container = encoder.singleValueContainer()
-            try container.encode(encFmt.string(from: date))
-        }
-        self.encoder = enc
-
-        let dec = JSONDecoder()
-        nonisolated(unsafe) let decWithFrac = Self.makeFractionalISO8601Formatter()
-        nonisolated(unsafe) let decPlain = Self.makePlainISO8601Formatter()
-        dec.dateDecodingStrategy = .custom { decoder in
-            let container = try decoder.singleValueContainer()
-            let str = try container.decode(String.self)
-            if let date = decWithFrac.date(from: str) ?? decPlain.date(from: str) {
-                return date
-            }
-            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid ISO8601 date: \(str)")
-        }
-        self.decoder = dec
     }
 
     private var platformDeviceName: String {
@@ -289,19 +263,65 @@ public actor RoweBackendClient {
         )
     }
 
+    public struct ProfileFetchResult: Sendable {
+        public let user: AuthUser?
+        public let vault: VaultKeyEnvelope?
+        public let etag: String?
+        public let notModified: Bool
+    }
+
     public func me(serverURL: String, accessToken: String) async throws -> (user: AuthUser, vault: VaultKeyEnvelope?) {
-        struct Resp: Decodable {
+        let res = try await meConditional(serverURL: serverURL, accessToken: accessToken, ifNoneMatch: nil)
+        guard let user = res.user else { throw BackendError.decodingFailed }
+        return (user, res.vault)
+    }
+
+    public func meConditional(serverURL: String, accessToken: String, ifNoneMatch: String?) async throws -> ProfileFetchResult {
+        struct Resp: Decodable, Sendable {
             let user: AuthUser
             let vault: VaultKeyEnvelope?
         }
-        let resp: Resp = try await request(
-            serverURL: serverURL,
-            path: "/api/v1/auth/me",
-            method: "GET",
-            bearer: accessToken,
-            body: Optional<String>.none
-        )
-        return (resp.user, resp.vault)
+        let base = Self.normalizeServerURL(serverURL)
+        guard !base.isEmpty, let url = URL(string: base + "/api/v1/auth/me") else {
+            throw BackendError.invalidURL
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        req.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        req.timeoutInterval = 20
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("no-cache, no-store", forHTTPHeaderField: "Cache-Control")
+        req.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        if let ifNoneMatch, !ifNoneMatch.isEmpty {
+            req.setValue(ifNoneMatch, forHTTPHeaderField: "If-None-Match")
+        }
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            throw BackendError.serverError("No HTTP response")
+        }
+        if http.value(forHTTPHeaderField: "X-Rowe-Accepts-Gzip") == "1" {
+            gzipSupportedServers.insert(base)
+        }
+        let responseETag = http.value(forHTTPHeaderField: "ETag")
+        if http.statusCode == 304 {
+            return ProfileFetchResult(user: nil, vault: nil, etag: responseETag ?? ifNoneMatch, notModified: true)
+        }
+        if http.statusCode == 401 {
+            throw BackendError.unauthorized
+        }
+        guard (200...299).contains(http.statusCode) else {
+            if let errObj = try? JSONDecoder().decode([String: String].self, from: data),
+               let msg = errObj["error"] {
+                throw BackendError.serverError(msg)
+            }
+            throw BackendError.serverError("Server returned status \(http.statusCode)")
+        }
+        do {
+            let decoded: Resp = try await Self.decodeOffActor(Resp.self, from: data)
+            return ProfileFetchResult(user: decoded.user, vault: decoded.vault, etag: responseETag, notModified: false)
+        } catch {
+            throw BackendError.decodingFailed
+        }
     }
 
     public func updateAvatar(serverURL: String, accessToken: String, avatarBase64: String) async throws -> AuthUser {
@@ -441,7 +461,7 @@ public actor RoweBackendClient {
         }
 
         do {
-            var decoded = try decoder.decode(SyncBatchResponse.self, from: data)
+            var decoded: SyncBatchResponse = try await Self.decodeOffActor(SyncBatchResponse.self, from: data)
             decoded.etag = responseETag
             decoded.notModified = false
             return decoded
@@ -503,15 +523,15 @@ public actor RoweBackendClient {
         guard let raw = env.stateJson, !raw.isEmpty, let data = raw.data(using: .utf8) else {
             return nil
         }
-        return try? decoder.decode(FocusBehaviorState.self, from: data)
+        return try? Self.makeFastDecoder().decode(FocusBehaviorState.self, from: data)
     }
 
     public func putFocusState(serverURL: String, accessToken: String, state: FocusBehaviorState, deviceId: String? = nil) async throws -> Int64 {
-        struct Body: Encodable {
+        struct Body: Encodable, Sendable {
             let stateJson: String
             let updatedAt: Int64
         }
-        let encoded = try encoder.encode(state)
+        let encoded = try Self.makeFastEncoder().encode(state)
         let jsonStr = String(data: encoded, encoding: .utf8) ?? "{}"
         let env: FocusStateEnvelope = try await request(
             serverURL: serverURL,
@@ -777,17 +797,26 @@ public actor RoweBackendClient {
 
         var lineBuffer: [UInt8] = []
         lineBuffer.reserveCapacity(256)
+        let eventDecoder = Self.makeFastDecoder()
+        var lastHeartbeatReportedUptime: TimeInterval = 0
         for try await byte in bytes {
             try Task.checkCancellation()
             if byte == 0x0A { // '\n'
                 if lineBuffer.last == 0x0D { lineBuffer.removeLast() } // strip '\r'
                 let line = String(decoding: lineBuffer, as: UTF8.self)
                 lineBuffer.removeAll(keepingCapacity: true)
-                await onHeartbeat?()
-                guard line.hasPrefix("data:") else { continue }
+                let nowUptime = ProcessInfo.processInfo.systemUptime
+                let isDataLine = line.hasPrefix("data:")
+                // Throttle heartbeat hops to @MainActor to at most once every 5s (or on actual data events)
+                // so SSE comment/blank lines never bounce the main thread 2-3x per frame.
+                if isDataLine || (nowUptime - lastHeartbeatReportedUptime) >= 5.0 {
+                    lastHeartbeatReportedUptime = nowUptime
+                    await onHeartbeat?()
+                }
+                guard isDataLine else { continue }
                 let jsonStr = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
                 guard let data = jsonStr.data(using: .utf8),
-                      let evt = try? decoder.decode(RemoteSyncEvent.self, from: data) else {
+                      let evt = try? eventDecoder.decode(RemoteSyncEvent.self, from: data) else {
                     continue
                 }
                 await onEvent(evt)
@@ -809,7 +838,34 @@ public actor RoweBackendClient {
 
     // MARK: - Transport
 
-    private func request<Body: Encodable, Resp: Decodable>(
+    private nonisolated static func encodeAndMaybeGzipOffActor<Body: Encodable & Sendable>(
+        _ body: Body,
+        allowGzip: Bool
+    ) async throws -> (data: Data, isGzipped: Bool) {
+        try await Task.detached(priority: .userInitiated) {
+            let rawBody = try makeFastEncoder().encode(body)
+            if allowGzip, rawBody.count > 2048, let gz = gzipCompress(rawBody), gz.count < rawBody.count {
+                return (gz, true)
+            }
+            return (rawBody, false)
+        }.value
+    }
+
+    private nonisolated static func decodeOffActor<Resp: Decodable & Sendable>(
+        _ type: Resp.Type,
+        from data: Data
+    ) async throws -> Resp {
+        // Small JSON responses decode directly without spawning a detached task;
+        // multi-KB/multi-MB payloads decode off-actor on the cooperative pool.
+        if data.count < 16_384 {
+            return try makeFastDecoder().decode(Resp.self, from: data)
+        }
+        return try await Task.detached(priority: .userInitiated) {
+            try makeFastDecoder().decode(Resp.self, from: data)
+        }.value
+    }
+
+    private func request<Body: Encodable & Sendable, Resp: Decodable & Sendable>(
         serverURL: String,
         path: String,
         method: String,
@@ -834,12 +890,11 @@ public actor RoweBackendClient {
             req.setValue(deviceId, forHTTPHeaderField: "X-Rowe-Device-Id")
         }
         if let body {
-            let rawBody = try encoder.encode(body)
-            if gzipSupportedServers.contains(base), rawBody.count > 2048, let gz = Self.gzipCompress(rawBody), gz.count < rawBody.count {
-                req.httpBody = gz
+            let allowGzip = gzipSupportedServers.contains(base)
+            let encoded = try await Self.encodeAndMaybeGzipOffActor(body, allowGzip: allowGzip)
+            req.httpBody = encoded.data
+            if encoded.isGzipped {
                 req.setValue("gzip", forHTTPHeaderField: "Content-Encoding")
-            } else {
-                req.httpBody = rawBody
             }
         }
 
@@ -863,7 +918,7 @@ public actor RoweBackendClient {
         }
 
         do {
-            return try decoder.decode(Resp.self, from: data)
+            return try await Self.decodeOffActor(Resp.self, from: data)
         } catch {
             throw BackendError.decodingFailed
         }

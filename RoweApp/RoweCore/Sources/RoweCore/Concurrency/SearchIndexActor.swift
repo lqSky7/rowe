@@ -101,6 +101,7 @@ public actor SearchIndexActor {
         let id: String
         let kind: GlobalSearchHitKind
         let title: String
+        let foldedTitle: String
         let subtitle: String
         let foldedSearchText: String
         let tokens: Set<String>
@@ -115,6 +116,7 @@ public actor SearchIndexActor {
             id: String,
             kind: GlobalSearchHitKind,
             title: String,
+            foldedTitle: String,
             subtitle: String,
             foldedSearchText: String,
             tokens: Set<String>,
@@ -128,6 +130,7 @@ public actor SearchIndexActor {
             self.id = id
             self.kind = kind
             self.title = title
+            self.foldedTitle = foldedTitle
             self.subtitle = subtitle
             self.foldedSearchText = foldedSearchText
             self.tokens = tokens
@@ -148,6 +151,7 @@ public actor SearchIndexActor {
     }
 
     private var records: [String: IndexedRecord] = [:]
+    private var recordIdsByOwnerDocument: [String: Set<String>] = [:]
     private var invertedIndex: [String: Set<String>] = [:]
     private var queryCache: [CacheKey: ContextualSearchResponse] = [:]
     private var cacheOrder: [CacheKey] = []
@@ -182,6 +186,7 @@ public actor SearchIndexActor {
         sharedDocuments: [SharedDocumentItem]
     ) {
         records.removeAll(keepingCapacity: true)
+        recordIdsByOwnerDocument.removeAll(keepingCapacity: true)
         invertedIndex.removeAll(keepingCapacity: true)
         clearCache()
 
@@ -207,11 +212,12 @@ public actor SearchIndexActor {
         }
     }
 
-    /// Incrementally updates only the records belonging to a single document.
+    /// Incrementally updates only the records belonging to a single document in O(doc records).
     public func indexDocument(_ doc: RoweDocument) {
-        let toRemove = records.values.filter { $0.ownerDocumentId == doc.id }.map(\.id)
-        for id in toRemove {
-            removeRecord(id: id)
+        if let existingIds = recordIdsByOwnerDocument.removeValue(forKey: doc.id) {
+            for id in existingIds {
+                removeRecord(id: id, skipOwnerCleanup: true)
+            }
         }
         if !doc.isTrashed {
             for rec in makeDocumentRecords(doc) {
@@ -221,15 +227,15 @@ public actor SearchIndexActor {
         clearCache()
     }
 
-    /// Incrementally removes all search records belonging to a permanently deleted document.
+    /// Incrementally removes all search records belonging to a permanently deleted document in O(doc records).
     public func removeDocument(id docId: String) {
-        let toRemove = records.values.filter { $0.ownerDocumentId == docId }.map(\.id)
-        for id in toRemove {
-            removeRecord(id: id)
+        guard let existingIds = recordIdsByOwnerDocument.removeValue(forKey: docId), !existingIds.isEmpty else {
+            return
         }
-        if !toRemove.isEmpty {
-            clearCache()
+        for id in existingIds {
+            removeRecord(id: id, skipOwnerCleanup: true)
         }
+        clearCache()
     }
 
     /// Executes contextual tiered search:
@@ -317,7 +323,32 @@ public actor SearchIndexActor {
         return response
     }
 
+    public struct TextSearchBlock: Sendable {
+        public let id: String
+        public let content: String
+        public init(id: String, content: String) {
+            self.id = id
+            self.content = content
+        }
+    }
+
     public func findInDocument(_ document: RoweDocument, query: String, options: SearchOptions) -> [InDocumentMatch] {
+        guard !query.isEmpty else { return [] }
+        var flat: [TextSearchBlock] = []
+        flat.reserveCapacity(document.blocks.count)
+        func flatten(_ blocks: [Block]) {
+            for b in blocks where b.deletedAt == nil {
+                if !b.content.isEmpty {
+                    flat.append(TextSearchBlock(id: b.id, content: b.content))
+                }
+                if !b.subblocks.isEmpty { flatten(b.subblocks) }
+            }
+        }
+        flatten(document.blocks)
+        return findInBlocks(flat, query: query, options: options)
+    }
+
+    public func findInBlocks(_ blocks: [TextSearchBlock], query: String, options: SearchOptions) -> [InDocumentMatch] {
         guard !query.isEmpty else { return [] }
         var matches: [InDocumentMatch] = []
 
@@ -331,47 +362,40 @@ public actor SearchIndexActor {
             compiledRegex = nil
         }
 
-        func scanBlock(_ block: Block) {
-            let text = block.content
-            if !text.isEmpty {
-                let nsText = text as NSString
-                if let regex = compiledRegex {
-                    let range = NSRange(location: 0, length: nsText.length)
-                    for m in regex.matches(in: text, range: range) where m.range.length > 0 {
-                        matches.append(InDocumentMatch(
-                            blockId: block.id,
-                            utf16Location: m.range.location,
-                            utf16Length: m.range.length,
-                            preview: text
-                        ))
-                    }
-                } else {
-                    var compareOpts: NSString.CompareOptions = []
-                    if options.caseInsensitive { compareOpts.insert(.caseInsensitive) }
-                    if options.diacriticsInsensitive { compareOpts.insert(.diacriticInsensitive) }
+        var compareOpts: NSString.CompareOptions = []
+        if options.caseInsensitive { compareOpts.insert(.caseInsensitive) }
+        if options.diacriticsInsensitive { compareOpts.insert(.diacriticInsensitive) }
 
-                    var searchLocation = 0
-                    while searchLocation < nsText.length {
-                        let remaining = NSRange(location: searchLocation, length: nsText.length - searchLocation)
-                        let found = nsText.range(of: query, options: compareOpts, range: remaining)
-                        if found.location == NSNotFound || found.length == 0 { break }
-                        matches.append(InDocumentMatch(
-                            blockId: block.id,
-                            utf16Location: found.location,
-                            utf16Length: found.length,
-                            preview: text
-                        ))
-                        searchLocation = found.location + found.length
-                    }
+        for block in blocks {
+            if Task.isCancelled { return [] }
+            let text = block.content
+            guard !text.isEmpty else { continue }
+            let nsText = text as NSString
+            if let regex = compiledRegex {
+                let range = NSRange(location: 0, length: nsText.length)
+                for m in regex.matches(in: text, range: range) where m.range.length > 0 {
+                    matches.append(InDocumentMatch(
+                        blockId: block.id,
+                        utf16Location: m.range.location,
+                        utf16Length: m.range.length,
+                        preview: text
+                    ))
+                }
+            } else {
+                var searchLocation = 0
+                while searchLocation < nsText.length {
+                    let remaining = NSRange(location: searchLocation, length: nsText.length - searchLocation)
+                    let found = nsText.range(of: query, options: compareOpts, range: remaining)
+                    if found.location == NSNotFound || found.length == 0 { break }
+                    matches.append(InDocumentMatch(
+                        blockId: block.id,
+                        utf16Location: found.location,
+                        utf16Length: found.length,
+                        preview: text
+                    ))
+                    searchLocation = found.location + found.length
                 }
             }
-            for child in block.subblocks {
-                scanBlock(child)
-            }
-        }
-
-        for block in document.blocks {
-            scanBlock(block)
         }
         return matches
     }
@@ -380,13 +404,22 @@ public actor SearchIndexActor {
 
     private func insertRecord(_ rec: IndexedRecord) {
         records[rec.id] = rec
+        if let ownerId = rec.ownerDocumentId {
+            recordIdsByOwnerDocument[ownerId, default: []].insert(rec.id)
+        }
         for token in rec.tokens {
             invertedIndex[token, default: []].insert(rec.id)
         }
     }
 
-    private func removeRecord(id: String) {
+    private func removeRecord(id: String, skipOwnerCleanup: Bool = false) {
         guard let existing = records.removeValue(forKey: id) else { return }
+        if !skipOwnerCleanup, let ownerId = existing.ownerDocumentId {
+            recordIdsByOwnerDocument[ownerId]?.remove(id)
+            if recordIdsByOwnerDocument[ownerId]?.isEmpty == true {
+                recordIdsByOwnerDocument.removeValue(forKey: ownerId)
+            }
+        }
         for token in existing.tokens {
             invertedIndex[token]?.remove(id)
             if invertedIndex[token]?.isEmpty == true {
@@ -395,23 +428,29 @@ public actor SearchIndexActor {
         }
     }
 
-    /// Uses inverted token prefix intersection so queries avoid scanning unrelated documents.
+    /// Uses inverted token intersection (longest/most-selective terms first, prefix-only for 1-char terms,
+    /// single substring test without redundant `hasPrefix || contains`).
     private func candidateRecordIDs(for foldedQuery: String) -> Set<String> {
-        let terms = tokenize(foldedQuery)
+        let terms = tokenize(foldedQuery).sorted { $0.utf8.count > $1.utf8.count }
         guard !terms.isEmpty else { return Set(records.keys) }
 
         var intersection: Set<String>?
         for term in terms {
             var termMatches = Set<String>()
-            for (indexedToken, ids) in invertedIndex where indexedToken.hasPrefix(term) || indexedToken.contains(term) {
-                termMatches.formUnion(ids)
+            let singleChar = term.utf8.count <= 1
+            for (indexedToken, ids) in invertedIndex {
+                if singleChar ? indexedToken.hasPrefix(term) : indexedToken.contains(term) {
+                    if let current = intersection {
+                        for id in ids where current.contains(id) {
+                            termMatches.insert(id)
+                        }
+                    } else {
+                        termMatches.formUnion(ids)
+                    }
+                }
             }
-            if let current = intersection {
-                intersection = current.intersection(termMatches)
-            } else {
-                intersection = termMatches
-            }
-            if intersection?.isEmpty == true { return [] }
+            intersection = termMatches
+            if termMatches.isEmpty { return [] }
         }
         return intersection ?? []
     }
@@ -461,7 +500,7 @@ public actor SearchIndexActor {
 
     private func scoreMatch(_ rec: IndexedRecord, fullQuery: String, terms: [String], tier: SearchMaxDepth) -> Int? {
         guard terms.allSatisfy({ rec.foldedSearchText.contains($0) }) else { return nil }
-        let foldedTitle = fold(rec.title)
+        let foldedTitle = rec.foldedTitle
         var score = 20
         if foldedTitle == fullQuery { score += 120 }
         else if foldedTitle.hasPrefix(fullQuery) { score += 80 }
@@ -496,10 +535,12 @@ public actor SearchIndexActor {
             let searchRaw = "\(habit.displayTitle) \(habit.allSearchableText) habit routine daily"
             let folded = fold(searchRaw)
             let subtitle = todayContent.isEmpty ? "Daily Habit" : String(todayContent.replacingOccurrences(of: "\n", with: " · ").prefix(100))
+            let habitTitle = habit.displayTitle
             result.append(IndexedRecord(
                 id: "habit:\(doc.id)",
                 kind: .habit(habitDocumentId: doc.id),
-                title: habit.displayTitle,
+                title: habitTitle,
+                foldedTitle: fold(habitTitle),
                 subtitle: subtitle,
                 foldedSearchText: folded,
                 tokens: Set(tokenize(folded)),
@@ -531,7 +572,8 @@ public actor SearchIndexActor {
                 case .text: return "pin pinboard note thought"
                 }
             }()
-            let searchRaw = "\(pin.displayTitle) \(pin.text) \(tags.joined(separator: " ")) \(tagPrefix) \(ocrText) \(linkTitle) \(linkSummary) \(linkSite) \(linkAuthor) \(linkQuoted) \(linkMetrics) \(linkDomain) \(linkURL) \(kindKeywords)"
+            let pinTitle = pin.displayTitle
+            let searchRaw = "\(pinTitle) \(pin.text) \(tags.joined(separator: " ")) \(tagPrefix) \(ocrText) \(linkTitle) \(linkSummary) \(linkSite) \(linkAuthor) \(linkQuoted) \(linkMetrics) \(linkDomain) \(linkURL) \(kindKeywords)"
             let folded = fold(searchRaw)
             let snippet = !ocrText.isEmpty
                 ? String(ocrText.prefix(90))
@@ -540,7 +582,8 @@ public actor SearchIndexActor {
             result.append(IndexedRecord(
                 id: "pin:\(doc.id)",
                 kind: .pin(pinDocumentId: doc.id),
-                title: pin.displayTitle,
+                title: pinTitle,
+                foldedTitle: fold(pinTitle),
                 subtitle: subtitleParts.isEmpty ? "Pinboard" : subtitleParts.joined(separator: " · "),
                 foldedSearchText: folded,
                 tokens: Set(tokenize(folded)),
@@ -554,6 +597,7 @@ public actor SearchIndexActor {
         }
 
         let docTitle = doc.displayTitle
+        let foldedDocTitle = fold(docTitle)
         let docTags = Set(doc.tags)
 
         if !doc.isHiddenTaskDocument {
@@ -569,6 +613,7 @@ public actor SearchIndexActor {
                 id: "doc:\(doc.id)",
                 kind: .document(documentId: doc.id),
                 title: docTitle,
+                foldedTitle: foldedDocTitle,
                 subtitle: displaySub,
                 foldedSearchText: docText,
                 tokens: Set(tokenize(docText)),
@@ -616,10 +661,12 @@ public actor SearchIndexActor {
                     else { subParts.append(taskMeta?.isInbox == true ? "Inbox" : docTitle) }
                     if !deadlineStr.isEmpty { subParts.append(deadlineStr) }
                     else { subParts.append(dateStr) }
+                    let taskTitle = b.content.isEmpty ? "Untitled Task" : b.content
                     result.append(IndexedRecord(
                         id: "task:\(b.id)",
                         kind: .task(documentId: doc.id, blockId: b.id),
-                        title: b.content.isEmpty ? "Untitled Task" : b.content,
+                        title: taskTitle,
+                        foldedTitle: fold(taskTitle),
                         subtitle: subParts.joined(separator: " · "),
                         foldedSearchText: folded,
                         tokens: Set(tokenize(folded)),
@@ -660,6 +707,7 @@ public actor SearchIndexActor {
                             id: "blk:\(b.id)",
                             kind: .block(documentId: doc.id, blockId: b.id),
                             title: displayTitle,
+                            foldedTitle: fold(displayTitle),
                             subtitle: docTitle,
                             foldedSearchText: folded,
                             tokens: Set(tokenize(folded)),
@@ -684,6 +732,7 @@ public actor SearchIndexActor {
             id: "folder:\(folder.id)",
             kind: .folder(folderId: folder.id),
             title: folder.name,
+            foldedTitle: folded,
             subtitle: "Folder",
             foldedSearchText: folded,
             tokens: Set(tokenize(folded)),
@@ -697,10 +746,12 @@ public actor SearchIndexActor {
 
     private func makeTagRecord(_ tag: TagItem) -> IndexedRecord {
         let folded = fold(tag.name)
+        let title = "#\(tag.name)"
         return IndexedRecord(
             id: "tag:\(tag.id)",
             kind: .tag(name: tag.name),
-            title: "#\(tag.name)",
+            title: title,
+            foldedTitle: fold(title),
             subtitle: tag.isPinned ? "Pinned Tag" : "Tag",
             foldedSearchText: folded,
             tokens: Set(tokenize(folded)),
@@ -718,6 +769,7 @@ public actor SearchIndexActor {
             id: "conn:\(conn.id)",
             kind: .connection(connectionId: conn.id),
             title: conn.name,
+            foldedTitle: fold(conn.name),
             subtitle: "\(conn.kind.rawValue) · \(conn.documentScope.rawValue)",
             foldedSearchText: folded,
             tokens: Set(tokenize(folded)),
@@ -735,6 +787,7 @@ public actor SearchIndexActor {
             id: "shared:\(item.id)",
             kind: .sharedDocument(sharedId: item.id),
             title: item.title,
+            foldedTitle: fold(item.title),
             subtitle: "Shared by \(item.sharedByName)",
             foldedSearchText: folded,
             tokens: Set(tokenize(folded)),
@@ -764,6 +817,7 @@ public actor SearchIndexActor {
                 id: "settings:\(spec.id)",
                 kind: .settingsSection(sectionId: spec.id),
                 title: spec.id,
+                foldedTitle: fold(spec.id),
                 subtitle: spec.subtitle,
                 foldedSearchText: folded,
                 tokens: Set(tokenize(folded)),

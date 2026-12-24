@@ -55,6 +55,7 @@ struct CrazyBubbleGlassShellOverlay: View {
             let rgba = accentRGBA
             let effectiveOptical = reduceMotion ? opticalPower * 0.42 : opticalPower
             let effectiveCaustic = reduceMotion ? causticProgress * 0.50 : causticProgress
+            let shaderActive = effectiveOptical > 0.004 || frostProgress > 0.004 || effectiveCaustic > 0.004
 
             Color.clear
                 .frame(width: canvasW, height: canvasH)
@@ -69,7 +70,8 @@ struct CrazyBubbleGlassShellOverlay: View {
                         .float2(Float(causticDirection.x), Float(causticDirection.y)),
                         .float4(rgba.0, rgba.1, rgba.2, rgba.3),
                         .float(isDark ? 1.0 : 0.0)
-                    )
+                    ),
+                    isEnabled: shaderActive
                 )
                 .allowsHitTesting(false)
         }
@@ -167,19 +169,23 @@ struct CrazyBubbleSettledMaterialFill: View {
     let reduceTransparency: Bool
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        if reduceTransparency {
-            shape
-                .fill(isDark ? Color(uiColor: .secondarySystemBackground) : Color(uiColor: .systemBackground))
-                .opacity(max(0.92, opacity))
-        } else if isDark {
-            shape
-                .fill(.ultraThinMaterial)
-                .opacity(opacity)
+        if opacity <= 0.002 && !reduceTransparency {
+            EmptyView()
         } else {
-            shape
-                .fill(.thinMaterial)
-                .opacity(opacity)
+            let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            if reduceTransparency {
+                shape
+                    .fill(isDark ? Color(uiColor: .secondarySystemBackground) : Color(uiColor: .systemBackground))
+                    .opacity(max(0.92, opacity))
+            } else if isDark {
+                shape
+                    .fill(.ultraThinMaterial)
+                    .opacity(opacity)
+            } else {
+                shape
+                    .fill(.thinMaterial)
+                    .opacity(opacity)
+            }
         }
     }
 }

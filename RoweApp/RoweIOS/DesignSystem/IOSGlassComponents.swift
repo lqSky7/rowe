@@ -1,4 +1,5 @@
 import EventKit
+import ImageIO
 import SwiftUI
 import UIKit
 import RoweCore
@@ -339,40 +340,86 @@ func iosSettingsAvatarToolbarItem(
     #endif
 }
 
-/// In-memory cache for bundled JPEG wallpapers so iOS carousels and grids scroll at 120fps ProMotion.
-@MainActor
-private enum IOSWallpaperCache {
-    static let cache: NSCache<NSString, UIImage> = {
-        let c = NSCache<NSString, UIImage>()
+/// Bounded, downsampled, off-main-thread cache for bundled JPEG wallpapers so iOS carousels
+/// and grids scroll at 120Hz ProMotion without synchronous UIImage decode hitches or RAM spikes.
+private final class IOSWallpaperCache: @unchecked Sendable {
+    static let shared = IOSWallpaperCache()
+
+    private let cache: NSCache<NSString, CGImage> = {
+        let c = NSCache<NSString, CGImage>()
         c.countLimit = 20
+        c.totalCostLimit = 24 * 1024 * 1024
         return c
     }()
 
-    static func image(named name: String) -> UIImage? {
-        if let cached = cache.object(forKey: name as NSString) {
-            return cached
+    private let urlLock = NSLock()
+    private var urlCache: [String: URL?] = [:]
+
+    func url(named name: String) -> URL? {
+        urlLock.lock()
+        defer { urlLock.unlock() }
+        if let hit = urlCache[name] { return hit }
+        let found = Bundle.main.url(forResource: name, withExtension: "jpg", subdirectory: "Wallpapers")
+            ?? Bundle.main.url(forResource: name, withExtension: "jpg")
+        urlCache[name] = found
+        return found
+    }
+
+    func cachedImage(named name: String) -> CGImage? {
+        cache.object(forKey: name as NSString)
+    }
+
+    func decodeIfNeeded(named name: String, maxPixel: Int = 1100) async -> CGImage? {
+        if let hit = cachedImage(named: name) { return hit }
+        guard let url = url(named: name) else { return nil }
+        let decoded = await Task.detached(priority: .userInitiated) { () -> CGImage? in
+            guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else {
+                return nil
+            }
+            let opts: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: true,
+                kCGImageSourceThumbnailMaxPixelSize: maxPixel
+            ]
+            return CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary)
+        }.value
+        if let decoded {
+            cache.setObject(decoded, forKey: name as NSString, cost: max(1024, decoded.bytesPerRow * decoded.height))
         }
-        guard let url = Bundle.main.url(forResource: name, withExtension: "jpg", subdirectory: "Wallpapers")
-                ?? Bundle.main.url(forResource: name, withExtension: "jpg"),
-              let img = UIImage(contentsOfFile: url.path) else {
-            return nil
-        }
-        cache.setObject(img, forKey: name as NSString)
-        return img
+        return decoded
     }
 }
 
 struct IOSCoverArtwork: View {
     let artworkName: String
+    @State private var loadedCG: CGImage?
 
     var body: some View {
-        if let wallpaper = IOSWallpaperCache.image(named: artworkName) {
+        let hasBundledWallpaper = IOSWallpaperCache.shared.url(named: artworkName) != nil
+        if hasBundledWallpaper {
+            let resolved = loadedCG ?? IOSWallpaperCache.shared.cachedImage(named: artworkName)
             GeometryReader { geo in
-                Image(uiImage: wallpaper)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-                    .frame(width: geo.size.width, height: geo.size.height)
-                    .clipped()
+                if let cg = resolved {
+                    Image(decorative: cg, scale: 1.0, orientation: .up)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .clipped()
+                } else {
+                    LinearGradient(
+                        colors: fallbackColors(for: artworkName),
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                }
+            }
+            .task(id: artworkName) {
+                if let cached = IOSWallpaperCache.shared.cachedImage(named: artworkName) {
+                    loadedCG = cached
+                } else {
+                    loadedCG = await IOSWallpaperCache.shared.decodeIfNeeded(named: artworkName)
+                }
             }
         } else {
             LinearGradient(

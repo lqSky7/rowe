@@ -1113,6 +1113,8 @@ struct IOSCrazyHomeSectionsStackView: View {
         let items = sections
         let positions = DocumentStackPositions(items, focused: focusedSectionId, secondary: initialFocusedSectionId,
                                                zoomed: activeZoomId, defaultIndex: 0, id: { $0.id })
+        // Pre-group folder documents in a single O(N) pass instead of scanning `allDocs` twice per folder card.
+        let docsByFolder: [String: [RoweDocument]] = Dictionary(grouping: allDocs.filter { $0.folderId != nil }, by: { $0.folderId! })
         GeometryReader { outerGeo in
             let viewportHeight = max(1, outerGeo.size.height)
             let topSafe = outerGeo.safeAreaInsets.top
@@ -1136,6 +1138,7 @@ struct IOSCrazyHomeSectionsStackView: View {
                                     viewportHeight: viewportHeight,
                                     isZoomTarget: isZoomTarget,
                                     zoomDirection: zoomDir,
+                                    docsByFolder: docsByFolder,
                                     scrollProxy: proxy
                                 )
                                 .id(item.id)
@@ -1233,12 +1236,12 @@ struct IOSCrazyHomeSectionsStackView: View {
         }
     }
 
-    private func docsForSection(_ item: CrazyHomeSectionItem) -> [RoweDocument] {
+    private func docsForSection(_ item: CrazyHomeSectionItem, docsByFolder: [String: [RoweDocument]]) -> [RoweDocument] {
         switch item {
         case .allDocs:
             return allDocs
         case .folder(let folder):
-            return allDocs.filter { $0.folderId == folder.id }
+            return docsByFolder[folder.id] ?? []
         case .trash:
             return trashedDocs
         case .connections, .shared:
@@ -1246,10 +1249,10 @@ struct IOSCrazyHomeSectionsStackView: View {
         }
     }
 
-    private func countForSection(_ item: CrazyHomeSectionItem) -> Int {
+    private func countForSection(_ item: CrazyHomeSectionItem, docsByFolder: [String: [RoweDocument]]) -> Int {
         switch item {
         case .allDocs: return allDocs.count
-        case .folder(let folder): return allDocs.filter { $0.folderId == folder.id }.count
+        case .folder(let folder): return docsByFolder[folder.id]?.count ?? 0
         case .connections: return store.connections.count
         case .shared: return store.sharedDocuments.count
         case .trash: return trashedDocs.count
@@ -1286,6 +1289,7 @@ struct IOSCrazyHomeSectionsStackView: View {
         viewportHeight: CGFloat,
         isZoomTarget: Bool,
         zoomDirection: CGFloat,
+        docsByFolder: [String: [RoweDocument]],
         scrollProxy: ScrollViewProxy
     ) -> some View {
         let edgeMotionReduced = reduceMotion
@@ -1294,8 +1298,8 @@ struct IOSCrazyHomeSectionsStackView: View {
         let cardHeight = baseHeight(for: tier)
         let cardRadius: CGFloat = tier == .pill ? 26 : 30
         let auraHex = ambientHex(for: item)
-        let previewDocs = Array(docsForSection(item).prefix(3))
-        let count = countForSection(item)
+        let previewDocs = Array(docsForSection(item, docsByFolder: docsByFolder).prefix(3))
+        let count = countForSection(item, docsByFolder: docsByFolder)
         let spreadInset = (1.0 - min(1.0, max(0.0, accordionSpread))) * CrazyAccordionPinchPhysics.maxNarrowInset
         let otherInset = isOtherDuringZoom ? zoom * 56.0 : 0
         let totalInset = min(110, spreadInset + otherInset)

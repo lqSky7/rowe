@@ -15,6 +15,7 @@ public struct WorkspaceSnapshot: Codable, Sendable {
     public var authSession: AuthSession?
     public var serverURL: String?
     public var lastSyncServerTimeMs: Int64
+    public var lastPullETag: String?
     public var lastServerUpdatedAtByDoc: [String: Date]
     public var lastServerVersionByDoc: [String: Int64]
     public var dirtyDocumentIds: [String]
@@ -39,6 +40,7 @@ public struct WorkspaceSnapshot: Codable, Sendable {
         authSession: AuthSession? = nil,
         serverURL: String? = nil,
         lastSyncServerTimeMs: Int64 = 0,
+        lastPullETag: String? = nil,
         lastServerUpdatedAtByDoc: [String: Date] = [:],
         lastServerVersionByDoc: [String: Int64] = [:],
         dirtyDocumentIds: [String] = [],
@@ -62,6 +64,7 @@ public struct WorkspaceSnapshot: Codable, Sendable {
         self.authSession = authSession
         self.serverURL = serverURL
         self.lastSyncServerTimeMs = lastSyncServerTimeMs
+        self.lastPullETag = lastPullETag
         self.lastServerUpdatedAtByDoc = lastServerUpdatedAtByDoc
         self.lastServerVersionByDoc = lastServerVersionByDoc
         self.dirtyDocumentIds = dirtyDocumentIds
@@ -75,7 +78,7 @@ public struct WorkspaceSnapshot: Codable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case navigationRevision, schemaVersion, space, folders, tags, sidebarSections, documents, sharedDocuments, connections, settings
-        case vaultEnvelope, authSession, serverURL, lastSyncServerTimeMs, lastServerUpdatedAtByDoc, lastServerVersionByDoc, dirtyDocumentIds, pendingRemoteDeleteIds, focusBehavior
+        case vaultEnvelope, authSession, serverURL, lastSyncServerTimeMs, lastPullETag, lastServerUpdatedAtByDoc, lastServerVersionByDoc, dirtyDocumentIds, pendingRemoteDeleteIds, focusBehavior
         case achievementLedgers, savedTabs, savedActiveTabId, savedLeftSidebarVisible
     }
 
@@ -95,6 +98,7 @@ public struct WorkspaceSnapshot: Codable, Sendable {
         authSession = try c.decodeIfPresent(AuthSession.self, forKey: .authSession)
         serverURL = try c.decodeIfPresent(String.self, forKey: .serverURL)
         lastSyncServerTimeMs = try c.decodeIfPresent(Int64.self, forKey: .lastSyncServerTimeMs) ?? 0
+        lastPullETag = try c.decodeIfPresent(String.self, forKey: .lastPullETag)
         lastServerUpdatedAtByDoc = try c.decodeIfPresent([String: Date].self, forKey: .lastServerUpdatedAtByDoc) ?? [:]
         lastServerVersionByDoc = try c.decodeIfPresent([String: Int64].self, forKey: .lastServerVersionByDoc) ?? [:]
         dirtyDocumentIds = try c.decodeIfPresent([String].self, forKey: .dirtyDocumentIds) ?? []
@@ -186,6 +190,11 @@ public actor RoweDatabaseActor {
         try? FileManager.default.createDirectory(at: baseDir, withIntermediateDirectories: true)
         self.fileURL = baseDir.appendingPathComponent("workspace.json")
 
+        self.encoder = Self.makeFastJSONEncoder(sortedKeys: true)
+        self.decoder = Self.makeFastJSONDecoder()
+    }
+
+    internal static func makeFastJSONEncoder(sortedKeys: Bool = false) -> JSONEncoder {
         nonisolated(unsafe) let encFmt = ISO8601DateFormatter()
         encFmt.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
 
@@ -198,35 +207,102 @@ public actor RoweDatabaseActor {
                 try container.encode(encFmt.string(from: date))
             }
         }
-        enc.outputFormatting = [.sortedKeys]
-        self.encoder = enc
+        if sortedKeys {
+            enc.outputFormatting = [.sortedKeys]
+        }
+        return enc
+    }
 
+    internal static func makeFastJSONDecoder() -> JSONDecoder {
         nonisolated(unsafe) let decWithFrac = ISO8601DateFormatter()
         decWithFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         nonisolated(unsafe) let decPlain = ISO8601DateFormatter()
         decPlain.formatOptions = [.withInternetDateTime]
 
-        let canonical = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
         let dec = JSONDecoder()
         dec.dateDecodingStrategy = .custom { decoder in
             let container = try decoder.singleValueContainer()
             let str = try container.decode(String.self)
-            // Hot path for our encoder's UTC millisecond representation. Keep
-            // Foundation's legacy parser for older offsets and variable precision.
-            if str.utf8.count == 24, str.hasSuffix("Z"), let d = try? canonical.parse(str) {
-                // Match the legacy formatter's Unix millisecond conversion exactly.
-                return Date(timeIntervalSince1970: (d.timeIntervalSince1970 * 1000).rounded() / 1000)
+            if let d = Self.fastParseISO8601UTC(str) {
+                return d
             }
             if let d = decWithFrac.date(from: str) { return d }
             if let d = decPlain.date(from: str) { return d }
             throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid ISO8601 date: \(str)")
         }
-        self.decoder = dec
+        return dec
+    }
+
+    /// Pure-integer UTC ISO8601 parser (`YYYY-MM-DDTHH:MM:SSZ` and `YYYY-MM-DDTHH:MM:SS.f..Z`)
+    /// matching `ISO8601DateFormatter` millisecond rounding without ICU/ObjC overhead.
+    internal static func fastParseISO8601UTC(_ str: String) -> Date? {
+        let utf8 = str.utf8
+        let len = utf8.count
+        guard len >= 20, len <= 30 else { return nil }
+        return str.utf8.withContiguousStorageIfAvailable { buf -> Date? in
+            @inline(__always) func digit(_ i: Int) -> Int? {
+                let b = buf[i]
+                guard b >= 48 && b <= 57 else { return nil }
+                return Int(b - 48)
+            }
+            guard buf[4] == 45, buf[7] == 45, (buf[10] == 84 || buf[10] == 116),
+                  buf[13] == 58, buf[16] == 58, buf[len - 1] == 90 else {
+                return nil
+            }
+            guard let y0 = digit(0), let y1 = digit(1), let y2 = digit(2), let y3 = digit(3),
+                  let mo0 = digit(5), let mo1 = digit(6),
+                  let d0 = digit(8), let d1 = digit(9),
+                  let h0 = digit(11), let h1 = digit(12),
+                  let mi0 = digit(14), let mi1 = digit(15),
+                  let s0 = digit(17), let s1 = digit(18) else {
+                return nil
+            }
+            let year = y0 * 1000 + y1 * 100 + y2 * 10 + y3
+            let month = mo0 * 10 + mo1
+            let day = d0 * 10 + d1
+            let hour = h0 * 10 + h1
+            let minute = mi0 * 10 + mi1
+            let second = s0 * 10 + s1
+            guard month >= 1 && month <= 12,
+                  day >= 1 && day <= 31,
+                  hour <= 23, minute <= 59, second <= 59 else {
+                return nil
+            }
+
+            var fracSeconds: Double = 0
+            if len > 20 {
+                guard buf[19] == 46 else { return nil } // '.'
+                let fracLen = len - 21
+                guard fracLen >= 1 && fracLen <= 9 else { return nil }
+                var fracVal: Int64 = 0
+                var scale: Double = 1.0
+                for i in 20..<(len - 1) {
+                    guard let dg = digit(i) else { return nil }
+                    fracVal = fracVal * 10 + Int64(dg)
+                    scale *= 10.0
+                }
+                fracSeconds = Double(fracVal) / scale
+            }
+
+            // Howard Hinnant days-from-civil algorithm
+            let y = Int64(year) - (month <= 2 ? 1 : 0)
+            let era = (y >= 0 ? y : y - 399) / 400
+            let yoe = y - era * 400
+            let mAdj = Int64(month + (month > 2 ? -3 : 9))
+            let doy = (153 * mAdj + 2) / 5 + Int64(day) - 1
+            let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+            let days = era * 146_097 + doe - 719_468
+            let wholeSeconds = days * 86_400 + Int64(hour * 3600 + minute * 60 + second)
+            let totalSeconds = Double(wholeSeconds) + fracSeconds
+            // Match legacy ISO8601DateFormatter millisecond precision cleanly.
+            let roundedMs = (totalSeconds * 1000.0).rounded() / 1000.0
+            return Date(timeIntervalSince1970: roundedMs)
+        } ?? nil
     }
 
     /// Exact UTC millisecond formatter (`YYYY-MM-DDTHH:MM:SS.sssZ`) matching
     /// `ISO8601DateFormatter` rounding without ICU/ObjC formatter overhead.
-    private static func fastFormatISO8601UTC(_ date: Date) -> String? {
+    internal static func fastFormatISO8601UTC(_ date: Date) -> String? {
         let ti = date.timeIntervalSince1970
         guard ti.isFinite else { return nil }
         let scaled = (ti * 1000.0).rounded()

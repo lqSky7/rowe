@@ -46,7 +46,7 @@ public struct DistortionWave<Content: View, Revealed: View>: View {
 
     @State private var progress: Double
     @State private var run = 0
-    @State private var warming = true
+    @State private var warming = !DistortionWaveWarmupFlag.hasWarmedUp
     /// The touch the current wave leans with. Taken only when a wave starts from
     /// rest: changing it mid-wave would make everything on screen jump.
     @State private var heldFocus: CGPoint?
@@ -201,29 +201,34 @@ public struct DistortionWave<Content: View, Revealed: View>: View {
         return .timingCurve(easing.x1, easing.y1, easing.x2, easing.y2, duration: style.duration / style.returnSpeed)
     }
 
-    /// The first draw of a wave compiles its shaders and rasterises text no one
-    /// has seen yet — a third of a second, which would otherwise land on the
-    /// first frames of the first wave. So it is drawn once, out of sight, behind
-    /// the real stage, as the view appears.
+    /// Compile the Metal shader pipeline once per process on a tiny 64×64 stage instead of
+    /// duplicating two full-screen 3-blur WaveStages (12 full-screen textures) on every presentation.
     private var warmUp: some View {
         WaveStage(
             progress: (style.anticipation + 0.2) / style.duration,
-            source: source,
+            source: CGRect(x: 16, y: 16, width: 32, height: 32),
             focus: nil,
             style: style,
             light: lightNow,
             plain: false,
-            content: content,
-            revealed: revealed
+            content: Color.clear.frame(width: 64, height: 64),
+            revealed: Color.clear.frame(width: 64, height: 64)
         )
+        .frame(width: 64, height: 64)
         .opacity(0.01)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
         .task {
-            try? await Task.sleep(for: .milliseconds(150))
+            try? await Task.sleep(for: .milliseconds(120))
+            DistortionWaveWarmupFlag.hasWarmedUp = true
             warming = false
         }
     }
+}
+
+@MainActor
+private enum DistortionWaveWarmupFlag {
+    static var hasWarmedUp = false
 }
 
 /// The transition at one progress. Animating `progress` re-renders it every

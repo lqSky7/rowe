@@ -436,11 +436,6 @@ struct CalendarTasksView: View {
                 .fill(isToday ? Color(nsColor: .controlBackgroundColor) : Color.clear)
                 .shadow(color: isToday ? .black.opacity(0.07) : .clear, radius: 18, y: 6)
         )
-        .onGeometryChange(for: CGRect.self) { proxy in
-            proxy.frame(in: .named("macWindowSpace"))
-        } action: { frame in
-            flightCoordinator?.reportDaySectionFrame(frame, for: day)
-        }
     }
 
     private func commitTaskDrop(_ items: [RoweCalendarDrag], before target: String?, on day: Date) -> Bool {

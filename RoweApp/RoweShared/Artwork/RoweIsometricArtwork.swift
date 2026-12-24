@@ -324,6 +324,7 @@ public struct RoweIsometricArtwork: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.roweReduceAnimations) private var appReduceAnimations
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.roweArtworkSuspended) private var artworkSuspended
     @State private var appeared = false
@@ -349,13 +350,27 @@ public struct RoweIsometricArtwork: View {
     }
 
     private var shouldPause: Bool {
-        isPaused || systemReduceMotion
+        isPaused || systemReduceMotion || appReduceAnimations
     }
 
     public var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: shouldPause || artworkSuspended || !appeared || scenePhase != .active)) { timeline in
-            let elapsed = shouldPause ? 0.85 : timeline.date.timeIntervalSinceReferenceDate
-            Canvas { ctx, sz in
+        Group {
+            if shouldPause || artworkSuspended || !appeared || scenePhase != .active {
+                isometricCanvas(elapsed: 0.85)
+            } else {
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+                    isometricCanvas(elapsed: timeline.date.timeIntervalSinceReferenceDate)
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .onAppear { appeared = true }
+        .onDisappear { appeared = false }
+        .accessibilityHidden(true)
+    }
+
+    private func isometricCanvas(elapsed: Double) -> some View {
+        Canvas { ctx, sz in
                 let dim = min(sz.width, sz.height)
                 let scale = dim / 100.0
                 let lineW = max(1.1, min(2.15, dim * 0.0175))
@@ -414,11 +429,6 @@ public struct RoweIsometricArtwork: View {
                     drawCraftMacImportScene(in: &ctx, iso: iso, t: elapsed, ink: ink, surface: surface, lw: lineW, thinW: thinW)
                 }
             }
-        }
-        .frame(width: size, height: size)
-        .onAppear { appeared = true }
-        .onDisappear { appeared = false }
-        .accessibilityHidden(true)
     }
 
     // MARK: - 1. Documents (Stacked isometric sheets + smoothly descending dashed '+' layer)
@@ -1388,6 +1398,7 @@ public struct RoweIsometricLoader: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.roweReduceAnimations) private var appReduceAnimations
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.roweArtworkSuspended) private var artworkSuspended
     @State private var appeared = false
@@ -1397,10 +1408,28 @@ public struct RoweIsometricLoader: View {
         self.tint = tint
     }
 
+    private var paused: Bool {
+        reduceMotion || appReduceAnimations || artworkSuspended || !appeared || scenePhase != .active
+    }
+
     public var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: reduceMotion || artworkSuspended || !appeared || scenePhase != .active)) { timeline in
-            let t = reduceMotion ? 0.35 : timeline.date.timeIntervalSinceReferenceDate
-            Canvas { ctx, sz in
+        Group {
+            if paused {
+                loaderCanvas(t: 0.35)
+            } else {
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+                    loaderCanvas(t: timeline.date.timeIntervalSinceReferenceDate)
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .onAppear { appeared = true }
+        .onDisappear { appeared = false }
+        .accessibilityLabel("Loading")
+    }
+
+    private func loaderCanvas(t: Double) -> some View {
+        Canvas { ctx, sz in
                 let dim = min(sz.width, sz.height)
                 let scale = dim / 100.0
                 let lw = dim <= 22 ? max(0.95, dim * 0.06) : max(1.15, dim * 0.07)
@@ -1421,11 +1450,6 @@ public struct RoweIsometricLoader: View {
                     ctx.stroke(plate, with: .color(ink), style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round))
                 }
             }
-        }
-        .frame(width: size, height: size)
-        .onAppear { appeared = true }
-        .onDisappear { appeared = false }
-        .accessibilityLabel("Loading")
     }
 }
 

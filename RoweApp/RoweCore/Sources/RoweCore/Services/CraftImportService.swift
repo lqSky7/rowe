@@ -343,7 +343,7 @@ public actor CraftImportService {
             let ext = url.pathExtension.lowercased()
             if ext == "zip" || ext == "textpack" {
                 #if os(macOS)
-                if let extracted = extractArchiveMacOS(at: url) {
+                if let extracted = await extractArchiveMacOS(at: url) {
                     tempDirsToCleanup.append(extracted)
                     expandedRoots.append(extracted)
                 }
@@ -423,17 +423,14 @@ public actor CraftImportService {
             return (results, tasks)
         }
 
-        var textBundleDirs: Set<URL> = []
+        var textBundleDirs: [URL] = []
         var candidateFiles: [URL] = []
         var sqliteFiles: [URL] = []
         var plainTextSearchJSONs: [URL] = []
 
-        for url in enumerateFiles(under: rootURL) {
-            if textBundleDirs.contains(where: { url.path.hasPrefix($0.path + "/") }) {
-                continue
-            }
+        for url in enumerateFiles(under: rootURL, skipTextBundleDescendants: true) {
             if url.pathExtension.lowercased() == "textbundle" {
-                textBundleDirs.insert(url)
+                textBundleDirs.append(url)
                 continue
             }
             let isRegular = (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) ?? false
@@ -1228,7 +1225,7 @@ public actor CraftImportService {
         )
     }
 
-    private nonisolated func enumerateFiles(under root: URL) -> [URL] {
+    private nonisolated func enumerateFiles(under root: URL, skipTextBundleDescendants: Bool = false) -> [URL] {
         var urls: [URL] = []
         let fm = FileManager.default
         let errorHandler: (URL, Error) -> Bool = { _, _ in true }
@@ -1240,6 +1237,9 @@ public actor CraftImportService {
         ) {
             for case let url as URL in enumerator {
                 urls.append(url)
+                if skipTextBundleDescendants && url.pathExtension.lowercased() == "textbundle" {
+                    enumerator.skipDescendants()
+                }
             }
         }
         return urls
@@ -1325,6 +1325,25 @@ public actor CraftImportService {
         }
     }
 
+    private static let dateFormatterLock = NSLock()
+    nonisolated(unsafe) private static let sharedISOFracFormatter: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+    nonisolated(unsafe) private static let sharedISOPlainFormatter: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f
+    }()
+    private static let sharedDayFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.dateFormat = "yyyy-MM-dd"
+        df.locale = Locale(identifier: "en_US_POSIX")
+        return df
+    }()
+    private static let inlineDateRegex = try? NSRegularExpression(pattern: #"\d{4}-\d{2}-\d{2}"#)
+
     private func parseAnyDate(_ value: Any?) -> Date? {
         if let intVal = value as? Int {
             return parseAnyDate(Double(intVal))
@@ -1341,31 +1360,36 @@ public actor CraftImportService {
             return Date(timeIntervalSince1970: ts)
         }
         guard let str = value as? String, !str.isEmpty else { return nil }
-        let iso = ISO8601DateFormatter()
-        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let d = iso.date(from: str) { return d }
-        iso.formatOptions = [.withInternetDateTime]
-        if let d = iso.date(from: str) { return d }
-        let df = DateFormatter()
-        df.dateFormat = "yyyy-MM-dd"
-        df.locale = Locale(identifier: "en_US_POSIX")
-        return df.date(from: str)
+        if let fast = RoweDatabaseActor.fastParseISO8601UTC(str) { return fast }
+        Self.dateFormatterLock.lock()
+        defer { Self.dateFormatterLock.unlock() }
+        if let d = Self.sharedISOFracFormatter.date(from: str) { return d }
+        if let d = Self.sharedISOPlainFormatter.date(from: str) { return d }
+        return Self.sharedDayFormatter.date(from: str)
     }
 
     private func detectDailyNoteKey(from text: String) -> String? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil else {
+        guard trimmed.utf8.count == 10 else { return nil }
+        let bytes = Array(trimmed.utf8)
+        guard bytes[4] == 45, bytes[7] == 45,
+              bytes[0] >= 48 && bytes[0] <= 57, bytes[1] >= 48 && bytes[1] <= 57,
+              bytes[2] >= 48 && bytes[2] <= 57, bytes[3] >= 48 && bytes[3] <= 57,
+              bytes[5] >= 48 && bytes[5] <= 57, bytes[6] >= 48 && bytes[6] <= 57,
+              bytes[8] >= 48 && bytes[8] <= 57, bytes[9] >= 48 && bytes[9] <= 57 else {
             return nil
         }
         return trimmed
     }
 
     private func extractInlineDate(from text: String) -> Date? {
-        guard let range = text.range(of: #"\d{4}-\d{2}-\d{2}"#, options: .regularExpression) else { return nil }
-        let df = DateFormatter()
-        df.dateFormat = "yyyy-MM-dd"
-        df.locale = Locale(identifier: "en_US_POSIX")
-        return df.date(from: String(text[range]))
+        guard let regex = Self.inlineDateRegex else { return nil }
+        let nsRange = NSRange(text.startIndex..<text.endIndex, in: text)
+        guard let match = regex.firstMatch(in: text, options: [], range: nsRange),
+              let range = Range(match.range, in: text) else { return nil }
+        Self.dateFormatterLock.lock()
+        defer { Self.dateFormatterLock.unlock() }
+        return Self.sharedDayFormatter.date(from: String(text[range]))
     }
 
     private func loadAndCompressImageBase64(relativePath: String, baseURL: URL, remainingBudget: inout Int) -> String? {
@@ -1373,27 +1397,26 @@ public actor CraftImportService {
         let decodedPath = relativePath.removingPercentEncoding ?? relativePath
         let candidate = baseURL.appendingPathComponent(decodedPath)
         guard FileManager.default.fileExists(atPath: candidate.path),
-              let data = try? Data(contentsOf: candidate) else {
+              let src = CGImageSourceCreateWithURL(candidate as CFURL, nil) else {
             return nil
         }
-        guard let src = CGImageSourceCreateWithData(data as CFData, nil),
-              let cgImage = CGImageSourceCreateImageAtIndex(src, 0, nil) else {
+        let thumbOpts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: false,
+            kCGImageSourceThumbnailMaxPixelSize: 1600
+        ]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(src, 0, thumbOpts as CFDictionary)
+                ?? CGImageSourceCreateImageAtIndex(src, 0, nil) else {
             return nil
         }
-        let maxDim: CGFloat = 1600
-        let w = CGFloat(cgImage.width)
-        let h = CGFloat(cgImage.height)
-        let scale = min(1.0, maxDim / max(w, h))
-        let targetW = max(1, Int(w * scale))
-        let targetH = max(1, Int(h * scale))
 
         let outData = NSMutableData()
         guard let dest = CGImageDestinationCreateWithData(outData, UTType.jpeg.identifier as CFString, 1, nil) else {
             return nil
         }
         let opts: [CFString: Any] = [
-            kCGImageDestinationLossyCompressionQuality: 0.78,
-            kCGImageDestinationImageMaxPixelSize: max(targetW, targetH)
+            kCGImageDestinationLossyCompressionQuality: 0.78
         ]
         CGImageDestinationAddImage(dest, cgImage, opts as CFDictionary)
         guard CGImageDestinationFinalize(dest) else { return nil }
@@ -1406,20 +1429,29 @@ public actor CraftImportService {
     }
 
     #if os(macOS)
-    private func extractArchiveMacOS(at archiveURL: URL) -> URL? {
+    private func extractArchiveMacOS(at archiveURL: URL) async -> URL? {
         let fm = FileManager.default
         let dest = fm.temporaryDirectory.appendingPathComponent("rowe-craft-zip-\(UUID().uuidString)", isDirectory: true)
         try? fm.createDirectory(at: dest, withIntermediateDirectories: true)
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
         proc.arguments = ["-xk", archiveURL.path, dest.path]
-        do {
-            try proc.run()
-            proc.waitUntilExit()
-            return proc.terminationStatus == 0 ? dest : nil
-        } catch {
-            try? fm.removeItem(at: dest)
-            return nil
+        return await withCheckedContinuation { continuation in
+            proc.terminationHandler = { process in
+                if process.terminationStatus == 0 {
+                    continuation.resume(returning: dest)
+                } else {
+                    try? FileManager.default.removeItem(at: dest)
+                    continuation.resume(returning: nil)
+                }
+            }
+            do {
+                try proc.run()
+            } catch {
+                proc.terminationHandler = nil
+                try? fm.removeItem(at: dest)
+                continuation.resume(returning: nil)
+            }
         }
     }
     #endif

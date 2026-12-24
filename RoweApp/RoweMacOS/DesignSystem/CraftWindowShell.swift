@@ -24,6 +24,7 @@ struct CraftWindowShell: View {
     @State private var taskFlightCoordinator = MacTaskFlightCoordinator()
     @State private var downsyncWaveCoordinator = MacDownsyncWaveCoordinator()
     @State private var showOnboarding: Bool
+    @State private var isAppActive: Bool = true
 
     init(store: WorkspaceStore) {
         self.store = store
@@ -119,7 +120,8 @@ struct CraftWindowShell: View {
                                 }
                             }
                         }
-                        .environment(\.roweArtworkSuspended, connected || showOnboarding)
+                        .environment(\.roweArtworkSuspended, connected || showOnboarding || !isAppActive)
+                        .environment(\.roweReduceAnimations, store.settings.reduceAnimations)
                         .allowsHitTesting(!connected)
                         .accessibilityHidden(connected)
 
@@ -128,7 +130,8 @@ struct CraftWindowShell: View {
                         ZStack {
                             if connected, let trip = docFlight.trip, let tile = docFlight.tile {
                                 mainContentRouter(for: .document(trip.document))
-                                    .environment(\.roweArtworkSuspended, showOnboarding)
+                                    .environment(\.roweArtworkSuspended, showOnboarding || !isAppActive)
+                                    .environment(\.roweReduceAnimations, store.settings.reduceAnimations)
                                     .id(trip.document)
                                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                                     .background(Color(nsColor: .controlBackgroundColor))
@@ -419,9 +422,11 @@ struct CraftWindowShell: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            isAppActive = true
             store.handleAppBecameActive()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            isAppActive = false
             store.flushPendingSyncImmediately()
         }
         .onDisappear {

@@ -12,6 +12,6 @@ env -i HOME="$HOME" PATH="/usr/bin:/bin:/usr/sbin:/sbin" \
     --filter 'PerformanceGateTests|WorkspaceRelaunchTests|ScalePerformance10kTasks1kDocsTests|EditorLayoutWorkTests|EditorPerfAndFocusTests|CloudSyncAndStatsPerformanceTests|MascotChoreographyTests|RoweBadgePodiumTests|DocumentStack' \
     2>&1 | tee "$log" || { echo "error: Rowe performance gate failed. See test failures above." >&2; exit 1; }
 # SwiftPM can succeed when the test filter no longer selects the benchmarks.
-for marker in 'Workspace load' 'Atomic save' 'editor viewport updates' 'SearchIndexActor rebuild' 'Gallery burst' 'UI contracts' 'Navigation bytes'; do
+for marker in 'Workspace load' 'Atomic save' 'editor viewport updates' 'SearchIndexActor rebuild' 'Gallery burst' 'Base64 probe 100x2MB' 'Formula pathological range' 'Search incremental 20x' 'Idle flush zero-write verified' 'UI contracts' 'Navigation bytes'; do
     grep -Fq "$marker" "$log" || { echo "error: Missing Rowe performance measurement $marker" >&2; exit 1; }
 done

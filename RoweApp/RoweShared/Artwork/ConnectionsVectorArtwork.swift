@@ -4,10 +4,12 @@ import RoweCore
 /// Pure monochrome isometric vector hero artwork for the Connections hub (macOS & iOS).
 public struct ConnectionsHeroArtwork: View {
     public var accentColor: Color
+    public var isPaused: Bool
     @Environment(\.colorScheme) private var colorScheme
 
-    public init(accentColor: Color = .primary) {
+    public init(accentColor: Color = .primary, isPaused: Bool = false) {
         self.accentColor = accentColor
+        self.isPaused = isPaused
     }
 
     public var body: some View {
@@ -19,7 +21,7 @@ public struct ConnectionsHeroArtwork: View {
                         .strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.75)
                 )
 
-            RoweIsometricArtwork(kind: .connections, size: 88)
+            RoweIsometricArtwork(kind: .connections, size: 88, isPaused: isPaused)
         }
     }
 }
@@ -29,12 +31,14 @@ public struct ConnectionKindVectorBadge: View {
     public let kind: ConnectionKind
     public var accentColor: Color
     public var size: CGFloat
+    public var isPaused: Bool
     @Environment(\.colorScheme) private var colorScheme
 
-    public init(kind: ConnectionKind, accentColor: Color = .primary, size: CGFloat = 42) {
+    public init(kind: ConnectionKind, accentColor: Color = .primary, size: CGFloat = 42, isPaused: Bool = true) {
         self.kind = kind
         self.accentColor = accentColor
         self.size = size
+        self.isPaused = isPaused
     }
 
     public var body: some View {
@@ -48,7 +52,8 @@ public struct ConnectionKindVectorBadge: View {
 
             RoweIsometricArtwork(
                 kind: kind == .mcp ? .mcpNode : .apiNode,
-                size: size * 0.92
+                size: size * 0.92,
+                isPaused: isPaused
             )
         }
         .frame(width: size, height: size)

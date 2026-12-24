@@ -479,16 +479,24 @@ public struct PinMetadata: Codable, Hashable, Sendable {
         return out
     }
 
-    /// Detects the first HTTP(S) URL inside freeform text.
+    private static let linkDetectorLock = NSLock()
+    private static let sharedLinkDetector: NSDataDetector? = try? NSDataDetector(
+        types: NSTextCheckingResult.CheckingType.link.rawValue
+    )
+
+    /// Detects the first HTTP(S) URL inside freeform text using a shared `NSDataDetector`.
     public static func extractFirstURL(from text: String) -> URL? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        if let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) {
-            let range = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
-            for match in detector.matches(in: trimmed, options: [], range: range) {
-                if let url = match.url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
-                    return url
-                }
+        guard !trimmed.isEmpty, let detector = sharedLinkDetector else { return nil }
+        // Fast skip: HTTP(S) URLs always contain a dot or "://".
+        guard trimmed.contains(".") || trimmed.contains("://") else { return nil }
+        let range = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
+        linkDetectorLock.lock()
+        let matches = detector.matches(in: trimmed, options: [], range: range)
+        linkDetectorLock.unlock()
+        for match in matches {
+            if let url = match.url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+                return url
             }
         }
         return nil

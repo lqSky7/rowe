@@ -438,10 +438,6 @@ public struct RoweVoiceBlockCard: View {
     private var isDark: Bool { colorScheme == .dark }
     private var isThisActive: Bool { playback.activeBlockId == blockId }
     private var isThisPlaying: Bool { isThisActive && playback.isPlaying }
-    private var progress: Double {
-        guard isThisActive, playback.duration > 0 else { return 0 }
-        return max(0, min(1, playback.currentTime / playback.duration))
-    }
 
     private var effectiveSamples: [Double] {
         if !waveformSamples.isEmpty { return waveformSamples.count <= 64 ? waveformSamples : (0..<64).map { waveformSamples[$0 * (waveformSamples.count - 1) / 63] } }
@@ -457,15 +453,6 @@ public struct RoweVoiceBlockCard: View {
     private func toggleClip() {
         guard let audioBase64, !audioBase64.isEmpty else { return }
         playback.togglePlayback(blockId: blockId, audioBase64: audioBase64, fallbackDuration: durationSeconds)
-    }
-
-    private var subtitleText: String {
-        if preparing { return "Preparing audio…" }
-        if playback.failedBlockId == blockId { return "Couldn’t play · Retry" }
-        if isThisActive {
-            return "\(RoweAudioPlaybackManager.formatDuration(playback.currentTime)) / \(RoweAudioPlaybackManager.formatDuration(playback.duration))"
-        }
-        return "AUDIO · \(RoweAudioPlaybackManager.formatDuration(durationSeconds))"
     }
 
     private var capsuleBaseColor: Color {
@@ -495,25 +482,18 @@ public struct RoweVoiceBlockCard: View {
                 .onTapGesture(perform: toggleClip)
                 .accessibilityHidden(true)
 
-            // Right-edge optical light-flare / warm sunbeam refraction
-            audioCardFlareBackdrop
+            // Isolated + GPU-rasterized flare backdrop so 8 Hz playhead ticks never re-run offscreen blurs.
+            RoweAudioCardFlareBackdrop(isDark: isDark)
+                .equatable()
                 .allowsHitTesting(false)
 
-            // Subtle bottom progress hairline when actively playing
+            // Isolated bottom progress hairline observes `playback.currentTime` without invalidating parent blur/layout.
             if isThisActive {
-                GeometryReader { geo in
-                    VStack {
-                        Spacer()
-                        ZStack(alignment: .leading) {
-                            Rectangle()
-                                .fill(primaryTextColor.opacity(0.08))
-                                .frame(height: 2.5)
-                            Rectangle()
-                                .fill(equalizerTint)
-                                .frame(width: max(0, geo.size.width * progress), height: 2.5)
-                        }
-                    }
-                }
+                RoweAudioProgressHairline(
+                    playback: playback,
+                    primaryTextColor: primaryTextColor,
+                    equalizerTint: equalizerTint
+                )
                 .allowsHitTesting(false)
             }
 
@@ -525,47 +505,33 @@ public struct RoweVoiceBlockCard: View {
                         .foregroundStyle(primaryTextColor)
                         .lineLimit(1)
 
-                    HStack(spacing: 6) {
-                        Text(subtitleText)
-                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                            .tracking(0.4)
-                            .foregroundStyle(secondaryTextColor)
-
-
-                    }
+                    RoweAudioSubtitleLabel(
+                        blockId: blockId,
+                        isActive: isThisActive,
+                        preparing: preparing,
+                        durationSeconds: durationSeconds,
+                        playback: playback,
+                        secondaryTextColor: secondaryTextColor
+                    )
                 }
                 .layoutPriority(1)
                 .contentShape(Rectangle())
                 .onTapGesture(perform: toggleClip)
 
                 #if os(macOS)
-                // Scrubbable hairline waveform fills the wider macOS document column cleanly
-                GeometryReader { geo in
-                    let bars = effectiveSamples
-                    HStack(alignment: .center, spacing: 2.5) {
-                        ForEach(Array(bars.enumerated()), id: \.offset) { idx, level in
-                            let frac = Double(idx) / Double(max(1, bars.count - 1))
-                            let isPlayed = frac <= progress && isThisActive
-                            Capsule()
-                                .fill(isPlayed ? equalizerTint : primaryTextColor.opacity(isDark ? 0.24 : 0.16))
-                                .frame(maxWidth: .infinity)
-                                .frame(height: max(4, CGFloat(level) * geo.size.height))
-                        }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .contentShape(Rectangle())
-                    .gesture(
-                        DragGesture(minimumDistance: 0)
-                            .onChanged { val in
-                                guard geo.size.width > 0 else { return }
-                                if !isThisActive, let b64 = audioBase64, !b64.isEmpty {
-                                    playback.togglePlayback(blockId: blockId, audioBase64: b64, fallbackDuration: durationSeconds)
-                                }
-                                let frac = Double(val.location.x / geo.size.width)
-                                playback.seek(blockId: blockId, fraction: frac)
-                            }
-                    )
-                }
+                // Single-Canvas scrubbable hairline waveform (1 view instead of 64 Capsule views)
+                // isolated so 8 Hz playback ticks only repaint the waveform canvas.
+                RoweAudioWaveformCanvas(
+                    blockId: blockId,
+                    isActive: isThisActive,
+                    isDark: isDark,
+                    bars: effectiveSamples,
+                    audioBase64: audioBase64,
+                    durationSeconds: durationSeconds,
+                    playback: playback,
+                    primaryTextColor: primaryTextColor,
+                    equalizerTint: equalizerTint
+                )
                 .frame(height: 26)
                 .padding(.horizontal, 6)
                 #else
@@ -630,10 +596,118 @@ public struct RoweVoiceBlockCard: View {
             }
         }
     }
+}
 
-    /// Signature right-side chromatic prism streak (dark mode) or warm champagne/sand light wash (light mode).
-    @ViewBuilder
-    private var audioCardFlareBackdrop: some View {
+private struct RoweAudioProgressHairline: View {
+    let playback: RoweAudioPlaybackManager
+    let primaryTextColor: Color
+    let equalizerTint: Color
+
+    private var progress: Double {
+        guard playback.duration > 0 else { return 0 }
+        return max(0, min(1, playback.currentTime / playback.duration))
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            VStack {
+                Spacer()
+                ZStack(alignment: .leading) {
+                    Rectangle()
+                        .fill(primaryTextColor.opacity(0.08))
+                        .frame(height: 2.5)
+                    Rectangle()
+                        .fill(equalizerTint)
+                        .frame(width: max(0, geo.size.width * progress), height: 2.5)
+                }
+            }
+        }
+    }
+}
+
+private struct RoweAudioSubtitleLabel: View {
+    let blockId: String
+    let isActive: Bool
+    let preparing: Bool
+    let durationSeconds: Double
+    let playback: RoweAudioPlaybackManager
+    let secondaryTextColor: Color
+
+    private var subtitleText: String {
+        if preparing { return "Preparing audio…" }
+        if playback.failedBlockId == blockId { return "Couldn’t play · Retry" }
+        if isActive {
+            return "\(RoweAudioPlaybackManager.formatDuration(playback.currentTime)) / \(RoweAudioPlaybackManager.formatDuration(playback.duration))"
+        }
+        return "AUDIO · \(RoweAudioPlaybackManager.formatDuration(durationSeconds))"
+    }
+
+    var body: some View {
+        Text(subtitleText)
+            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+            .tracking(0.4)
+            .foregroundStyle(secondaryTextColor)
+    }
+}
+
+#if os(macOS)
+private struct RoweAudioWaveformCanvas: View {
+    let blockId: String
+    let isActive: Bool
+    let isDark: Bool
+    let bars: [Double]
+    let audioBase64: String?
+    let durationSeconds: Double
+    let playback: RoweAudioPlaybackManager
+    let primaryTextColor: Color
+    let equalizerTint: Color
+
+    private var progress: Double {
+        guard isActive, playback.duration > 0 else { return 0 }
+        return max(0, min(1, playback.currentTime / playback.duration))
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let currentProgress = progress
+            Canvas { ctx, sz in
+                let count = bars.count
+                guard count > 0, sz.width > 0, sz.height > 0 else { return }
+                let spacing: CGFloat = 2.5
+                let barWidth = max(1.5, (sz.width - spacing * CGFloat(max(0, count - 1))) / CGFloat(count))
+                let unplayedColor = primaryTextColor.opacity(isDark ? 0.24 : 0.16)
+                for idx in 0..<count {
+                    let frac = Double(idx) / Double(max(1, count - 1))
+                    let h = max(4, CGFloat(bars[idx]) * sz.height)
+                    let x = CGFloat(idx) * (barWidth + spacing)
+                    let y = (sz.height - h) * 0.5
+                    let rect = CGRect(x: x, y: y, width: barWidth, height: h)
+                    let path = Path(roundedRect: rect, cornerRadius: barWidth * 0.5)
+                    let isPlayed = isActive && frac <= currentProgress
+                    ctx.fill(path, with: .color(isPlayed ? equalizerTint : unplayedColor))
+                }
+            }
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { val in
+                        guard geo.size.width > 0 else { return }
+                        if !isActive, let b64 = audioBase64, !b64.isEmpty {
+                            playback.togglePlayback(blockId: blockId, audioBase64: b64, fallbackDuration: durationSeconds)
+                        }
+                        let frac = Double(val.location.x / geo.size.width)
+                        playback.seek(blockId: blockId, fraction: frac)
+                    }
+            )
+        }
+    }
+}
+#endif
+
+private struct RoweAudioCardFlareBackdrop: View, Equatable {
+    let isDark: Bool
+
+    var body: some View {
         GeometryReader { geo in
             let w = geo.size.width
             let h = geo.size.height
@@ -701,6 +775,7 @@ public struct RoweVoiceBlockCard: View {
             }
             .frame(width: w, height: h)
         }
+        .drawingGroup()
     }
 }
 

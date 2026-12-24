@@ -61,14 +61,15 @@ struct AllTasksView: View {
                 return []
             }
         }()
-        let taskCountLabel = "\(filteredTasks.count.formatted(.number)) \(filteredTasks.count == 1 ? "task" : "tasks")"
+        let tasks = filteredTasks
+        let taskCountLabel = "\(tasks.count.formatted(.number)) \(tasks.count == 1 ? "task" : "tasks")"
         let headerSubtitle = visibleHabits.isEmpty
             ? taskCountLabel
             : "\(taskCountLabel) · \(visibleHabits.count.formatted(.number)) \(visibleHabits.count == 1 ? "habit" : "habits")"
 
         ZStack {
             Group {
-                if filteredTasks.isEmpty && visibleHabits.isEmpty {
+                if tasks.isEmpty && visibleHabits.isEmpty {
                     VStack(spacing: 0) {
                         HStack(spacing: 10) {
                             Button {
@@ -205,7 +206,7 @@ struct AllTasksView: View {
                                 }
                             }
 
-                            if !filteredTasks.isEmpty {
+                            if !tasks.isEmpty {
                                 VStack(alignment: .leading, spacing: 8) {
                                     if !visibleHabits.isEmpty {
                                         Text(scope.rawValue)
@@ -214,8 +215,8 @@ struct AllTasksView: View {
                                             .padding(.horizontal, 4)
                                     }
 
-                                    let visibleTasks = Array(filteredTasks.prefix(visibleTaskLimit))
-                                    let remainingTaskCount = max(0, filteredTasks.count - visibleTasks.count)
+                                    let visibleTasks = Array(tasks.prefix(visibleTaskLimit))
+                                    let remainingTaskCount = max(0, tasks.count - visibleTasks.count)
                                     LazyVStack(alignment: .leading, spacing: 0) {
                                         ForEach(Array(visibleTasks.enumerated()), id: \.element.id) { index, item in
                                             let state = item.block.task?.state ?? .pending

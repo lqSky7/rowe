@@ -20,6 +20,7 @@ struct AllDocsView: View {
     let isTrashMode: Bool
 
     @State private var searchText: String = ""
+    @State private var debouncedSearchText: String = ""
     @State private var isSearchExpanded: Bool = false
     @State private var dropTargetDocId: String?
     @State private var dropTargetAfter = false
@@ -104,8 +105,8 @@ struct AllDocsView: View {
         if let tagFilter {
             list = list.filter { $0.tags.contains(tagFilter) }
         }
-        if !searchText.trimmingCharacters(in: .whitespaces).isEmpty {
-            let q = searchText.lowercased()
+        if !debouncedSearchText.trimmingCharacters(in: .whitespaces).isEmpty {
+            let q = debouncedSearchText.lowercased()
             list = list.filter {
                 $0.displayTitle.lowercased().contains(q) || $0.previewSnippet.lowercased().contains(q)
             }
@@ -242,6 +243,16 @@ struct AllDocsView: View {
         }
         .onAppear { installKeyMonitor() }
         .onDisappear { removeKeyMonitor() }
+        .task(id: searchText) {
+            let trimmed = searchText.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty {
+                debouncedSearchText = ""
+            } else {
+                try? await Task.sleep(nanoseconds: 120_000_000)
+                guard !Task.isCancelled else { return }
+                debouncedSearchText = searchText
+            }
+        }
         .onChange(of: folderId) { _, _ in
             viewport.frames.removeAll(keepingCapacity: true)
             clearSelection()

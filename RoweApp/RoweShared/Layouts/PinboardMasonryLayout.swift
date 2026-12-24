@@ -11,16 +11,19 @@ public struct PinboardMasonryLayout: Layout {
         var cachedColumns: Int = 0
         var cachedSpacing: CGFloat = 0
         var cachedCount: Int = -1
+        var cachedFingerprint: Int = 0
         var frames: [CGRect] = []
         var totalHeight: CGFloat = 0
     }
 
     public var columns: Int
     public var spacing: CGFloat
+    public var layoutFingerprint: Int
 
-    public init(columns: Int = 2, spacing: CGFloat = 12) {
+    public init(columns: Int = 2, spacing: CGFloat = 12, layoutFingerprint: Int = 0) {
         self.columns = max(1, columns)
         self.spacing = spacing
+        self.layoutFingerprint = layoutFingerprint
     }
 
     public func makeCache(subviews: Subviews) -> MasonryCache {
@@ -28,7 +31,13 @@ public struct PinboardMasonryLayout: Layout {
     }
 
     public func updateCache(_ cache: inout MasonryCache, subviews: Subviews) {
-        cache.cachedWidth = -1
+        // Preserve cached frames during scroll/hover/chrome updates when layout inputs haven't changed.
+        if cache.cachedColumns != max(1, columns) ||
+           abs(cache.cachedSpacing - spacing) >= 0.1 ||
+           cache.cachedCount != subviews.count ||
+           cache.cachedFingerprint != layoutFingerprint {
+            cache.cachedWidth = -1
+        }
     }
 
     private func computeIfNeeded(totalWidth: CGFloat, subviews: Subviews, cache: inout MasonryCache) {
@@ -37,6 +46,7 @@ public struct PinboardMasonryLayout: Layout {
            cache.cachedColumns == colCount,
            abs(cache.cachedSpacing - spacing) < 0.1,
            cache.cachedCount == subviews.count,
+           cache.cachedFingerprint == layoutFingerprint,
            cache.frames.count == subviews.count {
             return
         }
@@ -65,6 +75,7 @@ public struct PinboardMasonryLayout: Layout {
         cache.cachedColumns = colCount
         cache.cachedSpacing = spacing
         cache.cachedCount = subviews.count
+        cache.cachedFingerprint = layoutFingerprint
         cache.frames = frames
         cache.totalHeight = colHeights.max() ?? 0
     }

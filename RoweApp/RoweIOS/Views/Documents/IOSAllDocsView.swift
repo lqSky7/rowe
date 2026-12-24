@@ -60,6 +60,7 @@ struct IOSAllDocsView: View {
     private var reduced: Bool { systemReduceMotion || store.settings.reduceAnimations }
 
     @State private var searchText: String
+    @State private var debouncedSearchText: String
     @State private var isSelecting: Bool = false
     @State private var selectedIds: Set<String> = []
     @State private var dropTargetDocId: String? = nil
@@ -89,6 +90,7 @@ struct IOSAllDocsView: View {
         self.initialSearchText = initialSearchText
         self.onOpenDoc = onOpenDoc
         self._searchText = State(initialValue: initialSearchText)
+        self._debouncedSearchText = State(initialValue: initialSearchText)
     }
 
     private var accentColor: Color {
@@ -128,7 +130,7 @@ struct IOSAllDocsView: View {
         if let folderId {
             list = list.filter { $0.folderId == folderId }
         }
-        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let q = debouncedSearchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if !q.isEmpty {
             list = list.filter {
                 $0.displayTitle.lowercased().contains(q)
@@ -199,6 +201,16 @@ struct IOSAllDocsView: View {
         }
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search")
+            .task(id: searchText) {
+                let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed.isEmpty {
+                    debouncedSearchText = ""
+                } else {
+                    try? await Task.sleep(nanoseconds: 120_000_000)
+                    guard !Task.isCancelled else { return }
+                    debouncedSearchText = searchText
+                }
+            }
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     if isSelecting && !docs.isEmpty {

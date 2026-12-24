@@ -7,12 +7,15 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"rowe-server/internal/model"
 )
 
 const maxGlobalDocCacheBytes = 64 << 20 // 64 MiB bounded write-through cache
+
+var errStopScan = errors.New("stop scan")
 
 type userWatermarkState struct {
 	maxUpdatedAtMs int64
@@ -33,6 +36,7 @@ type SQLiteStore struct {
 	wmMu            sync.RWMutex
 	watermarks      map[string]*userWatermarkState
 	totalCacheBytes int64
+	lastVacuumMs    atomic.Int64
 }
 
 func NewSQLiteStore(path string) (*SQLiteStore, error) {
@@ -81,6 +85,7 @@ func (s *SQLiteStore) migrate() error {
 			created_at INTEGER NOT NULL
 		);`,
 		`CREATE INDEX IF NOT EXISTS idx_refresh_user ON refresh_sessions(user_id);`,
+		`CREATE INDEX IF NOT EXISTS idx_refresh_expires ON refresh_sessions(expires_at);`,
 		`CREATE TABLE IF NOT EXISTS vault_keys (
 			user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
 			wrapped_key TEXT NOT NULL,
@@ -108,6 +113,8 @@ func (s *SQLiteStore) migrate() error {
 			PRIMARY KEY (user_id, id)
 		);`,
 		`CREATE INDEX IF NOT EXISTS idx_docs_user_updated ON documents(user_id, updated_at);`,
+		`CREATE INDEX IF NOT EXISTS idx_docs_user_folder ON documents(user_id, folder_id);`,
+		`CREATE INDEX IF NOT EXISTS idx_docs_deleted_at ON documents(deleted_at) WHERE deleted_at IS NOT NULL;`,
 		`CREATE TABLE IF NOT EXISTS document_payloads (
 			user_id TEXT NOT NULL,
 			id TEXT NOT NULL,
@@ -897,13 +904,13 @@ func (s *SQLiteStore) UpsertDocumentsBatchWithOptions(_ context.Context, userID 
 						if len(res.RemoteUpdates) >= maxInlineRemoteUpdates ||
 							(len(res.RemoteUpdates) > 0 && inlineBytes+docBytes > maxInlineRemoteUpdatesBytes) {
 							truncated = true
-							return nil
+							return errStopScan
 						}
 						res.RemoteUpdates = append(res.RemoteUpdates, d)
 						inlineBytes += docBytes
 						return nil
 					},
-				); err != nil {
+				); err != nil && !errors.Is(err, errStopScan) {
 					return err
 				}
 				res.HasMoreRemoteChanges = truncated
@@ -1125,7 +1132,12 @@ func (s *SQLiteStore) DeleteDocument(_ context.Context, userID, docID string) er
 	if err != nil {
 		return err
 	}
-	_ = s.db.exec(`PRAGMA incremental_vacuum(200);`)
+	// Throttle incremental_vacuum so burst deletes never stall the global write lock on every row.
+	nowMs := time.Now().UTC().UnixMilli()
+	prevVacuum := s.lastVacuumMs.Load()
+	if nowMs-prevVacuum >= 60_000 && s.lastVacuumMs.CompareAndSwap(prevVacuum, nowMs) {
+		_ = s.db.exec(`PRAGMA incremental_vacuum(200);`)
+	}
 	return nil
 }
 
@@ -1227,63 +1239,77 @@ func (s *SQLiteStore) ListFolders(_ context.Context, userID string) ([]model.Syn
 func (s *SQLiteStore) ReplaceFolders(ctx context.Context, userID string, incoming []model.SyncFolder) ([]model.SyncFolder, error) {
 	now := time.Now().UTC().UnixMilli()
 	keepIDs := make(map[string]struct{}, len(incoming))
-	for _, f := range incoming {
-		if f.ID == "" {
-			continue
-		}
-		keepIDs[f.ID] = struct{}{}
-		icon := f.IconName
-		if icon == "" {
-			icon = "folder"
-		}
-		upd := f.UpdatedAt.UTC().UnixMilli()
-		if upd <= 0 {
-			upd = now
-		}
-		if f.DeletedAt != nil {
-			delMs := f.DeletedAt.UTC().UnixMilli()
-			err := s.db.exec(
-				`INSERT INTO folders (id, user_id, name, icon_name, sort_order, updated_at, deleted_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?)
-				 ON CONFLICT(user_id, id) DO UPDATE SET
-				   name = excluded.name,
-				   icon_name = excluded.icon_name,
-				   sort_order = excluded.sort_order,
-				   updated_at = excluded.updated_at,
-				   deleted_at = excluded.deleted_at`,
-				f.ID, userID, f.Name, icon, f.SortOrder, upd, delMs,
-			)
-			if err != nil {
-				return nil, err
+	err := s.db.withTx(func() error {
+		for _, f := range incoming {
+			if f.ID == "" {
+				continue
 			}
-		} else {
-			err := s.db.exec(
-				`INSERT INTO folders (id, user_id, name, icon_name, sort_order, updated_at, deleted_at)
-				 VALUES (?, ?, ?, ?, ?, ?, NULL)
-				 ON CONFLICT(user_id, id) DO UPDATE SET
-				   name = excluded.name,
-				   icon_name = excluded.icon_name,
-				   sort_order = excluded.sort_order,
-				   updated_at = excluded.updated_at,
-				   deleted_at = NULL`,
-				f.ID, userID, f.Name, icon, f.SortOrder, upd,
-			)
-			if err != nil {
-				return nil, err
+			keepIDs[f.ID] = struct{}{}
+			icon := f.IconName
+			if icon == "" {
+				icon = "folder"
+			}
+			upd := f.UpdatedAt.UTC().UnixMilli()
+			if upd <= 0 {
+				upd = now
+			}
+			if f.DeletedAt != nil {
+				delMs := f.DeletedAt.UTC().UnixMilli()
+				if err := s.db.execLocked(
+					`INSERT INTO folders (id, user_id, name, icon_name, sort_order, updated_at, deleted_at)
+					 VALUES (?, ?, ?, ?, ?, ?, ?)
+					 ON CONFLICT(user_id, id) DO UPDATE SET
+					   name = excluded.name,
+					   icon_name = excluded.icon_name,
+					   sort_order = excluded.sort_order,
+					   updated_at = excluded.updated_at,
+					   deleted_at = excluded.deleted_at`,
+					f.ID, userID, f.Name, icon, f.SortOrder, upd, delMs,
+				); err != nil {
+					return err
+				}
+			} else {
+				if err := s.db.execLocked(
+					`INSERT INTO folders (id, user_id, name, icon_name, sort_order, updated_at, deleted_at)
+					 VALUES (?, ?, ?, ?, ?, ?, NULL)
+					 ON CONFLICT(user_id, id) DO UPDATE SET
+					   name = excluded.name,
+					   icon_name = excluded.icon_name,
+					   sort_order = excluded.sort_order,
+					   updated_at = excluded.updated_at,
+					   deleted_at = NULL`,
+					f.ID, userID, f.Name, icon, f.SortOrder, upd,
+				); err != nil {
+					return err
+				}
 			}
 		}
-	}
 
-	existing, err := s.ListFolders(ctx, userID)
-	if err == nil {
-		for _, ex := range existing {
-			if _, ok := keepIDs[ex.ID]; !ok {
-				_ = s.db.exec(
+		var existingIDs []string
+		if err := s.db.queryRowsLocked(
+			`SELECT id FROM folders WHERE user_id = ? AND deleted_at IS NULL`,
+			[]any{userID},
+			func(cols []any) error {
+				existingIDs = append(existingIDs, asString(cols[0]))
+				return nil
+			},
+		); err != nil {
+			return err
+		}
+		for _, id := range existingIDs {
+			if _, ok := keepIDs[id]; !ok {
+				if err := s.db.execLocked(
 					`UPDATE folders SET deleted_at = ?, updated_at = ? WHERE user_id = ? AND id = ?`,
-					now, now, userID, ex.ID,
-				)
+					now, now, userID, id,
+				); err != nil {
+					return err
+				}
 			}
 		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return s.ListFolders(ctx, userID)
 }

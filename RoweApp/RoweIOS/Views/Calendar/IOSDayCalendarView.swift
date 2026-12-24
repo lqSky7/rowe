@@ -528,7 +528,7 @@ private struct IOSCalendarDayPageView: View {
                         RoweIsometricArtwork(
                             kind: event.artKind,
                             size: 18,
-                            isPaused: reduceMotion
+                            isPaused: true
                         )
                         Text(event.title)
                             .font(.system(size: 12.5, weight: .semibold))
@@ -638,7 +638,7 @@ private struct IOSCalendarDayPageView: View {
                 RoweIsometricArtwork(
                     kind: event.artKind,
                     size: artSize,
-                    isPaused: reduceMotion
+                    isPaused: true
                 )
                 .opacity(isCurrent ? 0.92 : 0.60)
             }

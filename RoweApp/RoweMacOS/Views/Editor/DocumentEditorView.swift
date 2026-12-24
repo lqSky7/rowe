@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
 import RoweCore
@@ -279,6 +280,8 @@ struct DocumentEditorView: View {
 
                                             VStack(alignment: .leading, spacing: 1.5) {
                                                 ForEach(segment.blocks) { block in
+                                                    let childDoc = block.isSubdocumentBlock ? block.subdocumentId.flatMap { store.document(for: $0) } : nil
+                                                    let childSubCount = childDoc.map { store.subdocumentCount(for: $0.id) } ?? 0
                                                     BlockRowView(
                                                         store: store,
                                                         documentId: document.id,
@@ -294,6 +297,8 @@ struct DocumentEditorView: View {
                                                         largeDocumentImages: largeImages,
                                                         prefersDarkCheckmark: prefersDarkCheck,
                                                         reduceMotion: reduceMotion,
+                                                        childDocument: childDoc,
+                                                        childSubdocCount: childSubCount,
                                                         onOpenSlashMenu: { blockId, caretWindowRect in
                                                             slashTargetBlockId = blockId
                                                             slashCaretWindowRect = caretWindowRect
@@ -466,7 +471,7 @@ struct DocumentEditorView: View {
             cachedCustomBackdropImage = nil
             return
         }
-        let cacheId = "mac-doc-backdrop-\(document.id)-\(b64.count)-\(b64.prefix(16))"
+        let cacheId = "mac-doc-backdrop-\(document.id)-\(RoweImageDimensionProbe.fastBase64CacheId(b64))"
         if let cached = PinDecodedImageCache.shared.cachedCGImage(id: cacheId, maxPixel: 1800) {
             cachedCustomBackdropImage = NSImage(cgImage: cached, size: NSSize(width: cached.width, height: cached.height))
             return
@@ -512,13 +517,20 @@ struct DocumentEditorView: View {
 
             if mods == .command, event.charactersIgnoringModifiers?.lowercased() == "v", !isEditingText {
                 if let img = RoweNSTextView.extractImageFromPasteboard(NSPasteboard.general),
-                   let b64 = Self.encodeImageToBase64(img) {
+                   let tiffData = img.tiffRepresentation {
+                    let targetDocId = document.id
+                    let afterId = store.activeBlockId ?? visibleBlocks.last?.id
                     HapticsManager.shared.tap()
-                    _ = store.insertImageBlock(
-                        in: document.id,
-                        after: store.activeBlockId ?? visibleBlocks.last?.id,
-                        imageBase64: b64
-                    )
+                    Task.detached(priority: .userInitiated) {
+                        guard let b64 = Self.encodeImageDataToBase64(tiffData) else { return }
+                        await MainActor.run {
+                            _ = store.insertImageBlock(
+                                in: targetDocId,
+                                after: afterId,
+                                imageBase64: b64
+                            )
+                        }
+                    }
                     return nil
                 }
             }
@@ -870,20 +882,27 @@ struct DocumentEditorView: View {
         }
     }
 
-    /// O(N) single-pass numbered list counter across all indent levels.
+    /// O(N) single-pass numbered list counter across all indent levels with zero allocations
+    /// when a document has no numbered lists.
     private func computeAllListIndices(in blocks: [Block]) -> [String: Int] {
         var result: [String: Int] = [:]
-        result.reserveCapacity(blocks.count)
         var countersByIndent: [Int: Int] = [:]
         for block in blocks {
             if block.listStyle == .numbered {
                 let indent = block.indentLevel
-                countersByIndent = countersByIndent.filter { $0.key <= indent }
+                if !countersByIndent.isEmpty {
+                    for key in countersByIndent.keys where key > indent {
+                        countersByIndent.removeValue(forKey: key)
+                    }
+                }
                 let next = block.userDefinedListNumber ?? ((countersByIndent[indent] ?? 0) + 1)
                 countersByIndent[indent] = next
                 result[block.id] = next
-            } else {
-                countersByIndent = countersByIndent.filter { $0.key < block.indentLevel }
+            } else if !countersByIndent.isEmpty {
+                let indent = block.indentLevel
+                for key in countersByIndent.keys where key >= indent {
+                    countersByIndent.removeValue(forKey: key)
+                }
             }
         }
         return result
@@ -1044,16 +1063,40 @@ struct DocumentEditorView: View {
         return jpeg.base64EncodedString()
     }
 
+    nonisolated static func encodeImageDataToBase64(_ data: Data, maxDim: Int = 1280) -> String? {
+        guard let src = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let cgImage = CGImageSourceCreateThumbnailAtIndex(src, 0, [
+                  kCGImageSourceCreateThumbnailFromImageAlways: true,
+                  kCGImageSourceCreateThumbnailWithTransform: true,
+                  kCGImageSourceShouldCacheImmediately: false,
+                  kCGImageSourceThumbnailMaxPixelSize: maxDim
+              ] as CFDictionary) ?? CGImageSourceCreateImageAtIndex(src, 0, nil) else {
+            return nil
+        }
+        let outData = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(outData, UTType.jpeg.identifier as CFString, 1, nil) else {
+            return nil
+        }
+        CGImageDestinationAddImage(dest, cgImage, [kCGImageDestinationLossyCompressionQuality: 0.75] as CFDictionary)
+        guard CGImageDestinationFinalize(dest) else { return nil }
+        return (outData as Data).base64EncodedString()
+    }
+
     private func pickAndInsertImage(after targetId: String?) {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.image]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         panel.prompt = "Insert Image"
-        guard panel.runModal() == .OK, let url = panel.url,
-              let nsImg = NSImage(contentsOf: url),
-              let b64 = Self.encodeImageToBase64(nsImg) else { return }
-        _ = store.insertImageBlock(in: document.id, after: targetId, imageBase64: b64)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let targetDocId = document.id
+        Task.detached(priority: .userInitiated) {
+            guard let data = try? Data(contentsOf: url),
+                  let b64 = Self.encodeImageDataToBase64(data) else { return }
+            await MainActor.run {
+                _ = store.insertImageBlock(in: targetDocId, after: targetId, imageBase64: b64)
+            }
+        }
     }
 
     private static func estimateSegmentBlockHeight(_ block: Block, textW: CGFloat, largeImages: Bool) -> CGFloat {
@@ -1075,8 +1118,9 @@ struct DocumentEditorView: View {
             let rows = block.tableData?.cells.count ?? 3
             return CGFloat(22 + rows * 30 + 20)
         case .code:
-            let lines = max(2, block.content.split(separator: "\n", omittingEmptySubsequences: false).count)
-            return CGFloat(lines * 18 + 56)
+            var lineCount = 1
+            for byte in block.content.utf8 where byte == 10 { lineCount += 1 }
+            return CGFloat(max(2, lineCount) * 18 + 56)
         case .audio:
             return 88
         case .objectList:
@@ -1086,10 +1130,13 @@ struct DocumentEditorView: View {
             if block.textStyle == .pageCard { return 112 }
             if block.textStyle == .pageRegular { return 52 }
             let charsPerLine = max(24, Int(textW / 7.8))
-            let lines = max(1, (block.content.count + charsPerLine - 1) / charsPerLine)
+            let byteCount = block.content.utf8.count
+            let lines = max(1, (byteCount + charsPerLine - 1) / charsPerLine)
             let lineH: CGFloat = block.textStyle == .title ? 34 : (block.textStyle == .heading ? 26 : 22)
             var h = CGFloat(lines) * lineH + 8
-            if block.content.contains("$") { h += 48 * CGFloat(max(1, block.content.utf8.filter { $0 == 36 }.count / 2)) }
+            var dollarCount = 0
+            for byte in block.content.utf8 where byte == 36 { dollarCount += 1 }
+            if dollarCount > 0 { h += 48 * CGFloat(max(1, dollarCount / 2)) }
             return h
         }
     }

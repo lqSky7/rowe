@@ -343,8 +343,11 @@ struct TaskEditorPopover: View {
                 } action: { frame in
                     textFieldFrame = frame
                 }
-                .onChange(of: text) { _, _ in
-                    if existingItem != nil { persistExistingChanges() }
+                .task(id: text) {
+                    guard let item = existingItem, text != item.block.content else { return }
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                    guard !Task.isCancelled else { return }
+                    persistExistingChanges()
                 }
             }
             .padding(.vertical, 2)
@@ -558,8 +561,7 @@ struct TaskEditorPopover: View {
 
     private func persistExistingChanges() {
         guard let item = existingItem else { return }
-        let prevState = store.documents
-            .first(where: { $0.id == item.documentId })?
+        let prevState = store.document(for: item.documentId)?
             .blocks.first(where: { $0.id == item.block.id })?
             .task?.state ?? .pending
         store.updateBlock(in: item.documentId, blockId: item.block.id, coalesceUndo: true) { block in

@@ -778,9 +778,9 @@ struct RoweBlockTextView: NSViewRepresentable {
                     }
                 }
 
-                // Commit immediately on structural/visual boundaries (empty toggle, formula $, slash /, hashtag #),
-                // otherwise coalesce rapid plain-text typing so 500-block docs stay 120fps without re-diffing every keystroke.
-                if emptyToggled || openedSlash || newText.contains("$") {
+                // Commit immediately only on empty toggle or trailing slash command; coalesce rapid
+                // typing (including LaTeX `$` formulas) so large docs stay 120fps without re-diffing every keystroke.
+                if emptyToggled || openedSlash {
                     pendingCommitWork?.cancel()
                     pendingCommitWork = nil
                     pendingEdit = nil
@@ -989,10 +989,12 @@ final class RoweNSTextView: NSTextView {
     }
 
     static func pasteboardContainsImage(_ pb: NSPasteboard) -> Bool {
-        if pb.data(forType: .png) != nil || pb.data(forType: .tiff) != nil {
+        // Check type metadata only (O(1)) — never read multi-MB PNG/TIFF payloads inside validateUserInterfaceItem.
+        if pb.availableType(from: [.png, .tiff]) != nil {
             return true
         }
-        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] {
+        if pb.availableType(from: [.fileURL]) != nil,
+           let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] {
             for url in urls {
                 if let type = UTType(filenameExtension: url.pathExtension), type.conforms(to: .image) {
                     return true

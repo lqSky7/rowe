@@ -5,12 +5,12 @@ struct CalendarSectionPicker: View {
     @Binding var showEvents: Bool
 
     var body: some View {
-        Picker("Calendar", selection: $showEvents) {
-            Text("Events").tag(true)
-            Text("Tasks").tag(false)
-        }
-        .labelsHidden().pickerStyle(.segmented)
-        .frame(width: 154).frame(minHeight: 30).contentShape(Rectangle())
+        LiquidGlassSegmentedControl(
+            items: [true, false],
+            selection: $showEvents,
+            height: 32
+        ) { $0 ? "Events" : "Tasks" }
+        .frame(width: 154)
     }
 }
 

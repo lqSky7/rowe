@@ -70,7 +70,7 @@ struct IOSWorkspaceStatusPill: View {
                                 RoweIsometricArtwork(
                                     kind: ambient.event.artKind,
                                     size: 26,
-                                    isPaused: store.settings.reduceAnimations
+                                    isPaused: true
                                 )
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(ambient.event.title)
@@ -130,7 +130,7 @@ struct IOSWorkspaceStatusPill: View {
                                         Capsule()
                                             .fill(isLive ? resolvedAccent : Color.primary.opacity(0.22))
                                             .frame(width: 3, height: 22)
-                                        RoweIsometricArtwork(kind: event.artKind, size: 20, isPaused: store.settings.reduceAnimations)
+                                        RoweIsometricArtwork(kind: event.artKind, size: 20, isPaused: true)
                                         VStack(alignment: .leading, spacing: 1) {
                                             Text(event.title)
                                                 .font(.system(size: 13, weight: .semibold))
