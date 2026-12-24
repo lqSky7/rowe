@@ -8,10 +8,25 @@ import RoweCore
 struct DocumentTransitionBenchmark {
     @MainActor final class Widths { var values = Set<Int>() }
 
+    static var portalSamples = Set<Int>()
+    static func observePortal(_ progress: CGFloat) {
+        if progress > 0 && progress < 1 { portalSamples.insert(Int(progress * 1000)) }
+    }
+
+    static weak var sidebarLayer: CALayer?
+    static var slidePositions = Set<Int>()
+    static var sawSlide = false
+
     static func pump(_ seconds: Double) {
         let end = Date(timeIntervalSinceNow: seconds)
         while Date() < end {
             RunLoop.main.run(until: min(end, Date(timeIntervalSinceNow: 0.008)))
+            if let layer = sidebarLayer, layer.animation(forKey: "rowe.slide") is CASpringAnimation {
+                sawSlide = true
+                if let position = layer.presentation()?.transform.m41 {
+                    slidePositions.insert(Int(position.rounded()))
+                }
+            }
         }
     }
 
@@ -68,12 +83,18 @@ struct DocumentTransitionBenchmark {
         let origin = PinFlightOrigin(card: CGRect(x: 30, y: 100, width: 220, height: 200),
                                      viewport: CGRect(x: 0, y: 0, width: 1100, height: 900))!
         var open = [Double](), hide = [Double](), show = [Double](), close = [Double]()
+        var openFrames = [Int](), closeFrames = [Int]()
         for _ in 0..<3 {
             let trip = DocumentCardTrip(document: docs[0].id, tab: store.activeTabId, library: .allDocs, locked: false)!
+            portalSamples.removeAll()
             open.append(measure {
-                flight.begin(trip, owner: MacDocumentCardFlight.owner(for: store), tapped: origin, libraryWidth: rect.width - store.leftSidebarWidth) { origin }
+                flight.begin(trip, owner: MacDocumentCardFlight.owner(for: store), tile: AnyView(Text(docs[0].title)), tapped: origin) { origin }
                 store.navigate(to: .document(trip.document))
             })
+            print("[PERF] Opening portal positions \(portalSamples.count)")
+            // Do not attribute the spring's settling tail to the next action.
+            pump(0.45)
+            openFrames.append(portalSamples.count)
             precondition(flight.shown && flight.retains(store))
             let editor = findEditor(host)
             precondition(editor != nil, "Editor never mounted")
@@ -86,22 +107,115 @@ struct DocumentTransitionBenchmark {
             ) { _ in
                 MainActor.assumeIsolated { _ = widths.values.insert(Int(clip.frame.width.rounded())) }
             }
-            hide.append(measure { withAnimation(.spring()) { store.toggleLeftSidebar() } })
+            slidePositions.removeAll()
+            sawSlide = false
+            hide.append(measure { withAnimation(CraftTheme.craftSpring(reduceMotion: false)) { store.toggleLeftSidebar() } })
             precondition(!store.isLeftSidebarVisible && editor!.contentView.bounds.width > original)
-            show.append(measure { withAnimation(.spring()) { store.toggleLeftSidebar() } })
+            precondition(sawSlide && slidePositions.count >= 3, "Missing sidebar hide motion")
+            print("[PERF] Hide positions \(slidePositions.count), spring \(sawSlide)")
+            slidePositions.removeAll()
+            sawSlide = false
+            show.append(measure { withAnimation(CraftTheme.craftSpring(reduceMotion: false)) { store.toggleLeftSidebar() } })
+            precondition(sawSlide && slidePositions.count >= 3, "Missing sidebar reveal motion")
+            print("[PERF] Show positions \(slidePositions.count), spring \(sawSlide)")
             precondition(store.isLeftSidebarVisible && findEditor(host) === editor)
             precondition(abs(editor!.contentView.bounds.width - original) < 1)
             NotificationCenter.default.removeObserver(observer)
             print("[PERF] Sidebar viewport widths \(widths.values.sorted())")
             precondition((2...3).contains(widths.values.count), "Editor relaid out at intermediate sidebar widths")
+            portalSamples.removeAll()
             close.append(measure { store.goBack() })
+            print("[PERF] Closing portal positions \(portalSamples.count)")
+            for _ in 0..<100 where flight.trip != nil || findEditor(host) != nil { pump(0.01) }
+            closeFrames.append(portalSamples.count)
             precondition(store.currentDestination == .allDocs && flight.trip == nil && findEditor(host) == nil)
         }
-        window.orderOut(nil)
+        precondition(openFrames.sorted()[1] >= 3 && closeFrames.sorted()[1] >= 3,
+                     "Both directions must render intermediate portal frames")
         budget("All Docs open", open, 900)
         budget("Hide document sidebar", hide, 200)
         budget("Show document sidebar", show, 220)
         budget("All Docs close", close, 650)
+        interactionBudgets(store, host: host, window: window)
+        window.orderOut(nil)
+    }
+
+    // Drive real AppKit clip views and allow deferred SwiftUI work to run.
+    // Keep these fixtures separate from the matched-card timing baseline.
+    static func interactionBudgets(_ store: WorkspaceStore, host: NSView, window: NSWindow) {
+        var notes = (0..<100).map { i in
+            var note = RoweDocument(spaceId: store.space.id, title: "Gallery note \(i)")
+            note.blocks = [Block(documentId: note.id, content: String(repeating: "Preview \(i) ", count: 20))]
+            return note
+        }
+        let id = notes[0].id
+        notes[0].blocks = (0..<1200).map {
+            Block(documentId: id, content: "Paragraph \($0) with inline math $x^2+y^2$ and text.")
+        }
+        store.documents = notes
+        pump(0.8)
+        func gallery(in view: NSView) -> NSScrollView? {
+            if let scroll = view as? NSScrollView, scroll.bounds.width > 700,
+               (scroll.documentView?.bounds.height ?? 0) > scroll.bounds.height * 2 { return scroll }
+            for child in view.subviews {
+                if let match = gallery(in: child) { return match }
+            }
+            return nil
+        }
+        guard let grid = gallery(in: host) else { fatalError("All Docs gallery never mounted") }
+        scrollBudget("All Docs", grid)
+        store.navigate(to: .document(id))
+        pump(0.8)
+        guard let editor = findEditor(host) else { fatalError("Long editor never mounted") }
+        scrollBudget("Long editor", editor)
+        var resize = [Double]()
+        let initialWidth = editor.contentView.bounds.width
+        for width in [960, 1440, 960, 1440] {
+            let before = editor.contentView.bounds.width
+            resize.append(measure {
+                window.setContentSize(NSSize(width: width, height: 900))
+                host.layoutSubtreeIfNeeded()
+            })
+            precondition(abs(before - editor.contentView.bounds.width) > 200 && findEditor(host) === editor,
+                         "Resize failed to relayout the existing editor")
+        }
+        precondition(abs(initialWidth - editor.contentView.bounds.width) < 1)
+        budget("Editor resize", resize, 200)
+        let idle = (0..<3).map { _ in measure {} }
+        budget("Idle long editor", idle, 60)
+        store.goBack()
+        pump(0.5)
+        precondition(store.currentDestination == .allDocs && findEditor(host) == nil)
+    }
+
+    static func scrollBudget(_ name: String, _ scroll: NSScrollView) {
+        let clip = scroll.contentView
+        guard let body = scroll.documentView else { fatalError("Missing scroll content") }
+        var samples = [Double]()
+        var elapsed = [Double]()
+        let distance = body.bounds.height - clip.bounds.height
+        precondition(distance > 900, "Fixture too small to exercise scrolling")
+        let step = min(200, distance / 13)
+        for i in Array(1...12) + Array((0..<12).reversed()) {
+            let previous = clip.bounds.minY
+            let began = ProcessInfo.processInfo.systemUptime
+            let start = clock()
+            clip.scroll(to: CGPoint(x: clip.bounds.minX, y: CGFloat(i) * step))
+            scroll.reflectScrolledClipView(clip)
+            pump(0.032)
+            samples.append(Double(clock() - start) * 1000 / Double(CLOCKS_PER_SEC))
+            elapsed.append((ProcessInfo.processInfo.systemUptime - began) * 1000)
+            precondition(abs(clip.bounds.minY - previous) > 1, "Scroll did not move")
+        }
+        let p95 = samples.sorted()[Int(ceil(Double(samples.count) * 0.95)) - 1]
+        print("[PERF] \(name) scroll CPU p95 \(Int(p95)) ms, peak \(Int(samples.max()!)) ms")
+        // The 32 ms pump includes intentional waiting. Check for blocked
+        // main-thread work as well as CPU consumed by the process.
+        let wallP95 = elapsed.sorted()[Int(ceil(Double(elapsed.count) * 0.95)) - 1]
+        print("[PERF] \(name) scroll wall p95 \(Int(wallP95)) ms including 32 ms pump")
+        precondition(wallP95 < 110, "Scroll event loop stalled")
+        budget("\(name) scrolling", samples, 28)
+        precondition(p95 < 100 && samples.max()! < 200, "Scroll CPU spike")
     }
 
     static func findEditor(_ view: NSView) -> NSScrollView? {

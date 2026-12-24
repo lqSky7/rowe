@@ -101,6 +101,8 @@ struct DocumentEditorView: View {
         }
     }
 
+    @Environment(\.documentSidebarInset) private var documentSidebarInset
+
     private func editorCanvas(maxPageWidth: CGFloat) -> some View {
         ZStack(alignment: .trailing) {
             ZStack(alignment: .topLeading) {
@@ -192,6 +194,8 @@ struct DocumentEditorView: View {
                         MacLazyPageScrollView(
                             documentId: document.id,
                             styleKey: styleKey,
+                            sidebarInset: documentSidebarInset,
+                            reducedMotion: reduceMotion,
                             maxPageWidth: maxPageWidth,
                             segmentCount: segments.count,
                             pageStarts: segments.map(\.startsPage),
@@ -1147,6 +1151,8 @@ struct DocumentEditorView: View {
     private struct MacLazyPageScrollView: NSViewRepresentable {
         let documentId: String
         let styleKey: String
+        let sidebarInset: CGFloat
+        let reducedMotion: Bool
         let maxPageWidth: CGFloat
         let segmentCount: Int
         let pageStarts: [Bool]
@@ -1187,6 +1193,7 @@ struct DocumentEditorView: View {
             sv.contentView.postsFrameChangedNotifications = true
 
             let container = FlippedDocumentContainerView(frame: .zero)
+            container.wantsLayer = true
             container.onTapBackground = onBackgroundTap
             sv.documentView = container
 
@@ -1374,6 +1381,22 @@ struct DocumentEditorView: View {
                 if self.parent?.segmentSignatures != parent.segmentSignatures ||
                     self.parent?.estimatedHeights != parent.estimatedHeights {
                     layoutNeedsRebuild = true
+                }
+                if let previous = self.parent, previous.documentId == parent.documentId,
+                   (previous.sidebarInset == 0) != (parent.sidebarInset == 0),
+                   let layer = container?.layer {
+                    let key = "rowe.sidebarSlide"
+                    let delta = (previous.sidebarInset - parent.sidebarInset) / 2
+                    let remaining = layer.presentation()?.transform.m41 ?? 0
+                    layer.removeAnimation(forKey: key)
+                    if !parent.reducedMotion {
+                        let slide = CASpringAnimation(perceptualDuration: 0.30, bounce: 0.20)
+                        slide.keyPath = "transform.translation.x"
+                        slide.fromValue = delta + remaining
+                        slide.toValue = 0
+                        slide.duration = slide.settlingDuration
+                        layer.add(slide, forKey: key)
+                    }
                 }
                 self.parent = parent
                 container?.onTapBackground = parent.onBackgroundTap

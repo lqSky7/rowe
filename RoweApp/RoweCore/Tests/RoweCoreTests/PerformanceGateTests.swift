@@ -256,8 +256,18 @@ struct PerformanceGateTests {
                                           eligible: trip.retains(store.currentDestination, in: store.activeTabId))
             closes.append(milliseconds(back.duration(to: .now)))
             try #require(store.currentDestination == .allDocs && target != nil)
-            let point = DocumentTransitionLayout.anchor(visible: origin.visible, pane: pane)
-            #expect(point == CGPoint(x: 0.15, y: 0.9375))
+            let frame = CGRect(origin: .zero, size: pane)
+            for progress in [CGFloat(0), 0.5, 1, 0.5, 0] {
+                let pose = origin.pose(for: pane, in: pane, progress: progress)
+                let aperture = origin.aperture(in: frame, progress: progress).rect
+                let mapped = aperture.applying(CGAffineTransform(a: pose.scale, b: 0, c: 0,
+                    d: pose.scale, tx: pose.translation.x, ty: pose.translation.y))
+                if progress == 0 {
+                    #expect(abs(mapped.midX - origin.visible.midX) < 0.01)
+                    #expect(abs(mapped.height - origin.visible.height) < 0.01)
+                } else if progress == 1 { #expect(mapped == frame) }
+                else { #expect(mapped.height > origin.visible.height && mapped.height < frame.height) }
+            }
             // Respect the real shortcut's 180 ms repeat suppression.
             try await Task.sleep(for: .milliseconds(210))
         }
@@ -310,16 +320,23 @@ struct PerformanceGateTests {
 
         let macFlight = try read("RoweMacOS/Views/CalendarAndTasks/MacTaskBubbleFlight.swift")
         let macShell = try read("RoweMacOS/DesignSystem/CraftWindowShell.swift")
-        require(macShell.contains(".transaction(value: sidebarShown)") &&
-                macShell.contains("transaction.disablesAnimations = true") &&
-                macEditor.contains("DocumentTransitionLayout.pageWidth(") &&
-                macEditor.contains("if refreshMountedContent && needsMeasure"),
-                "Sidebar toggles must commit one layout and avoid synchronous fitting for width alone")
-        require(macShell.contains("DocumentTransitionLayout.anchor(") &&
-                !macShell.contains("MacDocumentPortal") && !macAllDocs.contains("preview: AnyView(tile)"),
-                "Gallery open and close must use native effects without animating a masked editor replica")
+        require(macShell.contains(".transition(.move(edge: .leading).combined(with: .opacity))") &&
+                macShell.contains("DocumentSidebarHost(visible: sidebarShown") &&
+                macEditor.contains("rowe.sidebarSlide") &&
+                macShell.contains(".geometryGroup()") &&
+                macEditor.contains("DocumentTransitionLayout.pageWidth("),
+                "Keep the sidebar spring while isolating native page layout")
+        require(macShell.contains(".spring(duration: 0.43, bounce: 0.11)") &&
+                macShell.contains("MacDocumentPortal(progress: 0") &&
+                macShell.contains(".clipShape(MacPortalAperture(") &&
+                macAllDocs.contains("preview: AnyView(tile)") && macAllDocs.contains("cardFlight?.hiddenID"),
+                "Keep the original tile, clipping aperture and connected spring in both directions")
         require(macFlight.contains("macCollectFlightAnchors") && macShell.contains("\\.macCollectFlightAnchors"), "MacFlightAnchors collection must be gated by macCollectFlightAnchors")
         require(!macShell.contains(".padding(.top, DocumentEditorView.chromeHeight)"), "macOS sidebar must remain full-height in documents and never inset below editor chrome")
+
+        let sidebarHost = try #require(macShell.components(separatedBy: "private struct DocumentSidebarHost").dropFirst().first)
+        require(sidebarHost.contains("host.safeAreaRegions = []"),
+                "The nested sidebar must not add a second title-bar inset behind the traffic lights")
 
         let badgeArt = try read("RoweShared/Artwork/RoweAchievementArtwork.swift")
         let badgeView = try read("RoweShared/Views/RoweAchievementsView.swift")

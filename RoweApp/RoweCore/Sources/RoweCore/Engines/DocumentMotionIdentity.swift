@@ -93,10 +93,4 @@ public enum DocumentTransitionLayout {
     public static func pageWidth(viewport: CGFloat, maximum: CGFloat) -> CGFloat {
         min(viewport, maximum + 4 * 28)
     }
-
-    public static func anchor(visible: CGRect, pane: CGSize) -> CGPoint {
-        guard pane.width > 0, pane.height > 0 else { return CGPoint(x: 0.5, y: 0.5) }
-        return CGPoint(x: min(1, max(0, visible.midX / pane.width)),
-                       y: min(1, max(0, visible.midY / pane.height)))
-    }
 }
