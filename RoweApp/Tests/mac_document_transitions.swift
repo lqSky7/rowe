@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import RoweCore
 
-/// Exercise the production shell in a non-key, offscreen window. Use process
+/// Exercise the production shell in a non-key test window. Use process
 /// CPU instead of wall time so a busy CI host doesn't look like extra layout.
 @main @MainActor
 struct DocumentTransitionBenchmark {
@@ -47,7 +47,10 @@ struct DocumentTransitionBenchmark {
     }
 
     static func main() throws {
-        NSApplication.shared.setActivationPolicy(.prohibited)
+        // The hosted runner can stop presenting layers in fully occluded windows.
+        // Keep local runs invisible and use the runner's disposable desktop in CI.
+        let onRunner = ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true"
+        NSApplication.shared.setActivationPolicy(onRunner ? .accessory : .prohibited)
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = WorkspaceStore(directoryURL: dir)
@@ -74,10 +77,15 @@ struct DocumentTransitionBenchmark {
         let rect = CGRect(x: -16000, y: -16000, width: 1440, height: 900)
         let window = NSWindow(contentRect: rect, styleMask: [.borderless], backing: .buffered, defer: false)
         window.ignoresMouseEvents = true
-        window.alphaValue = 0
+        window.alphaValue = onRunner ? 1 : 0
         let host = NSHostingView(rootView: CraftWindowShell(store: store, documentFlight: flight))
         window.contentView = host
-        window.orderBack(nil)
+        if onRunner {
+            window.center()
+            window.orderFrontRegardless()
+        } else {
+            window.orderBack(nil)
+        }
         host.layoutSubtreeIfNeeded()
         pump(0.8)
         let origin = PinFlightOrigin(card: CGRect(x: 30, y: 100, width: 220, height: 200),
@@ -111,12 +119,12 @@ struct DocumentTransitionBenchmark {
             sawSlide = false
             hide.append(measure { withAnimation(CraftTheme.craftSpring(reduceMotion: false)) { store.toggleLeftSidebar() } })
             precondition(!store.isLeftSidebarVisible && editor!.contentView.bounds.width > original)
-            precondition(sawSlide && slidePositions.count >= 3, "Missing sidebar hide motion")
+            precondition(sawSlide && slidePositions.count >= 3, "Missing sidebar hide motion, spring=\(sawSlide), positions=\(slidePositions.count), visible=\(window.occlusionState.contains(.visible))")
             print("[PERF] Hide positions \(slidePositions.count), spring \(sawSlide)")
             slidePositions.removeAll()
             sawSlide = false
             show.append(measure { withAnimation(CraftTheme.craftSpring(reduceMotion: false)) { store.toggleLeftSidebar() } })
-            precondition(sawSlide && slidePositions.count >= 3, "Missing sidebar reveal motion")
+            precondition(sawSlide && slidePositions.count >= 3, "Missing sidebar reveal motion, spring=\(sawSlide), positions=\(slidePositions.count), visible=\(window.occlusionState.contains(.visible))")
             print("[PERF] Show positions \(slidePositions.count), spring \(sawSlide)")
             precondition(store.isLeftSidebarVisible && findEditor(host) === editor)
             precondition(abs(editor!.contentView.bounds.width - original) < 1)
