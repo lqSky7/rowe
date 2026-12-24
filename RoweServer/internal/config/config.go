@@ -10,33 +10,28 @@ import (
 	"time"
 )
 
-// Hardcoded allowlist of authorized Rowe cloud storage accounts.
-// Only these accounts are permitted to register, sign in, sync, or use cloud storage.
-var allowedCloudEmails = map[string]struct{}{
-	"cafkeemail@gmail.com":  {},
-	"achubadyal4@gmail.com": {},
-}
-
 // Config holds all runtime configuration loaded from environment variables.
 type Config struct {
-	Addr                          string
-	DBPath                        string
-	JWTSecret                     []byte
-	AccessTokenTTL                time.Duration
-	RefreshTokenTTL               time.Duration
-	CORSAllowedOrigins            string
-	RateLimitPerMin               int
-	AuthRatePerMin                int
-	DisableCloudAllowlistForTests bool
+	Addr               string
+	DBPath             string
+	JWTSecret          []byte
+	AccessTokenTTL     time.Duration
+	RefreshTokenTTL    time.Duration
+	CORSAllowedOrigins string
+	RateLimitPerMin    int
+	AuthRatePerMin     int
+	HostedTrial        bool
+	AllowedEmails      map[string]bool
 }
 
-// IsCloudEmailAllowed returns true strictly for the hardcoded authorized Rowe cloud users.
+// Private deployments without a configured list keep existing logins but
+// accept no new registrations. Public registration always requires a trial.
 func (c Config) IsCloudEmailAllowed(email string) bool {
-	if c.DisableCloudAllowlistForTests {
-		return true
-	}
-	_, ok := allowedCloudEmails[strings.ToLower(strings.TrimSpace(email))]
-	return ok
+	return c.HostedTrial || len(c.AllowedEmails) == 0 || c.AllowedEmails[strings.ToLower(strings.TrimSpace(email))]
+}
+
+func (c Config) CanRegister(email string) bool {
+	return c.HostedTrial || (len(c.AllowedEmails) > 0 && c.IsCloudEmailAllowed(email))
 }
 
 func Load() Config {
@@ -59,10 +54,18 @@ func Load() Config {
 		}
 	}
 
-	accessTTLHours := envIntOr("ROWE_ACCESS_TOKEN_TTL_HOURS", 30*24)   // 30 days by default
-	refreshTTLDays := envIntOr("ROWE_REFRESH_TOKEN_TTL_DAYS", 3650)    // ~10 years (until explicit sign-out)
+	accessTTLHours := envIntOr("ROWE_ACCESS_TOKEN_TTL_HOURS", 30*24) // 30 days by default
+	refreshTTLDays := envIntOr("ROWE_REFRESH_TOKEN_TTL_DAYS", 3650)  // ~10 years (until explicit sign-out)
 
+	emails := make(map[string]bool)
+	for _, email := range strings.Split(os.Getenv("ROWE_ALLOWED_EMAILS"), ",") {
+		if normalized := strings.ToLower(strings.TrimSpace(email)); normalized != "" {
+			emails[normalized] = true
+		}
+	}
 	return Config{
+		HostedTrial:        os.Getenv("ROWE_HOSTED_TRIAL") == "1",
+		AllowedEmails:      emails,
 		Addr:               addr,
 		DBPath:             dbPath,
 		JWTSecret:          []byte(secret),

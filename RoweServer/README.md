@@ -11,7 +11,10 @@ For ongoing sync, run your own server and point all your devices at the same URL
 1. On a Linux host with Docker Compose, clone this repository and enter `RoweServer`.
 2. Copy `.env.example` to `.env`. Replace the placeholder `ROWE_JWT_SECRET` with
    the output of `openssl rand -hex 32`. Keep this file private and back up the
-   secret alongside your database. Leave `ROWE_HOSTED_TRIAL=0` for unlimited accounts.
+   secret alongside your database. Set `ROWE_ALLOWED_EMAILS` to your email address
+   or a comma-separated list of people you trust. Register these accounts before
+   exposing the server publicly. An empty list disables new private registrations.
+   Leave `ROWE_HOSTED_TRIAL=0` for unlimited private accounts.
 3. Run `docker compose up -d --build`. If your host has no `172.17.0.1` bridge,
    remove that port mapping and keep `127.0.0.1:8090:8080`. Data lives in the
    `rowe_data` volume. Back it up before upgrades.
@@ -26,7 +29,7 @@ For ongoing sync, run your own server and point all your devices at the same URL
 
 ### Optional trial policy
 
-Set `ROWE_HOSTED_TRIAL=1` and recreate the container to assign **10,000,000 bytes**
+Set `ROWE_HOSTED_TRIAL=1` and recreate the container to open registration to everyone, ignore the private email list and assign **10,000,000 bytes**
 to each new registration. Switching this flag never changes existing accounts.
 The limit counts synced document text, identifiers, inline attachments and encrypted
 payloads, including trash, plus active folders, connection names and folder lists,
@@ -56,6 +59,7 @@ HTTP 507 without committing any document in the batch.
 
 ## Run Locally
 ```bash
+export ROWE_ALLOWED_EMAILS="owner@example.com"
 export ROWE_JWT_SECRET="$(openssl rand -hex 32)"
 go run ./cmd/server
 ```

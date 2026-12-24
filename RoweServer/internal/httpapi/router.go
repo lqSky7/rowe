@@ -29,7 +29,7 @@ func NewRouter(st store.Store, cfg config.Config) http.Handler {
 	var allowedUserCache sync.Map // userID -> bool (avoids reading 200KB+ avatar_base64 from SQLite on every request)
 	requireAuth := func(next http.Handler) http.Handler {
 		return baseAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !cfg.DisableCloudAllowlistForTests {
+			if !cfg.HostedTrial && len(cfg.AllowedEmails) > 0 {
 				userID := middleware.UserIDFromContext(r.Context())
 				if cached, ok := allowedUserCache.Load(userID); ok {
 					if !cached.(bool) {
