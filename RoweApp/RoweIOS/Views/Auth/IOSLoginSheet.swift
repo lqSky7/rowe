@@ -74,7 +74,7 @@ struct IOSLoginSheet: View {
                                     .foregroundStyle(.primary)
                                     .contentTransition(.numericText())
 
-                                Text("Sync tasks, docs, and locked notes across devices.")
+                                Text(store.serverURL == WorkspaceStore.defaultServerURL ? "New hosted accounts include a 10 MB trial." : "Sync with \(store.serverURL)")
                                     .font(.system(size: 13.5))
                                     .foregroundStyle(.secondary)
                                     .multilineTextAlignment(.center)

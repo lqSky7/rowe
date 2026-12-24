@@ -33,7 +33,7 @@ struct LoginModalView: View {
                         .font(.system(size: 21, weight: .bold, design: .rounded))
                         .foregroundStyle(.primary)
                         .contentTransition(.numericText())
-                    Text("Sync documents, profile, and zero-knowledge locked notes.")
+                    Text(store.serverURL == WorkspaceStore.defaultServerURL ? "New hosted accounts include a 10 MB trial." : "Sync with \(store.serverURL)")
                         .font(.system(size: 12.5))
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)

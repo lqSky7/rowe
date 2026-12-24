@@ -329,6 +329,8 @@ struct SettingsView: View {
                     value: store.isSignedIn ? cloudFormatted : "Not Signed In",
                     dotColor: store.isSignedIn ? Color.blue.opacity(0.75) : Color.secondary.opacity(0.35)
                 )
+                Divider().opacity(0.25)
+                SyncServerChoice(store: store)
             }
         }
 
@@ -1186,6 +1188,8 @@ struct SettingsView: View {
         }
         .padding(18)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.06)))
+
+        settingsCard { SyncServerChoice(store: store) }
 
         VStack(alignment: .leading, spacing: 8) {
             Text("Privacy & Data")

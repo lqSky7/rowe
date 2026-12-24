@@ -5031,6 +5031,44 @@ public final class WorkspaceStore {
         return !doc.isLocked || unlockedDocumentIds.contains(docId)
     }
 
+    /// Custom deployments must use a TLS base URL, never a login link or API route.
+    public static func validatedSyncServer(_ input: String) -> String? {
+        let raw = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty, !raw.contains(where: { $0.isWhitespace }),
+              !raw.contains("\\"), !raw.contains("%"),
+              let parts = URLComponents(string: raw.contains("://") ? raw : "https://" + raw),
+              parts.scheme?.lowercased() == "https", let host = parts.host, !host.isEmpty,
+              parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
+              (1...65535).contains(parts.port ?? 443),
+              !parts.path.split(separator: "/").contains(where: { $0 == "." || $0 == ".." }),
+              let url = parts.url else { return nil }
+        return RoweBackendClient.normalizeServerURL(url.absoluteString)
+    }
+
+    /// Never retarget an active session or replay another server's deletion queue.
+    public func selectSyncServer(_ input: String) async -> Bool {
+        guard hasLoadedFromDisk, !isAuthBusy, !isSyncing, authSession == nil,
+              let address = Self.validatedSyncServer(input) else { return false }
+        guard address != serverURL else { return true }
+        delayedCloudSync.cancelPending()
+        focusSyncDebounceTask?.cancel()
+        pendingRemoteDeleteIds.removeAll()
+        lastSyncServerTimeMs = 0
+        lastServerVersionByDoc.removeAll()
+        lastPullETag = nil
+        lastProfileETag = nil
+        serverSupportsETag = false
+        lastSuccessfulSyncAt = nil
+        connections = []
+        lastIssuedConnectionSecrets.removeAll()
+        authErrorMessage = nil
+        serverURL = address
+        lastSyncStatusMessage = "Sign in to sync with this server"
+        schedulePersistence()
+        await flushPendingPersistenceNow()
+        return true
+    }
+
     public func registerAccount(serverURL: String, email: String, password: String, displayName: String) async {
         let normalizedURL = RoweBackendClient.normalizeServerURL(serverURL.isEmpty ? Self.defaultServerURL : serverURL)
         isAuthBusy = true

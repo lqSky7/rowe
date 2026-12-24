@@ -829,10 +829,8 @@ public struct RoweOnboardingView: View {
                     .foregroundStyle(.primary)
                     .contentTransition(.numericText())
 
-                Text("Sync your space across devices.")
-                    .font(.system(size: 13.5))
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
+                SyncServerChoice(store: store, compact: true)
+                    .onChange(of: store.serverURL) { _, _ in password = "" }
                     .frame(maxWidth: 340)
             }
 
@@ -1063,4 +1061,146 @@ public struct RoweOnboardingView: View {
         return style
     }
     #endif
+}
+
+/// One server choice for onboarding, About and Storage on both platforms.
+struct SyncServerChoice: View {
+    let store: WorkspaceStore
+    var compact = false
+    @State private var editing = false
+
+    private var hosted: Bool { store.serverURL == WorkspaceStore.defaultServerURL }
+    private var label: String {
+        hosted ? "Use your own server" : (URL(string: store.serverURL)?.host ?? "Change server")
+    }
+
+    var body: some View {
+        VStack(alignment: compact ? .center : .leading, spacing: 6) {
+            Text(compact
+                 ? "New accounts on Rowe’s server get a 10 MB trial. Deploy your own server for ongoing sync."
+                 : "Rowe’s hosted trial gives new accounts 10 MB of cloud storage. Existing accounts keep their allowance. For ongoing sync, deploy your own Rowe server.")
+                .font(.system(size: compact ? 13.5 : 13))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(compact ? .center : .leading)
+                .fixedSize(horizontal: false, vertical: true)
+            #if os(macOS)
+            GlassPillButton(label, systemImage: "server.rack") { editing = true }
+            #else
+            Button { editing = true } label: {
+                Label(label, systemImage: "server.rack")
+                    .font(.subheadline.weight(.medium)).lineLimit(1)
+                    .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            #endif
+        }
+        .disabled(store.isAuthBusy)
+        .sheet(isPresented: $editing) { SyncServerEditor(store: store) }
+    }
+}
+
+private struct SyncServerEditor: View {
+    let store: WorkspaceStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var address = ""
+    @State private var busy = false
+    @State private var error: String?
+
+    var body: some View {
+        #if os(macOS)
+        fields.frame(width: 420).padding(24)
+        #else
+        NavigationStack {
+            ScrollView { fields.padding(22) }
+                .navigationBarTitleDisplayMode(.inline)
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        #endif
+    }
+
+    private var fields: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Label("Sync server", systemImage: "server.rack").font(.title2.bold())
+            Text("Enter the HTTPS address of your Rowe deployment. Use the same address on each device.")
+                .font(.subheadline).foregroundStyle(.secondary)
+            Link("Deployment guide", destination: URL(string: "https://github.com/lqSky7/rowe/tree/main/RoweServer#self-hosting")!)
+                .frame(minHeight: 34)
+            TextField("https://notes.example.com", text: $address)
+                .textFieldStyle(.plain)
+                #if os(iOS)
+                .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                #endif
+                .padding(12)
+                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+                .accessibilityLabel("Rowe server URL")
+            Button("Use Rowe’s hosted server") { address = WorkspaceStore.defaultServerURL }
+                .buttonStyle(.plain).foregroundStyle(.tint)
+                .frame(minHeight: 34).contentShape(Rectangle())
+            Text("Your files stay on this device. Signing in on the new server will sync your local workspace there. Accounts and passwords don’t transfer.")
+                .font(.footnote).foregroundStyle(.secondary)
+            if let error { Text(error).font(.footnote).foregroundStyle(.red) }
+            HStack {
+                Button("Cancel") { dismiss() }.buttonStyle(.plain)
+                    .frame(minWidth: 54, minHeight: 44).contentShape(Rectangle())
+                Spacer()
+                let title = busy ? "Checking…" : store.isSignedIn ? "Sign out and switch" : "Use server"
+                #if os(macOS)
+                GlassPillButton(title, systemImage: "checkmark") { save() }
+                    .disabled(!canSave)
+                #else
+                Button(title) { save() }.buttonStyle(.borderedProminent)
+                    .controlSize(.large).disabled(!canSave)
+                #endif
+            }
+        }
+        .disabled(busy)
+        .interactiveDismissDisabled(busy)
+        .onAppear { address = store.serverURL == WorkspaceStore.defaultServerURL ? "" : store.serverURL }
+    }
+
+    private var canSave: Bool {
+        !store.isAuthBusy && !store.isSyncing && !address.isEmpty &&
+        WorkspaceStore.validatedSyncServer(address) != store.serverURL
+    }
+
+    private func save() {
+        guard let base = WorkspaceStore.validatedSyncServer(address),
+              let url = URL(string: base + "/healthz") else {
+            error = "Enter an HTTPS server address without credentials, a query or a fragment."
+            return
+        }
+        let originalSession = store.authSession?.user.id
+        let originalServer = store.serverURL
+        busy = true
+        error = nil
+        Task { @MainActor in
+            defer { busy = false }
+            do {
+                // No session headers, cookies or account data go to the candidate server.
+                let session = URLSession(configuration: .ephemeral)
+                defer { session.invalidateAndCancel() }
+                let (data, response) = try await session.data(for: URLRequest(url: url, timeoutInterval: 10))
+                guard (response as? HTTPURLResponse)?.statusCode == 200, response.url == url,
+                      let health = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      health["service"] as? String == "rowe-server", health["status"] as? String == "ok" else {
+                    error = "This address didn’t return a healthy Rowe server. Check the base URL."
+                    return
+                }
+                guard originalSession == store.authSession?.user.id, originalServer == store.serverURL,
+                      !store.isSyncing, !store.isAuthBusy else {
+                    error = "Your sync session changed. Try again when sync finishes."
+                    return
+                }
+                if store.isSignedIn { await store.signOut() }
+                guard await store.selectSyncServer(base) else {
+                    error = "Couldn’t switch servers. Wait for sync to finish and try again."
+                    return
+                }
+                dismiss()
+            } catch {
+                self.error = "Couldn’t reach this server. Check the address and your connection."
+            }
+        }
+    }
 }
