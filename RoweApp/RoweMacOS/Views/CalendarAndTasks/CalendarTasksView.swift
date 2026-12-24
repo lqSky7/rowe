@@ -119,6 +119,7 @@ struct CalendarTasksView: View {
             topBar(subtitle: headerSubtitle)
                 .roweStickyTopBarGlass()
         }
+        .taskMascotCaptionOverlay(reduceMotion: reduceMotion)
         .macFlightAnchor(.tasksViewport)
     }
 

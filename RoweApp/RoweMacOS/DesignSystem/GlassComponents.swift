@@ -99,26 +99,60 @@ struct MacSidebarBackdrop: NSViewRepresentable {
     }
 }
 
+/// Sticky top bar shape with outward-flaring (concave) bottom corner fillets so
+/// the frosted header flows seamlessly into the left/right edges of the scroll viewport.
+private struct RoweStickyTopBarConcaveShape: Shape {
+    let earRadius: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        let r = min(earRadius, rect.width * 0.25, rect.height * 0.5)
+        let barBottom = rect.maxY - r
+        var p = Path()
+        p.move(to: CGPoint(x: rect.minX, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        // Ease into the straight sidebar divider and the horizontal bar edge.
+        let inset = r * 0.32
+        p.addCurve(
+            to: CGPoint(x: rect.maxX - r, y: barBottom),
+            control1: CGPoint(x: rect.maxX, y: barBottom + inset),
+            control2: CGPoint(x: rect.maxX - inset, y: barBottom)
+        )
+        p.addLine(to: CGPoint(x: rect.minX + r, y: barBottom))
+        p.addCurve(
+            to: CGPoint(x: rect.minX, y: rect.maxY),
+            control1: CGPoint(x: rect.minX + inset, y: barBottom),
+            control2: CGPoint(x: rect.minX, y: barBottom + inset)
+        )
+        p.closeSubpath()
+        return p
+    }
+}
+
 struct RoweStickyTopBarGlassModifier: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    private let earRadius: CGFloat = 11
 
     func body(content: Content) -> some View {
         content
-            .background {
-                if reduceTransparency {
-                    Color(nsColor: .windowBackgroundColor)
-                } else {
-                    Rectangle()
-                        .fill(.ultraThinMaterial)
-                        .allowsHitTesting(false)
+            .background(alignment: .top) {
+                let shape = RoweStickyTopBarConcaveShape(earRadius: earRadius)
+                Group {
+                    if reduceTransparency {
+                        shape.fill(Color(nsColor: .windowBackgroundColor))
+                    } else {
+                        shape.fill(.thinMaterial)
+                    }
                 }
+                .padding(.bottom, -earRadius)
+                .allowsHitTesting(false)
             }
     }
 }
 
 extension View {
-    /// Applies a translucent `.ultraThinMaterial` surface for sticky macOS top bars
-    /// so scrolled content glides visibly underneath.
+    /// Applies a translucent `.thinMaterial` surface with concave bottom fillets
+    /// for sticky macOS top bars so scrolled content glides visibly underneath.
     func roweStickyTopBarGlass() -> some View {
         modifier(RoweStickyTopBarGlassModifier())
     }
