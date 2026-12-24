@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.116",
+          "buildVersion": "112",
+          "date": "2026-12-24",
+          "localizedDescription": "Faster macOS document sidebar toggles and lighter All Docs open and close animations. Added build-time performance checks and repaired Xcode performance test integration.",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.116/Rowe-1.0.116.ipa",
+          "size": 62661935,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.115",
           "buildVersion": "111",
           "date": "2026-12-24",
