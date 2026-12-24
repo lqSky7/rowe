@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.115",
+          "buildVersion": "111",
+          "date": "2026-12-24",
+          "localizedDescription": "v1.0.115: Full-stack performance overhaul across RoweCore, RoweServer, RoweShared, macOS & iOS + borderless regular glass macOS top bars",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.115/Rowe-1.0.115.ipa",
+          "size": 62661018,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.114",
           "buildVersion": "110",
           "date": "2026-12-24",
