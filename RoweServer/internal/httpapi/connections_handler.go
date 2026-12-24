@@ -327,6 +327,10 @@ func (h *ConnectionsHandler) PutFolders(w http.ResponseWriter, r *http.Request) 
 	}
 	saved, err := h.store.ReplaceFolders(r.Context(), userID, req.Folders)
 	if err != nil {
+		if errors.Is(err, store.ErrStorageFull) {
+			writeError(w, http.StatusInsufficientStorage, store.ErrStorageFull.Error())
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "could not save folders")
 		return
 	}
@@ -417,6 +421,10 @@ func (h *ConnectionsHandler) CreateConnection(w http.ResponseWriter, r *http.Req
 	}
 	saved, err := h.store.UpsertConnection(r.Context(), conn)
 	if err != nil {
+		if errors.Is(err, store.ErrStorageFull) {
+			writeError(w, http.StatusInsufficientStorage, store.ErrStorageFull.Error())
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "could not create connection")
 		return
 	}
@@ -498,6 +506,10 @@ func (h *ConnectionsHandler) UpdateConnection(w http.ResponseWriter, r *http.Req
 
 	saved, err := h.store.UpsertConnection(r.Context(), existing)
 	if err != nil {
+		if errors.Is(err, store.ErrStorageFull) {
+			writeError(w, http.StatusInsufficientStorage, store.ErrStorageFull.Error())
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "could not update connection")
 		return
 	}

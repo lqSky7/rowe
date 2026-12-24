@@ -31,23 +31,30 @@ func approxDocBytes(d *model.SyncDocument) int64 {
 }
 
 type SQLiteStore struct {
-	db              *sqliteDB
-	txLastMs        map[string]int64 // guarded by s.db.mu (strict monotonic commit timestamps per user)
-	wmMu            sync.RWMutex
-	watermarks      map[string]*userWatermarkState
-	totalCacheBytes int64
-	lastVacuumMs    atomic.Int64
+	db                  *sqliteDB
+	trialForNewAccounts bool
+	txLastMs            map[string]int64 // guarded by s.db.mu (strict monotonic commit timestamps per user)
+	wmMu                sync.RWMutex
+	watermarks          map[string]*userWatermarkState
+	totalCacheBytes     int64
+	lastVacuumMs        atomic.Int64
 }
 
 func NewSQLiteStore(path string) (*SQLiteStore, error) {
+	return OpenWorkspace(path, false)
+}
+
+// OpenWorkspace applies the trial only to accounts registered on this deployment.
+func OpenWorkspace(path string, trialForNewAccounts bool) (*SQLiteStore, error) {
 	db, err := openSQLite(path)
 	if err != nil {
 		return nil, err
 	}
 	s := &SQLiteStore{
-		db:         db,
-		txLastMs:   make(map[string]int64),
-		watermarks: make(map[string]*userWatermarkState),
+		db:                  db,
+		trialForNewAccounts: trialForNewAccounts,
+		txLastMs:            make(map[string]int64),
+		watermarks:          make(map[string]*userWatermarkState),
 	}
 	if err := s.migrate(); err != nil {
 		_ = db.close()
@@ -76,6 +83,10 @@ func (s *SQLiteStore) migrate() error {
 			created_at INTEGER NOT NULL,
 			updated_at INTEGER NOT NULL
 		);`,
+		`CREATE TABLE IF NOT EXISTS storage_limits (
+ user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+ bytes INTEGER NOT NULL CHECK(bytes > 0)
+ );`,
 		`CREATE TABLE IF NOT EXISTS refresh_sessions (
 			id TEXT PRIMARY KEY,
 			user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -199,11 +210,19 @@ func (s *SQLiteStore) CreateUser(_ context.Context, u *model.User) error {
 		u.CreatedAt = now
 	}
 	u.UpdatedAt = now
-	err := s.db.exec(
-		`INSERT INTO users (id, email, display_name, password_hash, created_at, updated_at)
+	err := s.db.withTx(func() error {
+		if err := s.db.execLocked(
+			`INSERT INTO users (id, email, display_name, password_hash, created_at, updated_at)
 		 VALUES (?, ?, ?, ?, ?, ?)`,
-		u.ID, u.Email, u.DisplayName, u.PasswordHash, u.CreatedAt.UnixMilli(), u.UpdatedAt.UnixMilli(),
-	)
+			u.ID, u.Email, u.DisplayName, u.PasswordHash, u.CreatedAt.UnixMilli(), u.UpdatedAt.UnixMilli(),
+		); err != nil {
+			return err
+		}
+		if s.trialForNewAccounts {
+			return s.db.execLocked("INSERT INTO storage_limits(user_id,bytes) VALUES (?,?)", u.ID, TrialBytes)
+		}
+		return nil
+	})
 	if errors.Is(err, ErrAlreadyExists) {
 		return ErrAlreadyExists
 	}
@@ -282,7 +301,7 @@ func (s *SQLiteStore) UpdateUserProfile(_ context.Context, userID, displayName s
 }
 
 func (s *SQLiteStore) UpdateUserAvatar(_ context.Context, userID, avatarBase64, avatarMime string) error {
-	return s.db.exec(
+	return s.workspaceWrite(userID,
 		`UPDATE users SET avatar_base64 = ?, avatar_mime = ?, updated_at = ? WHERE id = ?`,
 		avatarBase64, avatarMime, time.Now().UTC().UnixMilli(), userID,
 	)
@@ -541,6 +560,7 @@ func (s *SQLiteStore) UpsertDocument(_ context.Context, doc *model.SyncDocument)
 	var incomingDeletedMs int64
 	hasIncomingDeleted := false
 	if doc.DeletedAt != nil {
+		doc.PayloadJSON, doc.EncryptedPayload = "", ""
 		incomingDeletedMs = doc.DeletedAt.UTC().UnixMilli()
 		deletedArg = incomingDeletedMs
 		hasIncomingDeleted = true
@@ -601,6 +621,9 @@ func (s *SQLiteStore) UpsertDocument(_ context.Context, doc *model.SyncDocument)
 				encrypted_payload = excluded.encrypted_payload`,
 			doc.UserID, doc.ID, doc.PayloadJSON, doc.EncryptedPayload,
 		); err != nil {
+			return err
+		}
+		if err := s.checkStorageLocked(doc.UserID); err != nil {
 			return err
 		}
 		s.txLastMs[doc.UserID] = commitMs
@@ -683,9 +706,7 @@ func (s *SQLiteStore) UpsertDocumentsBatchWithOptions(_ context.Context, userID 
 
 		for i := range docs {
 			doc := docs[i]
-			if doc.UserID == "" {
-				doc.UserID = userID
-			}
+			doc.UserID = userID
 			pushedIDs[doc.ID] = struct{}{}
 			if doc.IsLocked {
 				doc.PayloadJSON = ""
@@ -694,6 +715,7 @@ func (s *SQLiteStore) UpsertDocumentsBatchWithOptions(_ context.Context, userID 
 			var incomingDeletedMs int64
 			hasIncomingDeleted := false
 			if doc.DeletedAt != nil {
+				doc.PayloadJSON, doc.EncryptedPayload = "", ""
 				incomingDeletedMs = doc.DeletedAt.UTC().UnixMilli()
 				deletedArg = incomingDeletedMs
 				hasIncomingDeleted = true
@@ -860,6 +882,9 @@ func (s *SQLiteStore) UpsertDocumentsBatchWithOptions(_ context.Context, userID 
 		}
 
 		if wroteAny {
+			if err := s.checkStorageLocked(userID); err != nil {
+				return err
+			}
 			// Only successfully changed documents count. Empty, identical, conflict-only and
 			// read/poll requests cannot earn activity; a later rollback also rolls back the day.
 			if err := s.recordBoardDayLocked(userID, time.Now()); err != nil {
@@ -1193,7 +1218,7 @@ func (s *SQLiteStore) UpsertFocusState(_ context.Context, userID, stateJSON stri
 	if updatedAt > now {
 		now = updatedAt
 	}
-	err := s.db.exec(
+	err := s.workspaceWrite(userID,
 		`INSERT INTO focus_states (user_id, state_json, updated_at)
 		 VALUES (?, ?, ?)
 		 ON CONFLICT(user_id) DO UPDATE SET
@@ -1306,7 +1331,7 @@ func (s *SQLiteStore) ReplaceFolders(ctx context.Context, userID string, incomin
 				}
 			}
 		}
-		return nil
+		return s.checkStorageLocked(userID)
 	})
 	if err != nil {
 		return nil, err
@@ -1416,7 +1441,7 @@ func (s *SQLiteStore) UpsertConnection(ctx context.Context, conn *model.Connecti
 	if conn.RevokedAt != nil {
 		revoked = conn.RevokedAt.UTC().UnixMilli()
 	}
-	err := s.db.exec(
+	err := s.workspaceWrite(conn.UserID,
 		`INSERT INTO connections (
 		   id, user_id, kind, name, document_scope, selected_folder_ids_json,
 		   permission, access_mode, endpoint_slug, token_prefix, secret_hash,
