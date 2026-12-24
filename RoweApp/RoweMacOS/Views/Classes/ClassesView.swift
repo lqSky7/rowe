@@ -27,59 +27,7 @@ struct ClassesView: View {
         let classes = filteredClasses
         let isSearching = !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 
-        VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                GlassCircleButton(systemImage: "plus", helpText: "New Class") {
-                    showNewClassSheet = true
-                }
-
-                HStack(alignment: .firstTextBaseline, spacing: 7) {
-                    Text("Classes")
-                        .font(.system(size: 16, weight: .semibold))
-                    if !classes.isEmpty {
-                        Text("\(classes.count)")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .contentTransition(.numericText())
-                    }
-                }
-
-                Spacer()
-
-                if isSearchExpanded {
-                    HStack(spacing: 6) {
-                        RoweIcon("magnifyingglass", size: 12)
-                            .foregroundStyle(.secondary)
-                        TextField("Filter classes…", text: $searchText)
-                            .textFieldStyle(.plain)
-                            .font(.system(size: 13))
-                            .frame(width: 170)
-                        if !searchText.isEmpty {
-                            Button {
-                                searchText = ""
-                            } label: {
-                                RoweIcon("xmark.circle.fill", size: 12)
-                                    .foregroundStyle(.secondary)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .roweGlassInput(cornerRadius: 16)
-                    .transition(.roweUnblur)
-                }
-
-                GlassCircleButton(systemImage: "magnifyingglass", helpText: "Filter Classes") {
-                    withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
-                        isSearchExpanded.toggle()
-                    }
-                }
-            }
-            .padding(.leading, store.isLeftSidebarVisible ? 20 : 58)
-            .padding(.trailing, 20)
-            .padding(.top, 14)
-            .padding(.bottom, 10)
-            .animation(CraftTheme.craftSpring(reduceMotion: macMotionReduced), value: store.isLeftSidebarVisible)
-
+        Group {
             if classes.isEmpty {
                 VStack {
                     Spacer()
@@ -158,6 +106,60 @@ struct ClassesView: View {
                     .padding(24)
                 }
             }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            HStack(spacing: 10) {
+                GlassCircleButton(systemImage: "plus", helpText: "New Class") {
+                    showNewClassSheet = true
+                }
+
+                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    Text("Classes")
+                        .font(.system(size: 16, weight: .semibold))
+                    if !classes.isEmpty {
+                        Text("\(classes.count)")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .contentTransition(.numericText())
+                    }
+                }
+
+                Spacer()
+
+                if isSearchExpanded {
+                    HStack(spacing: 6) {
+                        RoweIcon("magnifyingglass", size: 12)
+                            .foregroundStyle(.secondary)
+                        TextField("Filter classes…", text: $searchText)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 13))
+                            .frame(width: 170)
+                        if !searchText.isEmpty {
+                            Button {
+                                searchText = ""
+                            } label: {
+                                RoweIcon("xmark.circle.fill", size: 12)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .roweGlassInput(cornerRadius: 16)
+                    .transition(.roweUnblur)
+                }
+
+                GlassCircleButton(systemImage: "magnifyingglass", helpText: "Filter Classes") {
+                    withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
+                        isSearchExpanded.toggle()
+                    }
+                }
+            }
+            .padding(.leading, store.isLeftSidebarVisible ? 20 : 58)
+            .padding(.trailing, 20)
+            .padding(.top, 14)
+            .padding(.bottom, 10)
+            .roweStickyTopBarGlass()
+            .animation(CraftTheme.craftSpring(reduceMotion: macMotionReduced), value: store.isLeftSidebarVisible)
         }
         .sheet(isPresented: $showNewClassSheet) {
             RoweClassEditorSheet(

@@ -110,12 +110,8 @@ struct PinboardView: View {
             let cols = adaptiveColumns(for: geo.size.width)
 
             ZStack {
-                VStack(spacing: 0) {
-                    headerBar
-                    filterStrip
-
-                    ScrollView {
-                        if pins.isEmpty {
+                ScrollView {
+                    if pins.isEmpty {
                             emptyStateView(isFiltered: isFiltered)
                                 .frame(maxWidth: .infinity)
                                 .padding(.top, 72)
@@ -226,9 +222,15 @@ struct PinboardView: View {
                         }
                     }
                     .transformAnchorPreference(key: MacPinAnchors.self, value: .bounds) { $0.viewport = $1 }
-                }
-                .allowsHitTesting(activeDetailPinId == nil && hiddenSourceID == nil)
-                .accessibilityHidden(activeDetailPinId != nil)
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        VStack(spacing: 0) {
+                            headerBar
+                            filterStrip
+                        }
+                        .roweStickyTopBarGlass()
+                    }
+                    .allowsHitTesting(activeDetailPinId == nil && hiddenSourceID == nil)
+                    .accessibilityHidden(activeDetailPinId != nil)
 
                 // Bottom Floating Batch Action Dock or Undo Banner
                 VStack {
@@ -486,9 +488,11 @@ struct PinboardView: View {
                 ]
             )
         }
-        .padding(.horizontal, 24)
-        .padding(.top, 18)
+        .padding(.leading, store.isLeftSidebarVisible ? 24 : 62)
+        .padding(.trailing, 24)
+        .padding(.top, 14)
         .padding(.bottom, 10)
+        .animation(CraftTheme.craftSpring(reduceMotion: reduceDetailMotion), value: store.isLeftSidebarVisible)
     }
 
     private func batchActionDock(pins: [RoweDocument]) -> some View {

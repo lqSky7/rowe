@@ -64,12 +64,9 @@ struct CalendarTasksView: View {
             ? "\(todayDateLabel) · All clear"
             : "\(todayDateLabel) · \(todayRemainingCount) remaining"
 
-        VStack(spacing: 0) {
-            topBar(subtitle: headerSubtitle)
+        ScrollView {
 
-            ScrollView {
-
-                LazyVStack(alignment: .leading, spacing: 18) {
+            LazyVStack(alignment: .leading, spacing: 18) {
                     DailyTaskSummaryHeader(
                         completedCount: todayCompletedCount,
                         remainingCount: todayRemainingCount,
@@ -116,10 +113,13 @@ struct CalendarTasksView: View {
                 .padding(.horizontal, 36)
                 .padding(.top, 8)
                 .padding(.bottom, 48)
-                .frame(maxWidth: .infinity)
-            }
-            .macFlightAnchor(.tasksViewport)
+            .frame(maxWidth: .infinity)
         }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            topBar(subtitle: headerSubtitle)
+                .roweStickyTopBarGlass()
+        }
+        .macFlightAnchor(.tasksViewport)
     }
 
     private func topBar(subtitle: String) -> some View {
@@ -416,8 +416,10 @@ struct CalendarTasksView: View {
                                 }
                             }
                         }
-                    .padding(.top, 4)
-                }
+                        .padding(.top, 4)
+                    }
+
+                    endOfDayDropTarget(day, empty: tasks.isEmpty)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, 4)
@@ -426,7 +428,6 @@ struct CalendarTasksView: View {
             .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: pendingHabits.map { "\($0.id)|\($0.updatedAt.timeIntervalSince1970)" })
             .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: finishedHabits.map(\.id))
             .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: showDayCompleted)
-            endOfDayDropTarget(day, empty: tasks.isEmpty)
         }
         .padding(.horizontal, 18)
         .padding(.vertical, isToday ? 18 : 10)

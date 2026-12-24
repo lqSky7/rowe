@@ -146,9 +146,7 @@ struct AllDocsView: View {
 
     var body: some View {
         let docs = filteredDocuments
-        VStack(spacing: 0) {
-            topBar(docs: docs)
-
+        Group {
             if docs.isEmpty {
                 // Empty-state artwork need not even be mounted behind the editor.
                 if cardFlight?.shown == true { Color.clear } else { emptyState }
@@ -237,6 +235,10 @@ struct AllDocsView: View {
                 }
                 .animation(CraftTheme.craftSpring(reduceMotion: reducedReorderMotion), value: !selectedDocIds.isEmpty || isSelectModeActive)
             }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            topBar(docs: docs)
+                .roweStickyTopBarGlass()
         }
         .onAppear { installKeyMonitor() }
         .onDisappear { removeKeyMonitor() }

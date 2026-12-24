@@ -74,17 +74,20 @@ struct DocumentEditorView: View {
 
     var body: some View {
         let maxPageWidth = document.style.isWidePage ? CraftTheme.widePageWidth : CraftTheme.normalPageWidth
-        VStack(spacing: 0) {
+        ZStack(alignment: .top) {
+            editorCanvas(maxPageWidth: maxPageWidth)
+
             floatingEditorHeader
                 // Docked full-height sidebar owns the traffic lights; collapsed state
                 // clears the floating sidebar-reopen button.
                 .padding(.leading, store.isLeftSidebarVisible && !store.isFocusMode ? 18 : 62)
                 .padding(.trailing, 18)
                 .frame(height: Self.chromeHeight)
+                .frame(maxWidth: .infinity)
+                .roweStickyTopBarGlass()
                 .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: store.isLeftSidebarVisible)
                 .accessibilityElement(children: .contain)
-
-            editorCanvas(maxPageWidth: maxPageWidth)
+                .zIndex(10)
         }
         .onExitCommand {
             if isSlashMenuOpen { isSlashMenuOpen = false; return }
@@ -103,6 +106,7 @@ struct DocumentEditorView: View {
                 Group {
                     if document.isLocked && !store.isDocumentUnlocked(document.id) {
                         lockedDocumentCover(maxPageWidth: maxPageWidth)
+                            .padding(.top, Self.chromeHeight)
                             .transition(.opacity.combined(with: .scale(scale: 0.97)))
                     } else {
                         let blocks = visibleBlocks
@@ -406,8 +410,8 @@ struct DocumentEditorView: View {
                     .clipped()
                     .allowsHitTesting(false)
             }
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .clipped()
+            .contentShape(Rectangle())
 
             // Overlay right inspector so opening/closing never resizes or re-lays out large docs
             if store.isRightInspectorVisible {
@@ -429,6 +433,7 @@ struct DocumentEditorView: View {
                         }
                     )
                 }
+                .padding(.top, Self.chromeHeight)
                 .shadow(color: .black.opacity(appColorScheme == .dark ? 0.42 : 0.14), radius: 22, x: -4, y: 0)
                 .transition(.move(edge: .trailing).combined(with: .opacity))
                 .zIndex(5)
@@ -659,8 +664,8 @@ struct DocumentEditorView: View {
 
             let clampedX = min(max(padding, localX), max(padding, canvasSize.width - menuWidth - padding))
             let clampedY: CGFloat = (localY + menuMaxHeight <= canvasSize.height - padding)
-                ? max(56, localY)
-                : max(56, localY - winRect.height - menuMaxHeight - 10)
+                ? max(Self.chromeHeight + 8, localY)
+                : max(Self.chromeHeight + 8, localY - winRect.height - menuMaxHeight - 10)
             return CGPoint(x: clampedX, y: clampedY)
         }
 
@@ -1128,6 +1133,9 @@ struct DocumentEditorView: View {
             sv.hasVerticalScroller = true
             sv.hasHorizontalScroller = false
             sv.autohidesScrollers = true
+            sv.automaticallyAdjustsContentInsets = false
+            sv.contentInsets = NSEdgeInsets(top: DocumentEditorView.chromeHeight, left: 0, bottom: 0, right: 0)
+            sv.scrollerInsets = NSEdgeInsets(top: DocumentEditorView.chromeHeight, left: 0, bottom: 0, right: 0)
             sv.contentView.postsBoundsChangedNotifications = true
             sv.contentView.postsFrameChangedNotifications = true
 
@@ -1286,6 +1294,12 @@ struct DocumentEditorView: View {
                 }
             }
 
+            private func clampedOriginY(_ rawY: CGFloat, in sv: NSScrollView) -> CGFloat {
+                let minY = -sv.contentInsets.top
+                let maxY = max(minY, totalHeight - sv.contentView.bounds.height)
+                return min(maxY, max(minY, rawY))
+            }
+
             private func recomputeOffsets(viewportW: CGFloat, viewportH: CGFloat) {
                 guard let parent else { return }
                 if layoutNeedsRebuild {
@@ -1295,7 +1309,8 @@ struct DocumentEditorView: View {
                         parent.pageStarts[i] ? segmentSpacing : 0
                     }, height: cachedHeight(for:))
                 }
-                totalHeight = max(viewportH, pageLayout.contentHeight)
+                let insetTop = scrollView?.contentInsets.top ?? 0
+                totalHeight = max(max(0, viewportH - insetTop), pageLayout.contentHeight)
                 if let container {
                     let rect = NSRect(x: 0, y: 0, width: viewportW, height: totalHeight)
                     if abs(container.frame.width - rect.width) > 0.5 || abs(container.frame.height - rect.height) > 0.5 {
@@ -1345,9 +1360,9 @@ struct DocumentEditorView: View {
                     frameStore.isRestoringScroll = true
                     recomputeOffsets(viewportW: max(320, sv.contentView.bounds.width),
                                      viewportH: max(300, sv.contentView.bounds.height))
-                    let y = min(max(0, totalHeight - sv.contentView.bounds.height),
-                                max(0, CGFloat(saved) - sv.contentInsets.top))
+                    let y = clampedOriginY(CGFloat(saved) - sv.contentInsets.top, in: sv)
                     sv.contentView.scroll(to: NSPoint(x: 0, y: y))
+                    sv.reflectScrolledClipView(sv.contentView)
                 }
                 syncVisibleSegments(refreshMountedContent: true, allowScrollCompensation: false)
 
@@ -1359,8 +1374,8 @@ struct DocumentEditorView: View {
                             frameStore.isRestoringScroll = true
                             DispatchQueue.main.async { [weak self, weak sv] in
                                 guard let self, let sv, self.frameStore.activeDocumentId == parent.documentId else { return }
-                                let targetY = min(self.totalHeight - sv.contentView.bounds.height, CGFloat(savedY) - sv.contentInsets.top)
-                                sv.contentView.scroll(to: NSPoint(x: 0, y: max(0, targetY)))
+                                let targetY = self.clampedOriginY(CGFloat(savedY) - sv.contentInsets.top, in: sv)
+                                sv.contentView.scroll(to: NSPoint(x: 0, y: targetY))
                                 sv.reflectScrolledClipView(sv.contentView)
                                 self.frameStore.isRestoringScroll = false
                                 self.syncVisibleSegments(refreshMountedContent: false)
@@ -1375,7 +1390,7 @@ struct DocumentEditorView: View {
 
                 if let target = parent.scrollTargetBlockId {
                     if let segIdx = parent.segmentIndexForBlockId(target), segIdx < yOffsets.count {
-                        let targetY = max(0, min(max(0, totalHeight - sv.contentView.bounds.height), yOffsets[segIdx] - 80))
+                        let targetY = clampedOriginY(yOffsets[segIdx] - sv.contentInsets.top - 20, in: sv)
                         sv.contentView.scroll(to: NSPoint(x: 0, y: targetY))
                         sv.reflectScrolledClipView(sv.contentView)
                         syncVisibleSegments(refreshMountedContent: false)
@@ -1475,7 +1490,7 @@ struct DocumentEditorView: View {
                 }
 
                 if abs(aboveViewportDelta) > 0.5 {
-                    let compensatedY = max(0, min(max(0, totalHeight - viewportH), visibleRect.minY + aboveViewportDelta))
+                    let compensatedY = clampedOriginY(visibleRect.minY + aboveViewportDelta, in: sv)
                     frameStore.isRestoringScroll = true
                     sv.contentView.scroll(to: NSPoint(x: 0, y: compensatedY))
                     sv.reflectScrolledClipView(sv.contentView)

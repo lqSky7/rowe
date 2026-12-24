@@ -99,6 +99,104 @@ struct MacSidebarBackdrop: NSViewRepresentable {
     }
 }
 
+/// Transparent macOS 26+ `NSGlassEffectView` (.clear) sticky top-bar surface (with
+/// macOS 15 frosted fallback) so scrolled content visibly glides and blurs beneath it.
+struct RoweStickyTopBarBackdrop: NSViewRepresentable {
+    let isDark: Bool
+
+    func makeNSView(context: Context) -> NSView {
+        let container = NSView()
+        container.wantsLayer = true
+        container.clipsToBounds = true
+
+        if #available(macOS 26.0, *) {
+            // Oversize slightly on top/leading/trailing inside the clipped container so
+            // NSGlassEffectView's outer rim doesn't create a floating box seam against the
+            // window border or sidebar hairline.
+            let glass = NSGlassEffectView()
+            glass.style = .clear
+            glass.cornerRadius = 0
+            glass.tintColor = NSColor(white: isDark ? 0.06 : 0.99, alpha: isDark ? 0.16 : 0.24)
+            glass.translatesAutoresizingMaskIntoConstraints = false
+            container.addSubview(glass)
+            NSLayoutConstraint.activate([
+                glass.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: -2),
+                glass.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: 2),
+                glass.topAnchor.constraint(equalTo: container.topAnchor, constant: -2),
+                glass.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            ])
+        } else {
+            let fx = NSVisualEffectView()
+            fx.material = .hudWindow
+            fx.blendingMode = .withinWindow
+            fx.state = .active
+            fx.translatesAutoresizingMaskIntoConstraints = false
+            container.addSubview(fx)
+            NSLayoutConstraint.activate([
+                fx.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+                fx.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+                fx.topAnchor.constraint(equalTo: container.topAnchor),
+                fx.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            ])
+        }
+
+        return container
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        if #available(macOS 26.0, *) {
+            for sub in nsView.subviews {
+                if let glass = sub as? NSGlassEffectView {
+                    glass.style = .clear
+                    glass.tintColor = NSColor(white: isDark ? 0.06 : 0.99, alpha: isDark ? 0.16 : 0.24)
+                }
+            }
+        }
+    }
+}
+
+struct RoweStickyTopBarGlassModifier: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        let isDark = colorScheme == .dark
+        content
+            .background {
+                if reduceTransparency {
+                    Color(nsColor: .windowBackgroundColor)
+                } else {
+                    ZStack {
+                        RoweStickyTopBarBackdrop(isDark: isDark)
+                        LinearGradient(
+                            colors: [
+                                Color(nsColor: .windowBackgroundColor).opacity(isDark ? 0.30 : 0.38),
+                                Color(nsColor: .windowBackgroundColor).opacity(isDark ? 0.04 : 0.08)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    }
+                    .allowsHitTesting(false)
+                }
+            }
+            .overlay(alignment: .bottom) {
+                Rectangle()
+                    .fill(Color.primary.opacity(isDark ? 0.09 : 0.07))
+                    .frame(height: 0.5)
+                    .allowsHitTesting(false)
+            }
+    }
+}
+
+extension View {
+    /// Applies a translucent `NSGlassEffectView` + blur surface for sticky macOS top bars
+    /// so scrolled content glides visibly underneath.
+    func roweStickyTopBarGlass() -> some View {
+        modifier(RoweStickyTopBarGlassModifier())
+    }
+}
+
 /// Applies native macOS 26+ Liquid Glass when available, falling back cleanly
 /// to translucent material + subtle specular rim on macOS 15.
 struct LiquidGlassSurfaceModifier<S: InsettableShape>: ViewModifier {

@@ -7,14 +7,7 @@ struct SharedWithMeView: View {
 
     var body: some View {
         let count = store.sharedDocuments.count
-        VStack(spacing: 0) {
-            RowePageHeader(
-                title: "Shared with Me",
-                subtitle: count == 0 ? "No shared documents" : "\(count) \(count == 1 ? "document" : "documents")",
-                isSidebarVisible: store.isLeftSidebarVisible,
-                reduceMotion: macMotionReduced
-            )
-
+        Group {
             if store.sharedDocuments.isEmpty {
                 VStack {
                     Spacer()
@@ -32,21 +25,21 @@ struct SharedWithMeView: View {
                 }
                 .frame(maxWidth: .infinity)
             } else {
-                HStack(spacing: 12) {
-                    Text("Name").frame(maxWidth: .infinity, alignment: .leading)
-                    Text("Shared by").frame(width: 160, alignment: .leading)
-                    Text("Date Shared").frame(width: 120, alignment: .leading)
-                    Text("Last Viewed").frame(width: 120, alignment: .leading)
-                }
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 28)
-                .padding(.vertical, 8)
-
-                Divider().opacity(0.35).padding(.horizontal, 20)
-
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
+                        HStack(spacing: 12) {
+                            Text("Name").frame(maxWidth: .infinity, alignment: .leading)
+                            Text("Shared by").frame(width: 160, alignment: .leading)
+                            Text("Date Shared").frame(width: 120, alignment: .leading)
+                            Text("Last Viewed").frame(width: 120, alignment: .leading)
+                        }
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 28)
+                        .padding(.vertical, 8)
+
+                        Divider().opacity(0.35).padding(.horizontal, 20)
+
                         ForEach(store.sharedDocuments) { item in
                             HStack(spacing: 12) {
                                 RoundedRectangle(cornerRadius: 5, style: .continuous)
@@ -104,6 +97,15 @@ struct SharedWithMeView: View {
                     }
                 }
             }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            RowePageHeader(
+                title: "Shared with Me",
+                subtitle: count == 0 ? "No shared documents" : "\(count) \(count == 1 ? "document" : "documents")",
+                isSidebarVisible: store.isLeftSidebarVisible,
+                reduceMotion: macMotionReduced
+            )
+            .roweStickyTopBarGlass()
         }
     }
 }

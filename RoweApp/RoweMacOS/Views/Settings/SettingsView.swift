@@ -55,22 +55,7 @@ struct SettingsView: View {
 
             Divider().opacity(0.35)
 
-            VStack(spacing: 0) {
-                HStack(spacing: 10) {
-                    GlassCircleButton(systemImage: "xmark", helpText: "Close Settings") {
-                        store.navigate(to: .allDocs)
-                    }
-                    GlassCircleButton(systemImage: "chevron.left", helpText: "Back") {
-                        store.goBack()
-                    }
-                    Text(selectedCategory.rawValue)
-                        .font(.system(size: 15, weight: .semibold))
-                    Spacer()
-                    settingsMascotHeaderBadge
-                }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 14)
-
+            Group {
                 if selectedCategory == .achievements {
                     RoweAchievementsDestination(store: store)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -92,10 +77,28 @@ struct SettingsView: View {
                         }
                         .frame(maxWidth: 660, alignment: .leading)
                         .padding(.horizontal, 36)
+                        .padding(.top, 16)
                         .padding(.bottom, 40)
                         .frame(maxWidth: .infinity)
                     }
                 }
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                HStack(spacing: 10) {
+                    GlassCircleButton(systemImage: "xmark", helpText: "Close Settings") {
+                        store.navigate(to: .allDocs)
+                    }
+                    GlassCircleButton(systemImage: "chevron.left", helpText: "Back") {
+                        store.goBack()
+                    }
+                    Text(selectedCategory.rawValue)
+                        .font(.system(size: 15, weight: .semibold))
+                    Spacer()
+                    settingsMascotHeaderBadge
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 14)
+                .roweStickyTopBarGlass()
             }
         }
         .onAppear {

@@ -73,6 +73,7 @@ struct ConnectionsView: View {
 
             VStack(spacing: 12) {
                 minimalTopBar
+                    .roweStickyTopBarGlass()
 
                 if !store.isSignedIn {
                     subtleStatusLine(
