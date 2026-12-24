@@ -508,6 +508,8 @@ public struct BloubMascotView: View {
     @State private var isHovered: Bool = false
     @State private var lastHoverActivity = -Double.infinity
     @State private var appeared = false
+    @State private var lastActivity = 0.0
+    @State private var restingFrame: Double?
 
     public init(
         state: BloubStateId = .idle,
@@ -592,6 +594,19 @@ public struct BloubMascotView: View {
                 picture.accessibilityHidden(true)
             }
         }
+        .task(id: lastActivity) {
+            guard isLiveCompanion else { return }
+            do { try await Task.sleep(for: .seconds(MascotChoreography.sleepAfter + 1)) }
+            catch { return }
+            while !Task.isCancelled {
+                if choreography.sample(at: elapsedNow).beat == .asleep {
+                    restingFrame = elapsedNow
+                    return
+                }
+                do { try await Task.sleep(for: .seconds(1)) }
+                catch { return }
+            }
+        }
         .onChange(of: companionReaction?.token) { _, _ in
             guard let cue = companionReaction?.cue else { return }
             receive(cue)
@@ -655,7 +670,7 @@ public struct BloubMascotView: View {
             } else if calm || scenePhase != .active {
                 still(at: state.previewPoseTime)
             } else {
-                TimelineView(.animation(minimumInterval: state == .idle && !isHovered ? 1 / 24.0 : 1 / 48.0, paused: artworkSuspended || !appeared)) { _ in
+                TimelineView(.animation(minimumInterval: state == .idle && !isHovered ? 1 / 15.0 : 1 / 48.0, paused: artworkSuspended || !appeared || (isLiveCompanion && restingFrame != nil && state == .idle && !isHovered))) { _ in
                     let t = elapsedNow
                     let pose = isLiveCompanion ? choreography.sample(at: t, ambient: state == .idle) : .init()
                     let frame = (pose.beat == .wake ? wakingFace : nil) ?? engine.sample(now: t, reusingContours: true)
@@ -688,6 +703,8 @@ public struct BloubMascotView: View {
         }
         let now = elapsedNow
         let wasWaking = choreography.sample(at: now).beat == .wake
+        restingFrame = nil
+        lastActivity = now
         choreography.receive(cue, at: now)
         if !wasWaking && choreography.sample(at: now).beat == .wake {
             // A task completion can switch the live engine to a faceless comet in
@@ -698,6 +715,8 @@ public struct BloubMascotView: View {
 
     private func resetPerformance() {
         guard frozenAt == nil else { return }
+        restingFrame = nil
+        lastActivity = elapsedNow
         choreography = MascotChoreography(at: elapsedNow)
         wakingFace = nil
         quietCuddle = false

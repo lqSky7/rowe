@@ -557,10 +557,14 @@ struct BlockRowView: View, Equatable {
                             HStack(spacing: 8) {
                                 RoweIcon("function", size: 11, weight: .medium)
                                     .foregroundStyle(pageInkColor.opacity(0.45))
-                                RowePassThroughHorizontalScrollContainer(showsIndicators: false) {
-                                    RoweMathView(latex: latex, fontSize: 15.5, inkColor: pageInkColor)
-                                        .padding(.vertical, 2)
+                                let formula = RoweMathView(latex: latex, fontSize: 15.5, inkColor: pageInkColor)
+                                    .equatable()
+                                    .padding(.vertical, 2)
+                                ViewThatFits(in: .horizontal) {
+                                    formula
+                                    RowePassThroughHorizontalScrollContainer(showsIndicators: false) { formula }
                                 }
+                                .frame(maxWidth: .infinity, alignment: .leading)
                             }
                             .padding(.horizontal, 12)
                             .padding(.vertical, 7)
@@ -1958,7 +1962,9 @@ private struct RowePassThroughHorizontalScrollContainer<Content: View>: NSViewRe
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: RowePassThroughHorizontalNSScrollView, context: Context) -> CGSize? {
         guard let hosting = nsView.documentView as? NSHostingView<Content> else { return nil }
-        let fit = hosting.fittingSize
+        // makeNSView and updateNSView already measured the unconstrained
+        // content. A proposal only changes the scroll viewport width.
+        let fit = hosting.frame.size
         let w: CGFloat
         if let pw = proposal.width, pw.isFinite, pw > 0 {
             w = pw

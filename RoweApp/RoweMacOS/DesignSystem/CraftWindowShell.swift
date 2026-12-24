@@ -319,6 +319,7 @@ struct CraftWindowShell: View {
                     .transition(.opacity)
                 }
             }
+            .environment(\.macCollectFlightAnchors, store.activeTaskEditor != nil || taskFlightCoordinator.needsGeometry)
             .overlayPreferenceValue(MacFlightAnchors.self) { anchors in
                 if store.activeTaskEditor != nil || taskFlightCoordinator.needsGeometry {
                     GeometryReader { proxy in

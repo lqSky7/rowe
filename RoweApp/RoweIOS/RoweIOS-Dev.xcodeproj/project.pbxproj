@@ -480,11 +480,27 @@
 		};
 /* End PBXGroup section */
 
+/* Begin PBXShellScriptBuildPhase section */
+        BFD814E34DF640F487D4264A /* Rowe performance gate */ = {
+            isa = PBXShellScriptBuildPhase;
+            alwaysOutOfDate = 1;
+            buildActionMask = 2147483647;
+            files = ();
+            inputPaths = ();
+            name = "Rowe performance gate";
+            outputPaths = ();
+            runOnlyForDeploymentPostprocessing = 0;
+            shellPath = /bin/bash;
+            shellScript = "/bin/bash \\"$SRCROOT/../performance-gate.sh\\"\\n";
+        };
+/* End PBXShellScriptBuildPhase section */
+
 /* Begin PBXNativeTarget section */
 		F4D98E0925E5235CEC496E07 /* RoweIOSDev */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = F8579C0A4223BE1BC098AC42 /* Build configuration list for PBXNativeTarget "RoweIOSDev" */;
 			buildPhases = (
+				BFD814E34DF640F487D4264A /* Rowe performance gate */,
 				1CB40C51DA939D97B86A1A3E /* Sources */,
 				FAABEBFF60108EC093B6A1D6 /* Resources */,
 				DF50B6B5DDAEEF5FF0019FE1 /* Frameworks */,

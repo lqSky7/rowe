@@ -14,9 +14,23 @@ struct MacFlightAnchors: PreferenceKey {
         value.merge(nextValue(), uniquingKeysWith: { _, newest in newest })
     }
 }
+extension EnvironmentValues {
+    @Entry var macCollectFlightAnchors = false
+}
+
+private struct MacFlightAnchorSource: View {
+    @Environment(\.macCollectFlightAnchors) private var collecting
+    let id: MacFlightAnchorID?
+    var body: some View {
+        if collecting, let id {
+            Color.clear.anchorPreference(key: MacFlightAnchors.self, value: .bounds) { [id: $0] }
+                .allowsHitTesting(false)
+        }
+    }
+}
 extension View {
     func macFlightAnchor(_ id: MacFlightAnchorID?) -> some View {
-        anchorPreference(key: MacFlightAnchors.self, value: .bounds) { anchor in id.map { [$0: anchor] } ?? [:] }
+        background { MacFlightAnchorSource(id: id) }
     }
 }
 

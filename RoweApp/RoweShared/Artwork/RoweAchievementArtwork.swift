@@ -15,10 +15,11 @@ private final class RoweAchievementArtworkCache {
     private let cache: NSCache<NSString, Box> = {
         let c = NSCache<NSString, Box>()
         c.countLimit = 64
+        c.totalCostLimit = 16 * 1024 * 1024
         return c
     }()
 
-    static let compactCanonicalSize: CGFloat = 48
+    static let compactCanonicalSize: CGFloat = 60
     static let compactPadding: CGFloat = 4
     static let detailedCanonicalSize: CGFloat = 180
     static let detailedPadding: CGFloat = 10
@@ -35,7 +36,7 @@ private final class RoweAchievementArtworkCache {
         let renderer = ImageRenderer(content: view)
         renderer.scale = 2.0
         guard let cg = renderer.cgImage else { return nil }
-        cache.setObject(Box(cg), forKey: key)
+        cache.setObject(Box(cg), forKey: key, cost: cg.bytesPerRow * cg.height)
         return cg
     }
 }
@@ -48,7 +49,7 @@ struct RoweAchievementArtwork: View {
     let isUnlocked: Bool
 
     var body: some View {
-        let compact = size < 52
+        let compact = size <= RoweAchievementArtworkCache.compactCanonicalSize
         if let cg = RoweAchievementArtworkCache.shared.image(
             badgeID: badgeID,
             isUnlocked: isUnlocked,

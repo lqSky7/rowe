@@ -1,0 +1,17 @@
+#!/bin/bash
+# Host-only. Xcode exports iPhone SDK, compiler flags and module paths that
+# must not reach the macOS SwiftPM test process.
+set -euo pipefail
+cd "$(dirname "$0")/RoweCore"
+log=$(mktemp "${TMPDIR:-/tmp}/rowe-performance.XXXXXX")
+trap 'rm -f "$log"' EXIT
+echo "==> Running Rowe performance budgets"
+env -i HOME="$HOME" PATH="/usr/bin:/bin:/usr/sbin:/sbin" \
+    DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}" \
+    /usr/bin/xcrun --sdk macosx swift test --no-parallel \
+    --filter 'PerformanceGateTests|WorkspaceRelaunchTests|ScalePerformance10kTasks1kDocsTests|EditorLayoutWorkTests|EditorPerfAndFocusTests|CloudSyncAndStatsPerformanceTests|MascotChoreographyTests|RoweBadgePodiumTests|DocumentStack' \
+    2>&1 | tee "$log" || { echo "error: Rowe performance gate failed. See test failures above." >&2; exit 1; }
+# SwiftPM can succeed when the test filter no longer selects the benchmarks.
+for marker in 'Workspace load' 'Atomic save' 'editor viewport updates' 'SearchIndexActor rebuild' 'Gallery burst' 'UI contracts' 'Navigation bytes'; do
+    grep -Fq "$marker" "$log" || { echo "error: Missing Rowe performance measurement $marker" >&2; exit 1; }
+done

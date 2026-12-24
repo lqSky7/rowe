@@ -24,6 +24,8 @@ struct IOSDocumentEditorView: View {
     var onOpenDocument: ((String) -> Void)? = nil
 
     private final class IOSScrollStateBox {
+        var mountedChunks = Set<Int>()
+        var pendingJump: (index: Int, target: String, reading: Bool)?
         var currentScrollY: Double = 0
         var isRestoringScroll: Bool = false
         var activeDocumentId: String = ""
@@ -678,186 +680,210 @@ struct IOSDocumentEditorView: View {
     private var editorScrollBody: some View {
         let blocks = visibleBlocks
         let listNumbers = computeAllListIndices(in: blocks)
-        let segments = splitIntoPageSegments(blocks)
+        let segments = EditorChunk.splitIntoPageSegments(blocks)
         let isSingleBlockDoc = blocks.count == 1
-        let hasCardSurface = document.style.backdropKind != .none || document.style.coverImageName != nil || cachedCustomBackdropImage != nil || segments.count > 1
+        let hasCardSurface = document.style.backdropKind != .none || document.style.coverImageName != nil || cachedCustomBackdropImage != nil || segments.contains { $0.leadingBreakId != nil }
         let selectedIds = store.selectedBlockIds
         let caretReq = store.caretRequest
 
         return ScrollViewReader { proxy in
             ScrollView {
-                VStack(spacing: 18) {
-                    ForEach(Array(segments.enumerated()), id: \.offset) { segIdx, segment in
-                        if let breakId = segment.leadingBreakId {
-                            Button {
-                                IOSHaptics.shared.tap()
-                                withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
-                                    store.deleteBlock(in: document.id, blockId: breakId)
-                                }
-                            } label: {
-                                Label("Page Break · Tap to Remove", systemImage: "xmark")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(.secondary)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 5)
-                                    .roweIOSGlassCapsule(interactive: true)
-                            }
-                            .buttonStyle(RowePressScaleStyle())
-                        }
-
-                        VStack(alignment: .leading, spacing: 8) {
-                            if segIdx == 0 {
-                                breadcrumbBar
-
-                                TextField(
-                                    "Page Title",
-                                    text: Binding(
-                                        get: { document.title },
-                                        set: { newVal in
-                                            if newVal.contains("\n") {
-                                                let cleaned = newVal.replacingOccurrences(of: "\n", with: "")
-                                                store.updateDocumentTitle(docId: document.id, title: cleaned)
-                                                isTitleFocused = false
-                                                if let first = blocks.first {
-                                                    focusBlock(first.id, utf16Offset: 0)
-                                                } else {
-                                                    let b = store.insertBlock(in: document.id, after: nil)
-                                                    focusBlock(b.id, utf16Offset: 0)
-                                                }
-                                            } else {
-                                                store.updateDocumentTitle(docId: document.id, title: newVal)
-                                            }
-                                        }
-                                    ),
-                                    axis: .vertical
-                                )
-                                .focused($isTitleFocused)
-                                .submitLabel(.next)
-                                .font(IOSTheme.font(for: .title, family: document.style.fontFamily, isBold: true))
-                                .foregroundStyle(pageInkColor)
-                                .padding(.bottom, 6)
-                            }
-
-                            VStack(alignment: .leading, spacing: 1) {
-                                ForEach(segment.blocks) { block in
-                                    let childDoc = block.isSubdocumentBlock ? block.subdocumentId.flatMap { store.document(for: $0) } : nil
-                                    let childSubCount = childDoc.map { store.subdocumentCount(for: $0.id) } ?? 0
-                                    IOSBlockRowView(
-                                        store: store,
-                                        documentId: document.id,
-                                        documentStyle: document.style,
-                                        block: block,
-                                        childDocument: childDoc,
-                                        childSubdocCount: childSubCount,
-                                        listNumberIndex: listNumbers[block.id] ?? 1,
-                                        isSingleBlockDoc: isSingleBlockDoc,
-                                        isSelected: selectedIds.contains(block.id),
-                                        isFocused: focusedBlockId == block.id,
-                                        isRetiringFocused: retiringFocusedBlockId == block.id,
-                                        isBlockSelectionMode: isBlockSelectionMode,
-                                        targetedCaretRequest: (caretReq?.blockId == block.id) ? caretReq : nil,
-                                        evaluatedTableCells: block.kind == .table ? store.evaluatedTables[block.id] : nil,
-                                        pageInkColor: pageInkColor,
-                                        accentColorChoice: store.settings.accentColor,
-                                        isDarkAppearance: appColorScheme == .dark,
-                                        reduceMotion: reduceMotion,
-                                        largeDocumentImages: store.settings.largeDocumentImages,
-                                        onToggleSelection: { toggleSelection(for: block.id) },
-                                        onEnterBlockSelection: {
-                                            IOSHaptics.shared.snap()
-                                            IOSKeyboard.dismiss()
-                                            focusedBlockId = nil
-                                            retiringFocusedBlockId = nil
-                                            isBlockSelectionMode = true
-                                            store.selectSingleBlock(block.id)
-                                        },
-                                        onExitBlockSelection: { exitBlockSelection() },
-                                        onTapToEdit: { utf16Offset in
-                                            focusBlock(block.id, utf16Offset: utf16Offset)
-                                        },
-                                        onFocusChanged: { gained in
-                                            if gained {
-                                                if focusedBlockId != block.id {
-                                                    focusedBlockId = block.id
-                                                }
-                                                if retiringFocusedBlockId != nil && retiringFocusedBlockId != block.id {
-                                                    retiringFocusedBlockId = nil
-                                                }
-                                            } else if focusedBlockId == block.id {
-                                                focusedBlockId = nil
-                                            }
-                                        },
-                                        onSyncFocusedToStoreActive: {
-                                            if let active = store.activeBlockId {
-                                                focusBlock(active, utf16Offset: store.caretRequest?.utf16Offset)
-                                            } else {
-                                                focusedBlockId = nil
-                                            }
-                                        },
-                                        onSlashCheck: { text in
-                                            updateSlashTrigger(for: text, blockId: block.id)
-                                        },
-                                        onPreviewImage: { b64 in
-                                            previewImage = IOSDocumentImagePresentation(
-                                                id: block.id, base64: b64,
-                                                thumbnailPixels: store.settings.largeDocumentImages ? 1600 : 960
-                                            )
-                                        },
-                                        onOpenSubdocument: { childId in
-                                            navigateToDocument(childId)
-                                        },
-                                        imageSharedNamespace: imageSharedNS
-                                    )
-                                    .equatable()
-                                    .id(block.id)
-                                    .accessibilityFocused($accessibilityHeadingID, equals: block.id)
-                                }
-                            }
-
-                            if segIdx == segments.count - 1 {
-                                Color.clear
-                                    .frame(height: 160)
-                                    .contentShape(Rectangle())
-                                    .onTapGesture {
-                                        if isSlashMenuOpen {
-                                            withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
-                                                isSlashMenuOpen = false
-                                                slashQuery = ""
-                                            }
-                                        } else if isBlockSelectionMode {
-                                            exitBlockSelection()
-                                        } else if focusedBlockId != nil || isTitleFocused {
-                                            focusedBlockId = nil
-                                            retiringFocusedBlockId = nil
-                                            isTitleFocused = false
-                                            IOSKeyboard.dismiss()
-                                        } else if let last = blocks.last, last.isEditableTextBlock && last.content.isEmpty {
-                                            focusBlock(last.id, utf16Offset: 0)
-                                        } else {
-                                            let b = store.insertBlock(in: document.id, after: blocks.last?.id)
-                                            focusBlock(b.id, utf16Offset: 0)
-                                        }
+                // One lazy level. Each child is a stable, bounded group of ordinary
+                // rows, including its optional real page-break control.
+                LazyVStack(spacing: 0) {
+                    ForEach(segments.indices, id: \.self) { segIdx in
+                        let segment = segments[segIdx]
+                        let outline = UnevenRoundedRectangle(
+                            topLeadingRadius: segment.startsPage ? 20 : 0,
+                            bottomLeadingRadius: segment.endsPage ? 20 : 0,
+                            bottomTrailingRadius: segment.endsPage ? 20 : 0,
+                            topTrailingRadius: segment.startsPage ? 20 : 0)
+                        VStack(spacing: 0) {
+                            if let breakId = segment.leadingBreakId {
+                                Button {
+                                    IOSHaptics.shared.tap()
+                                    withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+                                        store.deleteBlock(in: document.id, blockId: breakId)
                                     }
+                                } label: {
+                                    Label("Page Break · Tap to Remove", systemImage: "xmark")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(.secondary)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 5)
+                                        .roweIOSGlassCapsule(interactive: true)
+                                }
+                                .buttonStyle(RowePressScaleStyle())
+                                .padding(.vertical, 18)
+                            }
+
+                            VStack(alignment: .leading, spacing: 8) {
+                                if segIdx == 0 {
+                                    breadcrumbBar
+
+                                    TextField(
+                                        "Page Title",
+                                        text: Binding(
+                                            get: { document.title },
+                                            set: { newVal in
+                                                if newVal.contains("\n") {
+                                                    let cleaned = newVal.replacingOccurrences(of: "\n", with: "")
+                                                    store.updateDocumentTitle(docId: document.id, title: cleaned)
+                                                    isTitleFocused = false
+                                                    if let first = blocks.first {
+                                                        focusBlock(first.id, utf16Offset: 0)
+                                                    } else {
+                                                        let b = store.insertBlock(in: document.id, after: nil)
+                                                        focusBlock(b.id, utf16Offset: 0)
+                                                    }
+                                                } else {
+                                                    store.updateDocumentTitle(docId: document.id, title: newVal)
+                                                }
+                                            }
+                                        ),
+                                        axis: .vertical
+                                    )
+                                    .focused($isTitleFocused)
+                                    .submitLabel(.next)
+                                    .font(IOSTheme.font(for: .title, family: document.style.fontFamily, isBold: true))
+                                    .foregroundStyle(pageInkColor)
+                                    .padding(.bottom, 6)
+                                }
+
+                                VStack(alignment: .leading, spacing: 1) {
+                                    ForEach(segment.blocks) { block in
+                                        let childDoc = block.isSubdocumentBlock ? block.subdocumentId.flatMap { store.document(for: $0) } : nil
+                                        let childSubCount = childDoc.map { store.subdocumentCount(for: $0.id) } ?? 0
+                                        IOSBlockRowView(
+                                            store: store,
+                                            documentId: document.id,
+                                            documentStyle: document.style,
+                                            block: block,
+                                            childDocument: childDoc,
+                                            childSubdocCount: childSubCount,
+                                            listNumberIndex: listNumbers[block.id] ?? 1,
+                                            isSingleBlockDoc: isSingleBlockDoc,
+                                            isSelected: selectedIds.contains(block.id),
+                                            isFocused: focusedBlockId == block.id,
+                                            isRetiringFocused: retiringFocusedBlockId == block.id,
+                                            isBlockSelectionMode: isBlockSelectionMode,
+                                            targetedCaretRequest: (caretReq?.blockId == block.id) ? caretReq : nil,
+                                            evaluatedTableCells: block.kind == .table ? store.evaluatedTables[block.id] : nil,
+                                            pageInkColor: pageInkColor,
+                                            accentColorChoice: store.settings.accentColor,
+                                            isDarkAppearance: appColorScheme == .dark,
+                                            reduceMotion: reduceMotion,
+                                            largeDocumentImages: store.settings.largeDocumentImages,
+                                            onToggleSelection: { toggleSelection(for: block.id) },
+                                            onEnterBlockSelection: {
+                                                IOSHaptics.shared.snap()
+                                                IOSKeyboard.dismiss()
+                                                focusedBlockId = nil
+                                                retiringFocusedBlockId = nil
+                                                isBlockSelectionMode = true
+                                                store.selectSingleBlock(block.id)
+                                            },
+                                            onExitBlockSelection: { exitBlockSelection() },
+                                            onTapToEdit: { utf16Offset in
+                                                focusBlock(block.id, utf16Offset: utf16Offset)
+                                            },
+                                            onFocusChanged: { gained in
+                                                if gained {
+                                                    if focusedBlockId != block.id {
+                                                        focusedBlockId = block.id
+                                                    }
+                                                    if retiringFocusedBlockId != nil && retiringFocusedBlockId != block.id {
+                                                        retiringFocusedBlockId = nil
+                                                    }
+                                                } else if focusedBlockId == block.id {
+                                                    focusedBlockId = nil
+                                                }
+                                            },
+                                            onSyncFocusedToStoreActive: {
+                                                if let active = store.activeBlockId {
+                                                    focusBlock(active, utf16Offset: store.caretRequest?.utf16Offset)
+                                                } else {
+                                                    focusedBlockId = nil
+                                                }
+                                            },
+                                            onSlashCheck: { text in
+                                                updateSlashTrigger(for: text, blockId: block.id)
+                                            },
+                                            onPreviewImage: { b64 in
+                                                previewImage = IOSDocumentImagePresentation(
+                                                    id: block.id, base64: b64,
+                                                    thumbnailPixels: store.settings.largeDocumentImages ? 1600 : 960
+                                                )
+                                            },
+                                            onOpenSubdocument: { childId in
+                                                navigateToDocument(childId)
+                                            },
+                                            imageSharedNamespace: imageSharedNS
+                                        )
+                                        .equatable()
+                                        .id(block.id)
+                                        .accessibilityFocused($accessibilityHeadingID, equals: block.id)
+                                    }
+                                }
+
+                                if segIdx == segments.count - 1 {
+                                    Color.clear
+                                        .frame(height: 160)
+                                        .contentShape(Rectangle())
+                                        .onTapGesture {
+                                            if isSlashMenuOpen {
+                                                withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
+                                                    isSlashMenuOpen = false
+                                                    slashQuery = ""
+                                                }
+                                            } else if isBlockSelectionMode {
+                                                exitBlockSelection()
+                                            } else if focusedBlockId != nil || isTitleFocused {
+                                                focusedBlockId = nil
+                                                retiringFocusedBlockId = nil
+                                                isTitleFocused = false
+                                                IOSKeyboard.dismiss()
+                                            } else if let last = blocks.last, last.isEditableTextBlock && last.content.isEmpty {
+                                                focusBlock(last.id, utf16Offset: 0)
+                                            } else {
+                                                let b = store.insertBlock(in: document.id, after: blocks.last?.id)
+                                                focusBlock(b.id, utf16Offset: 0)
+                                            }
+                                        }
+                                }
+                            }
+                            .padding(.horizontal, hasCardSurface ? 20 : 18)
+                            .padding(.top, segment.startsPage ? (hasCardSurface ? 22 : 10) : 0)
+                            .padding(.bottom, segment.endsPage ? (hasCardSurface ? 22 : 10) : 1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background {
+                                if hasCardSurface {
+                                    outline
+                                        .fill(pageSurfaceColor)
+                                        .overlay(
+                                            RowePaperPatternOverlay(pattern: document.style.paperPattern, inkColor: pageInkColor)
+                                                .clipShape(outline)
+                                        )
+                                        .overlay(
+                                            outline
+                                                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                                                .padding(.top, segment.startsPage ? 0 : -1)
+                                                .padding(.bottom, segment.endsPage ? 0 : -1)
+                                                .clipped()
+                                        )
+                                }
+                            }
+                            .environment(\.colorScheme, paperColorScheme)
+                        }
+                        .id(segIdx)
+                        .onAppear {
+                            scrollState.mountedChunks.insert(segIdx)
+                            if let jump = scrollState.pendingJump, jump.index == segIdx {
+                                scrollState.pendingJump = nil
+                                refineJump(to: jump.target, proxy: proxy, reading: jump.reading)
                             }
                         }
-                        .padding(.horizontal, hasCardSurface ? 20 : 18)
-                        .padding(.vertical, hasCardSurface ? 22 : 10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background {
-                            if hasCardSurface {
-                                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                                    .fill(pageSurfaceColor)
-                                    .overlay(
-                                        RowePaperPatternOverlay(pattern: document.style.paperPattern, inkColor: pageInkColor)
-                                            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                                    )
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 20, style: .continuous)
-                                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
-                                    )
-                            }
-                        }
-                        .environment(\.colorScheme, paperColorScheme)
+                        .onDisappear { scrollState.mountedChunks.remove(segIdx) }
                     }
                 }
                 .padding(.horizontal, hasCardSurface ? 12 : 0)
@@ -873,6 +899,8 @@ struct IOSDocumentEditorView: View {
                 )
             }
             .onChange(of: document.id) { oldId, _ in
+                scrollState.pendingJump = nil
+                scrollState.mountedChunks.removeAll()
                 store.flushPendingTextEdit()
                 focusedBlockId = nil
                 retiringFocusedBlockId = nil
@@ -889,17 +917,11 @@ struct IOSDocumentEditorView: View {
                 guard let target else { return }
                 readingJumpID = nil
                 guard visibleBlocks.contains(where: { $0.id == target }) else { return }
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
-                    proxy.scrollTo(target, anchor: .top)
-                } completion: {
-                    if UIAccessibility.isVoiceOverRunning { accessibilityHeadingID = target }
-                }
+                scrollToBlock(target, in: segments, proxy: proxy, reading: true)
             }
             .onChange(of: pendingScrollBlockId) { _, target in
                 guard let target else { return }
-                withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
-                    proxy.scrollTo(target, anchor: .center)
-                }
+                scrollToBlock(target, in: segments, proxy: proxy, reading: false)
                 if let blk = visibleBlocks.first(where: { $0.id == target }), blk.isEditableTextBlock {
                     focusBlock(target, utf16Offset: blk.content.utf16.count)
                 } else {
@@ -907,6 +929,27 @@ struct IOSDocumentEditorView: View {
                 }
                 pendingScrollBlockId = nil
             }
+        }
+    }
+
+    private func scrollToBlock(_ target: String, in chunks: [EditorChunk],
+                               proxy: ScrollViewProxy, reading: Bool) {
+        guard let index = chunks.firstIndex(where: { $0.blocks.contains { $0.id == target } }) else { return }
+        if scrollState.mountedChunks.contains(index) {
+            scrollState.pendingJump = nil
+            refineJump(to: target, proxy: proxy, reading: reading)
+        } else {
+            // The block anchor only exists once this lazy child appears.
+            scrollState.pendingJump = (index, target, reading)
+            proxy.scrollTo(index, anchor: .center)
+        }
+    }
+
+    private func refineJump(to target: String, proxy: ScrollViewProxy, reading: Bool) {
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
+            proxy.scrollTo(target, anchor: reading ? .top : .center)
+        } completion: {
+            if reading && UIAccessibility.isVoiceOverRunning { accessibilityHeadingID = target }
         }
     }
 
@@ -2443,28 +2486,6 @@ struct IOSDocumentEditorView: View {
         }
     }
 
-    private struct PageSegment {
-        let leadingBreakId: String?
-        let blocks: [Block]
-    }
-
-    private func splitIntoPageSegments(_ blocks: [Block]) -> [PageSegment] {
-        var segs: [PageSegment] = []
-        var breakId: String? = nil
-        var current: [Block] = []
-        for b in blocks {
-            if b.kind == .line && b.separatorStyle == .pageBreak {
-                segs.append(PageSegment(leadingBreakId: breakId, blocks: current))
-                breakId = b.id
-                current = []
-            } else {
-                current.append(b)
-            }
-        }
-        segs.append(PageSegment(leadingBreakId: breakId, blocks: current))
-        return segs
-    }
-
     @ViewBuilder
     private var breadcrumbBar: some View {
         let ancestors = store.ancestorChain(for: document.id)
@@ -3032,10 +3053,16 @@ private struct IOSBlockRowView: View, Equatable {
             if !formulas.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(Array(formulas.enumerated()), id: \.offset) { _, latex in
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            RoweMathView(latex: latex, fontSize: 15.5, inkColor: pageInkColor)
-                                .padding(.vertical, 2)
+                        let formula = RoweMathView(latex: latex, fontSize: 15.5, inkColor: pageInkColor)
+                            .equatable()
+                            .padding(.vertical, 2)
+                        ViewThatFits(in: .horizontal) {
+                            formula
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                formula
+                            }
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 7)
                         .background(

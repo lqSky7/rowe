@@ -105,8 +105,9 @@ struct DocumentEditorView: View {
                     } else {
                         let blocks = visibleBlocks
                         let listNumbers = computeAllListIndices(in: blocks)
-                        let segments = splitIntoPageSegments(blocks)
-                        let hasCardSurface = document.style.backdropKind != .none || document.style.customBackdropBase64 != nil || segments.count > 1
+                        let segments = EditorChunk.splitIntoPageSegments(blocks)
+                        let multiplePages = segments.contains { $0.leadingBreakId != nil }
+                        let hasCardSurface = document.style.backdropKind != .none || document.style.customBackdropBase64 != nil || multiplePages
                         let selectedIds = store.selectedBlockIds
                         let activeId = store.activeBlockId
                         let caretReq = store.caretRequest
@@ -115,13 +116,14 @@ struct DocumentEditorView: View {
                         let prefersDarkCheck = store.settings.accentColor.prefersDarkForeground(isDark: paperColorScheme == .dark)
 
                         let segmentEstimatedHeights: [CGFloat] = segments.enumerated().map { segIdx, seg in
-                            var h: CGFloat = (segIdx == 0 ? 72 + 52 : 56) + (segIdx > 0 ? 60 : 0)
+                            var h: CGFloat = segIdx == 0 ? 88 : (seg.startsPage ? 88 : 0)
+                            if seg.endsPage { h += seg.startsPage && segIdx == 0 ? 36 : 28 }
                             let textW = max(180, maxPageWidth - 116)
                             for b in seg.blocks {
                                 h += Self.estimateSegmentBlockHeight(b, textW: textW, largeImages: largeImages) + 1.5
                             }
                             if segIdx == segments.count - 1 {
-                                h += segments.count > 1 ? 80 : 180
+                                h += multiplePages ? 80 : 180
                             }
                             return max(90, h)
                         }
@@ -132,8 +134,7 @@ struct DocumentEditorView: View {
                                 if seg.blocks.contains(where: { blk in
                                     blk.id == activeId ||
                                     blk.id == caretReq?.blockId ||
-                                    blk.id == scrollTargetBlockId ||
-                                    selectedIds.contains(blk.id)
+                                    blk.id == scrollTargetBlockId
                                 }) {
                                     s.insert(idx)
                                 }
@@ -145,8 +146,10 @@ struct DocumentEditorView: View {
                             h.combine(document.id)
                             h.combine(segIdx)
                             h.combine(segIdx == segments.count - 1)
-                            h.combine(segments.count > 1)
+                            h.combine(multiplePages)
                             h.combine(seg.leadingBreakId)
+                            h.combine(seg.startsPage)
+                            h.combine(seg.endsPage)
                             h.combine(seg.blocks.count)
                             h.combine(segIdx == 0 ? document.title : "")
                             h.combine(document.style.isWidePage)
@@ -164,7 +167,7 @@ struct DocumentEditorView: View {
                             for b in seg.blocks {
                                 h.combine(b.id)
                                 h.combine(b.updatedAt.timeIntervalSince1970)
-                                h.combine(b.content.count)
+                                h.combine(b.content.utf8.count)
                                 h.combine(b.kind)
                                 h.combine(b.separatorStyle)
                                 h.combine(b.textStyle)
@@ -183,6 +186,7 @@ struct DocumentEditorView: View {
                             documentId: document.id,
                             styleKey: styleKey,
                             segmentCount: segments.count,
+                            pageStarts: segments.map(\.startsPage),
                             segmentSignatures: segmentSignatures,
                             estimatedHeights: segmentEstimatedHeights,
                             forceMountIndices: forceMountSegments,
@@ -200,6 +204,11 @@ struct DocumentEditorView: View {
                             },
                             segmentView: { segIdx in
                                 let segment = segments[segIdx]
+                                let outline = UnevenRoundedRectangle(
+                                    topLeadingRadius: segment.startsPage ? 16 : 0,
+                                    bottomLeadingRadius: segment.endsPage ? 16 : 0,
+                                    bottomTrailingRadius: segment.endsPage ? 16 : 0,
+                                    topTrailingRadius: segment.startsPage ? 16 : 0)
                                 return AnyView(
                                     VStack(spacing: 14) {
                                         if let breakId = segment.leadingBreakId {
@@ -293,7 +302,7 @@ struct DocumentEditorView: View {
 
                                             if segIdx == segments.count - 1 {
                                                 Color.clear
-                                                    .frame(height: segments.count > 1 ? 80 : 180)
+                                                    .frame(height: multiplePages ? 80 : 180)
                                                     .contentShape(Rectangle())
                                                     .onTapGesture {
                                                         if !store.selectedBlockIds.isEmpty {
@@ -309,20 +318,24 @@ struct DocumentEditorView: View {
                                             }
                                         }
                                         .padding(.horizontal, 44)
-                                        .padding(.vertical, segIdx == 0 ? 36 : 28)
+                                        .padding(.top, segIdx == 0 ? 36 : (segment.startsPage ? 28 : 0))
+                                        .padding(.bottom, segment.endsPage ? (segIdx == 0 ? 36 : 28) : 1.5)
                                         .frame(maxWidth: maxPageWidth, alignment: .leading)
                                         .padding(.horizontal, 28)
                                         .background {
                                             if hasCardSurface {
-                                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                                outline
                                                     .fill(pageBackgroundColor)
                                                     .overlay(
                                                         RowePaperPatternOverlay(pattern: document.style.paperPattern, inkColor: pageTextColor)
-                                                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                                            .clipShape(outline)
                                                     )
                                                     .overlay(
-                                                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                                        outline
                                                             .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                                                            .padding(.top, segment.startsPage ? 0 : -1)
+                                                            .padding(.bottom, segment.endsPage ? 0 : -1)
+                                                            .clipped()
                                                     )
                                                     .onTapGesture {
                                                         if !store.selectedBlockIds.isEmpty { store.clearBlockSelection() }
@@ -820,28 +833,6 @@ struct DocumentEditorView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private struct PageSegment {
-        let leadingBreakId: String?
-        let blocks: [Block]
-    }
-
-    private func splitIntoPageSegments(_ blocks: [Block]) -> [PageSegment] {
-        var segments: [PageSegment] = []
-        var currentBreakId: String? = nil
-        var currentBlocks: [Block] = []
-        for block in blocks {
-            if block.kind == .line && block.separatorStyle == .pageBreak {
-                segments.append(PageSegment(leadingBreakId: currentBreakId, blocks: currentBlocks))
-                currentBreakId = block.id
-                currentBlocks = []
-            } else {
-                currentBlocks.append(block)
-            }
-        }
-        segments.append(PageSegment(leadingBreakId: currentBreakId, blocks: currentBlocks))
-        return segments
-    }
-
     @ViewBuilder
     private var documentBackdrop: some View {
         if let img = cachedCustomBackdropImage {
@@ -1090,19 +1081,19 @@ struct DocumentEditorView: View {
             let lines = max(1, (block.content.count + charsPerLine - 1) / charsPerLine)
             let lineH: CGFloat = block.textStyle == .title ? 34 : (block.textStyle == .heading ? 26 : 22)
             var h = CGFloat(lines) * lineH + 8
-            if block.content.contains("$") { h += 48 }
+            if block.content.contains("$") { h += 48 * CGFloat(max(1, block.content.utf8.filter { $0 == 36 }.count / 2)) }
             return h
         }
     }
 
     /// True O(visible) native AppKit lazy page-segment virtualizer.
-    /// Mounts real SwiftUI `NSHostingView`s ONLY for the 2–4 page segments within ±700pt of the viewport,
-    /// caches exact measured heights so offscreen unmount/remount has 0pt height shift, and adjusts scroll
-    /// origin if an above-viewport segment refines its height — giving 120fps scrolling + 0 jumps + exact UI parity.
+    /// Mount the visible groups plus overscan and editing targets. Keep measured
+    /// heights across unmounts so scrolling back doesn't require another fitting pass.
     private struct MacLazyPageScrollView: NSViewRepresentable {
         let documentId: String
         let styleKey: String
         let segmentCount: Int
+        let pageStarts: [Bool]
         let segmentSignatures: [Int]
         let estimatedHeights: [CGFloat]
         let forceMountIndices: Set<Int>
@@ -1171,6 +1162,8 @@ struct DocumentEditorView: View {
             private var mountedSignatures: [Int: Int] = [:]
             private var hostPool: [NSHostingController<AnyView>] = []
             private var pendingLayoutSync = false
+            private var scrollSyncQueued = false
+            private var pendingOffsetCorrection: CGFloat = 0
 
             private let topPadding: CGFloat = 8
             private let segmentSpacing: CGFloat = 20
@@ -1202,7 +1195,15 @@ struct DocumentEditorView: View {
                             self.frameStore.currentScrollY = y
                             DocumentScrollPositionStore.shared.save(offset: y, for: self.frameStore.activeDocumentId)
                         }
-                        self.syncVisibleSegments(refreshMountedContent: false)
+                        // AppKit can deliver several bounds notifications in one turn.
+                        // Never mount or measure SwiftUI hierarchies inside that callback.
+                        guard !self.scrollSyncQueued else { return }
+                        self.scrollSyncQueued = true
+                        DispatchQueue.main.async { [weak self] in
+                            guard let self else { return }
+                            self.scrollSyncQueued = false
+                            self.syncVisibleSegments(refreshMountedContent: false)
+                        }
                     }
                 }
 
@@ -1253,6 +1254,12 @@ struct DocumentEditorView: View {
                 if let entry = measuredHeights[idx], entry.signature == sig, abs(entry.height - clamped) <= 0.5 {
                     return
                 }
+                if let sv = scrollView, idx < yOffsets.count, !frameStore.isRestoringScroll {
+                    let old = cachedHeight(for: idx)
+                    if yOffsets[idx] + old <= sv.contentView.bounds.minY {
+                        pendingOffsetCorrection += clamped - old
+                    }
+                }
                 measuredHeights[idx] = (sig, clamped)
                 layoutNeedsRebuild = true
                 guard !pendingLayoutSync else { return }
@@ -1269,7 +1276,9 @@ struct DocumentEditorView: View {
                 if layoutNeedsRebuild {
                     layoutNeedsRebuild = false
                     pageLayout.rebuild(count: parent.segmentCount, top: topPadding, spacing: segmentSpacing,
-                                       bottom: bottomPadding, height: cachedHeight(for:))
+                                       bottom: bottomPadding, spacingBefore: { [segmentSpacing] i in
+                        parent.pageStarts[i] ? segmentSpacing : 0
+                    }, height: cachedHeight(for:))
                 }
                 totalHeight = max(viewportH, pageLayout.contentHeight)
                 if let container {
@@ -1285,13 +1294,18 @@ struct DocumentEditorView: View {
                 if let previousCount = self.parent?.segmentCount, previousCount > parent.segmentCount {
                     measuredHeights = measuredHeights.filter { $0.key < parent.segmentCount }
                 }
-                layoutNeedsRebuild = true
+                if self.parent?.segmentSignatures != parent.segmentSignatures ||
+                    self.parent?.estimatedHeights != parent.estimatedHeights {
+                    layoutNeedsRebuild = true
+                }
                 self.parent = parent
                 container?.onTapBackground = parent.onBackgroundTap
                 guard let sv = scrollView else { return }
 
                 let styleChanged = (lastStyleKey != parent.styleKey)
                 if styleChanged {
+                    pendingOffsetCorrection = 0
+                    layoutNeedsRebuild = true
                     lastStyleKey = parent.styleKey
                     measuredHeights.removeAll(keepingCapacity: true)
                 }
@@ -1309,6 +1323,17 @@ struct DocumentEditorView: View {
                     frameStore.activeDocumentId = parent.documentId
                 }
 
+                // Position the estimated viewport before creating any hosts. A
+                // restored document may be hundreds of groups from the first row.
+                if docChanged && !parent.hasExplicitScrollTarget {
+                    let saved = DocumentScrollPositionStore.shared.offset(for: parent.documentId)
+                    frameStore.isRestoringScroll = true
+                    recomputeOffsets(viewportW: max(320, sv.contentView.bounds.width),
+                                     viewportH: max(300, sv.contentView.bounds.height))
+                    let y = min(max(0, totalHeight - sv.contentView.bounds.height),
+                                max(0, CGFloat(saved) - sv.contentInsets.top))
+                    sv.contentView.scroll(to: NSPoint(x: 0, y: y))
+                }
                 syncVisibleSegments(refreshMountedContent: true, allowScrollCompensation: false)
 
                 if docChanged {
@@ -1319,7 +1344,7 @@ struct DocumentEditorView: View {
                             frameStore.isRestoringScroll = true
                             DispatchQueue.main.async { [weak self, weak sv] in
                                 guard let self, let sv, self.frameStore.activeDocumentId == parent.documentId else { return }
-                                let targetY = CGFloat(savedY) - sv.contentInsets.top
+                                let targetY = min(self.totalHeight - sv.contentView.bounds.height, CGFloat(savedY) - sv.contentInsets.top)
                                 sv.contentView.scroll(to: NSPoint(x: 0, y: max(0, targetY)))
                                 sv.reflectScrolledClipView(sv.contentView)
                                 self.frameStore.isRestoringScroll = false
@@ -1356,12 +1381,9 @@ struct DocumentEditorView: View {
                 recomputeOffsets(viewportW: viewportW, viewportH: viewportH)
 
                 let visibleRect = sv.contentView.bounds
-                let minY = visibleRect.minY - overscan
-                let maxY = visibleRect.maxY + overscan
-                let count = parent.segmentCount
-
-                var needed = parent.forceMountIndices.filter { $0 >= 0 && $0 < count }
-                needed.formUnion(pageLayout.visible(in: minY...maxY))
+                let needed = pageLayout.mountedIndices(
+                    viewport: visibleRect.minY...visibleRect.maxY, overscan: overscan,
+                    existing: Set(mountedHosts.keys), forced: parent.forceMountIndices)
 
                 // Unmount offscreen segments into pool (their exact height stays locked in measuredHeights by signature!)
                 for (idx, host) in mountedHosts where !needed.contains(idx) {
@@ -1372,7 +1394,8 @@ struct DocumentEditorView: View {
                 }
 
                 // Mount or update ONLY changed visible segments
-                var aboveViewportDelta: CGFloat = 0
+                var aboveViewportDelta = pendingOffsetCorrection
+                pendingOffsetCorrection = 0
                 var anyHeightChanged = false
 
                 for idx in needed.sorted() {
@@ -1402,13 +1425,16 @@ struct DocumentEditorView: View {
                         needsMeasure = (measuredHeights[idx]?.signature != segSig)
                     }
 
-                    if needsMeasure || abs(host.view.frame.width - viewportW) > 0.5 {
+                    // Scroll mounts use the estimate until the normal geometry pass
+                    // reports their fixed vertical size. Retain synchronous sizing for
+                    // editing, explicit jumps and initial presentation.
+                    if refreshMountedContent && (needsMeasure || abs(host.view.frame.width - viewportW) > 0.5) {
                         let measuredSz = host.sizeThatFits(in: CGSize(width: viewportW, height: CGFloat.greatestFiniteMagnitude))
                         let measuredH = max(60, ceil(measuredSz.height))
                         if abs(measuredH - oldH) > 0.5 {
                             measuredHeights[idx] = (segSig, measuredH)
                             anyHeightChanged = true
-                            if allowScrollCompensation && yOffsets[idx] < visibleRect.minY {
+                            if allowScrollCompensation && yOffsets[idx] + oldH <= visibleRect.minY {
                                 aboveViewportDelta += (measuredH - oldH)
                             }
                         } else if measuredHeights[idx]?.signature != segSig {
@@ -1433,7 +1459,7 @@ struct DocumentEditorView: View {
                     }
                 }
 
-                if allowScrollCompensation && abs(aboveViewportDelta) > 0.5 {
+                if abs(aboveViewportDelta) > 0.5 {
                     let compensatedY = max(0, min(max(0, totalHeight - viewportH), visibleRect.minY + aboveViewportDelta))
                     frameStore.isRestoringScroll = true
                     sv.contentView.scroll(to: NSPoint(x: 0, y: compensatedY))

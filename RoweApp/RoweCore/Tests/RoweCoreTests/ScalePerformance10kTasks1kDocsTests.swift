@@ -342,6 +342,7 @@ struct ScalePerformance10kTasks1kDocsTests {
         print(String(format: "[SCALE] SearchIndexActor rebuild=%.3fs 2xQueries=%.4fs docHits=%d taskHits=%d", idxSec, qSec, docResp.hits.count, taskResp.hits.count))
         #expect(!docResp.hits.isEmpty)
         #expect(!taskResp.hits.isEmpty)
+        #expect(idxSec < 1.5)
         #expect(qSec < 0.35)
 
         // 6. ExportServiceActor & SyncDocumentPayloadEnvelope round-trip

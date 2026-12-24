@@ -628,7 +628,7 @@ struct WorkspaceSidebarView: View {
     private var bottomUtilityBar: some View {
         let isTrashDrop = dropHighlightTarget == "trash"
         let isTrashSelected = store.currentDestination == .trash
-        let trashedCount = store.documents.filter(\.isTrashed).count
+        let trashedCount = store.visibleDocuments.lazy.filter(\.isTrashed).count
         let reduceMotion = macMotionReduced
         return HStack(spacing: 12) {
             Button {

@@ -570,6 +570,7 @@ public final class WorkspaceStore {
             return
         }
         if let loaded = localSnapshot {
+            navigationRevision = loaded.navigationRevision ?? 0
             self.space = loaded.space
             self.folders = loaded.folders
             self.tags = loaded.tags
@@ -766,6 +767,7 @@ public final class WorkspaceStore {
         if case .document(let docId) = destination,
            let docIdx = documentIndex(for: docId) {
             documents[docIdx].lastViewedAt = Date()
+            recentViews[docId] = documents[docIdx].lastViewedAt
             if documents[docIdx].isClassDocument {
                 ensureDailyClassPageIfNeeded(docId: docId)
             }
@@ -856,11 +858,21 @@ public final class WorkspaceStore {
         persistNavigationStateLocally()
     }
 
+    @ObservationIgnored private var navigationRevision: UInt64 = 0
+    @ObservationIgnored private var recentViews: [String: Date] = [:]
+    @ObservationIgnored private var navigationWrite: Task<Void, Never>?
+
     private func persistNavigationStateLocally() {
         guard hasLoadedFromDisk else { return }
-        let snapshot = makeSnapshot()
-        Task {
-            await database.scheduleSave(snapshot)
+        navigationRevision &+= 1
+        let state = WorkspaceNavigation(spaceID: space.id, revision: navigationRevision, tabs: tabs,
+            activeTabID: activeTabId, sidebar: isLeftSidebarVisible, style: settings.allDocsViewStyleRaw,
+            stacked: settings.crazyAllDocsView, sortOrder: settings.allDocsSortOrderRaw, viewed: recentViews)
+        navigationWrite?.cancel()
+        navigationWrite = Task { [weak self, database] in
+            do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+            do { try await database.saveNavigation(state) }
+            catch { self?.schedulePersistence() }
         }
     }
 
@@ -4051,11 +4063,20 @@ public final class WorkspaceStore {
     }
 
     public func updateSettings(_ mutate: (inout AppSettings) -> Void) {
+        var previous = settings
         let prevLimit = settings.searchCacheLimit
         let prevAccent = settings.accentColor
         let prevIconPack = settings.iconPack
         let prevGlassHabits = settings.useLiquidGlassHabitCards
         mutate(&settings)
+        guard settings != previous else { return }
+        previous.allDocsViewStyleRaw = settings.allDocsViewStyleRaw
+        previous.crazyAllDocsView = settings.crazyAllDocsView
+        previous.allDocsSortOrderRaw = settings.allDocsSortOrderRaw
+        if previous == settings {
+            persistNavigationStateLocally()
+            return
+        }
         UserDefaults.standard.set(settings.hasCompletedOnboarding, forKey: "rowe.hasCompletedOnboarding")
         UserDefaults.standard.set(settings.appearanceMode.rawValue, forKey: "rowe.appearanceMode")
         UserDefaults.standard.set(settings.hideClassesTab, forKey: "rowe.hideClassesTab")
@@ -4745,13 +4766,21 @@ public final class WorkspaceStore {
 
         // An older suspended flush must not overwrite a newer quit snapshot.
         guard generation == localFlushGeneration else { return false }
+        navigationWrite?.cancel()
+        navigationWrite = nil
+        let flushedViews = recentViews
         let snapshot = makeSnapshot(sealedDocuments: sealedDocs)
-        if !includeDerivedWork { return await database.flushConfirmed(snapshot) }
+        if !includeDerivedWork {
+            let saved = await database.flushConfirmed(snapshot)
+            if saved { pruneFlushedRecentViews(flushedViews) }
+            return saved
+        }
         let idsToReindex = self.pendingReindexDocIds
         self.pendingReindexDocIds.removeAll()
         let docsToReindex = idsToReindex.isEmpty ? [] : docs.filter { idsToReindex.contains($0.id) }
 
         let saved = await database.flushConfirmed(snapshot)
+        if saved { pruneFlushedRecentViews(flushedViews) }
         for doc in docsToReindex {
             await searchIndex.indexDocument(doc)
         }
@@ -4847,8 +4876,20 @@ public final class WorkspaceStore {
         lastIssuedConnectionSecrets.removeAll()
         lastConnectionSecretRevision &+= 1
         connectionOperationError = nil
+        navigationWrite?.cancel()
+        navigationWrite = nil
+        recentViews.removeAll()
         relockAllDocuments()
         schedulePersistence()
+    }
+
+    private func pruneFlushedRecentViews(_ flushed: [String: Date]) {
+        guard !flushed.isEmpty else { return }
+        for (docId, flushedDate) in flushed {
+            if let current = recentViews[docId], current <= flushedDate {
+                recentViews.removeValue(forKey: docId)
+            }
+        }
     }
 
     public func startRealtimeSyncStream() {
@@ -6984,7 +7025,7 @@ public final class WorkspaceStore {
     }
 
     private func makeSnapshot(sealedDocuments: [RoweDocument]? = nil) -> WorkspaceSnapshot {
-        WorkspaceSnapshot(
+        var snapshot = WorkspaceSnapshot(
             space: space,
             folders: folders,
             tags: tags,
@@ -7007,6 +7048,8 @@ public final class WorkspaceStore {
             savedActiveTabId: activeTabId,
             savedLeftSidebarVisible: isLeftSidebarVisible
         )
+        snapshot.navigationRevision = navigationRevision
+        return snapshot
     }
 
     private func cloneBlock(_ block: Block, newDocumentId: String) -> Block {

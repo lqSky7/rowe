@@ -68,6 +68,7 @@ select_sdk() {
     echo "$default_sdk"
 }
 
+/bin/bash "$SCRIPT_DIR/performance-gate.sh"
 SDK="$(select_sdk)"
 ARCH="$(uname -m)"
 TARGET="${ARCH}-apple-macosx15.0"

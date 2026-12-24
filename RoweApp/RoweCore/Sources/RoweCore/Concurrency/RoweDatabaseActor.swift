@@ -1,6 +1,7 @@
 import Foundation
 
 public struct WorkspaceSnapshot: Codable, Sendable {
+    var navigationRevision: UInt64?
     public var schemaVersion: Int
     public var space: Space
     public var folders: [Folder]
@@ -73,13 +74,14 @@ public struct WorkspaceSnapshot: Codable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case schemaVersion, space, folders, tags, sidebarSections, documents, sharedDocuments, connections, settings
+        case navigationRevision, schemaVersion, space, folders, tags, sidebarSections, documents, sharedDocuments, connections, settings
         case vaultEnvelope, authSession, serverURL, lastSyncServerTimeMs, lastServerUpdatedAtByDoc, lastServerVersionByDoc, dirtyDocumentIds, pendingRemoteDeleteIds, focusBehavior
         case achievementLedgers, savedTabs, savedActiveTabId, savedLeftSidebarVisible
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        navigationRevision = try? c.decode(UInt64.self, forKey: .navigationRevision)
         schemaVersion = try c.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 1
         space = try c.decode(Space.self, forKey: .space)
         folders = try c.decodeIfPresent([Folder].self, forKey: .folders) ?? []
@@ -105,9 +107,67 @@ public struct WorkspaceSnapshot: Codable, Sendable {
     }
 }
 
+/// Disposable, device-local state. Never put document contents or credentials here.
+struct WorkspaceNavigation: Codable, Sendable {
+    let spaceID: String
+    let revision: UInt64
+    let tabs: [BrowserTab]
+    let activeTabID: String
+    let sidebar: Bool
+    let style: String
+    let stacked: Bool
+    let sortOrder: String?
+    var viewed: [String: Date]
+
+    init(
+        spaceID: String,
+        revision: UInt64,
+        tabs: [BrowserTab],
+        activeTabID: String,
+        sidebar: Bool,
+        style: String,
+        stacked: Bool,
+        sortOrder: String? = nil,
+        viewed: [String: Date]
+    ) {
+        self.spaceID = spaceID
+        self.revision = revision
+        self.tabs = tabs
+        self.activeTabID = activeTabID
+        self.sidebar = sidebar
+        self.style = style
+        self.stacked = stacked
+        self.sortOrder = sortOrder
+        self.viewed = viewed
+    }
+
+    func apply(to snapshot: inout WorkspaceSnapshot) {
+        guard spaceID == snapshot.space.id, revision > (snapshot.navigationRevision ?? 0) else { return }
+        snapshot.navigationRevision = revision
+        snapshot.savedTabs = tabs
+        snapshot.savedActiveTabId = activeTabID
+        snapshot.savedLeftSidebarVisible = sidebar
+        snapshot.settings.allDocsViewStyleRaw = style
+        snapshot.settings.crazyAllDocsView = stacked
+        if let sortOrder {
+            snapshot.settings.allDocsSortOrderRaw = sortOrder
+        }
+        if !viewed.isEmpty {
+            for i in snapshot.documents.indices {
+                if let date = viewed[snapshot.documents[i].id], date > snapshot.documents[i].lastViewedAt {
+                    snapshot.documents[i].lastViewedAt = date
+                }
+            }
+        }
+    }
+}
+
 /// Actor-isolated persistence layer using atomic file replacement and coalesced background writes.
 public actor RoweDatabaseActor {
     private let fileURL: URL
+    private var navigationURL: URL { fileURL.deletingLastPathComponent().appendingPathComponent("navigation.json") }
+    private var latestNavigation: WorkspaceNavigation?
+    private var savedRevision: UInt64 = 0
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
     private var pendingSaveTask: Task<Void, Never>?
@@ -132,7 +192,11 @@ public actor RoweDatabaseActor {
         let enc = JSONEncoder()
         enc.dateEncodingStrategy = .custom { date, encoder in
             var container = encoder.singleValueContainer()
-            try container.encode(encFmt.string(from: date))
+            if let formatted = Self.fastFormatISO8601UTC(date) {
+                try container.encode(formatted)
+            } else {
+                try container.encode(encFmt.string(from: date))
+            }
         }
         enc.outputFormatting = [.sortedKeys]
         self.encoder = enc
@@ -142,15 +206,88 @@ public actor RoweDatabaseActor {
         nonisolated(unsafe) let decPlain = ISO8601DateFormatter()
         decPlain.formatOptions = [.withInternetDateTime]
 
+        let canonical = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
         let dec = JSONDecoder()
         dec.dateDecodingStrategy = .custom { decoder in
             let container = try decoder.singleValueContainer()
             let str = try container.decode(String.self)
+            // Hot path for our encoder's UTC millisecond representation. Keep
+            // Foundation's legacy parser for older offsets and variable precision.
+            if str.utf8.count == 24, str.hasSuffix("Z"), let d = try? canonical.parse(str) {
+                // Match the legacy formatter's Unix millisecond conversion exactly.
+                return Date(timeIntervalSince1970: (d.timeIntervalSince1970 * 1000).rounded() / 1000)
+            }
             if let d = decWithFrac.date(from: str) { return d }
             if let d = decPlain.date(from: str) { return d }
             throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid ISO8601 date: \(str)")
         }
         self.decoder = dec
+    }
+
+    /// Exact UTC millisecond formatter (`YYYY-MM-DDTHH:MM:SS.sssZ`) matching
+    /// `ISO8601DateFormatter` rounding without ICU/ObjC formatter overhead.
+    private static func fastFormatISO8601UTC(_ date: Date) -> String? {
+        let ti = date.timeIntervalSince1970
+        guard ti.isFinite else { return nil }
+        let scaled = (ti * 1000.0).rounded()
+        guard scaled >= -62_135_596_800_000.0 && scaled <= 253_402_300_799_999.0 else { return nil }
+        let totalMs = Int64(scaled)
+        var totalSeconds = totalMs / 1000
+        var ms = Int(totalMs % 1000)
+        if ms < 0 {
+            ms += 1000
+            totalSeconds -= 1
+        }
+        var days = totalSeconds / 86_400
+        var rem = Int(totalSeconds % 86_400)
+        if rem < 0 {
+            rem += 86_400
+            days -= 1
+        }
+        let hour = rem / 3600
+        let minute = (rem % 3600) / 60
+        let second = rem % 60
+
+        let z = days + 719_468
+        let era = (z >= 0 ? z : z - 146_096) / 146_097
+        let doe = z - era * 146_097
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365
+        let y = yoe + era * 400
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+        let mp = (5 * doy + 2) / 153
+        let day = Int(doy - (153 * mp + 2) / 5 + 1)
+        let month = Int(mp + (mp < 10 ? 3 : -9))
+        let year = Int(y + (month <= 2 ? 1 : 0))
+        guard year >= 1 && year <= 9999 else { return nil }
+
+        let zero: UInt8 = 48
+        return String(unsafeUninitializedCapacity: 24) { buf in
+            buf[0] = zero &+ UInt8(year / 1000)
+            buf[1] = zero &+ UInt8((year / 100) % 10)
+            buf[2] = zero &+ UInt8((year / 10) % 10)
+            buf[3] = zero &+ UInt8(year % 10)
+            buf[4] = 45 // '-'
+            buf[5] = zero &+ UInt8(month / 10)
+            buf[6] = zero &+ UInt8(month % 10)
+            buf[7] = 45 // '-'
+            buf[8] = zero &+ UInt8(day / 10)
+            buf[9] = zero &+ UInt8(day % 10)
+            buf[10] = 84 // 'T'
+            buf[11] = zero &+ UInt8(hour / 10)
+            buf[12] = zero &+ UInt8(hour % 10)
+            buf[13] = 58 // ':'
+            buf[14] = zero &+ UInt8(minute / 10)
+            buf[15] = zero &+ UInt8(minute % 10)
+            buf[16] = 58 // ':'
+            buf[17] = zero &+ UInt8(second / 10)
+            buf[18] = zero &+ UInt8(second % 10)
+            buf[19] = 46 // '.'
+            buf[20] = zero &+ UInt8(ms / 100)
+            buf[21] = zero &+ UInt8((ms / 10) % 10)
+            buf[22] = zero &+ UInt8(ms % 10)
+            buf[23] = 90 // 'Z'
+            return 24
+        }
     }
 
     public func load() -> WorkspaceSnapshot? {
@@ -167,7 +304,26 @@ public actor RoweDatabaseActor {
             return nil
         }
         lastEncodedWorkspaceBytes = Int64(data.count)
-        return try decoder.decode(WorkspaceSnapshot.self, from: data)
+        var snapshot = try decoder.decode(WorkspaceSnapshot.self, from: data)
+        savedRevision = snapshot.navigationRevision ?? 0
+        if let bytes = try? Data(contentsOf: navigationURL),
+           let nav = try? decoder.decode(WorkspaceNavigation.self, from: bytes),
+           nav.spaceID == snapshot.space.id, nav.revision > savedRevision {
+            latestNavigation = nav
+            nav.apply(to: &snapshot)
+        }
+        return snapshot
+    }
+
+    func saveNavigation(_ nav: WorkspaceNavigation) throws {
+        guard nav.revision > savedRevision, nav.revision > (latestNavigation?.revision ?? 0) else { return }
+        var nav = nav
+        // Preserve views recorded before an unclean exit until a full checkpoint.
+        if let previous = latestNavigation, previous.spaceID == nav.spaceID {
+            nav.viewed.merge(previous.viewed, uniquingKeysWith: max)
+        }
+        try encoder.encode(nav).write(to: navigationURL, options: .atomic)
+        latestNavigation = nav
     }
 
     public func scheduleSave(_ snapshot: WorkspaceSnapshot, debounceNanoseconds: UInt64 = 250_000_000) {
@@ -200,9 +356,17 @@ public actor RoweDatabaseActor {
     @discardableResult
     private func writeAtomic(_ snapshot: WorkspaceSnapshot) -> Bool {
         do {
-            let data = try encoder.encode(snapshot)
+            // An older debounced content save can finish after a tab switch.
+            var current = snapshot
+            latestNavigation?.apply(to: &current)
+            let data = try encoder.encode(current)
             lastEncodedWorkspaceBytes = Int64(data.count)
             try data.write(to: fileURL, options: .atomic)
+            savedRevision = current.navigationRevision ?? 0
+            if let nav = latestNavigation, nav.spaceID != current.space.id || nav.revision <= savedRevision {
+                try? FileManager.default.removeItem(at: navigationURL)
+                latestNavigation = nil
+            }
             return true
         } catch {
             // Preserve previous intact snapshot on disk if encoding or disk write fails.
