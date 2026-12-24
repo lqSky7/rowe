@@ -292,7 +292,7 @@ struct AllDocsView: View {
         isSelectModeActive = false
     }
 
-    private func handleDocumentClick(_ doc: RoweDocument, in docs: [RoweDocument], forceToggle: Bool = false, preview: AnyView? = nil) {
+    private func handleDocumentClick(_ doc: RoweDocument, in docs: [RoweDocument], forceToggle: Bool = false) {
         HapticsManager.shared.tap()
         let flags = NSEvent.modifierFlags
 
@@ -321,13 +321,13 @@ struct AllDocsView: View {
 
         selectionAnchorDocId = doc.id
         if !isTrashMode {
-            if !systemReduceMotion, !store.settings.reduceAnimations, let cardFlight, let preview,
+            if !systemReduceMotion, !store.settings.reduceAnimations, let cardFlight,
                let tapped = origin(for: doc.id),
                let trip = DocumentCardTrip(document: doc.id, tab: store.activeTabId, library: store.currentDestination, locked: doc.isLocked) {
                 let revision = DocumentPreviewRevision(doc)
                 let initialStyle = viewStyle
                 let initialFolderName = doc.folderId.flatMap { id in store.folders.first { $0.id == id }?.name }
-                cardFlight.begin(trip, owner: MacDocumentCardFlight.owner(for: store), tile: preview, tapped: tapped) {
+                cardFlight.begin(trip, owner: MacDocumentCardFlight.owner(for: store), tapped: tapped, libraryWidth: viewport.clip?.width) {
                     let currentFolderName = doc.folderId.flatMap { id in store.folders.first { $0.id == id }?.name }
                     guard viewStyle == initialStyle, currentFolderName == initialFolderName,
                           let current = store.document(for: doc.id), !current.isLocked, !current.isTrashed,
@@ -750,7 +750,6 @@ struct AllDocsView: View {
             Divider().opacity(0.25).padding(.horizontal, 28)
         }
         return tile
-            .opacity(cardFlight?.hiddenID == doc.id ? 0 : 1)
             .id(doc.id)
             .onScrollVisibilityChange(threshold: 0.15) { [style = viewStyle.rawValue] visible in
                 visibility.update(doc.id, style: style, visible: visible) { ids in
@@ -761,7 +760,7 @@ struct AllDocsView: View {
             }
         .contentShape(Rectangle())
         .onTapGesture {
-            handleDocumentClick(doc, in: docs, preview: AnyView(tile))
+            handleDocumentClick(doc, in: docs)
         }
         .onDrag({ documentDragProvider(for: doc.id) }) {
             dragPreviewBadge(for: doc)
@@ -929,7 +928,6 @@ struct AllDocsView: View {
             .padding(.horizontal, 2)
         }
         return tile
-            .opacity(cardFlight?.hiddenID == doc.id ? 0 : 1)
             .id(doc.id)
             .onScrollVisibilityChange(threshold: 0.15) { [style = viewStyle.rawValue] visible in
                 visibility.update(doc.id, style: style, visible: visible) { ids in
@@ -940,7 +938,7 @@ struct AllDocsView: View {
             }
         .contentShape(Rectangle())
         .onTapGesture {
-            handleDocumentClick(doc, in: docs, preview: AnyView(tile))
+            handleDocumentClick(doc, in: docs)
         }
         .onDrag({ documentDragProvider(for: doc.id) }) {
             dragPreviewBadge(for: doc)

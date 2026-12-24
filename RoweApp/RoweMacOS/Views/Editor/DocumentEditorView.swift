@@ -1281,9 +1281,9 @@ struct DocumentEditorView: View {
                 guard let sv = scrollView else { return }
                 let vw = max(320, sv.contentView.bounds.width)
                 guard abs(vw - lastViewportWidth) > 0.5 else { return }
-                let pageCap = (parent?.maxPageWidth ?? CraftTheme.normalPageWidth) + 56
-                let prevEffective = lastViewportWidth > 0 ? min(lastViewportWidth, pageCap) : 0
-                let nextEffective = min(vw, pageCap)
+                let maximum = parent?.maxPageWidth ?? CraftTheme.normalPageWidth
+                let prevEffective = DocumentTransitionLayout.pageWidth(viewport: lastViewportWidth, maximum: maximum)
+                let nextEffective = DocumentTransitionLayout.pageWidth(viewport: vw, maximum: maximum)
                 lastViewportWidth = vw
                 if abs(nextEffective - prevEffective) > 0.5 {
                     layoutNeedsRebuild = true
@@ -1453,6 +1453,8 @@ struct DocumentEditorView: View {
                 guard let sv = scrollView, let container, let parent else { return }
                 let viewportW = max(320, sv.contentView.bounds.width > 0 ? sv.contentView.bounds.width : 1120)
                 let viewportH = max(300, sv.contentView.bounds.height > 0 ? sv.contentView.bounds.height : 780)
+                let hostWidth = DocumentTransitionLayout.pageWidth(viewport: viewportW, maximum: parent.maxPageWidth)
+                let hostX = (viewportW - hostWidth) / 2
                 if lastViewportWidth == 0 { lastViewportWidth = viewportW }
 
                 recomputeOffsets(viewportW: viewportW, viewportH: viewportH)
@@ -1494,7 +1496,7 @@ struct DocumentEditorView: View {
                         created.sizingOptions = []
                         created.rootView = makeWrappedSegment(idx: idx, sig: segSig, parent: parent)
                         created.view.translatesAutoresizingMaskIntoConstraints = true
-                        created.view.frame = NSRect(x: 0, y: yOffsets[idx], width: viewportW, height: oldH)
+                        created.view.frame = NSRect(x: hostX, y: yOffsets[idx], width: hostWidth, height: oldH)
                         container.addSubview(created.view)
                         mountedHosts[idx] = created
                         mountedSignatures[idx] = segSig
@@ -1505,8 +1507,8 @@ struct DocumentEditorView: View {
                     // Scroll mounts use the estimate until the normal geometry pass
                     // reports their fixed vertical size. Retain synchronous sizing for
                     // editing, explicit jumps and initial presentation.
-                    if refreshMountedContent && (needsMeasure || abs(host.view.frame.width - viewportW) > 0.5) {
-                        let measuredSz = host.sizeThatFits(in: CGSize(width: viewportW, height: CGFloat.greatestFiniteMagnitude))
+                    if refreshMountedContent && needsMeasure {
+                        let measuredSz = host.sizeThatFits(in: CGSize(width: hostWidth, height: CGFloat.greatestFiniteMagnitude))
                         let measuredH = max(60, ceil(measuredSz.height))
                         if abs(measuredH - oldH) > 0.5 {
                             measuredHeights[idx] = (segSig, measuredH)
@@ -1528,8 +1530,9 @@ struct DocumentEditorView: View {
                 for (idx, host) in mountedHosts {
                     guard idx < yOffsets.count else { continue }
                     let h = cachedHeight(for: idx)
-                    let targetFrame = NSRect(x: 0, y: yOffsets[idx], width: viewportW, height: h)
-                    if abs(host.view.frame.origin.y - targetFrame.origin.y) > 0.5 ||
+                    let targetFrame = NSRect(x: hostX, y: yOffsets[idx], width: hostWidth, height: h)
+                    if abs(host.view.frame.origin.x - targetFrame.origin.x) > 0.5 ||
+                       abs(host.view.frame.origin.y - targetFrame.origin.y) > 0.5 ||
                        abs(host.view.frame.width - targetFrame.width) > 0.5 ||
                        abs(host.view.frame.height - targetFrame.height) > 0.5 {
                         host.view.frame = targetFrame

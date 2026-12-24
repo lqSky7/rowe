@@ -491,7 +491,7 @@
             outputPaths = ();
             runOnlyForDeploymentPostprocessing = 0;
             shellPath = /bin/bash;
-            shellScript = "/bin/bash \\"$SRCROOT/../performance-gate.sh\\"\\n";
+            shellScript = "/bin/bash \"$SRCROOT/../performance-gate.sh\"\n";
         };
 /* End PBXShellScriptBuildPhase section */
 

@@ -9,9 +9,9 @@ echo "==> Running Rowe performance budgets"
 env -i HOME="$HOME" PATH="/usr/bin:/bin:/usr/sbin:/sbin" \
     DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}" \
     /usr/bin/xcrun --sdk macosx swift test --no-parallel \
-    --filter 'PerformanceGateTests|WorkspaceRelaunchTests|ScalePerformance10kTasks1kDocsTests|EditorLayoutWorkTests|EditorPerfAndFocusTests|CloudSyncAndStatsPerformanceTests|MascotChoreographyTests|RoweBadgePodiumTests|DocumentStack' \
+    --filter 'PerformanceGateTests|DocumentMotionIdentityTests|WorkspaceRelaunchTests|ScalePerformance10kTasks1kDocsTests|EditorLayoutWorkTests|EditorPerfAndFocusTests|CloudSyncAndStatsPerformanceTests|MascotChoreographyTests|RoweBadgePodiumTests|DocumentStack' \
     2>&1 | tee "$log" || { echo "error: Rowe performance gate failed. See test failures above." >&2; exit 1; }
 # SwiftPM can succeed when the test filter no longer selects the benchmarks.
-for marker in 'Workspace load' 'Atomic save' 'editor viewport updates' 'SearchIndexActor rebuild' 'Gallery burst' 'Base64 probe 100x2MB' 'Formula pathological range' 'Search incremental 20x' 'Idle flush zero-write verified' 'UI contracts' 'Navigation bytes'; do
+for marker in 'Document sidebar toggle' 'Gallery document open' 'Gallery document close' 'Workspace load' 'Atomic save' 'editor viewport updates' 'SearchIndexActor rebuild' 'Gallery burst' 'Base64 probe 100x2MB' 'Formula pathological range' 'Search incremental 20x' 'Idle flush zero-write verified' 'UI contracts' 'Navigation bytes'; do
     grep -Fq "$marker" "$log" || { echo "error: Missing Rowe performance measurement $marker" >&2; exit 1; }
 done

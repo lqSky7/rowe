@@ -209,6 +209,63 @@ struct PerformanceGateTests {
         #expect(beforeMod == afterMod, "Idle flush modified workspace.json timestamp unnecessarily")
     }
 
+    @Test @MainActor func documentSidebarAndGalleryRoundTrips() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var seed = SeedDataFactory.makeInitialWorkspace()
+        var doc = RoweDocument(spaceId: seed.space.id, title: "Long formula note")
+        doc.blocks = (0..<8299).map { Block(documentId: doc.id, content: "Row \($0) $x^2$") }
+        seed.documents = [doc]
+        seed.settings.hasCompletedOnboarding = true
+        await RoweDatabaseActor(directoryURL: dir).flushNow(seed)
+        let store = WorkspaceStore(directoryURL: dir)
+        for _ in 0..<500 where !store.hasLoadedFromDisk { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(store.hasLoadedFromDisk)
+        store.navigate(to: .allDocs)
+        let pane = CGSize(width: 1200, height: 800)
+        let origin = try #require(PinFlightOrigin(card: CGRect(x: 100, y: 700, width: 160, height: 220),
+                                                  viewport: CGRect(origin: .zero, size: pane)))
+        let geometry = DocumentFlightGeometry(tapped: origin)
+        var opens = [Double](), closes = [Double](), toggles = [Double]()
+        for _ in 0..<4 {
+            let start = ContinuousClock.now
+            let trip = try #require(DocumentCardTrip(document: doc.id, tab: store.activeTabId,
+                                                     library: store.currentDestination, locked: doc.isLocked))
+            store.navigate(to: .document(doc.id))
+            let tapped = geometry.resolve(returning: false, current: nil,
+                                          eligible: trip.presents(store.currentDestination, in: store.activeTabId))
+            opens.append(milliseconds(start.duration(to: .now)))
+            try #require(tapped != nil)
+
+            let shown = store.isLeftSidebarVisible
+            let toggleStart = ContinuousClock.now
+            store.toggleLeftSidebar()
+            toggles.append(milliseconds(toggleStart.duration(to: .now)))
+            try #require(shown != store.isLeftSidebarVisible)
+            #expect(store.currentDestination == .document(doc.id))
+            // A normal-width page should move without resizing on a wide window.
+            let widths = (0...60).map {
+                DocumentTransitionLayout.pageWidth(viewport: 1200 - CGFloat($0) * 4, maximum: 724)
+            }
+            #expect(Set(widths) == [836])
+            #expect(DocumentTransitionLayout.pageWidth(viewport: 690, maximum: 724) == 690)
+
+            let back = ContinuousClock.now
+            store.goBack()
+            let target = geometry.resolve(returning: true, current: origin,
+                                          eligible: trip.retains(store.currentDestination, in: store.activeTabId))
+            closes.append(milliseconds(back.duration(to: .now)))
+            try #require(store.currentDestination == .allDocs && target != nil)
+            let point = DocumentTransitionLayout.anchor(visible: origin.visible, pane: pane)
+            #expect(point == CGPoint(x: 0.15, y: 0.9375))
+            // Respect the real shortcut's 180 ms repeat suppression.
+            try await Task.sleep(for: .milliseconds(210))
+        }
+        check("Document sidebar toggle", toggles, limit: 8)
+        check("Gallery document open", opens, limit: 16)
+        check("Gallery document close", closes, limit: 16)
+    }
+
     @Test func uiPerformanceContracts() throws {
         // Resolve RoweApp/ relative to this test file so the gate works locally and in CI.
         let roweAppRoot = URL(fileURLWithPath: #filePath)
@@ -253,6 +310,14 @@ struct PerformanceGateTests {
 
         let macFlight = try read("RoweMacOS/Views/CalendarAndTasks/MacTaskBubbleFlight.swift")
         let macShell = try read("RoweMacOS/DesignSystem/CraftWindowShell.swift")
+        require(macShell.contains(".transaction(value: sidebarShown)") &&
+                macShell.contains("transaction.disablesAnimations = true") &&
+                macEditor.contains("DocumentTransitionLayout.pageWidth(") &&
+                macEditor.contains("if refreshMountedContent && needsMeasure"),
+                "Sidebar toggles must commit one layout and avoid synchronous fitting for width alone")
+        require(macShell.contains("DocumentTransitionLayout.anchor(") &&
+                !macShell.contains("MacDocumentPortal") && !macAllDocs.contains("preview: AnyView(tile)"),
+                "Gallery open and close must use native effects without animating a masked editor replica")
         require(macFlight.contains("macCollectFlightAnchors") && macShell.contains("\\.macCollectFlightAnchors"), "MacFlightAnchors collection must be gated by macCollectFlightAnchors")
         require(!macShell.contains(".padding(.top, DocumentEditorView.chromeHeight)"), "macOS sidebar must remain full-height in documents and never inset below editor chrome")
 

@@ -109,6 +109,9 @@ swiftc \
     -o "$BUILD_DIR/core/libRoweCore.dylib" \
     "${CORE_SOURCES[@]}"
 
+echo "==> Testing document transitions in an offscreen macOS window..."
+ROWE_SDK="$SDK" /bin/bash "$SCRIPT_DIR/Tests/run_document_transitions.sh"
+
 echo "==> Compiling RoweMacOS (${#APP_SOURCES[@]} files)..."
 swiftc \
     -parse-as-library \
