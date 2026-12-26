@@ -17,7 +17,7 @@ import (
 func main() {
 	cfg := config.Load()
 
-	st, err := store.OpenWorkspace(cfg.DBPath, os.Getenv("ROWE_HOSTED_TRIAL") == "1")
+	st, err := store.OpenWorkspace(cfg.DBPath, cfg.HostedTrial)
 	if err != nil {
 		log.Fatalf("failed to open sqlite store at %s: %v", cfg.DBPath, err)
 	}

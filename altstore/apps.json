@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.117",
+          "buildVersion": "113",
+          "date": "2026-12-24",
+          "localizedDescription": "Choose your own Rowe sync server in onboarding, About or Storage. New accounts on Rowe’s hosted service include a 10 MB trial. Existing allowances are unchanged. Includes Mac sidebar and document animation improvements.",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.117/Rowe-1.0.117.ipa",
+          "size": 62694419,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.116",
           "buildVersion": "112",
           "date": "2026-12-24",

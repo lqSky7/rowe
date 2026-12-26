@@ -60,7 +60,7 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "valid email is required")
 		return
 	}
-	if !h.cfg.IsCloudEmailAllowed(email) {
+	if !h.cfg.CanRegister(email) {
 		writeError(w, http.StatusForbidden, "cloud storage is restricted to authorized Rowe accounts")
 		return
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -26,9 +27,9 @@ func newTestServer(t *testing.T) (http.Handler, func()) {
 		AccessTokenTTL:     15 * time.Minute,
 		RefreshTokenTTL:    24 * time.Hour,
 		CORSAllowedOrigins: "*",
-		RateLimitPerMin:               500,
-		AuthRatePerMin:                100,
-		DisableCloudAllowlistForTests: true,
+		RateLimitPerMin:    500,
+		AuthRatePerMin:     100,
+		HostedTrial:        true,
 	}
 	return httpapi.NewRouter(st, cfg), func() { _ = st.Close() }
 }
@@ -208,15 +209,16 @@ func TestEndToEndAuthVaultAndZeroKnowledgeSync(t *testing.T) {
 	}
 }
 
-func TestCloudStorageHardcodedAllowlist(t *testing.T) {
+func TestPrivateDeploymentAllowlist(t *testing.T) {
 	st, err := store.NewSQLiteStore(":memory:")
 	if err != nil {
 		t.Fatalf("open in-memory sqlite: %v", err)
 	}
 	defer func() { _ = st.Close() }()
 
-	// Production default config (DisableCloudAllowlistForTests == false)
+	// Private deployments choose their own accounts.
 	cfg := config.Config{
+		AllowedEmails:      map[string]bool{"one@example.test": true, "two@example.test": true},
 		Addr:               ":0",
 		DBPath:             ":memory:",
 		JWTSecret:          []byte("0123456789abcdef0123456789abcdef_test_secret"),
@@ -238,8 +240,7 @@ func TestCloudStorageHardcodedAllowlist(t *testing.T) {
 		t.Fatalf("expected 403 for unauthorized register, got %d: %s", blocked.Code, blocked.Body.String())
 	}
 
-	// Both hardcoded authorized accounts succeed
-	for _, allowed := range []string{"cafkeemail@gmail.com", "achubadyal4@gmail.com"} {
+	for _, allowed := range []string{"one@example.test", "Two@example.test"} {
 		res := doJSON(t, handler, http.MethodPost, "/api/v1/auth/register", "", map[string]any{
 			"email":       allowed,
 			"password":    "SuperSecurePass123",
@@ -256,5 +257,42 @@ func TestCloudStorageHardcodedAllowlist(t *testing.T) {
 		if pull.Code != http.StatusOK {
 			t.Fatalf("expected 200 sync pull for %s, got %d", allowed, pull.Code)
 		}
+	}
+}
+
+func TestHostedSignupSyncQuota(t *testing.T) {
+	t.Setenv("ROWE_HOSTED_TRIAL", "1")
+	t.Setenv("ROWE_ALLOWED_EMAILS", "owner@example.test")
+	t.Setenv("ROWE_JWT_SECRET", strings.Repeat("s", 40))
+	cfg := config.Load()
+	st, err := store.OpenWorkspace(":memory:", cfg.HostedTrial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	h := httpapi.NewRouter(st, cfg)
+	reg := doJSON(t, h, http.MethodPost, "/api/v1/auth/register", "", map[string]string{"email": "new@example.test", "password": "trial-fixture-only"})
+	if reg.Code != 201 {
+		t.Fatalf("registration failed: %d", reg.Code)
+	}
+	var session struct {
+		AccessToken string `json:"accessToken"`
+	}
+	if err := json.Unmarshal(reg.Body.Bytes(), &session); err != nil {
+		t.Fatal(err)
+	}
+	push := func(id string, size int) int {
+		return doJSON(t, h, http.MethodPost, "/api/v1/sync/push", session.AccessToken, map[string]any{
+			"documents": []map[string]string{{"id": id, "payloadJson": strings.Repeat("x", size)}},
+		}).Code
+	}
+	if code := push("a", store.TrialBytes/2); code != 200 {
+		t.Fatalf("initial push: %d", code)
+	}
+	if code := push("b", store.TrialBytes/2); code != 507 {
+		t.Fatalf("over-limit push: %d", code)
+	}
+	if code := push("b", 10); code != 200 {
+		t.Fatalf("smaller retry: %d", code)
 	}
 }
