@@ -1,12 +1,13 @@
 import AppKit
+import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
 import RoweCore
 
 struct DocumentEditorView: View {
-    /// The toolbar owns this row. The document scroll view and both overlay panels
+    /// The toolbar owns this row. The document scroll view and right inspector
     /// start below it, rather than floating (and intercepting clicks) over text.
-    static let chromeHeight: CGFloat = 58
+    static let chromeHeight: CGFloat = 60
 
     @RoweMacReducedMotion private var macMotionReduced
     @Environment(\.colorScheme) private var appColorScheme
@@ -76,15 +77,20 @@ struct DocumentEditorView: View {
 
     var body: some View {
         let maxPageWidth = document.style.isWidePage ? CraftTheme.widePageWidth : CraftTheme.normalPageWidth
-        VStack(spacing: 0) {
+        ZStack(alignment: .top) {
+            editorCanvas(maxPageWidth: maxPageWidth)
+
             floatingEditorHeader
-                // Traffic lights when the sidebar is shown; sidebar reopen otherwise.
-                .padding(.leading, store.isLeftSidebarVisible && !store.isFocusMode ? 88 : 62)
+                // Docked full-height sidebar owns the traffic lights; collapsed state
+                // clears the floating sidebar-reopen button.
+                .padding(.leading, store.isLeftSidebarVisible && !store.isFocusMode ? 18 : 62)
                 .padding(.trailing, 18)
                 .frame(height: Self.chromeHeight)
+                .frame(maxWidth: .infinity)
+                .roweStickyTopBarGlass()
+                .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: store.isLeftSidebarVisible)
                 .accessibilityElement(children: .contain)
-
-            editorCanvas(maxPageWidth: maxPageWidth)
+                .zIndex(10)
         }
         .onExitCommand {
             if isSlashMenuOpen { isSlashMenuOpen = false; return }
@@ -97,19 +103,23 @@ struct DocumentEditorView: View {
         }
     }
 
+    @Environment(\.documentSidebarInset) private var documentSidebarInset
+
     private func editorCanvas(maxPageWidth: CGFloat) -> some View {
         ZStack(alignment: .trailing) {
             ZStack(alignment: .topLeading) {
                 Group {
                     if document.isLocked && !store.isDocumentUnlocked(document.id) {
                         lockedDocumentCover(maxPageWidth: maxPageWidth)
+                            .padding(.top, Self.chromeHeight)
                             .transition(.opacity.combined(with: .scale(scale: 0.97)))
                     } else {
                         let rowStyle = displayStyle
                         let blocks = visibleBlocks
                         let listNumbers = computeAllListIndices(in: blocks)
-                        let segments = splitIntoPageSegments(blocks)
-                        let hasCardSurface = document.style.backdropKind != .none || document.style.customBackdropBase64 != nil || segments.count > 1
+                        let segments = EditorChunk.splitIntoPageSegments(blocks)
+                        let multiplePages = segments.contains { $0.leadingBreakId != nil }
+                        let hasCardSurface = document.style.backdropKind != .none || document.style.customBackdropBase64 != nil || multiplePages
                         let selectedIds = store.selectedBlockIds
                         let activeId = store.activeBlockId
                         let caretReq = store.caretRequest
@@ -118,13 +128,14 @@ struct DocumentEditorView: View {
                         let prefersDarkCheck = store.settings.accentColor.prefersDarkForeground(isDark: paperColorScheme == .dark)
 
                         let segmentEstimatedHeights: [CGFloat] = segments.enumerated().map { segIdx, seg in
-                            var h: CGFloat = (segIdx == 0 ? 72 + 52 : 56) + (segIdx > 0 ? 60 : 0)
+                            var h: CGFloat = segIdx == 0 ? 88 : (seg.startsPage ? 88 : 0)
+                            if seg.endsPage { h += seg.startsPage && segIdx == 0 ? 36 : 28 }
                             let textW = max(180, maxPageWidth - 116)
                             for b in seg.blocks {
                                 h += Self.estimateSegmentBlockHeight(b, textW: textW, largeImages: largeImages) + 1.5
                             }
                             if segIdx == segments.count - 1 {
-                                h += segments.count > 1 ? 80 : 180
+                                h += multiplePages ? 80 : 180
                             }
                             return max(90, h)
                         }
@@ -135,8 +146,7 @@ struct DocumentEditorView: View {
                                 if seg.blocks.contains(where: { blk in
                                     blk.id == activeId ||
                                     blk.id == caretReq?.blockId ||
-                                    blk.id == scrollTargetBlockId ||
-                                    selectedIds.contains(blk.id)
+                                    blk.id == scrollTargetBlockId
                                 }) {
                                     s.insert(idx)
                                 }
@@ -148,8 +158,10 @@ struct DocumentEditorView: View {
                             h.combine(document.id)
                             h.combine(segIdx)
                             h.combine(segIdx == segments.count - 1)
-                            h.combine(segments.count > 1)
+                            h.combine(multiplePages)
                             h.combine(seg.leadingBreakId)
+                            h.combine(seg.startsPage)
+                            h.combine(seg.endsPage)
                             h.combine(seg.blocks.count)
                             h.combine(segIdx == 0 ? document.title : "")
                             h.combine(document.style.isWidePage)
@@ -169,7 +181,7 @@ struct DocumentEditorView: View {
                             for b in seg.blocks {
                                 h.combine(b.id)
                                 h.combine(b.updatedAt.timeIntervalSince1970)
-                                h.combine(b.content.count)
+                                h.combine(b.content.utf8.count)
                                 h.combine(b.kind)
                                 h.combine(b.separatorStyle)
                                 h.combine(b.textStyle)
@@ -187,7 +199,11 @@ struct DocumentEditorView: View {
                         MacLazyPageScrollView(
                             documentId: document.id,
                             styleKey: styleKey,
+                            sidebarInset: documentSidebarInset,
+                            reducedMotion: reduceMotion,
+                            maxPageWidth: maxPageWidth,
                             segmentCount: segments.count,
+                            pageStarts: segments.map(\.startsPage),
                             segmentSignatures: segmentSignatures,
                             estimatedHeights: segmentEstimatedHeights,
                             forceMountIndices: forceMountSegments,
@@ -205,6 +221,11 @@ struct DocumentEditorView: View {
                             },
                             segmentView: { segIdx in
                                 let segment = segments[segIdx]
+                                let outline = UnevenRoundedRectangle(
+                                    topLeadingRadius: segment.startsPage ? 16 : 0,
+                                    bottomLeadingRadius: segment.endsPage ? 16 : 0,
+                                    bottomTrailingRadius: segment.endsPage ? 16 : 0,
+                                    topTrailingRadius: segment.startsPage ? 16 : 0)
                                 return AnyView(
                                     VStack(spacing: 14) {
                                         if let breakId = segment.leadingBreakId {
@@ -268,6 +289,8 @@ struct DocumentEditorView: View {
 
                                             VStack(alignment: .leading, spacing: 1.5) {
                                                 ForEach(segment.blocks) { block in
+                                                    let childDoc = block.isSubdocumentBlock ? block.subdocumentId.flatMap { store.document(for: $0) } : nil
+                                                    let childSubCount = childDoc.map { store.subdocumentCount(for: $0.id) } ?? 0
                                                     BlockRowView(
                                                         store: store,
                                                         documentId: document.id,
@@ -282,6 +305,8 @@ struct DocumentEditorView: View {
                                                         largeDocumentImages: largeImages,
                                                         prefersDarkCheckmark: prefersDarkCheck,
                                                         reduceMotion: reduceMotion,
+                                                        childDocument: childDoc,
+                                                        childSubdocCount: childSubCount,
                                                         onOpenSlashMenu: { blockId, caretWindowRect in
                                                             slashTargetBlockId = blockId
                                                             slashCaretWindowRect = caretWindowRect
@@ -297,7 +322,7 @@ struct DocumentEditorView: View {
 
                                             if segIdx == segments.count - 1 {
                                                 Color.clear
-                                                    .frame(height: segments.count > 1 ? 80 : 180)
+                                                    .frame(height: multiplePages ? 80 : 180)
                                                     .contentShape(Rectangle())
                                                     .onTapGesture {
                                                         if !store.selectedBlockIds.isEmpty {
@@ -313,20 +338,24 @@ struct DocumentEditorView: View {
                                             }
                                         }
                                         .padding(.horizontal, 44)
-                                        .padding(.vertical, segIdx == 0 ? 36 : 28)
+                                        .padding(.top, segIdx == 0 ? 36 : (segment.startsPage ? 28 : 0))
+                                        .padding(.bottom, segment.endsPage ? (segIdx == 0 ? 36 : 28) : 1.5)
                                         .frame(maxWidth: maxPageWidth, alignment: .leading)
                                         .padding(.horizontal, 28)
                                         .background {
                                             if hasCardSurface {
-                                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                                outline
                                                     .fill(pageBackgroundColor)
                                                     .overlay(
                                                         RowePaperPatternOverlay(pattern: document.style.paperPattern, inkColor: pageTextColor)
-                                                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                                            .clipShape(outline)
                                                     )
                                                     .overlay(
-                                                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                                        outline
                                                             .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                                                            .padding(.top, segment.startsPage ? 0 : -1)
+                                                            .padding(.bottom, segment.endsPage ? 0 : -1)
+                                                            .clipped()
                                                     )
                                                     .onTapGesture {
                                                         if !store.selectedBlockIds.isEmpty { store.clearBlockSelection() }
@@ -394,8 +423,8 @@ struct DocumentEditorView: View {
                     .clipped()
                     .allowsHitTesting(false) } else { Color(nsColor: .textBackgroundColor) }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .clipped()
+            .contentShape(Rectangle())
 
             // Overlay right inspector so opening/closing never resizes or re-lays out large docs
             if store.isRightInspectorVisible && store.isDocumentUnlocked(document.id) {
@@ -417,6 +446,7 @@ struct DocumentEditorView: View {
                         }
                     )
                 }
+                .padding(.top, Self.chromeHeight)
                 .shadow(color: .black.opacity(appColorScheme == .dark ? 0.42 : 0.14), radius: 22, x: -4, y: 0)
                 .transition(.move(edge: .trailing).combined(with: .opacity))
                 .zIndex(5)
@@ -457,7 +487,7 @@ struct DocumentEditorView: View {
             cachedCustomBackdropImage = nil
             return
         }
-        let cacheId = "mac-doc-backdrop-\(document.id)-\(b64.count)-\(b64.prefix(16))"
+        let cacheId = "mac-doc-backdrop-\(document.id)-\(RoweImageDimensionProbe.fastBase64CacheId(b64))"
         let allowsSharedCache = store.documentAllowsPreview(document.id)
         if allowsSharedCache, let cached = PinDecodedImageCache.shared.cachedCGImage(id: cacheId, maxPixel: 1800) {
             cachedCustomBackdropImage = NSImage(cgImage: cached, size: NSSize(width: cached.width, height: cached.height))
@@ -509,13 +539,20 @@ struct DocumentEditorView: View {
 
             if mods == .command, event.charactersIgnoringModifiers?.lowercased() == "v", !isEditingText {
                 if let img = RoweNSTextView.extractImageFromPasteboard(NSPasteboard.general),
-                   let b64 = Self.encodeImageToBase64(img) {
+                   let tiffData = img.tiffRepresentation {
+                    let targetDocId = document.id
+                    let afterId = store.activeBlockId ?? visibleBlocks.last?.id
                     HapticsManager.shared.tap()
-                    _ = store.insertImageBlock(
-                        in: document.id,
-                        after: store.activeBlockId ?? visibleBlocks.last?.id,
-                        imageBase64: b64
-                    )
+                    Task.detached(priority: .userInitiated) {
+                        guard let b64 = Self.encodeImageDataToBase64(tiffData) else { return }
+                        await MainActor.run {
+                            _ = store.insertImageBlock(
+                                in: targetDocId,
+                                after: afterId,
+                                imageBase64: b64
+                            )
+                        }
+                    }
                     return nil
                 }
             }
@@ -661,8 +698,8 @@ struct DocumentEditorView: View {
 
             let clampedX = min(max(padding, localX), max(padding, canvasSize.width - menuWidth - padding))
             let clampedY: CGFloat = (localY + menuMaxHeight <= canvasSize.height - padding)
-                ? max(56, localY)
-                : max(56, localY - winRect.height - menuMaxHeight - 10)
+                ? max(Self.chromeHeight + 8, localY)
+                : max(Self.chromeHeight + 8, localY - winRect.height - menuMaxHeight - 10)
             return CGPoint(x: clampedX, y: clampedY)
         }
 
@@ -840,28 +877,6 @@ struct DocumentEditorView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private struct PageSegment {
-        let leadingBreakId: String?
-        let blocks: [Block]
-    }
-
-    private func splitIntoPageSegments(_ blocks: [Block]) -> [PageSegment] {
-        var segments: [PageSegment] = []
-        var currentBreakId: String? = nil
-        var currentBlocks: [Block] = []
-        for block in blocks {
-            if block.kind == .line && block.separatorStyle == .pageBreak {
-                segments.append(PageSegment(leadingBreakId: currentBreakId, blocks: currentBlocks))
-                currentBreakId = block.id
-                currentBlocks = []
-            } else {
-                currentBlocks.append(block)
-            }
-        }
-        segments.append(PageSegment(leadingBreakId: currentBreakId, blocks: currentBlocks))
-        return segments
-    }
-
     @ViewBuilder
     private var documentBackdrop: some View {
         if let img = cachedCustomBackdropImage {
@@ -891,20 +906,27 @@ struct DocumentEditorView: View {
         }
     }
 
-    /// O(N) single-pass numbered list counter across all indent levels.
+    /// O(N) single-pass numbered list counter across all indent levels with zero allocations
+    /// when a document has no numbered lists.
     private func computeAllListIndices(in blocks: [Block]) -> [String: Int] {
         var result: [String: Int] = [:]
-        result.reserveCapacity(blocks.count)
         var countersByIndent: [Int: Int] = [:]
         for block in blocks {
             if block.listStyle == .numbered {
                 let indent = block.indentLevel
-                countersByIndent = countersByIndent.filter { $0.key <= indent }
+                if !countersByIndent.isEmpty {
+                    for key in countersByIndent.keys where key > indent {
+                        countersByIndent.removeValue(forKey: key)
+                    }
+                }
                 let next = block.userDefinedListNumber ?? ((countersByIndent[indent] ?? 0) + 1)
                 countersByIndent[indent] = next
                 result[block.id] = next
-            } else {
-                countersByIndent = countersByIndent.filter { $0.key < block.indentLevel }
+            } else if !countersByIndent.isEmpty {
+                let indent = block.indentLevel
+                for key in countersByIndent.keys where key >= indent {
+                    countersByIndent.removeValue(forKey: key)
+                }
             }
         }
         return result
@@ -1065,16 +1087,40 @@ struct DocumentEditorView: View {
         return jpeg.base64EncodedString()
     }
 
+    nonisolated static func encodeImageDataToBase64(_ data: Data, maxDim: Int = 1280) -> String? {
+        guard let src = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let cgImage = CGImageSourceCreateThumbnailAtIndex(src, 0, [
+                  kCGImageSourceCreateThumbnailFromImageAlways: true,
+                  kCGImageSourceCreateThumbnailWithTransform: true,
+                  kCGImageSourceShouldCacheImmediately: false,
+                  kCGImageSourceThumbnailMaxPixelSize: maxDim
+              ] as CFDictionary) ?? CGImageSourceCreateImageAtIndex(src, 0, nil) else {
+            return nil
+        }
+        let outData = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(outData, UTType.jpeg.identifier as CFString, 1, nil) else {
+            return nil
+        }
+        CGImageDestinationAddImage(dest, cgImage, [kCGImageDestinationLossyCompressionQuality: 0.75] as CFDictionary)
+        guard CGImageDestinationFinalize(dest) else { return nil }
+        return (outData as Data).base64EncodedString()
+    }
+
     private func pickAndInsertImage(after targetId: String?) {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.image]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         panel.prompt = "Insert Image"
-        guard panel.runModal() == .OK, let url = panel.url,
-              let nsImg = NSImage(contentsOf: url),
-              let b64 = Self.encodeImageToBase64(nsImg) else { return }
-        _ = store.insertImageBlock(in: document.id, after: targetId, imageBase64: b64)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let targetDocId = document.id
+        Task.detached(priority: .userInitiated) {
+            guard let data = try? Data(contentsOf: url),
+                  let b64 = Self.encodeImageDataToBase64(data) else { return }
+            await MainActor.run {
+                _ = store.insertImageBlock(in: targetDocId, after: targetId, imageBase64: b64)
+            }
+        }
     }
 
     private static func estimateSegmentBlockHeight(_ block: Block, textW: CGFloat, largeImages: Bool) -> CGFloat {
@@ -1096,8 +1142,9 @@ struct DocumentEditorView: View {
             let rows = block.tableData?.cells.count ?? 3
             return CGFloat(22 + rows * 30 + 20)
         case .code:
-            let lines = max(2, block.content.split(separator: "\n", omittingEmptySubsequences: false).count)
-            return CGFloat(lines * 18 + 56)
+            var lineCount = 1
+            for byte in block.content.utf8 where byte == 10 { lineCount += 1 }
+            return CGFloat(max(2, lineCount) * 18 + 56)
         case .audio:
             return 88
         case .objectList:
@@ -1107,22 +1154,28 @@ struct DocumentEditorView: View {
             if block.textStyle == .pageCard { return 112 }
             if block.textStyle == .pageRegular { return 52 }
             let charsPerLine = max(24, Int(textW / 7.8))
-            let lines = max(1, (block.content.count + charsPerLine - 1) / charsPerLine)
+            let byteCount = block.content.utf8.count
+            let lines = max(1, (byteCount + charsPerLine - 1) / charsPerLine)
             let lineH: CGFloat = block.textStyle == .title ? 34 : (block.textStyle == .heading ? 26 : 22)
             var h = CGFloat(lines) * lineH + 8
-            if block.content.contains("$") { h += 48 }
+            var dollarCount = 0
+            for byte in block.content.utf8 where byte == 36 { dollarCount += 1 }
+            if dollarCount > 0 { h += 48 * CGFloat(max(1, dollarCount / 2)) }
             return h
         }
     }
 
     /// True O(visible) native AppKit lazy page-segment virtualizer.
-    /// Mounts real SwiftUI `NSHostingView`s ONLY for the 2–4 page segments within ±700pt of the viewport,
-    /// caches exact measured heights so offscreen unmount/remount has 0pt height shift, and adjusts scroll
-    /// origin if an above-viewport segment refines its height — giving 120fps scrolling + 0 jumps + exact UI parity.
+    /// Mount the visible groups plus overscan and editing targets. Keep measured
+    /// heights across unmounts so scrolling back doesn't require another fitting pass.
     private struct MacLazyPageScrollView: NSViewRepresentable {
         let documentId: String
         let styleKey: String
+        let sidebarInset: CGFloat
+        let reducedMotion: Bool
+        let maxPageWidth: CGFloat
         let segmentCount: Int
+        let pageStarts: [Bool]
         let segmentSignatures: [Int]
         let estimatedHeights: [CGFloat]
         let forceMountIndices: Set<Int>
@@ -1153,10 +1206,14 @@ struct DocumentEditorView: View {
             sv.hasVerticalScroller = true
             sv.hasHorizontalScroller = false
             sv.autohidesScrollers = true
+            sv.automaticallyAdjustsContentInsets = false
+            sv.contentInsets = NSEdgeInsets(top: DocumentEditorView.chromeHeight, left: 0, bottom: 0, right: 0)
+            sv.scrollerInsets = NSEdgeInsets(top: DocumentEditorView.chromeHeight, left: 0, bottom: 0, right: 0)
             sv.contentView.postsBoundsChangedNotifications = true
             sv.contentView.postsFrameChangedNotifications = true
 
             let container = FlippedDocumentContainerView(frame: .zero)
+            container.wantsLayer = true
             container.onTapBackground = onBackgroundTap
             sv.documentView = container
 
@@ -1191,6 +1248,8 @@ struct DocumentEditorView: View {
             private var mountedSignatures: [Int: Int] = [:]
             private var hostPool: [NSHostingController<AnyView>] = []
             private var pendingLayoutSync = false
+            private var scrollSyncQueued = false
+            private var pendingOffsetCorrection: CGFloat = 0
 
             private let topPadding: CGFloat = 8
             private let segmentSpacing: CGFloat = 20
@@ -1222,7 +1281,15 @@ struct DocumentEditorView: View {
                             self.frameStore.currentScrollY = y
                             DocumentScrollPositionStore.shared.save(offset: y, for: self.frameStore.activeDocumentId)
                         }
-                        self.syncVisibleSegments(refreshMountedContent: false)
+                        // AppKit can deliver several bounds notifications in one turn.
+                        // Never mount or measure SwiftUI hierarchies inside that callback.
+                        guard !self.scrollSyncQueued else { return }
+                        self.scrollSyncQueued = true
+                        DispatchQueue.main.async { [weak self] in
+                            guard let self else { return }
+                            self.scrollSyncQueued = false
+                            self.syncVisibleSegments(refreshMountedContent: false)
+                        }
                     }
                 }
 
@@ -1241,10 +1308,21 @@ struct DocumentEditorView: View {
                 guard let sv = scrollView else { return }
                 let vw = max(320, sv.contentView.bounds.width)
                 guard abs(vw - lastViewportWidth) > 0.5 else { return }
+                let maximum = parent?.maxPageWidth ?? CraftTheme.normalPageWidth
+                let prevEffective = DocumentTransitionLayout.pageWidth(viewport: lastViewportWidth, maximum: maximum)
+                let nextEffective = DocumentTransitionLayout.pageWidth(viewport: vw, maximum: maximum)
                 lastViewportWidth = vw
-                layoutNeedsRebuild = true
-                measuredHeights.removeAll(keepingCapacity: true)
-                syncVisibleSegments(refreshMountedContent: false, allowScrollCompensation: false)
+                if abs(nextEffective - prevEffective) > 0.5 {
+                    layoutNeedsRebuild = true
+                    measuredHeights.removeAll(keepingCapacity: true)
+                }
+                guard !scrollSyncQueued else { return }
+                scrollSyncQueued = true
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.scrollSyncQueued = false
+                    self.syncVisibleSegments(refreshMountedContent: false, allowScrollCompensation: false)
+                }
             }
 
             private func cachedHeight(for idx: Int) -> CGFloat {
@@ -1273,6 +1351,12 @@ struct DocumentEditorView: View {
                 if let entry = measuredHeights[idx], entry.signature == sig, abs(entry.height - clamped) <= 0.5 {
                     return
                 }
+                if let sv = scrollView, idx < yOffsets.count, !frameStore.isRestoringScroll {
+                    let old = cachedHeight(for: idx)
+                    if yOffsets[idx] + old <= sv.contentView.bounds.minY {
+                        pendingOffsetCorrection += clamped - old
+                    }
+                }
                 measuredHeights[idx] = (sig, clamped)
                 layoutNeedsRebuild = true
                 guard !pendingLayoutSync else { return }
@@ -1284,14 +1368,23 @@ struct DocumentEditorView: View {
                 }
             }
 
+            private func clampedOriginY(_ rawY: CGFloat, in sv: NSScrollView) -> CGFloat {
+                let minY = -sv.contentInsets.top
+                let maxY = max(minY, totalHeight - sv.contentView.bounds.height)
+                return min(maxY, max(minY, rawY))
+            }
+
             private func recomputeOffsets(viewportW: CGFloat, viewportH: CGFloat) {
                 guard let parent else { return }
                 if layoutNeedsRebuild {
                     layoutNeedsRebuild = false
                     pageLayout.rebuild(count: parent.segmentCount, top: topPadding, spacing: segmentSpacing,
-                                       bottom: bottomPadding, height: cachedHeight(for:))
+                                       bottom: bottomPadding, spacingBefore: { [segmentSpacing] i in
+                        parent.pageStarts[i] ? segmentSpacing : 0
+                    }, height: cachedHeight(for:))
                 }
-                totalHeight = max(viewportH, pageLayout.contentHeight)
+                let insetTop = scrollView?.contentInsets.top ?? 0
+                totalHeight = max(max(0, viewportH - insetTop), pageLayout.contentHeight)
                 if let container {
                     let rect = NSRect(x: 0, y: 0, width: viewportW, height: totalHeight)
                     if abs(container.frame.width - rect.width) > 0.5 || abs(container.frame.height - rect.height) > 0.5 {
@@ -1305,13 +1398,34 @@ struct DocumentEditorView: View {
                 if let previousCount = self.parent?.segmentCount, previousCount > parent.segmentCount {
                     measuredHeights = measuredHeights.filter { $0.key < parent.segmentCount }
                 }
-                layoutNeedsRebuild = true
+                if self.parent?.segmentSignatures != parent.segmentSignatures ||
+                    self.parent?.estimatedHeights != parent.estimatedHeights {
+                    layoutNeedsRebuild = true
+                }
+                if let previous = self.parent, previous.documentId == parent.documentId,
+                   (previous.sidebarInset == 0) != (parent.sidebarInset == 0),
+                   let layer = container?.layer {
+                    let key = "rowe.sidebarSlide"
+                    let delta = (previous.sidebarInset - parent.sidebarInset) / 2
+                    let remaining = layer.presentation()?.transform.m41 ?? 0
+                    layer.removeAnimation(forKey: key)
+                    if !parent.reducedMotion {
+                        let slide = CASpringAnimation(perceptualDuration: 0.30, bounce: 0.20)
+                        slide.keyPath = "transform.translation.x"
+                        slide.fromValue = delta + remaining
+                        slide.toValue = 0
+                        slide.duration = slide.settlingDuration
+                        layer.add(slide, forKey: key)
+                    }
+                }
                 self.parent = parent
                 container?.onTapBackground = parent.onBackgroundTap
                 guard let sv = scrollView else { return }
 
                 let styleChanged = (lastStyleKey != parent.styleKey)
                 if styleChanged {
+                    pendingOffsetCorrection = 0
+                    layoutNeedsRebuild = true
                     lastStyleKey = parent.styleKey
                     measuredHeights.removeAll(keepingCapacity: true)
                 }
@@ -1329,6 +1443,17 @@ struct DocumentEditorView: View {
                     frameStore.activeDocumentId = parent.documentId
                 }
 
+                // Position the estimated viewport before creating any hosts. A
+                // restored document may be hundreds of groups from the first row.
+                if docChanged && !parent.hasExplicitScrollTarget {
+                    let saved = DocumentScrollPositionStore.shared.offset(for: parent.documentId)
+                    frameStore.isRestoringScroll = true
+                    recomputeOffsets(viewportW: max(320, sv.contentView.bounds.width),
+                                     viewportH: max(300, sv.contentView.bounds.height))
+                    let y = clampedOriginY(CGFloat(saved) - sv.contentInsets.top, in: sv)
+                    sv.contentView.scroll(to: NSPoint(x: 0, y: y))
+                    sv.reflectScrolledClipView(sv.contentView)
+                }
                 syncVisibleSegments(refreshMountedContent: true, allowScrollCompensation: false)
 
                 if docChanged {
@@ -1339,8 +1464,8 @@ struct DocumentEditorView: View {
                             frameStore.isRestoringScroll = true
                             DispatchQueue.main.async { [weak self, weak sv] in
                                 guard let self, let sv, self.frameStore.activeDocumentId == parent.documentId else { return }
-                                let targetY = CGFloat(savedY) - sv.contentInsets.top
-                                sv.contentView.scroll(to: NSPoint(x: 0, y: max(0, targetY)))
+                                let targetY = self.clampedOriginY(CGFloat(savedY) - sv.contentInsets.top, in: sv)
+                                sv.contentView.scroll(to: NSPoint(x: 0, y: targetY))
                                 sv.reflectScrolledClipView(sv.contentView)
                                 self.frameStore.isRestoringScroll = false
                                 self.syncVisibleSegments(refreshMountedContent: false)
@@ -1355,7 +1480,7 @@ struct DocumentEditorView: View {
 
                 if let target = parent.scrollTargetBlockId {
                     if let segIdx = parent.segmentIndexForBlockId(target), segIdx < yOffsets.count {
-                        let targetY = max(0, min(max(0, totalHeight - sv.contentView.bounds.height), yOffsets[segIdx] - 80))
+                        let targetY = clampedOriginY(yOffsets[segIdx] - sv.contentInsets.top - 20, in: sv)
                         sv.contentView.scroll(to: NSPoint(x: 0, y: targetY))
                         sv.reflectScrolledClipView(sv.contentView)
                         syncVisibleSegments(refreshMountedContent: false)
@@ -1371,17 +1496,16 @@ struct DocumentEditorView: View {
                 guard let sv = scrollView, let container, let parent else { return }
                 let viewportW = max(320, sv.contentView.bounds.width > 0 ? sv.contentView.bounds.width : 1120)
                 let viewportH = max(300, sv.contentView.bounds.height > 0 ? sv.contentView.bounds.height : 780)
+                let hostWidth = DocumentTransitionLayout.pageWidth(viewport: viewportW, maximum: parent.maxPageWidth)
+                let hostX = (viewportW - hostWidth) / 2
                 if lastViewportWidth == 0 { lastViewportWidth = viewportW }
 
                 recomputeOffsets(viewportW: viewportW, viewportH: viewportH)
 
                 let visibleRect = sv.contentView.bounds
-                let minY = visibleRect.minY - overscan
-                let maxY = visibleRect.maxY + overscan
-                let count = parent.segmentCount
-
-                var needed = parent.forceMountIndices.filter { $0 >= 0 && $0 < count }
-                needed.formUnion(pageLayout.visible(in: minY...maxY))
+                let needed = pageLayout.mountedIndices(
+                    viewport: visibleRect.minY...visibleRect.maxY, overscan: overscan,
+                    existing: Set(mountedHosts.keys), forced: parent.forceMountIndices)
 
                 // Unmount offscreen segments into pool (their exact height stays locked in measuredHeights by signature!)
                 for (idx, host) in mountedHosts where !needed.contains(idx) {
@@ -1392,7 +1516,8 @@ struct DocumentEditorView: View {
                 }
 
                 // Mount or update ONLY changed visible segments
-                var aboveViewportDelta: CGFloat = 0
+                var aboveViewportDelta = pendingOffsetCorrection
+                pendingOffsetCorrection = 0
                 var anyHeightChanged = false
 
                 for idx in needed.sorted() {
@@ -1414,7 +1539,7 @@ struct DocumentEditorView: View {
                         created.sizingOptions = []
                         created.rootView = makeWrappedSegment(idx: idx, sig: segSig, parent: parent)
                         created.view.translatesAutoresizingMaskIntoConstraints = true
-                        created.view.frame = NSRect(x: 0, y: yOffsets[idx], width: viewportW, height: oldH)
+                        created.view.frame = NSRect(x: hostX, y: yOffsets[idx], width: hostWidth, height: oldH)
                         container.addSubview(created.view)
                         mountedHosts[idx] = created
                         mountedSignatures[idx] = segSig
@@ -1422,13 +1547,16 @@ struct DocumentEditorView: View {
                         needsMeasure = (measuredHeights[idx]?.signature != segSig)
                     }
 
-                    if needsMeasure || abs(host.view.frame.width - viewportW) > 0.5 {
-                        let measuredSz = host.sizeThatFits(in: CGSize(width: viewportW, height: CGFloat.greatestFiniteMagnitude))
+                    // Scroll mounts use the estimate until the normal geometry pass
+                    // reports their fixed vertical size. Retain synchronous sizing for
+                    // editing, explicit jumps and initial presentation.
+                    if refreshMountedContent && needsMeasure {
+                        let measuredSz = host.sizeThatFits(in: CGSize(width: hostWidth, height: CGFloat.greatestFiniteMagnitude))
                         let measuredH = max(60, ceil(measuredSz.height))
                         if abs(measuredH - oldH) > 0.5 {
                             measuredHeights[idx] = (segSig, measuredH)
                             anyHeightChanged = true
-                            if allowScrollCompensation && yOffsets[idx] < visibleRect.minY {
+                            if allowScrollCompensation && yOffsets[idx] + oldH <= visibleRect.minY {
                                 aboveViewportDelta += (measuredH - oldH)
                             }
                         } else if measuredHeights[idx]?.signature != segSig {
@@ -1445,16 +1573,17 @@ struct DocumentEditorView: View {
                 for (idx, host) in mountedHosts {
                     guard idx < yOffsets.count else { continue }
                     let h = cachedHeight(for: idx)
-                    let targetFrame = NSRect(x: 0, y: yOffsets[idx], width: viewportW, height: h)
-                    if abs(host.view.frame.origin.y - targetFrame.origin.y) > 0.5 ||
+                    let targetFrame = NSRect(x: hostX, y: yOffsets[idx], width: hostWidth, height: h)
+                    if abs(host.view.frame.origin.x - targetFrame.origin.x) > 0.5 ||
+                       abs(host.view.frame.origin.y - targetFrame.origin.y) > 0.5 ||
                        abs(host.view.frame.width - targetFrame.width) > 0.5 ||
                        abs(host.view.frame.height - targetFrame.height) > 0.5 {
                         host.view.frame = targetFrame
                     }
                 }
 
-                if allowScrollCompensation && abs(aboveViewportDelta) > 0.5 {
-                    let compensatedY = max(0, min(max(0, totalHeight - viewportH), visibleRect.minY + aboveViewportDelta))
+                if abs(aboveViewportDelta) > 0.5 {
+                    let compensatedY = clampedOriginY(visibleRect.minY + aboveViewportDelta, in: sv)
                     frameStore.isRestoringScroll = true
                     sv.contentView.scroll(to: NSPoint(x: 0, y: compensatedY))
                     sv.reflectScrolledClipView(sv.contentView)

@@ -32,13 +32,15 @@ struct PinboardView: View {
     @State private var selectedPinIds: Set<String> = []
     @State private var selectionAnchorPinId: String? = nil
     @State private var marqueeInitialSelection: Set<String> = []
-    @State private var pinFrames: [String: CGRect] = [:]
+    @State private var pinFrameBox = MacPinFrameBox()
     @State private var dragStartPoint: CGPoint? = nil
     @State private var dragCurrentPoint: CGPoint? = nil
     @State private var showBatchTagField: Bool = false
     @State private var batchTagDraft: String = ""
     @State private var batchCopyConfirmed: Bool = false
     @State private var recentlyDeletedPinIds: [String] = []
+    @State private var debouncedSearchText: String = ""
+    @State private var searchDebounceTask: Task<Void, Never>? = nil
 
     private var reduceDetailMotion: Bool { systemReduceMotion || store.settings.reduceAnimations }
     private var detailSpring: Animation {
@@ -70,7 +72,7 @@ struct PinboardView: View {
     }
 
     private var filteredPins: [RoweDocument] {
-        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let q = debouncedSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
         if selectedFilter == .all && selectedTag == nil && q.isEmpty {
             return allPins
         }
@@ -110,12 +112,8 @@ struct PinboardView: View {
             let cols = adaptiveColumns(for: geo.size.width)
 
             ZStack {
-                VStack(spacing: 0) {
-                    headerBar
-                    filterStrip
-
-                    ScrollView {
-                        if pins.isEmpty {
+                ScrollView {
+                    if pins.isEmpty {
                             emptyStateView(isFiltered: isFiltered)
                                 .frame(maxWidth: .infinity)
                                 .padding(.top, 72)
@@ -127,8 +125,22 @@ struct PinboardView: View {
                                 let hasImg = doc.pinMetadata?.link?.previewImageBase64 != nil ? 1 : 0
                                 return "\(doc.id)-\(tagCount)-\(tagging)-\(previewVer)-\(hasImg)"
                             }
+                            let layoutFingerprint: Int = {
+                                var fpHasher = Hasher()
+                                for doc in pins {
+                                    let meta = doc.pinMetadata
+                                    fpHasher.combine(doc.id)
+                                    fpHasher.combine(meta?.effectiveTags.count ?? 0)
+                                    fpHasher.combine(meta?.isTaggingInFlight == true)
+                                    fpHasher.combine(meta?.link?.previewVersion ?? 0)
+                                    fpHasher.combine(meta?.link?.previewImageBase64 != nil)
+                                    fpHasher.combine(meta?.text.utf8.count ?? 0)
+                                }
+                                return fpHasher.finalize()
+                            }()
+                            let needsDetailAnchors = activeDetailPinId != nil || hiddenSourceID != nil
                             ZStack(alignment: .topLeading) {
-                                PinboardMasonryLayout(columns: cols, spacing: 14) {
+                                PinboardMasonryLayout(columns: cols, spacing: 14, layoutFingerprint: layoutFingerprint) {
                                     ForEach(pins) { doc in
                                         if let pin = doc.pinMetadata {
                                             let isPicked = selectedPinIds.contains(doc.id)
@@ -164,10 +176,10 @@ struct PinboardView: View {
                                             .equatable()
                                             .opacity(hiddenSourceID == doc.id ? 0 : 1)
                                             .anchorPreference(key: MacPinAnchors.self, value: .bounds) { anchor in
-                                                MacPinAnchorValues(cards: [doc.id: anchor])
+                                                needsDetailAnchors ? MacPinAnchorValues(cards: [doc.id: anchor]) : MacPinAnchorValues()
                                             }
                                             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("pinboardCanvas")) } action: { rect in
-                                                pinFrames[doc.id] = rect
+                                                pinFrameBox.frames[doc.id] = rect
                                             }
                                         }
                                     }
@@ -211,7 +223,7 @@ struct PinboardView: View {
                                         }
                                         dragCurrentPoint = value.location
                                         if let marquee = selectionMarqueeRect {
-                                            let hitIds = Set(pinFrames.compactMap { id, frame in
+                                            let hitIds = Set(pinFrameBox.frames.compactMap { id, frame in
                                                 frame.intersects(marquee) ? id : nil
                                             })
                                             selectedPinIds = marqueeInitialSelection.union(hitIds)
@@ -226,9 +238,27 @@ struct PinboardView: View {
                         }
                     }
                     .transformAnchorPreference(key: MacPinAnchors.self, value: .bounds) { $0.viewport = $1 }
-                }
-                .allowsHitTesting(activeDetailPinId == nil && hiddenSourceID == nil)
-                .accessibilityHidden(activeDetailPinId != nil)
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        VStack(spacing: 0) {
+                            headerBar
+                            filterStrip
+                        }
+                        .roweStickyTopBarGlass()
+                    }
+                    .onChange(of: searchText) { _, newValue in
+                        searchDebounceTask?.cancel()
+                        if newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            debouncedSearchText = ""
+                        } else {
+                            searchDebounceTask = Task {
+                                try? await Task.sleep(nanoseconds: 120_000_000)
+                                guard !Task.isCancelled else { return }
+                                debouncedSearchText = newValue
+                            }
+                        }
+                    }
+                    .allowsHitTesting(activeDetailPinId == nil && hiddenSourceID == nil)
+                    .accessibilityHidden(activeDetailPinId != nil)
 
                 // Bottom Floating Batch Action Dock or Undo Banner
                 VStack {
@@ -486,9 +516,11 @@ struct PinboardView: View {
                 ]
             )
         }
-        .padding(.horizontal, 24)
-        .padding(.top, 18)
+        .padding(.leading, store.isLeftSidebarVisible ? 24 : 62)
+        .padding(.trailing, 24)
+        .padding(.top, 14)
         .padding(.bottom, 10)
+        .animation(CraftTheme.craftSpring(reduceMotion: reduceDetailMotion), value: store.isLeftSidebarVisible)
     }
 
     private func batchActionDock(pins: [RoweDocument]) -> some View {
@@ -1258,7 +1290,7 @@ private struct MacPinDetailModal: View {
     private var isDark: Bool { colorScheme == .dark }
 
     private var livePin: PinMetadata? {
-        store.documents.first(where: { $0.id == doc.id })?.pinMetadata
+        store.document(for: doc.id)?.pinMetadata
     }
 
     private var kindTitle: String {
@@ -1341,15 +1373,23 @@ private struct MacPinDetailModal: View {
                     linkBanner(link)
                 }
 
-                // 4. Borderless Editorial Note directly on frosted surface
+                // 4. Borderless Editorial Note directly on frosted surface (debounced to avoid per-keystroke fastSync storms)
                 TextField("Add a note…", text: $noteDraft, axis: .vertical)
                     .textFieldStyle(.plain)
                     .font(.system(size: hasPhotos ? 14.5 : 16.5, weight: hasPhotos ? .regular : .medium))
                     .foregroundStyle(.primary)
                     .lineLimit(1...8)
                     .padding(.horizontal, 2)
-                    .onChange(of: noteDraft) { _, updated in
-                        store.updatePin(id: doc.id) { $0.text = updated }
+                    .task(id: noteDraft) {
+                        guard noteDraft != (livePin?.text ?? "") else { return }
+                        try? await Task.sleep(nanoseconds: 250_000_000)
+                        guard !Task.isCancelled else { return }
+                        store.updatePin(id: doc.id) { $0.text = noteDraft }
+                    }
+                    .onDisappear {
+                        if noteDraft != (livePin?.text ?? "") {
+                            store.updatePin(id: doc.id) { $0.text = noteDraft }
+                        }
                     }
 
                 // 5. Compact Inline Tag Strip (+ expands inline)
@@ -1793,7 +1833,12 @@ private struct MacPinDetailModal: View {
     }
 }
 
+private final class MacPinFrameBox {
+    var frames: [String: CGRect] = [:]
+}
+
 private struct MacPinCardAppleGlowOverlay: View {
+    @Environment(\.scenePhase) private var scenePhase
     let cornerRadius: CGFloat
     let intensity: Double
     let expandScale: Double
@@ -1803,28 +1848,32 @@ private struct MacPinCardAppleGlowOverlay: View {
     private let pad: CGFloat = 18
 
     var body: some View {
-        GeometryReader { geo in
-            let w = geo.size.width + pad * 2
-            let h = geo.size.height + pad * 2
-            TimelineView(.animation(paused: reduceMotion || intensity <= 0.002)) { timeline in
-                let phase = Float(timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 628.0) * 1.45)
-                Color.clear
-                    .frame(width: w, height: h)
-                    .colorEffect(
-                        ShaderLibrary.pinCardAppleGlow(
-                            .float2(Float(w), Float(h)),
-                            .float(Float(pad)),
-                            .float(Float(cornerRadius)),
-                            .float(phase),
-                            .float(Float(intensity)),
-                            .float(Float(expandScale)),
-                            .float(isDark ? 1.0 : 0.0)
+        if reduceMotion || intensity <= 0.002 || scenePhase != .active {
+            EmptyView()
+        } else {
+            GeometryReader { geo in
+                let w = geo.size.width + pad * 2
+                let h = geo.size.height + pad * 2
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+                    let phase = Float(timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 628.0) * 1.45)
+                    Color.clear
+                        .frame(width: w, height: h)
+                        .colorEffect(
+                            ShaderLibrary.pinCardAppleGlow(
+                                .float2(Float(w), Float(h)),
+                                .float(Float(pad)),
+                                .float(Float(cornerRadius)),
+                                .float(phase),
+                                .float(Float(intensity)),
+                                .float(Float(expandScale)),
+                                .float(isDark ? 1.0 : 0.0)
+                            )
                         )
-                    )
+                }
+                .frame(width: w, height: h)
+                .offset(x: -pad, y: -pad)
             }
-            .frame(width: w, height: h)
-            .offset(x: -pad, y: -pad)
+            .allowsHitTesting(false)
         }
-        .allowsHitTesting(false)
     }
 }

@@ -37,6 +37,7 @@ struct RoweMoreArtwork: View {
                 } else {
                     BloubMascotView(state: .idle, expression: .curious, shape: .pebble,
                                     color: Color(roweMicroHex: "FFB84D"), size: side,
+                                    frozenAt: hovering && !quiet ? nil : BloubStateId.idle.previewPoseTime,
                                     reducedMotion: quiet, interactive: false)
                 }
             }

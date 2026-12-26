@@ -18,6 +18,33 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.116",
+          "buildVersion": "112",
+          "date": "2026-12-24",
+          "localizedDescription": "Faster macOS document sidebar toggles and lighter All Docs open and close animations. Added build-time performance checks and repaired Xcode performance test integration.",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.116/Rowe-1.0.116.ipa",
+          "size": 62661935,
+          "minOSVersion": "18.0"
+        },
+        {
+          "version": "1.0.115",
+          "buildVersion": "111",
+          "date": "2026-12-24",
+          "localizedDescription": "v1.0.115: Full-stack performance overhaul across RoweCore, RoweServer, RoweShared, macOS & iOS + borderless regular glass macOS top bars",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.115/Rowe-1.0.115.ipa",
+          "size": 62661018,
+          "minOSVersion": "18.0"
+        },
+        {
+          "version": "1.0.114",
+          "buildVersion": "110",
+          "date": "2026-12-24",
+          "localizedDescription": "Major cross-platform performance overhaul: ~6.5x faster workspace loading & saving via fast UTC ISO8601 date coding, lightweight navigation.json persistence for tabs/sidebar/layout/sort without full workspace rewrites, bounded chunk virtualization & coalesced scroll updates on macOS & iOS editors, lightweight ViewThatFits formula rendering on both platforms, coalesced All Docs visibility & per-card hover isolation, idle mascot sleep pause, bounded badge artwork cache, and automated build-time performance regression gate.",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.114/Rowe-1.0.114.ipa",
+          "size": 62537497,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.113",
           "buildVersion": "109",
           "date": "2026-12-22",

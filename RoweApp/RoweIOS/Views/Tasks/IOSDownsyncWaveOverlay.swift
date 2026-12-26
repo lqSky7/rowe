@@ -352,6 +352,8 @@ private struct IOSDistortionSyncPass: View {
 
 /// Workspace-wide `DistortionWavesKit` sync overlay.
 struct IOSDownsyncWaveOverlay: View {
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @Bindable var waveCoordinator: IOSDownsyncWaveCoordinator
     @Bindable var flightCoordinator: IOSTaskFlightCoordinator
 
@@ -373,7 +375,7 @@ struct IOSDownsyncWaveOverlay: View {
                         .id(id)
                     }
 
-                    TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { timeline in
+                    TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: systemReduceMotion || scenePhase != .active)) { timeline in
                         let elapsed = max(0, timeline.date.timeIntervalSince(startTime))
                         let lightsIn = smoothstep(min(max(elapsed / 0.35, 0), 1))
                         let lightsOut: Double = {

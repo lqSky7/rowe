@@ -86,3 +86,11 @@ public struct DocumentPreviewRevision: Equatable, Sendable {
         starred = document.isStarred
     }
 }
+
+/// The width of a hosted page includes the two nested 28 pt horizontal
+/// insets on each side. Additional space only changes the host's origin.
+public enum DocumentTransitionLayout {
+    public static func pageWidth(viewport: CGFloat, maximum: CGFloat) -> CGFloat {
+        min(viewport, maximum + 4 * 28)
+    }
+}

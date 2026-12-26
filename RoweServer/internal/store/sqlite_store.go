@@ -7,12 +7,15 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"rowe-server/internal/model"
 )
 
 const maxGlobalDocCacheBytes = 64 << 20 // 64 MiB bounded write-through cache
+
+var errStopScan = errors.New("stop scan")
 
 type userWatermarkState struct {
 	maxUpdatedAtMs int64
@@ -28,22 +31,30 @@ func approxDocBytes(d *model.SyncDocument) int64 {
 }
 
 type SQLiteStore struct {
-	db              *sqliteDB
-	txLastMs        map[string]int64 // guarded by s.db.mu (strict monotonic commit timestamps per user)
-	wmMu            sync.RWMutex
-	watermarks      map[string]*userWatermarkState
-	totalCacheBytes int64
+	db                  *sqliteDB
+	trialForNewAccounts bool
+	txLastMs            map[string]int64 // guarded by s.db.mu (strict monotonic commit timestamps per user)
+	wmMu                sync.RWMutex
+	watermarks          map[string]*userWatermarkState
+	totalCacheBytes     int64
+	lastVacuumMs        atomic.Int64
 }
 
 func NewSQLiteStore(path string) (*SQLiteStore, error) {
+	return OpenWorkspace(path, false)
+}
+
+// OpenWorkspace applies the trial only to accounts registered on this deployment.
+func OpenWorkspace(path string, trialForNewAccounts bool) (*SQLiteStore, error) {
 	db, err := openSQLite(path)
 	if err != nil {
 		return nil, err
 	}
 	s := &SQLiteStore{
-		db:         db,
-		txLastMs:   make(map[string]int64),
-		watermarks: make(map[string]*userWatermarkState),
+		db:                  db,
+		trialForNewAccounts: trialForNewAccounts,
+		txLastMs:            make(map[string]int64),
+		watermarks:          make(map[string]*userWatermarkState),
 	}
 	if err := s.migrate(); err != nil {
 		_ = db.close()
@@ -72,6 +83,10 @@ func (s *SQLiteStore) migrate() error {
 			created_at INTEGER NOT NULL,
 			updated_at INTEGER NOT NULL
 		);`,
+		`CREATE TABLE IF NOT EXISTS storage_limits (
+ user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+ bytes INTEGER NOT NULL CHECK(bytes > 0)
+ );`,
 		`CREATE TABLE IF NOT EXISTS refresh_sessions (
 			id TEXT PRIMARY KEY,
 			user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -81,6 +96,7 @@ func (s *SQLiteStore) migrate() error {
 			created_at INTEGER NOT NULL
 		);`,
 		`CREATE INDEX IF NOT EXISTS idx_refresh_user ON refresh_sessions(user_id);`,
+		`CREATE INDEX IF NOT EXISTS idx_refresh_expires ON refresh_sessions(expires_at);`,
 		`CREATE TABLE IF NOT EXISTS vault_keys (
 			user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
 			wrapped_key TEXT NOT NULL,
@@ -108,6 +124,8 @@ func (s *SQLiteStore) migrate() error {
 			PRIMARY KEY (user_id, id)
 		);`,
 		`CREATE INDEX IF NOT EXISTS idx_docs_user_updated ON documents(user_id, updated_at);`,
+		`CREATE INDEX IF NOT EXISTS idx_docs_user_folder ON documents(user_id, folder_id);`,
+		`CREATE INDEX IF NOT EXISTS idx_docs_deleted_at ON documents(deleted_at) WHERE deleted_at IS NOT NULL;`,
 		`CREATE TABLE IF NOT EXISTS document_payloads (
 			user_id TEXT NOT NULL,
 			id TEXT NOT NULL,
@@ -195,11 +213,19 @@ func (s *SQLiteStore) CreateUser(_ context.Context, u *model.User) error {
 		u.CreatedAt = now
 	}
 	u.UpdatedAt = now
-	err := s.db.exec(
-		`INSERT INTO users (id, email, display_name, password_hash, created_at, updated_at)
+	err := s.db.withTx(func() error {
+		if err := s.db.execLocked(
+			`INSERT INTO users (id, email, display_name, password_hash, created_at, updated_at)
 		 VALUES (?, ?, ?, ?, ?, ?)`,
-		u.ID, u.Email, u.DisplayName, u.PasswordHash, u.CreatedAt.UnixMilli(), u.UpdatedAt.UnixMilli(),
-	)
+			u.ID, u.Email, u.DisplayName, u.PasswordHash, u.CreatedAt.UnixMilli(), u.UpdatedAt.UnixMilli(),
+		); err != nil {
+			return err
+		}
+		if s.trialForNewAccounts {
+			return s.db.execLocked("INSERT INTO storage_limits(user_id,bytes) VALUES (?,?)", u.ID, TrialBytes)
+		}
+		return nil
+	})
 	if errors.Is(err, ErrAlreadyExists) {
 		return ErrAlreadyExists
 	}
@@ -278,7 +304,7 @@ func (s *SQLiteStore) UpdateUserProfile(_ context.Context, userID, displayName s
 }
 
 func (s *SQLiteStore) UpdateUserAvatar(_ context.Context, userID, avatarBase64, avatarMime string) error {
-	return s.db.exec(
+	return s.workspaceWrite(userID,
 		`UPDATE users SET avatar_base64 = ?, avatar_mime = ?, updated_at = ? WHERE id = ?`,
 		avatarBase64, avatarMime, time.Now().UTC().UnixMilli(), userID,
 	)
@@ -540,6 +566,7 @@ func (s *SQLiteStore) UpsertDocument(_ context.Context, doc *model.SyncDocument)
 	var incomingDeletedMs int64
 	hasIncomingDeleted := false
 	if doc.DeletedAt != nil {
+		doc.PayloadJSON, doc.EncryptedPayload = "", ""
 		incomingDeletedMs = doc.DeletedAt.UTC().UnixMilli()
 		deletedArg = incomingDeletedMs
 		hasIncomingDeleted = true
@@ -603,6 +630,9 @@ func (s *SQLiteStore) UpsertDocument(_ context.Context, doc *model.SyncDocument)
 				encrypted_payload = excluded.encrypted_payload`,
 			doc.UserID, doc.ID, doc.PayloadJSON, doc.EncryptedPayload,
 		); err != nil {
+			return err
+		}
+		if err := s.checkStorageLocked(doc.UserID); err != nil {
 			return err
 		}
 		savedDoc = *doc
@@ -697,6 +727,7 @@ func (s *SQLiteStore) UpsertDocumentsBatchWithOptions(_ context.Context, userID 
 			var incomingDeletedMs int64
 			hasIncomingDeleted := false
 			if doc.DeletedAt != nil {
+				doc.PayloadJSON, doc.EncryptedPayload = "", ""
 				incomingDeletedMs = doc.DeletedAt.UTC().UnixMilli()
 				deletedArg = incomingDeletedMs
 				hasIncomingDeleted = true
@@ -867,6 +898,9 @@ func (s *SQLiteStore) UpsertDocumentsBatchWithOptions(_ context.Context, userID 
 		}
 
 		if wroteAny {
+			if err := s.checkStorageLocked(userID); err != nil {
+				return err
+			}
 			// Only successfully changed documents count. Empty, identical, conflict-only and
 			// read/poll requests cannot earn activity; a later rollback also rolls back the day.
 			if err := s.recordBoardDayLocked(userID, time.Now()); err != nil {
@@ -910,13 +944,13 @@ func (s *SQLiteStore) UpsertDocumentsBatchWithOptions(_ context.Context, userID 
 						if len(res.RemoteUpdates) >= maxInlineRemoteUpdates ||
 							(len(res.RemoteUpdates) > 0 && inlineBytes+docBytes > maxInlineRemoteUpdatesBytes) {
 							truncated = true
-							return nil
+							return errStopScan
 						}
 						res.RemoteUpdates = append(res.RemoteUpdates, d)
 						inlineBytes += docBytes
 						return nil
 					},
-				); err != nil {
+				); err != nil && !errors.Is(err, errStopScan) {
 					return err
 				}
 				res.HasMoreRemoteChanges = truncated
@@ -1157,7 +1191,12 @@ func (s *SQLiteStore) DeleteDocument(_ context.Context, userID, docID string) er
 	if err != nil {
 		return err
 	}
-	_ = s.db.exec(`PRAGMA incremental_vacuum(200);`)
+	// Throttle incremental_vacuum so burst deletes never stall the global write lock on every row.
+	nowMs := time.Now().UTC().UnixMilli()
+	prevVacuum := s.lastVacuumMs.Load()
+	if nowMs-prevVacuum >= 60_000 && s.lastVacuumMs.CompareAndSwap(prevVacuum, nowMs) {
+		_ = s.db.exec(`PRAGMA incremental_vacuum(200);`)
+	}
 	return nil
 }
 
@@ -1214,7 +1253,7 @@ func (s *SQLiteStore) UpsertFocusState(_ context.Context, userID, stateJSON stri
 	if updatedAt > now {
 		now = updatedAt
 	}
-	err := s.db.exec(
+	err := s.workspaceWrite(userID,
 		`INSERT INTO focus_states (user_id, state_json, updated_at)
 		 VALUES (?, ?, ?)
 		 ON CONFLICT(user_id) DO UPDATE SET
@@ -1260,63 +1299,77 @@ func (s *SQLiteStore) ListFolders(_ context.Context, userID string) ([]model.Syn
 func (s *SQLiteStore) ReplaceFolders(ctx context.Context, userID string, incoming []model.SyncFolder) ([]model.SyncFolder, error) {
 	now := time.Now().UTC().UnixMilli()
 	keepIDs := make(map[string]struct{}, len(incoming))
-	for _, f := range incoming {
-		if f.ID == "" {
-			continue
-		}
-		keepIDs[f.ID] = struct{}{}
-		icon := f.IconName
-		if icon == "" {
-			icon = "folder"
-		}
-		upd := f.UpdatedAt.UTC().UnixMilli()
-		if upd <= 0 {
-			upd = now
-		}
-		if f.DeletedAt != nil {
-			delMs := f.DeletedAt.UTC().UnixMilli()
-			err := s.db.exec(
-				`INSERT INTO folders (id, user_id, name, icon_name, sort_order, updated_at, deleted_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?)
-				 ON CONFLICT(user_id, id) DO UPDATE SET
-				   name = excluded.name,
-				   icon_name = excluded.icon_name,
-				   sort_order = excluded.sort_order,
-				   updated_at = excluded.updated_at,
-				   deleted_at = excluded.deleted_at`,
-				f.ID, userID, f.Name, icon, f.SortOrder, upd, delMs,
-			)
-			if err != nil {
-				return nil, err
+	err := s.db.withTx(func() error {
+		for _, f := range incoming {
+			if f.ID == "" {
+				continue
 			}
-		} else {
-			err := s.db.exec(
-				`INSERT INTO folders (id, user_id, name, icon_name, sort_order, updated_at, deleted_at)
-				 VALUES (?, ?, ?, ?, ?, ?, NULL)
-				 ON CONFLICT(user_id, id) DO UPDATE SET
-				   name = excluded.name,
-				   icon_name = excluded.icon_name,
-				   sort_order = excluded.sort_order,
-				   updated_at = excluded.updated_at,
-				   deleted_at = NULL`,
-				f.ID, userID, f.Name, icon, f.SortOrder, upd,
-			)
-			if err != nil {
-				return nil, err
+			keepIDs[f.ID] = struct{}{}
+			icon := f.IconName
+			if icon == "" {
+				icon = "folder"
+			}
+			upd := f.UpdatedAt.UTC().UnixMilli()
+			if upd <= 0 {
+				upd = now
+			}
+			if f.DeletedAt != nil {
+				delMs := f.DeletedAt.UTC().UnixMilli()
+				if err := s.db.execLocked(
+					`INSERT INTO folders (id, user_id, name, icon_name, sort_order, updated_at, deleted_at)
+					 VALUES (?, ?, ?, ?, ?, ?, ?)
+					 ON CONFLICT(user_id, id) DO UPDATE SET
+					   name = excluded.name,
+					   icon_name = excluded.icon_name,
+					   sort_order = excluded.sort_order,
+					   updated_at = excluded.updated_at,
+					   deleted_at = excluded.deleted_at`,
+					f.ID, userID, f.Name, icon, f.SortOrder, upd, delMs,
+				); err != nil {
+					return err
+				}
+			} else {
+				if err := s.db.execLocked(
+					`INSERT INTO folders (id, user_id, name, icon_name, sort_order, updated_at, deleted_at)
+					 VALUES (?, ?, ?, ?, ?, ?, NULL)
+					 ON CONFLICT(user_id, id) DO UPDATE SET
+					   name = excluded.name,
+					   icon_name = excluded.icon_name,
+					   sort_order = excluded.sort_order,
+					   updated_at = excluded.updated_at,
+					   deleted_at = NULL`,
+					f.ID, userID, f.Name, icon, f.SortOrder, upd,
+				); err != nil {
+					return err
+				}
 			}
 		}
-	}
 
-	existing, err := s.ListFolders(ctx, userID)
-	if err == nil {
-		for _, ex := range existing {
-			if _, ok := keepIDs[ex.ID]; !ok {
-				_ = s.db.exec(
+		var existingIDs []string
+		if err := s.db.queryRowsLocked(
+			`SELECT id FROM folders WHERE user_id = ? AND deleted_at IS NULL`,
+			[]any{userID},
+			func(cols []any) error {
+				existingIDs = append(existingIDs, asString(cols[0]))
+				return nil
+			},
+		); err != nil {
+			return err
+		}
+		for _, id := range existingIDs {
+			if _, ok := keepIDs[id]; !ok {
+				if err := s.db.execLocked(
 					`UPDATE folders SET deleted_at = ?, updated_at = ? WHERE user_id = ? AND id = ?`,
-					now, now, userID, ex.ID,
-				)
+					now, now, userID, id,
+				); err != nil {
+					return err
+				}
 			}
 		}
+		return s.checkStorageLocked(userID)
+	})
+	if err != nil {
+		return nil, err
 	}
 	return s.ListFolders(ctx, userID)
 }
@@ -1423,7 +1476,7 @@ func (s *SQLiteStore) UpsertConnection(ctx context.Context, conn *model.Connecti
 	if conn.RevokedAt != nil {
 		revoked = conn.RevokedAt.UTC().UnixMilli()
 	}
-	err := s.db.exec(
+	err := s.workspaceWrite(conn.UserID,
 		`INSERT INTO connections (
 		   id, user_id, kind, name, document_scope, selected_folder_ids_json,
 		   permission, access_mode, endpoint_slug, token_prefix, secret_hash,

@@ -16,6 +16,11 @@ packages:
 targets:
   RoweIOS:
     type: application
+    preBuildScripts:
+      - name: Rowe performance gate
+        basedOnDependencyAnalysis: false
+        script: |
+          /bin/bash "$SRCROOT/../performance-gate.sh"
     platform: iOS
     deploymentTarget: "18.0"
     sources:
@@ -48,6 +53,7 @@ targets:
         CODE_SIGN_ENTITLEMENTS: RoweIOS.entitlements
         PRODUCT_BUNDLE_IDENTIFIER: com.rowe.ios
         SWIFT_VERSION: "6.0"
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES
@@ -89,6 +95,7 @@ targets:
         INFOPLIST_FILE: WidgetExtension/Info.plist
         PRODUCT_BUNDLE_IDENTIFIER: com.rowe.ios.widgets
         SWIFT_VERSION: "6.0"
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
         TARGETED_DEVICE_FAMILY: "1,2"
         SKIP_INSTALL: YES
     dependencies:
@@ -110,6 +117,7 @@ targets:
         CODE_SIGN_ENTITLEMENTS: RoweIOS.entitlements
         PRODUCT_BUNDLE_IDENTIFIER: com.rowe.ios.screentime-monitor
         SWIFT_VERSION: "6.0"
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
         TARGETED_DEVICE_FAMILY: "1,2"
         SKIP_INSTALL: YES
     dependencies:
@@ -131,6 +139,7 @@ targets:
         CODE_SIGN_ENTITLEMENTS: RoweIOS.entitlements
         PRODUCT_BUNDLE_IDENTIFIER: com.rowe.ios.screentime-report
         SWIFT_VERSION: "6.0"
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
         TARGETED_DEVICE_FAMILY: "1,2"
         SKIP_INSTALL: YES
     dependencies:

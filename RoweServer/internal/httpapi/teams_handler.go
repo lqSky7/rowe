@@ -541,8 +541,9 @@ func (h *TeamsIntegrationHandler) syncAssignments(ctx context.Context, userID st
 		})
 	}
 
-	// Persist all modified day documents and broadcast live SSE notifications
-	for docID, holder := range docsByID {
+	// Persist all modified day documents in a single atomic SQLite batch transaction and publish one SSE wakeup
+	dirtyDocs := make([]model.SyncDocument, 0, len(docsByID))
+	for _, holder := range docsByID {
 		if !holder.dirty {
 			continue
 		}
@@ -553,15 +554,23 @@ func (h *TeamsIntegrationHandler) syncAssignments(ctx context.Context, userID st
 		holder.doc.IsTrashed = false
 		holder.doc.PayloadJSON = encodePayloadWithBlocks(holder.doc.PayloadJSON, holder.rawBlocks, true)
 		holder.doc.UpdatedAt = now
-		if _, err := h.store.UpsertDocument(ctx, holder.doc); err != nil {
+		dirtyDocs = append(dirtyDocs, *holder.doc)
+	}
+	if len(dirtyDocs) > 0 {
+		res, err := h.store.UpsertDocumentsBatchWithOptions(ctx, userID, dirtyDocs, store.PushBatchOptions{})
+		if err != nil {
 			return nil, err
 		}
-		if h.hub != nil {
+		if h.hub != nil && len(res.ChangedIDs) > 0 {
+			evtDocID := ""
+			if len(res.ChangedIDs) == 1 {
+				evtDocID = res.ChangedIDs[0]
+			}
 			h.hub.Publish(userID, SyncEvent{
 				Type:           "doc.updated",
-				DocID:          docID,
+				DocID:          evtDocID,
 				OriginDeviceID: "teams-extension",
-				ServerTime:     now.UnixMilli(),
+				ServerTime:     res.ServerTimeMs,
 			})
 		}
 	}

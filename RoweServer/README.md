@@ -2,6 +2,38 @@
 
 Clean, modular, zero-dependency Go backend for **Rowe** (Auth, Delta Sync, and Zero-Knowledge PIN-Locked Notes).
 
+## Self-hosting
+
+Rowe works offline. New accounts on Rowe’s hosted server get a 10 MB cloud trial.
+Accounts created there before the rollout keep their existing allowance.
+For ongoing sync, run your own server and point all your devices at the same URL.
+
+1. On a Linux host with Docker Compose, clone this repository and enter `RoweServer`.
+2. Copy `.env.example` to `.env`. Replace the placeholder `ROWE_JWT_SECRET` with
+   the output of `openssl rand -hex 32`. Keep this file private and back up the
+   secret alongside your database. Leave `ROWE_HOSTED_TRIAL=0` for unlimited accounts.
+3. Run `docker compose up -d --build`. If your host has no `172.17.0.1` bridge,
+   remove that port mapping and keep `127.0.0.1:8090:8080`. Data lives in the
+   `rowe_data` volume. Back it up before upgrades.
+4. Proxy your HTTPS domain to `127.0.0.1:8090`. Allow 10 MiB request bodies and
+   streaming responses for sync events. Check that `https://your-domain/healthz`
+   returns service `rowe-server` and status `ok`.
+5. In onboarding, About or Storage, choose **Use your own server** and enter
+   the HTTPS base address without `/api/v1`. Register on your server, then sign
+   in there on your other devices. Only use a deployment you trust. Signing in
+   syncs local files to that server. Accounts and passwords are separate, and
+   content available only on the previous server must be downloaded first.
+
+### Optional trial policy
+
+Set `ROWE_HOSTED_TRIAL=1` and recreate the container to assign **10,000,000 bytes**
+to each new registration. Switching this flag never changes existing accounts.
+The limit counts synced document text, identifiers, inline attachments and encrypted
+payloads, including trash, plus active folders, connection names and folder lists,
+focus state and avatars. It does not meter local files or server bookkeeping.
+Permanently deleting cloud documents frees space. Over-limit sync batches return
+HTTP 507 without committing any document in the batch.
+
 ## Architecture
 - **Language**: Go (stdlib HTTP router, PBKDF2-HMAC-SHA256 password hashing, HS256 JWTs, rotating refresh tokens)
 - **Database**: SQLite in WAL mode via `internal/store.Store` interface (swap to PostgreSQL later by implementing `Store`)

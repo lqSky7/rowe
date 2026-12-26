@@ -53,13 +53,14 @@ struct IOSAllDocsView: View {
 
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Namespace private var layoutNamespace
-    @State private var visibleByStyle: [String: Set<String>] = [:]
+    @State private var visibility = DocumentVisibility()
     @State private var layoutFocus: String?
     @State private var visibleFocus: String?
     @State private var lastOpened: String?
     private var reduced: Bool { systemReduceMotion || store.settings.reduceAnimations }
 
     @State private var searchText: String
+    @State private var debouncedSearchText: String
     @State private var isSelecting: Bool = false
     @State private var selectedIds: Set<String> = []
     @State private var dropTargetDocId: String? = nil
@@ -89,6 +90,7 @@ struct IOSAllDocsView: View {
         self.initialSearchText = initialSearchText
         self.onOpenDoc = onOpenDoc
         self._searchText = State(initialValue: initialSearchText)
+        self._debouncedSearchText = State(initialValue: initialSearchText)
     }
 
     private var accentColor: Color {
@@ -128,7 +130,7 @@ struct IOSAllDocsView: View {
         if let folderId {
             list = list.filter { $0.folderId == folderId }
         }
-        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let q = debouncedSearchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if !q.isEmpty {
             list = list.filter {
                 $0.displayTitle.lowercased().contains(q)
@@ -199,6 +201,16 @@ struct IOSAllDocsView: View {
         }
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search")
+            .task(id: searchText) {
+                let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed.isEmpty {
+                    debouncedSearchText = ""
+                } else {
+                    try? await Task.sleep(nanoseconds: 120_000_000)
+                    guard !Task.isCancelled else { return }
+                    debouncedSearchText = searchText
+                }
+            }
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     if isSelecting && !docs.isEmpty {
@@ -334,6 +346,7 @@ struct IOSAllDocsView: View {
 
     private func docsScrollContent(docs: [RoweDocument], isSearching: Bool) -> some View {
         let style = displayStyle.rawValue
+        let orderedDocIds = docs.map(\.id)
         return ScrollViewReader { reader in
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
@@ -416,8 +429,11 @@ struct IOSAllDocsView: View {
                                         .id(doc.id)
                                         .modifier(IOSFrontDocumentPosition(id: doc.id, focused: layoutFocus ?? visibleFocus, geometry: layoutGeometry))
                                         .onScrollVisibilityChange(threshold: 0.15) { visible in
-                                            if visible { visibleByStyle[style, default: []].insert(doc.id) }
-                                            else { visibleByStyle[style]?.remove(doc.id) }
+                                            visibility.update(doc.id, style: style, visible: visible) { ids in
+                                                guard displayStyle.rawValue == style else { return }
+                                                let next = DocumentCardTrip.anchor(ordered: orderedDocIds, visible: ids, selected: selectedIds, recent: lastOpened)
+                                                if visibleFocus != next { visibleFocus = next }
+                                            }
                                         }
                                         .transition(.identity)
                                     }
@@ -429,8 +445,11 @@ struct IOSAllDocsView: View {
                                         .id(doc.id)
                                         .modifier(IOSFrontDocumentPosition(id: doc.id, focused: layoutFocus ?? visibleFocus, geometry: layoutGeometry))
                                         .onScrollVisibilityChange(threshold: 0.15) { visible in
-                                            if visible { visibleByStyle[style, default: []].insert(doc.id) }
-                                            else { visibleByStyle[style]?.remove(doc.id) }
+                                            visibility.update(doc.id, style: style, visible: visible) { ids in
+                                                guard displayStyle.rawValue == style else { return }
+                                                let next = DocumentCardTrip.anchor(ordered: orderedDocIds, visible: ids, selected: selectedIds, recent: lastOpened)
+                                                if visibleFocus != next { visibleFocus = next }
+                                            }
                                         }
                                         .transition(.identity)
                                     }
@@ -443,8 +462,11 @@ struct IOSAllDocsView: View {
                                         .id(doc.id)
                                         .modifier(IOSFrontDocumentPosition(id: doc.id, focused: layoutFocus ?? visibleFocus, geometry: layoutGeometry))
                                         .onScrollVisibilityChange(threshold: 0.15) { visible in
-                                            if visible { visibleByStyle[style, default: []].insert(doc.id) }
-                                            else { visibleByStyle[style]?.remove(doc.id) }
+                                            visibility.update(doc.id, style: style, visible: visible) { ids in
+                                                guard displayStyle.rawValue == style else { return }
+                                                let next = DocumentCardTrip.anchor(ordered: orderedDocIds, visible: ids, selected: selectedIds, recent: lastOpened)
+                                                if visibleFocus != next { visibleFocus = next }
+                                            }
                                         }
                                         .transition(.identity)
                                     }
@@ -468,9 +490,6 @@ struct IOSAllDocsView: View {
             withTransaction(t) { reader.scrollTo(id, anchor: UnitPoint(x: 0.5, y: layoutAnchorY)) }
         }
         .onScrollPhaseChange { _, phase in if phase == .interacting { layoutFocus = nil } }
-        .onChange(of: visibleByStyle[style]) { _, ids in
-            visibleFocus = DocumentCardTrip.anchor(ordered: docs.map(\.id), visible: ids ?? [], selected: selectedIds, recent: lastOpened)
-        }
         }
     }
 
@@ -509,7 +528,7 @@ struct IOSAllDocsView: View {
                         case .list: "list"
                         case .grid: "grid"
                         }
-                        layoutFocus = visibleFocus
+                        layoutFocus = DocumentCardTrip.anchor(ordered: docs.map(\.id), visible: visibility[displayStyle.rawValue], selected: selectedIds, recent: lastOpened)
                         let oldFrame = layoutGeometry.id == layoutFocus ? layoutGeometry.frame : nil
                         layoutAnchorY = DocumentCardTrip.viewportAnchor(item: oldFrame, viewport: layoutGeometry.viewport)
                         withAnimation(reduced ? nil : .spring(duration: 0.32, bounce: 0.09)) {

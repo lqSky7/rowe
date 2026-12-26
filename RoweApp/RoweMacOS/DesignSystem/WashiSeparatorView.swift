@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import RoweCore
 
 struct WashiTapePreset: Identifiable, Hashable {
     let id: String
@@ -65,7 +66,7 @@ struct WashiTapeSeparatorView: View {
                let b64 = customImageBase64,
                !b64.isEmpty {
                 PinCachedCGImageView(
-                    attachmentId: "washi-custom-\(b64.count)-\(b64.prefix(16))",
+                    attachmentId: "washi-custom-\(RoweImageDimensionProbe.fastBase64CacheId(b64))",
                     base64: b64,
                     maxPixel: 800,
                     contentMode: .fill

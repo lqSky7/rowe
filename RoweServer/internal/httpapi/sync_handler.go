@@ -141,6 +141,10 @@ func (h *SyncHandler) Push(w http.ResponseWriter, r *http.Request) {
 		FastPush: req.FastPush,
 	})
 	if err != nil {
+		if errors.Is(err, store.ErrStorageFull) {
+			writeError(w, http.StatusInsufficientStorage, store.ErrStorageFull.Error())
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "failed to sync document batch")
 		return
 	}
@@ -345,6 +349,10 @@ func (h *SyncHandler) PutFocusState(w http.ResponseWriter, r *http.Request) {
 	}
 	savedAt, err := h.store.UpsertFocusState(r.Context(), userID, req.StateJSON, req.UpdatedAt)
 	if err != nil {
+		if errors.Is(err, store.ErrStorageFull) {
+			writeError(w, http.StatusInsufficientStorage, store.ErrStorageFull.Error())
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "could not save focus state")
 		return
 	}

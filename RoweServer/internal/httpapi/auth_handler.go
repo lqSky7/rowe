@@ -184,6 +184,20 @@ func (h *AuthHandler) Me(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	vault, _ := h.store.GetVaultKey(r.Context(), userID)
+	vaultSig := "none"
+	if vault != nil {
+		vaultSig = crypto.SHA256Hex(vault.WrappedKey + "|" + vault.Salt + "|" + vault.Nonce)
+	}
+	avatarSig := ""
+	if len(user.AvatarBase64) > 0 {
+		avatarSig = crypto.SHA256Hex(user.AvatarBase64)
+	}
+	etag := `"` + crypto.SHA256Hex(user.ID + "|" + user.Email + "|" + user.DisplayName + "|" + user.AvatarMime + "|" + avatarSig + "|" + vaultSig)[:24] + `"`
+	w.Header().Set("ETag", etag)
+	if strings.TrimSpace(r.Header.Get("If-None-Match")) == etag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"user":  user,
 		"vault": vault,
@@ -251,6 +265,10 @@ func (h *AuthHandler) PutAvatar(w http.ResponseWriter, r *http.Request) {
 
 	cleanB64 := base64.StdEncoding.EncodeToString(decoded)
 	if err := h.store.UpdateUserAvatar(r.Context(), userID, cleanB64, mimeType); err != nil {
+		if errors.Is(err, store.ErrStorageFull) {
+			writeError(w, http.StatusInsufficientStorage, store.ErrStorageFull.Error())
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "could not save profile picture")
 		return
 	}

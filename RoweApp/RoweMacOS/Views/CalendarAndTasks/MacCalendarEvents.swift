@@ -5,12 +5,12 @@ struct CalendarSectionPicker: View {
     @Binding var showEvents: Bool
 
     var body: some View {
-        Picker("Calendar", selection: $showEvents) {
-            Text("Events").tag(true)
-            Text("Tasks").tag(false)
-        }
-        .labelsHidden().pickerStyle(.segmented)
-        .frame(width: 154).frame(minHeight: 30).contentShape(Rectangle())
+        LiquidGlassSegmentedControl(
+            items: [true, false],
+            selection: $showEvents,
+            height: 32
+        ) { $0 ? "Events" : "Tasks" }
+        .frame(width: 154)
     }
 }
 
@@ -23,16 +23,17 @@ struct MacCalendarEvents: View {
     @State private var manager = RoweEventKitManager()
 
     var body: some View {
-        VStack(spacing: 0) {
-            RowePageHeader(title: "Calendar", isSidebarVisible: store.isLeftSidebarVisible,
-                           reduceMotion: store.settings.reduceAnimations) {
-                CalendarSectionPicker(showEvents: $showEvents)
-                GlassCircleButton(systemImage: "magnifyingglass", helpText: "Global Search (⌘K)") {
-                    store.isQuickOpenPresented = true
+        RoweEventsView(store: store, manager: manager, date: $date)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                RowePageHeader(title: "Calendar", isSidebarVisible: store.isLeftSidebarVisible,
+                               reduceMotion: store.settings.reduceAnimations) {
+                    CalendarSectionPicker(showEvents: $showEvents)
+                    GlassCircleButton(systemImage: "magnifyingglass", helpText: "Global Search (⌘K)") {
+                        store.isQuickOpenPresented = true
+                    }
                 }
+                .roweStickyTopBarGlass()
             }
-            RoweEventsView(store: store, manager: manager, date: $date)
-        }
         .onAppear {
             calendarIsVisible = true
             if phase == .active { manager.startObserving(for: date) }

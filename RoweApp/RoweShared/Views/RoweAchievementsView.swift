@@ -388,6 +388,7 @@ private struct RoweBadgeCabinetPanel: View {
     private var dragOffset: CGFloat = 0
     @State private var gallery: Bool = false
     @State private var closeRevision = 0
+    @State private var hasPresentedStudio = false
     @State private var film: CGRect = .zero
     @State private var viewport: CGRect = .zero
     @State private var returnID: String?
@@ -471,23 +472,28 @@ private struct RoweBadgeCabinetPanel: View {
                     }
                     .allowsHitTesting(!studioOpen && !isDragging)
                     .accessibilityHidden(studioOpen)
-                    RoweBadgeStudio(
-                        badges: achievements,
-                        selected: selected,
-                        equippedBadgeID: equippedBadgeID,
-                        gallery: $gallery,
-                        closeRevision: closeRevision,
-                        film: $film,
-                        viewport: $viewport,
-                        select: { selectedID = $0; returnID = $0 },
-                        equip: onEquip,
-                        close: dismiss,
-                        reduceMotion: reduceMotion
-                    )
-                    .modifier(CabinetReveal(phase: phase))
-                    .allowsHitTesting(studioOpen && !isDragging)
-                    .accessibilityAddTraits(.isModal)
-                    .accessibilityHidden(!studioOpen)
+                    // Avoid rendering the hidden carousel on the first visit.
+                    // Keep it mounted after presentation to preserve its return animation.
+                    if studioOpen || isDragging || hasPresentedStudio {
+                        RoweBadgeStudio(
+                            badges: achievements,
+                            selected: selected,
+                            equippedBadgeID: equippedBadgeID,
+                            gallery: $gallery,
+                            closeRevision: closeRevision,
+                            film: $film,
+                            viewport: $viewport,
+                            select: { selectedID = $0; returnID = $0 },
+                            equip: onEquip,
+                            close: dismiss,
+                            reduceMotion: reduceMotion
+                        )
+                        .modifier(CabinetReveal(phase: phase))
+                        .allowsHitTesting(studioOpen && !isDragging)
+                        .accessibilityAddTraits(.isModal)
+                        .accessibilityHidden(!studioOpen)
+                        .onAppear { hasPresentedStudio = true }
+                    }
                 }
                 .frame(width: panelWidth, height: max(1, full - 44), alignment: .top)
                 .coordinateSpace(name: CabinetSpace.panel)

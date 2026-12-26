@@ -682,7 +682,7 @@ func (h *MCPHandler) toolReadDocumentPolicy(ctx context.Context, p accessPolicy,
 	hierMeta := decodeHierarchyMetadata(doc.PayloadJSON)
 	subpageCount := countSubpageBlocks(blocks)
 	if allDocs, err := h.store.ListDocumentsSince(ctx, p.UserID, time.Time{}); err == nil {
-		subpageCount = buildSubpageCounts(allDocs)[doc.ID]
+		subpageCount = countSubpagesForDocument(doc.ID, blocks, allDocs)
 	}
 	md := renderBlocksToMarkdown(doc.Title, blocks)
 	resp := map[string]any{
@@ -1588,6 +1588,9 @@ func isPinboardDocument(d *model.SyncDocument) bool {
 	if strings.HasPrefix(d.ID, pinDocPrefix) {
 		return true
 	}
+	if !strings.Contains(d.PayloadJSON, `"isPinboardItem"`) {
+		return false
+	}
 	return decodePinMetadata(d.PayloadJSON).IsPinboardItem
 }
 
@@ -2099,6 +2102,9 @@ func isHabitCardDocument(d *model.SyncDocument) bool {
 	}
 	if strings.HasPrefix(d.ID, habitDocPrefix) {
 		return true
+	}
+	if !strings.Contains(d.PayloadJSON, `"isHabitCard"`) {
+		return false
 	}
 	return decodeHabitMetadata(d.PayloadJSON).IsHabitCard
 }
@@ -3369,6 +3375,11 @@ func decodeRawBlockSlice(payloadJSON string) ([]json.RawMessage, map[string]json
 
 func decodeClassMetadata(payloadJSON string) roweClassMeta {
 	var meta roweClassMeta
+	if !strings.Contains(payloadJSON, `"isClassDocument"`) &&
+		!strings.Contains(payloadJSON, `"classCardStyle"`) &&
+		!strings.Contains(payloadJSON, `"lastClassPageDateKey"`) {
+		return meta
+	}
 	trimmed := strings.TrimSpace(payloadJSON)
 	if strings.HasPrefix(trimmed, "{") {
 		_ = json.Unmarshal([]byte(trimmed), &meta)
@@ -3378,6 +3389,10 @@ func decodeClassMetadata(payloadJSON string) roweClassMeta {
 
 func decodeHierarchyMetadata(payloadJSON string) roweHierarchyMeta {
 	var meta roweHierarchyMeta
+	if !strings.Contains(payloadJSON, `"parentDocumentId"`) &&
+		!strings.Contains(payloadJSON, `"parentBlockId"`) {
+		return meta
+	}
 	trimmed := strings.TrimSpace(payloadJSON)
 	if strings.HasPrefix(trimmed, "{") {
 		_ = json.Unmarshal([]byte(trimmed), &meta)
@@ -3396,6 +3411,47 @@ func countSubpageBlocks(blocks []roweBlock) int {
 		}
 	}
 	return count
+}
+
+// countSubpagesForDocument computes exact subpage_count for a single document without
+// unmarshaling unrelated multi-MB documents in the workspace.
+func countSubpagesForDocument(targetID string, targetBlocks []roweBlock, allDocs []model.SyncDocument) int {
+	inactiveIDs := make(map[string]bool, 16)
+	for i := range allDocs {
+		if allDocs[i].DeletedAt != nil || allDocs[i].IsTrashed {
+			inactiveIDs[allDocs[i].ID] = true
+		}
+	}
+	refs := map[string]bool{}
+	anon := 0
+	for _, blk := range targetBlocks {
+		if blk.DeletedAt != nil {
+			continue
+		}
+		if blk.TextStyle == "pageRegular" || blk.TextStyle == "pageCard" || strings.TrimSpace(blk.SubdocumentID) != "" {
+			if sid := strings.TrimSpace(blk.SubdocumentID); sid != "" {
+				if !inactiveIDs[sid] {
+					refs[sid] = true
+				}
+			} else {
+				anon++
+			}
+		}
+	}
+	for i := range allDocs {
+		d := &allDocs[i]
+		if d.ID == targetID || d.DeletedAt != nil || d.IsTrashed || strings.HasPrefix(d.ID, taskDayDocPrefix) || isPinboardDocument(d) || isHabitCardDocument(d) {
+			continue
+		}
+		if !strings.Contains(d.PayloadJSON, targetID) {
+			continue
+		}
+		hier := decodeHierarchyMetadata(d.PayloadJSON)
+		if strings.TrimSpace(hier.ParentDocumentID) == targetID {
+			refs[d.ID] = true
+		}
+	}
+	return len(refs) + anon
 }
 
 func buildSubpageCounts(docs []model.SyncDocument) map[string]int {
@@ -3426,7 +3482,10 @@ func buildSubpageCounts(docs []model.SyncDocument) map[string]int {
 		if pid := strings.TrimSpace(hier.ParentDocumentID); pid != "" {
 			addRef(pid, d.ID)
 		}
-		if !d.IsLocked {
+		if !d.IsLocked &&
+			(strings.Contains(d.PayloadJSON, `"pageRegular"`) ||
+				strings.Contains(d.PayloadJSON, `"pageCard"`) ||
+				strings.Contains(d.PayloadJSON, `"subdocumentId"`)) {
 			for _, blk := range decodeRoweBlocks(d.PayloadJSON) {
 				if blk.DeletedAt != nil {
 					continue
@@ -3456,7 +3515,18 @@ func buildSubpageCounts(docs []model.SyncDocument) map[string]int {
 // before omitempty removal decode cleanly on all iOS/macOS client versions.
 func normalizeClassPayloadForSync(payloadJSON string) string {
 	trimmed := strings.TrimSpace(payloadJSON)
-	if !strings.HasPrefix(trimmed, "{") || !strings.Contains(trimmed, `"isClassDocument"`) {
+	if !strings.HasPrefix(trimmed, "{") || !strings.Contains(trimmed, `"isClassDocument"`) || !strings.Contains(trimmed, `"classCardStyle"`) {
+		return payloadJSON
+	}
+	// Fast no-op path: if all 5 required keys are already present and neither pattern nor surface is empty,
+	// avoid unmarshaling and re-marshaling multi-MB class document payloads on every sync read.
+	if strings.Contains(trimmed, `"courseCode"`) &&
+		strings.Contains(trimmed, `"subtitle"`) &&
+		strings.Contains(trimmed, `"pattern"`) &&
+		strings.Contains(trimmed, `"surface"`) &&
+		strings.Contains(trimmed, `"showSolidBevel"`) &&
+		!strings.Contains(trimmed, `"pattern":""`) &&
+		!strings.Contains(trimmed, `"surface":""`) {
 		return payloadJSON
 	}
 	var env map[string]json.RawMessage
@@ -3471,11 +3541,30 @@ func normalizeClassPayloadForSync(payloadJSON string) string {
 	if err := json.Unmarshal(styleRaw, &style); err != nil {
 		return payloadJSON
 	}
+	needsRewrite := false
 	if style.Pattern == "" {
 		style.Pattern = "Stacked Pages"
+		needsRewrite = true
 	}
 	if style.Surface == "" {
 		style.Surface = "Adaptive"
+		needsRewrite = true
+	}
+	if !needsRewrite {
+		var rawFields map[string]json.RawMessage
+		if err := json.Unmarshal(styleRaw, &rawFields); err == nil {
+			if _, ok1 := rawFields["courseCode"]; ok1 {
+				if _, ok2 := rawFields["subtitle"]; ok2 {
+					if _, ok3 := rawFields["pattern"]; ok3 {
+						if _, ok4 := rawFields["surface"]; ok4 {
+							if _, ok5 := rawFields["showSolidBevel"]; ok5 {
+								return payloadJSON
+							}
+						}
+					}
+				}
+			}
+		}
 	}
 	normalizedStyle, err := json.Marshal(style)
 	if err != nil {
@@ -3490,18 +3579,26 @@ func normalizeClassPayloadForSync(payloadJSON string) string {
 }
 
 func decodeRoweBlocks(payloadJSON string) []roweBlock {
-	rawSlice, _ := decodeRawBlockSlice(payloadJSON)
-	if len(rawSlice) == 0 {
+	trimmed := strings.TrimSpace(payloadJSON)
+	if trimmed == "" {
 		return nil
 	}
-	blocks := make([]roweBlock, 0, len(rawSlice))
-	for _, raw := range rawSlice {
-		var blk roweBlock
-		if err := json.Unmarshal(raw, &blk); err == nil {
-			blocks = append(blocks, blk)
+	if strings.HasPrefix(trimmed, "[") {
+		var blocks []roweBlock
+		if err := json.Unmarshal([]byte(trimmed), &blocks); err == nil {
+			return blocks
+		}
+		return nil
+	}
+	if strings.HasPrefix(trimmed, "{") {
+		var env struct {
+			Blocks []roweBlock `json:"blocks"`
+		}
+		if err := json.Unmarshal([]byte(trimmed), &env); err == nil {
+			return env.Blocks
 		}
 	}
-	return blocks
+	return nil
 }
 
 func marshalBlockToRaw(blk roweBlock) json.RawMessage {

@@ -250,7 +250,15 @@ final class PinRecentPhotosModel {
 
     var assets: [AssetItem] = []
     var thumbnails: [String: UIImage] = [:]
-    private let imageManager = PHCachingImageManager()
+    nonisolated(unsafe) private let imageManager = PHCachingImageManager()
+
+    deinit {
+        imageManager.stopCachingImagesForAllAssets()
+    }
+
+    func stopCaching() {
+        imageManager.stopCachingImagesForAllAssets()
+    }
 
     func loadRecentPhotos(limit: Int = 54) {
         let options = PHFetchOptions()

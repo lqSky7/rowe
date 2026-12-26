@@ -2,6 +2,7 @@ import Foundation
 import Darwin
 
 public struct WorkspaceSnapshot: Codable, Sendable {
+    var navigationRevision: UInt64?
     public var schemaVersion: Int
     public var space: Space
     public var folders: [Folder]
@@ -15,6 +16,7 @@ public struct WorkspaceSnapshot: Codable, Sendable {
     public var authSession: AuthSession?
     public var serverURL: String?
     public var lastSyncServerTimeMs: Int64
+    public var lastPullETag: String?
     public var lastServerUpdatedAtByDoc: [String: Date]
     public var lastServerVersionByDoc: [String: Int64]
     public var dirtyDocumentIds: [String]
@@ -45,6 +47,7 @@ public struct WorkspaceSnapshot: Codable, Sendable {
         authSession: AuthSession? = nil,
         serverURL: String? = nil,
         lastSyncServerTimeMs: Int64 = 0,
+        lastPullETag: String? = nil,
         lastServerUpdatedAtByDoc: [String: Date] = [:],
         lastServerVersionByDoc: [String: Int64] = [:],
         dirtyDocumentIds: [String] = [],
@@ -68,6 +71,7 @@ public struct WorkspaceSnapshot: Codable, Sendable {
         self.authSession = authSession
         self.serverURL = serverURL
         self.lastSyncServerTimeMs = lastSyncServerTimeMs
+        self.lastPullETag = lastPullETag
         self.lastServerUpdatedAtByDoc = lastServerUpdatedAtByDoc
         self.lastServerVersionByDoc = lastServerVersionByDoc
         self.dirtyDocumentIds = dirtyDocumentIds
@@ -80,14 +84,15 @@ public struct WorkspaceSnapshot: Codable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case schemaVersion, space, folders, tags, sidebarSections, documents, sharedDocuments, connections, settings
-        case vaultEnvelope, authSession, serverURL, lastSyncServerTimeMs, lastServerUpdatedAtByDoc, lastServerVersionByDoc, dirtyDocumentIds, pendingRemoteDeleteIds, focusBehavior
+        case navigationRevision, schemaVersion, space, folders, tags, sidebarSections, documents, sharedDocuments, connections, settings
+        case vaultEnvelope, authSession, serverURL, lastSyncServerTimeMs, lastPullETag, lastServerUpdatedAtByDoc, lastServerVersionByDoc, dirtyDocumentIds, pendingRemoteDeleteIds, focusBehavior
         case cloudOwnerByID, offlineRecords, retiredOfflineIDs, offlineCleanup, privacyGeneration, neverCloudIDs
         case achievementLedgers, savedTabs, savedActiveTabId, savedLeftSidebarVisible
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        navigationRevision = try? c.decode(UInt64.self, forKey: .navigationRevision)
         schemaVersion = try c.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 1
         space = try c.decode(Space.self, forKey: .space)
         folders = try c.decodeIfPresent([Folder].self, forKey: .folders) ?? []
@@ -101,6 +106,7 @@ public struct WorkspaceSnapshot: Codable, Sendable {
         authSession = try c.decodeIfPresent(AuthSession.self, forKey: .authSession)
         serverURL = try c.decodeIfPresent(String.self, forKey: .serverURL)
         lastSyncServerTimeMs = try c.decodeIfPresent(Int64.self, forKey: .lastSyncServerTimeMs) ?? 0
+        lastPullETag = try c.decodeIfPresent(String.self, forKey: .lastPullETag)
         lastServerUpdatedAtByDoc = try c.decodeIfPresent([String: Date].self, forKey: .lastServerUpdatedAtByDoc) ?? [:]
         lastServerVersionByDoc = try c.decodeIfPresent([String: Int64].self, forKey: .lastServerVersionByDoc) ?? [:]
         dirtyDocumentIds = try c.decodeIfPresent([String].self, forKey: .dirtyDocumentIds) ?? []
@@ -149,6 +155,61 @@ private struct WorkspaceCommitGate: Sendable {
     }
 }
 
+/// Disposable, device-local state. Never put document contents or credentials here.
+struct WorkspaceNavigation: Codable, Sendable {
+    let spaceID: String
+    let revision: UInt64
+    let tabs: [BrowserTab]
+    let activeTabID: String
+    let sidebar: Bool
+    let style: String
+    let stacked: Bool
+    let sortOrder: String?
+    var viewed: [String: Date]
+
+    init(
+        spaceID: String,
+        revision: UInt64,
+        tabs: [BrowserTab],
+        activeTabID: String,
+        sidebar: Bool,
+        style: String,
+        stacked: Bool,
+        sortOrder: String? = nil,
+        viewed: [String: Date]
+    ) {
+        self.spaceID = spaceID
+        self.revision = revision
+        self.tabs = tabs
+        self.activeTabID = activeTabID
+        self.sidebar = sidebar
+        self.style = style
+        self.stacked = stacked
+        self.sortOrder = sortOrder
+        self.viewed = viewed
+    }
+
+    func apply(to snapshot: inout WorkspaceSnapshot) {
+        guard spaceID == snapshot.space.id, revision > (snapshot.navigationRevision ?? 0) else { return }
+        snapshot.navigationRevision = revision
+        snapshot.savedTabs = tabs
+        snapshot.savedActiveTabId = activeTabID
+        snapshot.savedLeftSidebarVisible = sidebar
+        snapshot.settings.allDocsViewStyleRaw = style
+        snapshot.settings.crazyAllDocsView = stacked
+        if let sortOrder {
+            snapshot.settings.allDocsSortOrderRaw = sortOrder
+        }
+        if !viewed.isEmpty {
+            for i in snapshot.documents.indices {
+                if let date = viewed[snapshot.documents[i].id], date > snapshot.documents[i].lastViewedAt {
+                    snapshot.documents[i].lastViewedAt = date
+                }
+            }
+        }
+    }
+}
+
 /// Actor-isolated persistence layer using atomic file replacement and coalesced background writes.
 public actor RoweDatabaseActor {
     nonisolated let offlineFiles: OfflineDocumentFiles
@@ -181,6 +242,9 @@ public actor RoweDatabaseActor {
     }
     private var initializedRevisions: Set<UUID> = []
     private let fileURL: URL
+    private var navigationURL: URL { fileURL.deletingLastPathComponent().appendingPathComponent("navigation.json") }
+    private var latestNavigation: WorkspaceNavigation?
+    private var savedRevision: UInt64 = 0
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
     private var pendingSaveTask: Task<Void, Never>?
@@ -201,17 +265,30 @@ public actor RoweDatabaseActor {
         self.fileURL = baseDir.appendingPathComponent("workspace.json")
         self.commitGate = WorkspaceCommitGate(url: baseDir.appendingPathComponent(".workspace-commit.lock"))
 
+        self.encoder = Self.makeFastJSONEncoder(sortedKeys: true)
+        self.decoder = Self.makeFastJSONDecoder()
+    }
+
+    internal static func makeFastJSONEncoder(sortedKeys: Bool = false) -> JSONEncoder {
         nonisolated(unsafe) let encFmt = ISO8601DateFormatter()
         encFmt.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
 
         let enc = JSONEncoder()
         enc.dateEncodingStrategy = .custom { date, encoder in
             var container = encoder.singleValueContainer()
-            try container.encode(encFmt.string(from: date))
+            if let formatted = Self.fastFormatISO8601UTC(date) {
+                try container.encode(formatted)
+            } else {
+                try container.encode(encFmt.string(from: date))
+            }
         }
-        enc.outputFormatting = [.sortedKeys]
-        self.encoder = enc
+        if sortedKeys {
+            enc.outputFormatting = [.sortedKeys]
+        }
+        return enc
+    }
 
+    internal static func makeFastJSONDecoder() -> JSONDecoder {
         nonisolated(unsafe) let decWithFrac = ISO8601DateFormatter()
         decWithFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         nonisolated(unsafe) let decPlain = ISO8601DateFormatter()
@@ -221,11 +298,147 @@ public actor RoweDatabaseActor {
         dec.dateDecodingStrategy = .custom { decoder in
             let container = try decoder.singleValueContainer()
             let str = try container.decode(String.self)
+            if let d = Self.fastParseISO8601UTC(str) {
+                return d
+            }
             if let d = decWithFrac.date(from: str) { return d }
             if let d = decPlain.date(from: str) { return d }
             throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid ISO8601 date: \(str)")
         }
-        self.decoder = dec
+        return dec
+    }
+
+    /// Pure-integer UTC ISO8601 parser (`YYYY-MM-DDTHH:MM:SSZ` and `YYYY-MM-DDTHH:MM:SS.f..Z`)
+    /// matching `ISO8601DateFormatter` millisecond rounding without ICU/ObjC overhead.
+    internal static func fastParseISO8601UTC(_ str: String) -> Date? {
+        let utf8 = str.utf8
+        let len = utf8.count
+        guard len >= 20, len <= 30 else { return nil }
+        return str.utf8.withContiguousStorageIfAvailable { buf -> Date? in
+            @inline(__always) func digit(_ i: Int) -> Int? {
+                let b = buf[i]
+                guard b >= 48 && b <= 57 else { return nil }
+                return Int(b - 48)
+            }
+            guard buf[4] == 45, buf[7] == 45, (buf[10] == 84 || buf[10] == 116),
+                  buf[13] == 58, buf[16] == 58, buf[len - 1] == 90 else {
+                return nil
+            }
+            guard let y0 = digit(0), let y1 = digit(1), let y2 = digit(2), let y3 = digit(3),
+                  let mo0 = digit(5), let mo1 = digit(6),
+                  let d0 = digit(8), let d1 = digit(9),
+                  let h0 = digit(11), let h1 = digit(12),
+                  let mi0 = digit(14), let mi1 = digit(15),
+                  let s0 = digit(17), let s1 = digit(18) else {
+                return nil
+            }
+            let year = y0 * 1000 + y1 * 100 + y2 * 10 + y3
+            let month = mo0 * 10 + mo1
+            let day = d0 * 10 + d1
+            let hour = h0 * 10 + h1
+            let minute = mi0 * 10 + mi1
+            let second = s0 * 10 + s1
+            guard month >= 1 && month <= 12,
+                  day >= 1 && day <= 31,
+                  hour <= 23, minute <= 59, second <= 59 else {
+                return nil
+            }
+
+            var fracSeconds: Double = 0
+            if len > 20 {
+                guard buf[19] == 46 else { return nil } // '.'
+                let fracLen = len - 21
+                guard fracLen >= 1 && fracLen <= 9 else { return nil }
+                var fracVal: Int64 = 0
+                var scale: Double = 1.0
+                for i in 20..<(len - 1) {
+                    guard let dg = digit(i) else { return nil }
+                    fracVal = fracVal * 10 + Int64(dg)
+                    scale *= 10.0
+                }
+                fracSeconds = Double(fracVal) / scale
+            }
+
+            // Howard Hinnant days-from-civil algorithm
+            let y = Int64(year) - (month <= 2 ? 1 : 0)
+            let era = (y >= 0 ? y : y - 399) / 400
+            let yoe = y - era * 400
+            let mAdj = Int64(month + (month > 2 ? -3 : 9))
+            let doy = (153 * mAdj + 2) / 5 + Int64(day) - 1
+            let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+            let days = era * 146_097 + doe - 719_468
+            let wholeSeconds = days * 86_400 + Int64(hour * 3600 + minute * 60 + second)
+            let totalSeconds = Double(wholeSeconds) + fracSeconds
+            // Match legacy ISO8601DateFormatter millisecond precision cleanly.
+            let roundedMs = (totalSeconds * 1000.0).rounded() / 1000.0
+            return Date(timeIntervalSince1970: roundedMs)
+        } ?? nil
+    }
+
+    /// Exact UTC millisecond formatter (`YYYY-MM-DDTHH:MM:SS.sssZ`) matching
+    /// `ISO8601DateFormatter` rounding without ICU/ObjC formatter overhead.
+    internal static func fastFormatISO8601UTC(_ date: Date) -> String? {
+        let ti = date.timeIntervalSince1970
+        guard ti.isFinite else { return nil }
+        let scaled = (ti * 1000.0).rounded()
+        guard scaled >= -62_135_596_800_000.0 && scaled <= 253_402_300_799_999.0 else { return nil }
+        let totalMs = Int64(scaled)
+        var totalSeconds = totalMs / 1000
+        var ms = Int(totalMs % 1000)
+        if ms < 0 {
+            ms += 1000
+            totalSeconds -= 1
+        }
+        var days = totalSeconds / 86_400
+        var rem = Int(totalSeconds % 86_400)
+        if rem < 0 {
+            rem += 86_400
+            days -= 1
+        }
+        let hour = rem / 3600
+        let minute = (rem % 3600) / 60
+        let second = rem % 60
+
+        let z = days + 719_468
+        let era = (z >= 0 ? z : z - 146_096) / 146_097
+        let doe = z - era * 146_097
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365
+        let y = yoe + era * 400
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+        let mp = (5 * doy + 2) / 153
+        let day = Int(doy - (153 * mp + 2) / 5 + 1)
+        let month = Int(mp + (mp < 10 ? 3 : -9))
+        let year = Int(y + (month <= 2 ? 1 : 0))
+        guard year >= 1 && year <= 9999 else { return nil }
+
+        let zero: UInt8 = 48
+        return String(unsafeUninitializedCapacity: 24) { buf in
+            buf[0] = zero &+ UInt8(year / 1000)
+            buf[1] = zero &+ UInt8((year / 100) % 10)
+            buf[2] = zero &+ UInt8((year / 10) % 10)
+            buf[3] = zero &+ UInt8(year % 10)
+            buf[4] = 45 // '-'
+            buf[5] = zero &+ UInt8(month / 10)
+            buf[6] = zero &+ UInt8(month % 10)
+            buf[7] = 45 // '-'
+            buf[8] = zero &+ UInt8(day / 10)
+            buf[9] = zero &+ UInt8(day % 10)
+            buf[10] = 84 // 'T'
+            buf[11] = zero &+ UInt8(hour / 10)
+            buf[12] = zero &+ UInt8(hour % 10)
+            buf[13] = 58 // ':'
+            buf[14] = zero &+ UInt8(minute / 10)
+            buf[15] = zero &+ UInt8(minute % 10)
+            buf[16] = 58 // ':'
+            buf[17] = zero &+ UInt8(second / 10)
+            buf[18] = zero &+ UInt8(second % 10)
+            buf[19] = 46 // '.'
+            buf[20] = zero &+ UInt8(ms / 100)
+            buf[21] = zero &+ UInt8((ms / 10) % 10)
+            buf[22] = zero &+ UInt8(ms % 10)
+            buf[23] = 90 // 'Z'
+            return 24
+        }
     }
 
     public func load() -> WorkspaceSnapshot? {
@@ -253,13 +466,31 @@ public actor RoweDatabaseActor {
             return nil
         }
         lastEncodedWorkspaceBytes = Int64(data.count)
-        let loaded = try decoder.decode(WorkspaceSnapshot.self, from: data)
+        var loaded = try decoder.decode(WorkspaceSnapshot.self, from: data)
         durablePrivacyGeneration = loaded.privacyGeneration
         durableRevisions = Set(loaded.offlineRecords.values.map(\.revision))
         durableRetiredIDs = Set(loaded.retiredOfflineIDs.keys)
         durablePrivateIDs = Set(loaded.offlineRecords.keys).union(durableRetiredIDs)
         discardRevisions(loaded.offlineCleanup.subtracting(durableRevisions))
+        savedRevision = loaded.navigationRevision ?? 0
+        if let bytes = try? Data(contentsOf: navigationURL),
+           let nav = try? decoder.decode(WorkspaceNavigation.self, from: bytes),
+           nav.spaceID == loaded.space.id, nav.revision > savedRevision {
+            latestNavigation = nav
+            nav.apply(to: &loaded)
+        }
         return loaded
+    }
+
+    func saveNavigation(_ nav: WorkspaceNavigation) throws {
+        guard nav.revision > savedRevision, nav.revision > (latestNavigation?.revision ?? 0) else { return }
+        var nav = nav
+        // Preserve views recorded before an unclean exit until a full checkpoint.
+        if let previous = latestNavigation, previous.spaceID == nav.spaceID {
+            nav.viewed.merge(previous.viewed, uniquingKeysWith: max)
+        }
+        try encoder.encode(nav).write(to: navigationURL, options: .atomic)
+        latestNavigation = nav
     }
 
     func stageOfflineRecord(_ record: OfflineDocumentRecord) throws {
@@ -341,7 +572,10 @@ public actor RoweDatabaseActor {
                 try offlineFiles.install(record)
                 initializedRevisions.insert(record.revision)
             }
-            let data = try encoder.encode(snapshot)
+            // An older debounced content save can finish after a tab switch.
+            var current = snapshot
+            latestNavigation?.apply(to: &current)
+            let data = try encoder.encode(current)
             lastEncodedWorkspaceBytes = Int64(data.count)
             if snapshot.privacyGeneration != durablePrivacyGeneration {
                 observedPrivacyStamp = try commitGate.advance(fd)
@@ -355,6 +589,11 @@ public actor RoweDatabaseActor {
             cleanedRetirements.formIntersection(snapshot.offlineCleanup)
             durableRevisions = revisions
             initializedRevisions.formIntersection(revisions)
+            savedRevision = current.navigationRevision ?? 0
+            if let nav = latestNavigation, nav.spaceID != current.space.id || nav.revision <= savedRevision {
+                try? FileManager.default.removeItem(at: navigationURL)
+                latestNavigation = nil
+            }
             return true
         }) == true
     }

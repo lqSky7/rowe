@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import SwiftUI
 import RoweCore
 
@@ -6,7 +7,6 @@ import RoweCore
 /// Supports document backdrops, Style Gallery cards, and AllDocs Gallery/Grid cover banners.
 struct CraftCoverArtwork: View {
     let artworkName: String
-
     var fullSize = false
 
     var body: some View {

@@ -26,7 +26,7 @@ import (
 
 const (
 	sqliteReadPoolSize    = 4
-	maxCachedPreparedStmt = 64
+	maxCachedPreparedStmt = 128
 )
 
 // sqliteConn wraps a single libsqlite3 handle with its own prepared-statement cache.
@@ -80,7 +80,7 @@ func (c *sqliteConn) close() error {
 
 func isCacheableSQL(query string) bool {
 	trimmed := strings.TrimSpace(query)
-	if len(trimmed) < 5 {
+	if len(trimmed) < 4 {
 		return false
 	}
 	if len(trimmed) >= 6 {
@@ -89,7 +89,10 @@ func isCacheableSQL(query string) bool {
 			return true
 		}
 	}
-	return strings.ToUpper(trimmed[:5]) == "BEGIN"
+	if len(trimmed) >= 5 && strings.ToUpper(trimmed[:5]) == "BEGIN" {
+		return true
+	}
+	return strings.ToUpper(trimmed[:4]) == "WITH"
 }
 
 func (c *sqliteConn) acquireStmt(query string, args ...any) (*C.sqlite3_stmt, bool, error) {
@@ -114,7 +117,14 @@ func (c *sqliteConn) acquireStmt(query string, args ...any) (*C.sqlite3_stmt, bo
 		if rc != C.SQLITE_OK {
 			return nil, false, c.lastErr(rc)
 		}
-		if isCacheableSQL(query) && len(c.stmts) < maxCachedPreparedStmt {
+		if isCacheableSQL(query) {
+			if len(c.stmts) >= maxCachedPreparedStmt {
+				for k, oldStmt := range c.stmts {
+					C.sqlite3_finalize(oldStmt)
+					delete(c.stmts, k)
+					break
+				}
+			}
 			c.stmts[query] = stmt
 			cached = true
 		}

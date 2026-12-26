@@ -41,7 +41,10 @@ public struct RoweClassCardView: View {
     }
 
     private var pageCount: Int {
-        let breaks = document.blocks.filter { $0.deletedAt == nil && $0.kind == .line && $0.separatorStyle == .pageBreak }.count
+        var breaks = 0
+        for block in document.blocks where block.deletedAt == nil && block.kind == .line && block.separatorStyle == .pageBreak {
+            breaks += 1
+        }
         return breaks + 1
     }
 

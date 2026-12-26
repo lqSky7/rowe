@@ -172,6 +172,8 @@ public final class WorkspaceStore {
     @ObservationIgnored private var _cachedAllPins: (version: UInt64, value: [RoweDocument])? = nil
     @ObservationIgnored private var _cachedAllPinTags: (version: UInt64, value: [(tag: String, count: Int)])? = nil
     @ObservationIgnored private var _cachedAllTasks: (version: UInt64, value: [ResolvedTaskItem])? = nil
+    @ObservationIgnored private var _cachedAllHabits: (version: UInt64, value: [RoweDocument])? = nil
+    @ObservationIgnored private var _cachedSubdocCounts: (version: UInt64, value: [String: Int])? = nil
     @ObservationIgnored private var _cachedVisibleBlocks: [String: (version: UInt64, value: [Block])] = [:]
     @ObservationIgnored public var pendingTextFlushHandler: (() -> Void)? = nil
     @ObservationIgnored private var isFlushingPendingText: Bool = false
@@ -284,6 +286,8 @@ public final class WorkspaceStore {
     private var lastServerVersionByDoc: [String: Int64] = [:]
     private var lastSyncServerTimeMs: Int64 = 0
     private var lastPullETag: String? = nil
+    @ObservationIgnored private var serverSupportsETag: Bool = false
+    @ObservationIgnored private var lastProfileETag: String? = nil
     private var inFlightRefreshTask: Task<AuthSession, Error>? = nil
     @ObservationIgnored private let delayedCloudSync = DelayedCloudSync()
     private var focusSyncDebounceTask: Task<Void, Never>?
@@ -494,13 +498,18 @@ public final class WorkspaceStore {
     private var linkPreviewAttemptedPinIds: Set<String> = []
     private var linkPreviewBackfillInFlight: Bool = false
     private var docUndoStacks: [String: UndoCoordinator<EditorUndoSnapshot>] = [:]
+    @ObservationIgnored private var docUndoLRU: [String] = []
+    private static let maxRetainedUndoDocuments = 8
     private var persistenceFlushTask: Task<Void, Never>?
     @ObservationIgnored private var localFlushGeneration: UInt64 = 0
+    @ObservationIgnored private var hasPendingLocalWorkspaceWrite: Bool = false
+    @ObservationIgnored private var hasPendingNavigationWrite: Bool = false
     private var pendingReindexDocIds: Set<String> = []
     @ObservationIgnored private var knownAchievementDocumentIDs: Set<String> = []
-
+    @ObservationIgnored private var sealedVaultCiphertextCache: [String: (revision: DocumentCountRevision, ciphertext: String)] = [:]
 
     private var searchTask: Task<Void, Never>?
+    @ObservationIgnored private var searchRebuildTask: Task<Void, Never>?
     private var inDocFindTask: Task<Void, Never>?
     private var lastSidebarToggleUptime: TimeInterval = 0
 
@@ -582,6 +591,7 @@ public final class WorkspaceStore {
             return
         }
         if let loaded = localSnapshot {
+            navigationRevision = loaded.navigationRevision ?? 0
             self.space = loaded.space
             self.folders = loaded.folders
             self.tags = loaded.tags
@@ -611,6 +621,8 @@ public final class WorkspaceStore {
             self.vaultEnvelope = loaded.vaultEnvelope
             self.authSession = loaded.authSession
             self.lastSyncServerTimeMs = loaded.lastSyncServerTimeMs
+            self.lastPullETag = loaded.lastPullETag
+            self.serverSupportsETag = (loaded.lastPullETag != nil)
             self.lastServerUpdatedAtByDoc = loaded.lastServerUpdatedAtByDoc
             self.lastServerVersionByDoc = loaded.lastServerVersionByDoc
             self.dirtyDocumentIds = Set(loaded.dirtyDocumentIds)
@@ -775,6 +787,7 @@ public final class WorkspaceStore {
         if case .document(let docId) = destination,
            let docIdx = documentIndex(for: docId) {
             documents[docIdx].lastViewedAt = Date()
+            recentViews[docId] = documents[docIdx].lastViewedAt
             if documents[docIdx].isClassDocument {
                 ensureDailyClassPageIfNeeded(docId: docId)
             }
@@ -864,11 +877,58 @@ public final class WorkspaceStore {
         persistNavigationStateLocally()
     }
 
+    @ObservationIgnored private var navigationRevision: UInt64 = 0
+    @ObservationIgnored private var recentViews: [String: Date] = [:]
+    @ObservationIgnored private var navigationWrite: Task<Void, Never>?
+
+    private func currentNavigationState() -> WorkspaceNavigation {
+        WorkspaceNavigation(
+            spaceID: space.id,
+            revision: navigationRevision,
+            tabs: tabs,
+            activeTabID: activeTabId,
+            sidebar: isLeftSidebarVisible,
+            style: settings.allDocsViewStyleRaw,
+            stacked: settings.crazyAllDocsView,
+            sortOrder: settings.allDocsSortOrderRaw,
+            viewed: recentViews
+        )
+    }
+
+    private func flushNavigationNow() async {
+        navigationWrite?.cancel()
+        navigationWrite = nil
+        guard hasLoadedFromDisk, hasPendingNavigationWrite else { return }
+        let state = currentNavigationState()
+        do {
+            try await database.saveNavigation(state)
+            if state.revision == navigationRevision {
+                hasPendingNavigationWrite = false
+            }
+        } catch {
+            schedulePersistence()
+        }
+    }
+
     private func persistNavigationStateLocally() {
         guard hasLoadedFromDisk else { return }
-        let snapshot = makeSnapshot()
-        Task {
-            await database.scheduleSave(snapshot)
+        navigationRevision &+= 1
+        hasPendingNavigationWrite = true
+        let state = currentNavigationState()
+        navigationWrite?.cancel()
+        navigationWrite = Task { [weak self, database] in
+            do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+            do {
+                try await database.saveNavigation(state)
+                await MainActor.run {
+                    guard let self else { return }
+                    if state.revision == self.navigationRevision {
+                        self.hasPendingNavigationWrite = false
+                    }
+                }
+            } catch {
+                await MainActor.run { self?.schedulePersistence() }
+            }
         }
     }
 
@@ -916,6 +976,8 @@ public final class WorkspaceStore {
         flushPendingTextEdit()
         guard let doc = document(for: docId), isDocumentEmpty(doc) else { return }
         dirtyDocumentIds.remove(docId)
+        pendingReindexDocIds.remove(docId)
+        evictDocumentRuntimeCaches(docIds: [docId])
         documents.removeAll(where: { $0.id == docId })
         schedulePersistence()
         scheduleSearchRefresh(for: [docId])
@@ -964,19 +1026,37 @@ public final class WorkspaceStore {
     }
 
     public func subdocumentCount(for parentId: String) -> Int {
-        var visited: Set<String> = [parentId]
-        var queue: [String] = [parentId]
-        var count = 0
-        while !queue.isEmpty {
-            let current = queue.removeFirst()
-            for child in documents where child.parentDocumentId == current && !child.isTrashed && !child.isHiddenTaskDocument && !child.isHiddenPreferencesDocument {
-                if visited.insert(child.id).inserted {
-                    count += 1
-                    queue.append(child.id)
-                }
+        let ver = _documentsVersion
+        if let cached = _cachedSubdocCounts, cached.version == ver {
+            return cached.value[parentId] ?? 0
+        }
+        var childrenByParent: [String: [String]] = [:]
+        for doc in documents where !doc.isTrashed && !doc.isHiddenTaskDocument && !doc.isHiddenPreferencesDocument {
+            if let pid = doc.parentDocumentId {
+                childrenByParent[pid, default: []].append(doc.id)
             }
         }
-        return count
+        var counts: [String: Int] = [:]
+        counts.reserveCapacity(childrenByParent.count)
+        for rootParent in childrenByParent.keys {
+            var visited: Set<String> = [rootParent]
+            var queue: [String] = [rootParent]
+            var head = 0
+            var total = 0
+            while head < queue.count {
+                let current = queue[head]
+                head += 1
+                if let kids = childrenByParent[current] {
+                    for kid in kids where visited.insert(kid).inserted {
+                        total += 1
+                        queue.append(kid)
+                    }
+                }
+            }
+            counts[rootParent] = total
+        }
+        _cachedSubdocCounts = (ver, counts)
+        return counts[parentId] ?? 0
     }
 
     public func ancestorChain(for docId: String) -> [RoweDocument] {
@@ -1432,10 +1512,12 @@ public final class WorkspaceStore {
         let idSet = Set(allIds)
         for id in allIds {
             dirtyDocumentIds.remove(id)
+            pendingReindexDocIds.remove(id)
             if authSession != nil {
                 pendingRemoteDeleteIds.insert(id)
             }
         }
+        evictDocumentRuntimeCaches(docIds: idSet)
         documents.removeAll(where: { idSet.contains($0.id) })
         if case .document(let currentId) = currentDestination, idSet.contains(currentId) {
             navigate(to: .allDocs)
@@ -1591,6 +1673,7 @@ public final class WorkspaceStore {
         guard !docIds.isEmpty else { return }
         dirtyDocumentIds.subtract(docIds)
         pendingReindexDocIds.subtract(docIds)
+        evictDocumentRuntimeCaches(docIds: docIds)
         documents.removeAll(where: { docIds.contains($0.id) })
         if authSession != nil {
             pendingRemoteDeleteIds.formUnion(docIds)
@@ -1688,15 +1771,46 @@ public final class WorkspaceStore {
 
     // MARK: - Block Operations, Selection State & Undo
 
-    private func undoStack(for docId: String) -> UndoCoordinator<EditorUndoSnapshot> {
-        if let existing = docUndoStacks[docId] { return existing }
-        let created = UndoCoordinator<EditorUndoSnapshot>()
+    private func evictDocumentRuntimeCaches(docIds: Set<String>) {
+        guard !docIds.isEmpty else { return }
+        for docId in docIds {
+            docUndoStacks.removeValue(forKey: docId)
+            sealedVaultCiphertextCache.removeValue(forKey: docId)
+            _cachedVisibleBlocks.removeValue(forKey: docId)
+        }
+        docUndoLRU.removeAll { docIds.contains($0) }
+    }
+
+    private static func undoDepthCap(forBlockCount count: Int) -> Int {
+        if count > 2_000 { return 15 }
+        if count > 500 { return 35 }
+        return 80
+    }
+
+    private func undoStack(for docId: String, blockCountHint: Int? = nil) -> UndoCoordinator<EditorUndoSnapshot> {
+        let cap = blockCountHint.map(Self.undoDepthCap(forBlockCount:))
+        if let existing = docUndoStacks[docId] {
+            if let cap { existing.setMaxDepth(cap) }
+            if docUndoLRU.last != docId {
+                docUndoLRU.removeAll { $0 == docId }
+                docUndoLRU.append(docId)
+            }
+            return existing
+        }
+        let created = UndoCoordinator<EditorUndoSnapshot>(maxDepth: cap ?? 80)
         docUndoStacks[docId] = created
+        docUndoLRU.append(docId)
+        while docUndoLRU.count > Self.maxRetainedUndoDocuments {
+            let evicted = docUndoLRU.removeFirst()
+            if evicted != docId {
+                docUndoStacks.removeValue(forKey: evicted)
+            }
+        }
         return created
     }
 
     public func breakUndoGrouping(in docId: String) {
-        undoStack(for: docId).breakGrouping()
+        docUndoStacks[docId]?.breakGrouping()
     }
 
     /// Returns flat visible blocks respecting Craft's flat-indentation toggle folding.
@@ -1740,16 +1854,20 @@ public final class WorkspaceStore {
         }
         guard !isPrivateID(docId) || (offlineOpenKeys[docId] != nil && !offlineTransition) else { return }
         guard let idx = documentIndex(for: docId) else { return }
-        let stack = undoStack(for: docId)
+        let stack = undoStack(for: docId, blockCountHint: documents[idx].blocks.count)
         let window: TimeInterval = coalesceUndo ? 1.0 : 0.0
         if !stack.shouldCoalesce(window: window) {
-            let beforeSnapshot = EditorUndoSnapshot(
-                blocks: documents[idx].blocks,
-                activeBlockId: activeBlockId,
-                selectedBlockIds: selectedBlockIds,
-                caretUTF16Offset: activeCaretUTF16Offset
-            )
-            stack.record(before: beforeSnapshot, coalesceWindow: window)
+            let revision = documents[idx].countRevision
+            if !stack.lastSnapshotMatchesRevision(revision) {
+                let beforeSnapshot = EditorUndoSnapshot(
+                    blocks: documents[idx].blocks,
+                    activeBlockId: activeBlockId,
+                    selectedBlockIds: selectedBlockIds,
+                    caretUTF16Offset: activeCaretUTF16Offset,
+                    blockRevision: revision
+                )
+                stack.record(before: beforeSnapshot, coalesceWindow: window, assumeChanged: true)
+            }
         } else {
             // Refresh coalesce timestamp & clear redo stack in O(1) without cloning/comparing blocks
             stack.record(before: EditorUndoSnapshot(blocks: [], activeBlockId: nil, selectedBlockIds: []), coalesceWindow: window)
@@ -1811,6 +1929,9 @@ public final class WorkspaceStore {
     // MARK: - Selection & Navigation State Machine
 
     public func enterInlineEditing(blockId: String, utf16Offset: Int? = nil, desiredX: Double? = nil, fromBottom: Bool = false) {
+        if activeBlockId != nil && activeBlockId != blockId {
+            flushPendingTextEdit()
+        }
         activeBlockId = blockId
         selectedBlockIds.removeAll()
         selectionAnchorBlockId = blockId
@@ -2209,17 +2330,19 @@ public final class WorkspaceStore {
         let now = Date()
         mutateBlocks(in: docId) { blocks in
             let firstRemovedIdx = blocks.firstIndex(where: { blockIds.contains($0.id) }) ?? 0
-            // Tombstone task blocks instead of hard-removing them so CRDT merge propagates deletions
-            // across offline devices without resurrecting deleted tasks.
-            for idx in blocks.indices where blockIds.contains(blocks[idx].id) {
+            var remainingIds = blockIds
+            // Single-pass top-level tombstone/removal so deleting K blocks in an N-block doc is O(N) instead of O(K*N).
+            for idx in blocks.indices where remainingIds.contains(blocks[idx].id) {
+                let id = blocks[idx].id
                 if blocks[idx].isTaskOrTombstone {
                     blocks[idx].stripPayloadForTombstone(deletedAt: now)
                     deletedAnyTask = true
                 }
+                remainingIds.remove(id)
             }
             blocks.removeAll(where: { blockIds.contains($0.id) && !$0.isTaskOrTombstone })
-            for id in blockIds {
-                _ = Self.tombstoneOrRemoveBlockRecursive(in: &blocks, id: id, now: now, deletedTask: &deletedAnyTask)
+            if !remainingIds.isEmpty {
+                Self.tombstoneOrRemoveBlocksRecursive(in: &blocks, ids: &remainingIds, now: now, deletedTask: &deletedAnyTask)
             }
             let liveBlocks = blocks.filter { $0.deletedAt == nil }
             if liveBlocks.isEmpty {
@@ -2255,7 +2378,9 @@ public final class WorkspaceStore {
         mutateBlocks(in: docId) { blocks in
             let indices = blocks.indices.filter { blockIds.contains(blocks[$0].id) }
             guard let lastIdx = indices.last else { return }
-            let clones = indices.map { cloneBlock(blocks[$0], newDocumentId: docId) }
+            let clones = indices.map { idx -> Block in
+                return cloneBlock(blocks[idx], newDocumentId: docId)
+            }
             newIds = Set(clones.map(\.id))
             blocks.insert(contentsOf: clones, at: lastIdx + 1)
         }
@@ -2963,7 +3088,11 @@ public final class WorkspaceStore {
     // MARK: - Habit Cards (Daily Rotating Habits with Zero Carry-Over)
 
     public func allHabits() -> [RoweDocument] {
-        documents
+        let ver = _documentsVersion
+        if let cached = _cachedAllHabits, cached.version == ver {
+            return cached.value
+        }
+        let sorted = documents
             .filter { $0.isHabitCard && !$0.isTrashed && $0.habitMetadata != nil }
             .sorted { lhs, rhs in
                 let lo = lhs.habitMetadata?.sortOrder ?? lhs.createdAt.timeIntervalSince1970
@@ -2971,10 +3100,13 @@ public final class WorkspaceStore {
                 if lo != ro { return lo < ro }
                 return lhs.id < rhs.id
             }
+        _cachedAllHabits = (ver, sorted)
+        return sorted
     }
 
     public func habitDocument(for id: String) -> RoweDocument? {
-        documents.first { $0.id == id && $0.isHabitCard && !$0.isTrashed }
+        guard let doc = document(for: id), doc.isHabitCard && !doc.isTrashed else { return nil }
+        return doc
     }
 
     @discardableResult
@@ -3365,8 +3497,7 @@ public final class WorkspaceStore {
     }
 
     public func setTaskState(docId: String, blockId: String, state: TaskCompletionState) {
-        let previousState = documents
-            .first(where: { $0.id == docId })?
+        let previousState = document(for: docId)?
             .blocks.first(where: { $0.id == blockId })?
             .task?.state ?? .pending
 
@@ -4076,11 +4207,20 @@ public final class WorkspaceStore {
     }
 
     public func updateSettings(_ mutate: (inout AppSettings) -> Void) {
+        var previous = settings
         let prevLimit = settings.searchCacheLimit
         let prevAccent = settings.accentColor
         let prevIconPack = settings.iconPack
         let prevGlassHabits = settings.useLiquidGlassHabitCards
         mutate(&settings)
+        guard settings != previous else { return }
+        previous.allDocsViewStyleRaw = settings.allDocsViewStyleRaw
+        previous.crazyAllDocsView = settings.crazyAllDocsView
+        previous.allDocsSortOrderRaw = settings.allDocsSortOrderRaw
+        if previous == settings {
+            persistNavigationStateLocally()
+            return
+        }
         UserDefaults.standard.set(settings.hasCompletedOnboarding, forKey: "rowe.hasCompletedOnboarding")
         UserDefaults.standard.set(settings.appearanceMode.rawValue, forKey: "rowe.appearanceMode")
         UserDefaults.standard.set(settings.hideClassesTab, forKey: "rowe.hideClassesTab")
@@ -4173,7 +4313,10 @@ public final class WorkspaceStore {
     }
 
     public func rebuildSearchIndex() {
-        Task { await refreshFullSearchIndex() }
+        searchRebuildTask?.cancel()
+        searchRebuildTask = Task { [weak self] in
+            await self?.refreshFullSearchIndex()
+        }
     }
 
     @ObservationIgnored private var searchMetadataDirty = false
@@ -4184,12 +4327,13 @@ public final class WorkspaceStore {
     }
 
     private func refreshFullSearchIndex() async {
-        while true {
+        while !Task.isCancelled {
             let version = nextSearchVersion()
             if await searchIndex.rebuildFullIndex(
                 documents: documents, folders: folders, tags: tags,
                 connections: connections, sharedDocuments: sharedDocuments, snapshotVersion: version
             ) {
+                guard !Task.isCancelled else { return }
                 await publishSearchStats()
                 return
             }
@@ -4233,12 +4377,26 @@ public final class WorkspaceStore {
 
     public func performInDocumentFind(docId: String, query: String, options: SearchOptions) {
         inDocFindTask?.cancel()
-        guard let doc = document(for: docId) else {
+        guard !query.isEmpty, let doc = document(for: docId) else {
             inDocumentMatches = []
             return
         }
-        inDocFindTask = Task {
-            let matches = await searchIndex.findInDocument(doc, query: query, options: options)
+        // Extract lightweight block text pairs on @MainActor so multi-MB image/audio blobs are never copied across actors.
+        var flatBlocks: [SearchIndexActor.TextSearchBlock] = []
+        flatBlocks.reserveCapacity(doc.blocks.count)
+        func flatten(_ blocks: [Block]) {
+            for b in blocks where b.deletedAt == nil {
+                if !b.content.isEmpty {
+                    flatBlocks.append(SearchIndexActor.TextSearchBlock(id: b.id, content: b.content))
+                }
+                if !b.subblocks.isEmpty { flatten(b.subblocks) }
+            }
+        }
+        flatten(doc.blocks)
+        inDocFindTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            guard !Task.isCancelled, let self else { return }
+            let matches = await self.searchIndex.findInBlocks(flatBlocks, query: query, options: options)
             guard !Task.isCancelled else { return }
             self.inDocumentMatches = matches
         }
@@ -4604,11 +4762,20 @@ public final class WorkspaceStore {
     }
 
     /// Immediately flushes any pending local edits to disk and cloud (called on macOS resign/terminate/popover close).
+    /// Strictly dirty-guarded: an idle Cmd+Tab performs zero 25 MB workspace.json rewrites.
     public func flushPendingSyncImmediately() {
         guard hasLoadedFromDisk else { return }
-        let snapshot = makeSnapshot()
-        Task {
-            await database.flushNow(snapshot)
+        flushPendingTextEdit()
+        if hasPendingLocalWorkspaceWrite || persistenceFlushTask != nil {
+            persistenceFlushTask?.cancel()
+            persistenceFlushTask = nil
+            Task { @MainActor [weak self] in
+                await self?.performCoalescedPersistenceFlush(includeDerivedWork: false)
+            }
+        } else if hasPendingNavigationWrite || navigationWrite != nil {
+            Task { @MainActor [weak self] in
+                await self?.flushNavigationNow()
+            }
         }
         guard isSignedIn, !dirtyDocumentIds.isEmpty || !pendingRemoteDeleteIds.isEmpty else { return }
         delayedCloudSync.cancelPending()
@@ -4626,11 +4793,15 @@ public final class WorkspaceStore {
     public func handleAppBecameActive() {
         guard hasLoadedFromDisk else { return }
         rolloverOverduePendingTasksToToday()
-        if isSignedIn {
-            // Always restart SSE on foreground resume so dead background sockets reconnect immediately.
+        let sseStale = !isRealtimeSyncConnected || Date().timeIntervalSince(lastSSEActivityAt) > 30.0
+        if isSignedIn && sseStale {
+            // Only reconnect SSE if the stream is actually down or stale — never tear down a healthy live socket on Cmd+Tab.
             startRealtimeSyncStream()
         }
-        triggerSyncNow()
+        let recentlySynced = lastSuccessfulSyncAt.map { Date().timeIntervalSince($0) < 15.0 } ?? false
+        if sseStale || hasPendingCloudSync || !recentlySynced {
+            triggerSyncNow()
+        }
     }
 
     public func resetSync() {
@@ -4757,12 +4928,14 @@ public final class WorkspaceStore {
     /// Coalesces snapshot serialization, AES-GCM vault sealing, search indexing, and workspace word-count stats
     /// off the per-keystroke hot path so typing in long documents runs at 120fps with zero main-thread stalls.
     private func schedulePersistence(debounceMs: UInt64 = 450) {
+        hasPendingLocalWorkspaceWrite = true
         persistenceFlushTask?.cancel()
         persistenceFlushTask = Task { @MainActor [weak self] in
             if debounceMs > 0 {
                 try? await Task.sleep(nanoseconds: debounceMs * 1_000_000)
             }
             guard !Task.isCancelled, let self else { return }
+            self.persistenceFlushTask = nil
             await self.performCoalescedPersistenceFlush()
         }
     }
@@ -4770,9 +4943,13 @@ public final class WorkspaceStore {
     public func flushPendingPersistenceNow() async {
         guard hasLoadedFromDisk else { return }
         flushPendingTextEdit()
-        persistenceFlushTask?.cancel()
-        persistenceFlushTask = nil
-        await performCoalescedPersistenceFlush()
+        if hasPendingLocalWorkspaceWrite || persistenceFlushTask != nil {
+            persistenceFlushTask?.cancel()
+            persistenceFlushTask = nil
+            await performCoalescedPersistenceFlush()
+        } else if hasPendingNavigationWrite || navigationWrite != nil {
+            await flushNavigationNow()
+        }
     }
 
     /// Wait only for local bytes: search indexing, stats and the network must
@@ -4808,23 +4985,63 @@ public final class WorkspaceStore {
         let docs = ordinaryDocuments(self.documents)
         let unlockedIds = self.unlockedDocumentIds
         let vaultKey = self.unlockedVaultKey
-        let hasUnlockedLockedDocs = vaultKey != nil && docs.contains { $0.isLocked && unlockedIds.contains($0.id) }
 
-        let sealedDocs: [RoweDocument]
-        if hasUnlockedLockedDocs {
-            sealedDocs = await Task.detached(priority: .utility) {
-                Self.sealDocumentsForPersistenceOffMain(docs, unlockedIds: unlockedIds, vaultKey: vaultKey)
+        // Build per-doc cached ciphertext map so unchanged unlocked vault docs never re-encrypt on every flush.
+        var reusableCiphertexts: [String: String] = [:]
+        var docsNeedingEncryption = false
+        if vaultKey != nil && !unlockedIds.isEmpty {
+            for doc in docs where doc.isLocked && unlockedIds.contains(doc.id) {
+                if let cached = sealedVaultCiphertextCache[doc.id], cached.revision === doc.countRevision {
+                    reusableCiphertexts[doc.id] = cached.ciphertext
+                } else {
+                    docsNeedingEncryption = true
+                }
+            }
+        }
+
+        let sealResult: (docs: [RoweDocument], freshCiphertexts: [String: String])
+        if docsNeedingEncryption, let key = vaultKey {
+            let cachedMap = reusableCiphertexts
+            sealResult = await Task.detached(priority: .utility) {
+                Self.sealDocumentsForPersistenceWithCacheOffMain(
+                    docs,
+                    unlockedIds: unlockedIds,
+                    vaultKey: key,
+                    reusableCiphertexts: cachedMap
+                )
             }.value
         } else {
-            sealedDocs = Self.sealDocumentsForPersistenceOffMain(docs, unlockedIds: unlockedIds, vaultKey: nil)
+            sealResult = Self.sealDocumentsForPersistenceWithCacheOffMain(
+                docs,
+                unlockedIds: unlockedIds,
+                vaultKey: nil,
+                reusableCiphertexts: reusableCiphertexts
+            )
+        }
+
+        // Update vault ciphertext cache for any documents newly sealed during this flush.
+        if !sealResult.freshCiphertexts.isEmpty, self.unlockedVaultKey == vaultKey {
+            for (docId, cipher) in sealResult.freshCiphertexts {
+                if let orig = docs.first(where: { $0.id == docId }) {
+                    sealedVaultCiphertextCache[docId] = (orig.countRevision, cipher)
+                }
+            }
         }
 
         // An older suspended flush must not overwrite a newer quit snapshot.
         guard generation == localFlushGeneration else { return false }
-        let snapshot = makeSnapshot(sealedDocuments: sealedDocs)
+        navigationWrite?.cancel()
+        navigationWrite = nil
+        let flushedViews = recentViews
+        let snapshot = makeSnapshot(sealedDocuments: sealResult.docs)
         if !includeDerivedWork {
             let saved = await database.flushConfirmed(snapshot)
-            if saved { releaseCommittedOfflineBytes(snapshot) }
+            if saved {
+                releaseCommittedOfflineBytes(snapshot)
+                hasPendingLocalWorkspaceWrite = false
+                hasPendingNavigationWrite = false
+                pruneFlushedRecentViews(flushedViews)
+            }
             return saved
         }
         let idsToReindex = self.pendingReindexDocIds
@@ -4833,10 +5050,14 @@ public final class WorkspaceStore {
         let refreshMetadata = searchMetadataDirty
         searchMetadataDirty = false
         let saved = await database.flushConfirmed(snapshot)
-        if saved { releaseCommittedOfflineBytes(snapshot) }
+        if saved {
+            releaseCommittedOfflineBytes(snapshot)
+            hasPendingLocalWorkspaceWrite = false
+            hasPendingNavigationWrite = false
+            pruneFlushedRecentViews(flushedViews)
+        }
         await refreshSearchRecords(for: idsToReindex)
         if refreshMetadata { await refreshSearchMetadata() }
-
         let updatedStats = await database.computeStats(for: docs, isSignedIn: self.isSignedIn, avatarBase64: self.space.avatarImageBase64)
         if self.stats != updatedStats {
             self.stats = updatedStats
@@ -4852,6 +5073,44 @@ public final class WorkspaceStore {
     public func isDocumentUnlocked(_ docId: String) -> Bool {
         guard let doc = document(for: docId) else { return !isPrivateID(docId) }
         return !doc.isLocked || unlockedDocumentIds.contains(docId)
+    }
+
+    /// Custom deployments must use a TLS base URL, never a login link or API route.
+    public static func validatedSyncServer(_ input: String) -> String? {
+        let raw = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty, !raw.contains(where: { $0.isWhitespace }),
+              !raw.contains("\\"), !raw.contains("%"),
+              let parts = URLComponents(string: raw.contains("://") ? raw : "https://" + raw),
+              parts.scheme?.lowercased() == "https", let host = parts.host, !host.isEmpty,
+              parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
+              (1...65535).contains(parts.port ?? 443),
+              !parts.path.split(separator: "/").contains(where: { $0 == "." || $0 == ".." }),
+              let url = parts.url else { return nil }
+        return RoweBackendClient.normalizeServerURL(url.absoluteString)
+    }
+
+    /// Never retarget an active session or replay another server's deletion queue.
+    public func selectSyncServer(_ input: String) async -> Bool {
+        guard hasLoadedFromDisk, !isAuthBusy, !isSyncing, authSession == nil,
+              let address = Self.validatedSyncServer(input) else { return false }
+        guard address != serverURL else { return true }
+        delayedCloudSync.cancelPending()
+        focusSyncDebounceTask?.cancel()
+        pendingRemoteDeleteIds.removeAll()
+        lastSyncServerTimeMs = 0
+        lastServerVersionByDoc.removeAll()
+        lastPullETag = nil
+        lastProfileETag = nil
+        serverSupportsETag = false
+        lastSuccessfulSyncAt = nil
+        connections = []
+        lastIssuedConnectionSecrets.removeAll()
+        authErrorMessage = nil
+        serverURL = address
+        lastSyncStatusMessage = "Sign in to sync with this server"
+        schedulePersistence()
+        await flushPendingPersistenceNow()
+        return true
     }
 
     public func registerAccount(serverURL: String, email: String, password: String, displayName: String) async {
@@ -4925,13 +5184,30 @@ public final class WorkspaceStore {
         authSession = nil
         lastSyncServerTimeMs = 0
         lastPullETag = nil
+        serverSupportsETag = false
+        lastProfileETag = nil
         lastServerVersionByDoc.removeAll()
         lastSyncStatusMessage = "Signed out"
         lastIssuedConnectionSecrets.removeAll()
         lastConnectionSecretRevision &+= 1
         connectionOperationError = nil
+        navigationWrite?.cancel()
+        navigationWrite = nil
+        hasPendingNavigationWrite = false
+        recentViews.removeAll()
+        docUndoStacks.removeAll()
+        docUndoLRU.removeAll()
         relockAllDocuments()
         schedulePersistence()
+    }
+
+    private func pruneFlushedRecentViews(_ flushed: [String: Date]) {
+        guard !flushed.isEmpty else { return }
+        for (docId, flushedDate) in flushed {
+            if let current = recentViews[docId], current <= flushedDate {
+                recentViews.removeValue(forKey: docId)
+            }
+        }
     }
 
     public func startRealtimeSyncStream() {
@@ -5069,7 +5345,8 @@ public final class WorkspaceStore {
             updated.refreshToken = refreshed.refreshToken
             updated.accessTokenExpiresAt = Date().addingTimeInterval(TimeInterval(refreshed.expiresIn))
             self.authSession = updated
-            await self.database.flushNow(self.makeSnapshot())
+            self.hasPendingLocalWorkspaceWrite = true
+            await self.performCoalescedPersistenceFlush(includeDerivedWork: false)
             return updated
         }
         inFlightRefreshTask = task
@@ -5095,20 +5372,45 @@ public final class WorkspaceStore {
 
     public func refreshSessionAndSync() async {
         guard authSession != nil else { return }
-        do {
-            let profile = try await withAuthorizedSession { sess in
-                try await self.backendClient.me(serverURL: sess.serverURL, accessToken: sess.accessToken)
+        let cachedETag = self.lastProfileETag
+        // Refresh profile/avatar concurrently with sync so cold launch sync never waits for multi-MB avatar payloads.
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let profile = try await self.withAuthorizedSession { sess in
+                    try await self.backendClient.meConditional(
+                        serverURL: sess.serverURL,
+                        accessToken: sess.accessToken,
+                        ifNoneMatch: cachedETag
+                    )
+                }
+                if let etag = profile.etag, !etag.isEmpty {
+                    self.lastProfileETag = etag
+                }
+                guard !profile.notModified, let user = profile.user else { return }
+                var changed = false
+                if self.space.authorName != user.displayName {
+                    self.space.authorName = user.displayName
+                    changed = true
+                }
+                if self.space.email != user.email {
+                    self.space.email = user.email
+                    changed = true
+                }
+                if let remoteAvatar = user.avatarBase64, !remoteAvatar.isEmpty, self.space.avatarImageBase64 != remoteAvatar {
+                    self.space.avatarImageBase64 = remoteAvatar
+                    changed = true
+                }
+                if let remoteVault = profile.vault, self.vaultEnvelope != remoteVault {
+                    self.vaultEnvelope = remoteVault
+                    changed = true
+                }
+                if changed {
+                    self.schedulePersistence(debounceMs: 400)
+                }
+            } catch {
+                // Best-effort profile refresh; syncWithBackend handles surfaced status if unreachable
             }
-            self.space.authorName = profile.user.displayName
-            self.space.email = profile.user.email
-            if let remoteAvatar = profile.user.avatarBase64, !remoteAvatar.isEmpty {
-                self.space.avatarImageBase64 = remoteAvatar
-            }
-            if let remoteVault = profile.vault {
-                self.vaultEnvelope = remoteVault
-            }
-        } catch {
-            // Best-effort profile refresh; syncWithBackend handles surfaced status if unreachable
         }
         await syncWithBackend()
     }
@@ -5134,30 +5436,11 @@ public final class WorkspaceStore {
     }
 
     private nonisolated static func makeFractionalISO8601Decoder() -> JSONDecoder {
-        nonisolated(unsafe) let withFrac = ISO8601DateFormatter()
-        withFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        nonisolated(unsafe) let plain = ISO8601DateFormatter()
-        plain.formatOptions = [.withInternetDateTime]
-        let dec = JSONDecoder()
-        dec.dateDecodingStrategy = .custom { decoder in
-            let container = try decoder.singleValueContainer()
-            let str = try container.decode(String.self)
-            if let d = withFrac.date(from: str) { return d }
-            if let d = plain.date(from: str) { return d }
-            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid ISO8601 date: \(str)")
-        }
-        return dec
+        RoweDatabaseActor.makeFastJSONDecoder()
     }
 
     private nonisolated static func makeFractionalISO8601Encoder() -> JSONEncoder {
-        nonisolated(unsafe) let fmt = ISO8601DateFormatter()
-        fmt.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let enc = JSONEncoder()
-        enc.dateEncodingStrategy = .custom { date, encoder in
-            var container = encoder.singleValueContainer()
-            try container.encode(fmt.string(from: date))
-        }
-        return enc
+        RoweDatabaseActor.makeFastJSONEncoder()
     }
 
     internal struct SyncDocumentPayloadEnvelope: Codable, Sendable {
@@ -5284,10 +5567,24 @@ public final class WorkspaceStore {
         let unlockedIds = unlockedDocumentIds
         let vaultKey = unlockedVaultKey
         let knownVersions = lastServerVersionByDoc
-        return await Task.detached(priority: .userInitiated) {
+        var reusableCiphertexts: [String: String] = [:]
+        if vaultKey != nil {
+            for doc in targetDocs where doc.isLocked && unlockedIds.contains(doc.id) {
+                if let cached = sealedVaultCiphertextCache[doc.id], cached.revision === doc.countRevision {
+                    reusableCiphertexts[doc.id] = cached.ciphertext
+                }
+            }
+        }
+        let cachedMap = reusableCiphertexts
+        let result = await Task.detached(priority: .userInitiated) { () -> (dtos: [SyncDocumentDTO], freshCiphertexts: [String: String]) in
             let encoder = Self.makeFractionalISO8601Encoder()
-            let sealedDocs = Self.sealDocumentsForPersistenceOffMain(targetDocs, unlockedIds: unlockedIds, vaultKey: vaultKey)
-            return sealedDocs.map { doc in
+            let sealed = Self.sealDocumentsForPersistenceWithCacheOffMain(
+                targetDocs,
+                unlockedIds: unlockedIds,
+                vaultKey: vaultKey,
+                reusableCiphertexts: cachedMap
+            )
+            let dtos = sealed.docs.map { doc in
                 let baseVer = knownVersions[doc.id]
                 if doc.isLocked {
                     return SyncDocumentDTO(
@@ -5325,7 +5622,16 @@ public final class WorkspaceStore {
                     )
                 }
             }
+            return (dtos, sealed.freshCiphertexts)
         }.value
+        if !result.freshCiphertexts.isEmpty, self.unlockedVaultKey == vaultKey {
+            for (docId, cipher) in result.freshCiphertexts {
+                if let orig = targetDocs.first(where: { $0.id == docId }) {
+                    sealedVaultCiphertextCache[docId] = (orig.countRevision, cipher)
+                }
+            }
+        }
+        return result.dtos
     }
 
     /// O(1) fast downsync for single-document SSE `doc.updated` notifications — fetches only the changed document,
@@ -5346,8 +5652,13 @@ public final class WorkspaceStore {
                 needsFollowUpSync = false
                 needsFollowUpForceFullPull = false
                 needsFollowUpPull = false
-                Task { @MainActor [weak self] in
-                    await self?.syncWithBackend(forceFullPull: followUpFull, pullRequested: followUpPull)
+                if !followUpFull && !followUpPull {
+                    // Coalesce continuous typing pushes behind trailing debounce instead of a 0ms push loop.
+                    scheduleDebouncedCloudSync(delayOverride: 0.35)
+                } else {
+                    Task { @MainActor [weak self] in
+                        await self?.syncWithBackend(forceFullPull: followUpFull, pullRequested: followUpPull)
+                    }
                 }
             }
         }
@@ -5373,6 +5684,7 @@ public final class WorkspaceStore {
                 predecodedEnvelopes: predecoded, achievementOwnerScope: requestedScope
             )
             // Only advance the global watermark when the server proves zero other documents changed since currentWatermark.
+            let oldWatermark = lastSyncServerTimeMs
             if resp.watermarkSafe == true {
                 let targetMs = max(serverTimeMs, resp.serverTime ?? 0)
                 if targetMs > lastSyncServerTimeMs {
@@ -5406,7 +5718,9 @@ public final class WorkspaceStore {
             let now = Date()
             lastSuccessfulSyncAt = now
             lastSyncStatusMessage = "Synced at \(now.formatted(date: .omitted, time: .shortened))"
-            schedulePersistence(debounceMs: 300)
+            if mergedAny || oldWatermark != lastSyncServerTimeMs {
+                schedulePersistence(debounceMs: 300)
+            }
         } catch {
             needsFollowUpSync = true
             needsFollowUpPull = true
@@ -5443,8 +5757,13 @@ public final class WorkspaceStore {
                 needsFollowUpSync = false
                 needsFollowUpForceFullPull = false
                 needsFollowUpPull = false
-                Task { @MainActor [weak self] in
-                    await self?.syncWithBackend(forceFullPull: followUpFull, pullRequested: followUpPull)
+                if !followUpFull && !followUpPull {
+                    // Coalesce continuous typing pushes behind trailing debounce instead of a 0ms push loop.
+                    scheduleDebouncedCloudSync(delayOverride: 0.35)
+                } else {
+                    Task { @MainActor [weak self] in
+                        await self?.syncWithBackend(forceFullPull: followUpFull, pullRequested: followUpPull)
+                    }
                 }
             }
         }
@@ -5477,8 +5796,8 @@ public final class WorkspaceStore {
 
             if !usePushOnlyFastPath {
                 // On enterprise servers emitting ETag (strictly monotonic snapshots), pull from exact watermark with 0ms overlap + If-None-Match 304.
-                // On legacy servers without ETag, retain a 1.5s safety overlap window.
-                let useExactWatermark = !forceFullPull && lastSyncServerTimeMs > 0 && lastPullETag != nil
+                // Preserving `serverSupportsETag` avoids rewinding 1.5s and re-downloading our own multi-MB pushes when `lastPullETag` is cleared after a push.
+                let useExactWatermark = !forceFullPull && lastSyncServerTimeMs > 0 && (lastPullETag != nil || serverSupportsETag)
                 let sinceWatermark: Int64 = forceFullPull ? 0 : (useExactWatermark ? lastSyncServerTimeMs : max(0, lastSyncServerTimeMs - 1500))
                 let ifNoneMatchHeader: String? = useExactWatermark ? lastPullETag : nil
                 SyncDiagnosticLogger.shared.log(
@@ -5498,6 +5817,7 @@ public final class WorkspaceStore {
                 }
                 if let etag = pulled.etag, !etag.isEmpty {
                     lastPullETag = etag
+                    serverSupportsETag = true
                 }
                 pulledServerTime = max(pulledServerTime, pulled.serverTime)
                 if pulled.notModified != true {
@@ -5749,8 +6069,9 @@ public final class WorkspaceStore {
             )
             // A clean HTTP 304 only changes the transient status label. It must not
             // re-seal, serialize and atomically replace the entire workspace file.
+            // Coalesce through schedulePersistence so we never double-save or encrypt vault docs on @MainActor.
             if !cleanNotModified || hadDeletes || !pendingIds.isEmpty || startingWatermark != lastSyncServerTimeMs {
-                await database.scheduleSave(makeSnapshot())
+                schedulePersistence(debounceMs: 250)
             }
         } catch BackendError.unauthorized {
             consecutiveSyncFailures = 0
@@ -5870,6 +6191,7 @@ public final class WorkspaceStore {
         let decoder: JSONDecoder? = predecodedEnvelopes == nil ? Self.makeFractionalISO8601Decoder() : nil
         var mergedAny = false
         if let achievementOwnerScope, achievementOwnerScope != achievementScope { return false }
+        var mergedTaskOrSeedDoc = false
         for r in remoteDocs {
             if r.offlinePurged == true {
                 if offlineRecords[r.id] == nil, retiredOfflineIDs[r.id] == nil {
@@ -5973,7 +6295,10 @@ public final class WorkspaceStore {
                         dirtyDocumentIds.insert(localDoc.id)
                         dirtyDocumentVersions[localDoc.id, default: 0] &+= 1
                     }
-                    if blocksChanged { mergedAny = true }
+                    if blocksChanged {
+                        mergedAny = true
+                        mergedTaskOrSeedDoc = true
+                    }
                     continue
                 }
 
@@ -6317,6 +6642,9 @@ public final class WorkspaceStore {
                     externalSourceId: decodedEnv?.externalSourceId
                 )
                 documents.append(newDoc)
+                if newDoc.isHiddenTaskDocument || newDoc.title == "Tasks Inbox" || newDoc.blocks.contains(where: \.isTaskOrTombstone) {
+                    mergedTaskOrSeedDoc = true
+                }
                 if let rTs = r.updatedAt {
                     lastServerUpdatedAtByDoc[r.id] = rTs
                 }
@@ -6326,7 +6654,7 @@ public final class WorkspaceStore {
                 mergedAny = true
             }
         }
-        if mergedAny {
+        if mergedAny && (mergedTaskOrSeedDoc || forceFullPull) {
             deduplicateInboxAndSeedDocuments()
             reconcileCrossDayTasks()
             rolloverOverduePendingTasksToToday()
@@ -6726,14 +7054,15 @@ public final class WorkspaceStore {
     }
 
     public func setupVaultPin(_ pin: String, pinLength: Int, thenLockDocId: String?) async throws {
-        let (key, envelope) = try NoteCryptoService.createVault(pin: pin, pinLength: pinLength)
+        let (key, envelope) = try await NoteCryptoService.createVaultAsync(pin: pin, pinLength: pinLength)
         self.unlockedVaultKey = key
+        self.sealedVaultCiphertextCache.removeAll()
         self.vaultEnvelope = envelope
         self.failedPinAttempts = 0
         self.pinLockoutUntil = nil
 
         if let docId = thenLockDocId {
-            lockDocument(docId)
+            await lockDocumentAsync(docId)
         }
         schedulePersistence()
 
@@ -6785,6 +7114,38 @@ public final class WorkspaceStore {
         }
     }
 
+    public func verifyPinAndUnlockAsync(docId: String, pin: String) async throws {
+        if let until = pinLockoutUntil, until > Date() {
+            throw NoteCryptoError.invalidPin
+        }
+        guard let env = vaultEnvelope else { throw NoteCryptoError.missingVaultKey }
+        do {
+            let key = try await NoteCryptoService.unwrapVaultKeyAsync(pin: pin, envelope: env)
+            self.unlockedVaultKey = key
+            self.failedPinAttempts = 0
+            self.pinLockoutUntil = nil
+
+            guard let idx = documentIndex(for: docId) else { return }
+            if documents[idx].isLocked {
+                if let cipher = documents[idx].encryptedPayload, !cipher.isEmpty {
+                    let decrypted = try await NoteCryptoService.decryptBlocksAsync(from: cipher, with: key)
+                    guard let liveIdx = documentIndex(for: docId) else { return }
+                    documents[liveIdx].blocks = decrypted.isEmpty ? [Block(documentId: docId, content: "")] : decrypted
+                    sealedVaultCiphertextCache[docId] = (documents[liveIdx].countRevision, cipher)
+                }
+                unlockedDocumentIds.insert(docId)
+            } else {
+                await lockDocumentAsync(docId)
+            }
+        } catch {
+            failedPinAttempts += 1
+            if failedPinAttempts >= 5 {
+                pinLockoutUntil = Date().addingTimeInterval(15)
+            }
+            throw NoteCryptoError.invalidPin
+        }
+    }
+
     public func verifyPinAndUnlock(docId: String, pin: String) throws {
         if isPrivateID(docId) { try openOfflineDocument(id: docId, pin: pin); return }
         if let until = pinLockoutUntil, until > Date() {
@@ -6802,6 +7163,7 @@ public final class WorkspaceStore {
                 if let cipher = documents[idx].encryptedPayload, !cipher.isEmpty {
                     let decrypted = try NoteCryptoService.decryptBlocks(from: cipher, with: key)
                     documents[idx].blocks = decrypted.isEmpty ? [Block(documentId: docId, content: "")] : decrypted
+                    sealedVaultCiphertextCache[docId] = (documents[idx].countRevision, cipher)
                 }
                 unlockedDocumentIds.insert(docId)
             } else {
@@ -6816,17 +7178,46 @@ public final class WorkspaceStore {
         }
     }
 
+    public func lockDocumentAsync(_ docId: String) async {
+        guard let key = unlockedVaultKey,
+              let idx = documentIndex(for: docId) else { return }
+        let blocks = documents[idx].blocks
+        let revision = documents[idx].countRevision
+        let cipher: String
+        if let cached = sealedVaultCiphertextCache[docId], cached.revision === revision {
+            cipher = cached.ciphertext
+        } else {
+            guard let encrypted = try? await NoteCryptoService.encryptBlocksAsync(blocks, with: key) else { return }
+            cipher = encrypted
+        }
+        guard let liveIdx = documentIndex(for: docId) else { return }
+        documents[liveIdx].encryptedPayload = cipher
+        documents[liveIdx].isLocked = true
+        documents[liveIdx].blocks = []
+        documents[liveIdx].updatedAt = max(Date(), documents[liveIdx].updatedAt.addingTimeInterval(0.005))
+        unlockedDocumentIds.remove(docId)
+        sealedVaultCiphertextCache.removeValue(forKey: docId)
+        persistAndReindex(documents[liveIdx])
+    }
+
     public func lockDocument(_ docId: String) {
         if isPrivateID(docId) { sealOfflineDocument(docId); return }
         guard let key = unlockedVaultKey,
               let idx = documentIndex(for: docId) else { return }
-        guard let cipher = try? NoteCryptoService.encryptBlocks(documents[idx].blocks, with: key) else { return }
+        let cipher: String
+        if let cached = sealedVaultCiphertextCache[docId], cached.revision === documents[idx].countRevision {
+            cipher = cached.ciphertext
+        } else {
+            guard let encrypted = try? NoteCryptoService.encryptBlocks(documents[idx].blocks, with: key) else { return }
+            cipher = encrypted
+        }
         documents[idx].encryptedPayload = cipher
         documents[idx].isLocked = true
         scheduleSearchRefresh(for: [docId])
         documents[idx].blocks = []
         documents[idx].updatedAt = max(Date(), documents[idx].updatedAt.addingTimeInterval(0.005))
         unlockedDocumentIds.remove(docId)
+        sealedVaultCiphertextCache.removeValue(forKey: docId)
         persistAndReindex(documents[idx])
     }
 
@@ -6835,12 +7226,15 @@ public final class WorkspaceStore {
         guard let key = unlockedVaultKey,
               let idx = documentIndex(for: docId),
               documents[idx].isLocked else { return }
-        if let cipher = try? NoteCryptoService.encryptBlocks(documents[idx].blocks, with: key) {
+        if let cached = sealedVaultCiphertextCache[docId], cached.revision === documents[idx].countRevision {
+            documents[idx].encryptedPayload = cached.ciphertext
+        } else if let cipher = try? NoteCryptoService.encryptBlocks(documents[idx].blocks, with: key) {
             documents[idx].encryptedPayload = cipher
         }
         documents[idx].blocks = []
         documents[idx].updatedAt = max(Date(), documents[idx].updatedAt.addingTimeInterval(0.005))
         unlockedDocumentIds.remove(docId)
+        sealedVaultCiphertextCache.removeValue(forKey: docId)
         persistAndReindex(documents[idx])
     }
 
@@ -6853,6 +7247,7 @@ public final class WorkspaceStore {
         documents[idx].encryptedPayload = nil
         documents[idx].updatedAt = max(Date(), documents[idx].updatedAt.addingTimeInterval(0.005))
         unlockedDocumentIds.remove(docId)
+        sealedVaultCiphertextCache.removeValue(forKey: docId)
         persistAndReindex(documents[idx])
     }
 
@@ -6861,6 +7256,7 @@ public final class WorkspaceStore {
             sealLockedDocument(id)
         }
         unlockedDocumentIds.removeAll()
+        sealedVaultCiphertextCache.removeAll()
         unlockedVaultKey = nil
     }
 
@@ -6880,26 +7276,61 @@ public final class WorkspaceStore {
         }
     }
 
+    private nonisolated static func sealDocumentsForPersistenceWithCacheOffMain(
+        _ docs: [RoweDocument],
+        unlockedIds: Set<String>,
+        vaultKey: Data?,
+        reusableCiphertexts: [String: String]
+    ) -> (docs: [RoweDocument], freshCiphertexts: [String: String]) {
+        var freshCiphertexts: [String: String] = [:]
+        let sealed: [RoweDocument] = docs.compactMap { doc in
+            if isDocumentEmptyStatic(doc) { return nil }
+            guard doc.isLocked else { return doc }
+            var copy = doc
+            if unlockedIds.contains(doc.id) {
+                if let cached = reusableCiphertexts[doc.id] {
+                    copy.encryptedPayload = cached
+                } else if let key = vaultKey,
+                          let freshCipher = try? NoteCryptoService.encryptBlocks(doc.blocks, with: key) {
+                    copy.encryptedPayload = freshCipher
+                    freshCiphertexts[doc.id] = freshCipher
+                }
+            }
+            copy.blocks = []
+            return copy
+        }
+        return (sealed, freshCiphertexts)
+    }
+
     private nonisolated static func sealDocumentsForPersistenceOffMain(
         _ docs: [RoweDocument],
         unlockedIds: Set<String>,
         vaultKey: Data?
     ) -> [RoweDocument] {
-        docs.compactMap { doc in
-            if isDocumentEmptyStatic(doc) { return nil }
-            guard doc.isLocked else { return doc }
-            var copy = doc
-            if unlockedIds.contains(doc.id), let key = vaultKey,
-               let freshCipher = try? NoteCryptoService.encryptBlocks(doc.blocks, with: key) {
-                copy.encryptedPayload = freshCipher
-            }
-            copy.blocks = []
-            return copy
-        }
+        sealDocumentsForPersistenceWithCacheOffMain(
+            docs,
+            unlockedIds: unlockedIds,
+            vaultKey: vaultKey,
+            reusableCiphertexts: [:]
+        ).docs
     }
 
     private func sealedDocumentsForPersistence() -> [RoweDocument] {
-        Self.sealDocumentsForPersistenceOffMain(ordinaryDocuments(documents), unlockedIds: unlockedDocumentIds, vaultKey: unlockedVaultKey)
+        let ordinary = ordinaryDocuments(documents)
+        var reusable: [String: String] = [:]
+        if unlockedVaultKey != nil && !unlockedDocumentIds.isEmpty {
+            for doc in ordinary where doc.isLocked && unlockedDocumentIds.contains(doc.id) {
+                if let cached = sealedVaultCiphertextCache[doc.id], cached.revision === doc.countRevision {
+                    reusable[doc.id] = cached.ciphertext
+                }
+            }
+        }
+        return Self.sealDocumentsForPersistenceWithCacheOffMain(
+            ordinary,
+            unlockedIds: unlockedDocumentIds,
+            vaultKey: unlockedVaultKey,
+            reusableCiphertexts: reusable
+        ).docs
     }
 
     // MARK: - Adaptive Focus & Behavioral Nudge Engine (Zero Blocking)
@@ -7107,7 +7538,7 @@ public final class WorkspaceStore {
                 try await self.backendClient.getFocusState(serverURL: sess.serverURL, accessToken: sess.accessToken)
             }) {
                 self.focusBehavior.merge(with: remote)
-                await database.scheduleSave(makeSnapshot())
+                schedulePersistence(debounceMs: 300)
             }
         } catch {
             // Best-effort focus pull
@@ -7131,7 +7562,7 @@ public final class WorkspaceStore {
             _ = try await withAuthorizedSession { sess in
                 try await self.backendClient.putFocusState(serverURL: sess.serverURL, accessToken: sess.accessToken, state: self.focusBehavior, deviceId: deviceId)
             }
-            await database.scheduleSave(makeSnapshot())
+            schedulePersistence(debounceMs: 300)
         } catch {
             // Focus sync is best-effort; never interrupt document editing or block apps.
         }
@@ -7151,6 +7582,7 @@ public final class WorkspaceStore {
             authSession: authSession,
             serverURL: serverURL,
             lastSyncServerTimeMs: lastSyncServerTimeMs,
+            lastPullETag: lastPullETag,
             lastServerUpdatedAtByDoc: lastServerUpdatedAtByDoc,
             lastServerVersionByDoc: lastServerVersionByDoc,
             dirtyDocumentIds: Array(dirtyDocumentIds.subtracting(privacyExcludedDocumentIDs)),
@@ -7167,6 +7599,7 @@ public final class WorkspaceStore {
         snapshot.offlineCleanup = offlineCleanup
         snapshot.cloudOwnerByID = cloudOwnerByID
         snapshot.neverCloudIDs = neverCloudIDs
+        snapshot.navigationRevision = navigationRevision
         return snapshot
     }
 
@@ -7189,29 +7622,42 @@ public final class WorkspaceStore {
                 blocks[idx].updatedAt = max(now, blocks[idx].updatedAt.addingTimeInterval(0.005))
                 return true
             }
-            if mutateBlockRecursive(in: &blocks[idx].subblocks, id: id, mutate) {
+            if !blocks[idx].subblocks.isEmpty && mutateBlockRecursive(in: &blocks[idx].subblocks, id: id, mutate) {
                 return true
             }
         }
         return false
     }
 
-    private static func tombstoneOrRemoveBlockRecursive(in blocks: inout [Block], id: String, now: Date, deletedTask: inout Bool) -> Bool {
-        if let idx = blocks.firstIndex(where: { $0.id == id }) {
-            if blocks[idx].isTaskOrTombstone {
-                blocks[idx].stripPayloadForTombstone(deletedAt: now)
-                deletedTask = true
-            } else {
-                blocks.remove(at: idx)
-            }
-            return true
-        }
+    private static func tombstoneOrRemoveBlocksRecursive(
+        in blocks: inout [Block],
+        ids: inout Set<String>,
+        now: Date,
+        deletedTask: inout Bool
+    ) {
+        guard !ids.isEmpty else { return }
         for idx in blocks.indices {
-            if tombstoneOrRemoveBlockRecursive(in: &blocks[idx].subblocks, id: id, now: now, deletedTask: &deletedTask) {
-                return true
+            if ids.isEmpty { return }
+            if !blocks[idx].subblocks.isEmpty {
+                var subToHardRemove = Set<String>()
+                for sIdx in blocks[idx].subblocks.indices where ids.contains(blocks[idx].subblocks[sIdx].id) {
+                    let sid = blocks[idx].subblocks[sIdx].id
+                    if blocks[idx].subblocks[sIdx].isTaskOrTombstone {
+                        blocks[idx].subblocks[sIdx].stripPayloadForTombstone(deletedAt: now)
+                        deletedTask = true
+                    } else {
+                        subToHardRemove.insert(sid)
+                    }
+                    ids.remove(sid)
+                }
+                if !subToHardRemove.isEmpty {
+                    blocks[idx].subblocks.removeAll(where: { subToHardRemove.contains($0.id) })
+                }
+                if !ids.isEmpty {
+                    tombstoneOrRemoveBlocksRecursive(in: &blocks[idx].subblocks, ids: &ids, now: now, deletedTask: &deletedTask)
+                }
             }
         }
-        return false
     }
 }
 

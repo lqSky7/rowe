@@ -42,7 +42,7 @@ struct WorkspaceSidebarView: View {
                 }
             }
             .padding(.horizontal, 12)
-            .padding(.top, 10)
+            .padding(.top, 14)
             .padding(.bottom, 8)
 
             ScrollView {
@@ -356,7 +356,6 @@ struct WorkspaceSidebarView: View {
         let isDark = store.settings.appearanceMode == .dark
         let accent = Color(hex: store.settings.accentColor.resolvedHex(isDark: isDark))
         let mascotColor = BloubMascotView.resolvedColor(for: store.settings.mascotColor, accent: accent, isDark: isDark)
-        let reaction = RoweMascotReactionBus.shared.sidebarReaction
 
         return HStack(spacing: 9) {
             HStack(spacing: 9) {
@@ -390,36 +389,11 @@ struct WorkspaceSidebarView: View {
             Spacer(minLength: 4)
 
             if store.settings.showSidebarMascot {
-                BloubMascotView(
-                    state: reaction.state,
-                    expression: reaction.expression,
-                    shape: store.settings.mascotShape,
-                    style: store.settings.mascotStyle,
-                    plushTransition: store.settings.mascotPlushTransition,
-                    color: mascotColor,
-                    size: 36,
-                    reducedMotion: macMotionReduced,
-                    interactive: true,
-                    companionReaction: reaction
-                ) {
-                    HapticsManager.shared.tap()
-                    _ = RoweMascotReactionBus.shared.reactSidebarTap()
-                }
-                .help("Bloub companion — click to interact, right-click to hide")
-                .contextMenu {
-                    Button("Play Random Animation") {
-                        _ = RoweMascotReactionBus.shared.reactSidebarTap()
-                    }
-                    Button("Customize Mascot…") {
-                        store.selectedSettingsSectionId = SettingsCategory.appearance.rawValue
-                        store.navigate(to: .settings)
-                    }
-                    Divider()
-                    Button("Hide Sidebar Mascot") {
-                        store.updateSettings { $0.showSidebarMascot = false }
-                    }
-                }
-                .transition(.scale(scale: 0.75).combined(with: .opacity))
+                WorkspaceSidebarMascotSlot(
+                    store: store,
+                    mascotColor: mascotColor,
+                    reducedMotion: macMotionReduced
+                )
             }
         }
         .contextMenu {
@@ -629,7 +603,7 @@ struct WorkspaceSidebarView: View {
     private var bottomUtilityBar: some View {
         let isTrashDrop = dropHighlightTarget == "trash"
         let isTrashSelected = store.currentDestination == .trash
-        let trashedCount = store.documents.filter(\.isTrashed).count
+        let trashedCount = store.visibleDocuments.lazy.filter(\.isTrashed).count
         let reduceMotion = macMotionReduced
         return HStack(spacing: 12) {
             Button {
@@ -723,5 +697,47 @@ struct WorkspaceSidebarView: View {
                     .foregroundStyle(.white)
             }
         }
+    }
+}
+
+/// Isolates `RoweMascotReactionBus.shared.sidebarReaction` observation so mascot ticks/reactions
+/// never invalidate the entire `WorkspaceSidebarView` body.
+private struct WorkspaceSidebarMascotSlot: View {
+    let store: WorkspaceStore
+    let mascotColor: Color
+    let reducedMotion: Bool
+
+    var body: some View {
+        let reaction = RoweMascotReactionBus.shared.sidebarReaction
+        BloubMascotView(
+            state: reaction.state,
+            expression: reaction.expression,
+            shape: store.settings.mascotShape,
+            style: store.settings.mascotStyle,
+            plushTransition: store.settings.mascotPlushTransition,
+            color: mascotColor,
+            size: 36,
+            reducedMotion: reducedMotion,
+            interactive: true,
+            companionReaction: reaction
+        ) {
+            HapticsManager.shared.tap()
+            _ = RoweMascotReactionBus.shared.reactSidebarTap()
+        }
+        .help("Bloub companion — click to interact, right-click to hide")
+        .contextMenu {
+            Button("Play Random Animation") {
+                _ = RoweMascotReactionBus.shared.reactSidebarTap()
+            }
+            Button("Customize Mascot…") {
+                store.selectedSettingsSectionId = SettingsCategory.appearance.rawValue
+                store.navigate(to: .settings)
+            }
+            Divider()
+            Button("Hide Sidebar Mascot") {
+                store.updateSettings { $0.showSidebarMascot = false }
+            }
+        }
+        .transition(.scale(scale: 0.75).combined(with: .opacity))
     }
 }

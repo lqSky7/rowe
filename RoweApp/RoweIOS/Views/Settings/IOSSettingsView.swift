@@ -111,6 +111,8 @@ struct IOSSettingsView: View {
                 }
                 .padding(.vertical, 4)
 
+                SyncServerChoice(store: store)
+
                 Button {
                     IOSHaptics.shared.tap()
                     RoweMascotReactionBus.shared.reactSettingAction("Starting tour")
@@ -232,6 +234,7 @@ private struct IOSSpaceStatsView: View {
                     value: store.isSignedIn ? cloudBytesStr : "Not Signed In",
                     dotColor: store.isSignedIn ? Color.blue.opacity(0.75) : Color.secondary.opacity(0.35)
                 )
+                SyncServerChoice(store: store)
             }
 
             Section("Volume") {

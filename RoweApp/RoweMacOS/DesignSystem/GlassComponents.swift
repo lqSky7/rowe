@@ -99,6 +99,65 @@ struct MacSidebarBackdrop: NSViewRepresentable {
     }
 }
 
+/// Sticky top bar shape with outward-flaring (concave) bottom corner fillets so
+/// the frosted header flows seamlessly into the left/right edges of the scroll viewport.
+private struct RoweStickyTopBarConcaveShape: Shape {
+    let earRadius: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        let r = min(earRadius, rect.width * 0.25, rect.height * 0.5)
+        let barBottom = rect.maxY - r
+        var p = Path()
+        p.move(to: CGPoint(x: rect.minX, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        // Ease into the straight sidebar divider and the horizontal bar edge.
+        let inset = r * 0.32
+        p.addCurve(
+            to: CGPoint(x: rect.maxX - r, y: barBottom),
+            control1: CGPoint(x: rect.maxX, y: barBottom + inset),
+            control2: CGPoint(x: rect.maxX - inset, y: barBottom)
+        )
+        p.addLine(to: CGPoint(x: rect.minX + r, y: barBottom))
+        p.addCurve(
+            to: CGPoint(x: rect.minX, y: rect.maxY),
+            control1: CGPoint(x: rect.minX + inset, y: barBottom),
+            control2: CGPoint(x: rect.minX, y: barBottom + inset)
+        )
+        p.closeSubpath()
+        return p
+    }
+}
+
+struct RoweStickyTopBarGlassModifier: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    private let earRadius: CGFloat = 11
+
+    func body(content: Content) -> some View {
+        content
+            .background(alignment: .top) {
+                let shape = RoweStickyTopBarConcaveShape(earRadius: earRadius)
+                Group {
+                    if reduceTransparency {
+                        shape.fill(Color(nsColor: .windowBackgroundColor))
+                    } else {
+                        shape.fill(.thinMaterial)
+                    }
+                }
+                .padding(.bottom, -earRadius)
+                .allowsHitTesting(false)
+            }
+    }
+}
+
+extension View {
+    /// Applies a translucent `.thinMaterial` surface with concave bottom fillets
+    /// for sticky macOS top bars so scrolled content glides visibly underneath.
+    func roweStickyTopBarGlass() -> some View {
+        modifier(RoweStickyTopBarGlassModifier())
+    }
+}
+
 /// Applies native macOS 26+ Liquid Glass when available, falling back cleanly
 /// to translucent material + subtle specular rim on macOS 15.
 struct LiquidGlassSurfaceModifier<S: InsettableShape>: ViewModifier {
@@ -149,9 +208,9 @@ extension View {
     }
 }
 
-/// Native macOS 26 Liquid Glass lens segmented control (`GlassEffectContainer` + `glassEffectID`)
-/// with instant press-and-hold lift (`minimumDistance: 0` + `.clear.interactive()` + scale)
-/// and smooth drag-scrubbing.
+/// Native macOS 26 refracting Liquid Glass lens segmented control powered by `RoweLiquidGlassLensSegmentedBar`
+/// (Core Animation SDF displacement + CAPortalLayer 1.1x magnification + chromatic aberration on hold/drag,
+/// with automatic frosted fallback on pre-macOS 26 and Reduce Motion / Reduce Transparency).
 struct LiquidGlassSegmentedControl<Item: Hashable>: View {
     @RoweMacReducedMotion private var reduceMotion
     enum SegmentContent {
@@ -163,9 +222,6 @@ struct LiquidGlassSegmentedControl<Item: Hashable>: View {
     @Binding var selection: Item
     let height: CGFloat
     let contentForItem: (Item) -> SegmentContent
-
-    @Namespace private var lensNamespace
-    @State private var isHolding = false
 
     init(
         items: [Item],
@@ -193,75 +249,24 @@ struct LiquidGlassSegmentedControl<Item: Hashable>: View {
     }
 
     var body: some View {
-        if #available(macOS 26.0, *) {
-            GeometryReader { geo in
-                let segmentWidth = max(1, (geo.size.width - 6) / CGFloat(max(1, items.count)))
-                GlassEffectContainer(spacing: 0) {
-                    HStack(spacing: 0) {
-                        ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                            let isSelected = item == selection
-                            segmentLabel(for: item, isSelected: isSelected)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .contentShape(Capsule())
-                                .background {
-                                    if isSelected {
-                                        Capsule()
-                                            .fill(.clear)
-                                            .glassEffect(
-                                                isHolding ? .clear.interactive() : .regular.interactive(),
-                                                in: Capsule()
-                                            )
-                                            .glassEffectID("liquidLens", in: lensNamespace)
-                                            .scaleEffect(isHolding && !reduceMotion ? 1.04 : 1.0)
-                                            .shadow(color: .black.opacity(isHolding ? 0.25 : 0), radius: 8, y: 2)
-                                            .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.72), value: isHolding)
-                                    }
-                                }
-                                .accessibilityAddTraits(.isButton)
-                                .accessibilityAction {
-                                    guard selection != item else { return }
-                                    HapticsManager.shared.tap()
-                                    withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.76)) {
-                                        selection = item
-                                    }
-                                }
-                        }
-                    }
-                    .padding(3)
-                    .frame(height: height)
-                    .glassEffect(.regular, in: Capsule())
+        RoweLiquidGlassLensSegmentedBar(
+            items: items,
+            selection: $selection,
+            height: height,
+            reduceMotion: reduceMotion,
+            descriptorForItem: { item in
+                switch contentForItem(item) {
+                case .title(let text):
+                    return .title(text)
+                case .symbol(let name, let accLabel):
+                    return .symbol(name, accessibilityLabel: accLabel)
                 }
-                .contentShape(Capsule())
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { value in
-                            if !isHolding { isHolding = true }
-                            let rawIdx = Int(((value.location.x - 3) / segmentWidth).rounded(.down))
-                            let clampedIdx = min(max(0, rawIdx), items.count - 1)
-                            let target = items[clampedIdx]
-                            if target != selection {
-                                HapticsManager.shared.tap()
-                                withAnimation(reduceMotion ? nil : .interactiveSpring(response: 0.22, dampingFraction: 0.80)) {
-                                    selection = target
-                                }
-                            }
-                        }
-                        .onEnded { _ in
-                            isHolding = false
-                        }
-                )
+            },
+            labelBuilder: { item, isSelected in
+                AnyView(segmentLabel(for: item, isSelected: isSelected))
             }
-            .frame(height: height)
-        } else {
-            Picker("", selection: $selection) {
-                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                    segmentLabel(for: item, isSelected: item == selection).tag(item)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(height: height)
-        }
+        )
+        .frame(height: height)
     }
 
     @ViewBuilder
@@ -272,10 +277,12 @@ struct LiquidGlassSegmentedControl<Item: Hashable>: View {
                 .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
                 .foregroundStyle(isSelected ? .primary : .secondary)
                 .lineLimit(1)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .symbol(let name, let accLabel):
             RoweKineticIcon(name, size: 15, isActive: isSelected)
                 .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
                 .foregroundStyle(isSelected ? .primary : .secondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityLabel(accLabel ?? name)
         }
     }
@@ -755,10 +762,10 @@ struct TaskImageChip: View {
 
     @State private var isPreviewOpen = false
     @State private var didCopy = false
+    @State private var decodedCG: CGImage?
 
-    private var nsImage: NSImage? {
-        guard let data = Data(base64Encoded: base64) else { return nil }
-        return NSImage(data: data)
+    private var cacheId: String {
+        "task-chip-\(RoweImageDimensionProbe.fastBase64CacheId(base64))"
     }
 
     var body: some View {
@@ -794,43 +801,57 @@ struct TaskImageChip: View {
         .padding(.vertical, 3.5)
         .roweGlassCapsule(interactive: interactive)
         .popover(isPresented: $isPreviewOpen, arrowEdge: .bottom) {
-            if let img = nsImage {
-                VStack(spacing: 8) {
-                    Image(nsImage: img)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(maxWidth: 320, maxHeight: 240)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            let resolved = decodedCG ?? PinDecodedImageCache.shared.cachedCGImage(id: cacheId, maxPixel: 640)
+            Group {
+                if let cg = resolved {
+                    VStack(spacing: 8) {
+                        Image(decorative: cg, scale: 1.0, orientation: .up)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(maxWidth: 320, maxHeight: 240)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
-                    HStack(spacing: 8) {
-                        GlassPillButton(
-                            didCopy ? "Copied" : "Copy Image",
-                            systemImage: didCopy ? "checkmark" : "doc.on.doc",
-                            tint: didCopy ? .green : nil
-                        ) {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.writeObjects([img])
-                            withAnimation(.easeInOut(duration: 0.16)) { didCopy = true }
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { didCopy = false }
-                        }
+                        HStack(spacing: 8) {
+                            GlassPillButton(
+                                didCopy ? "Copied" : "Copy Image",
+                                systemImage: didCopy ? "checkmark" : "doc.on.doc",
+                                tint: didCopy ? .green : nil
+                            ) {
+                                let img = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.writeObjects([img])
+                                withAnimation(.easeInOut(duration: 0.16)) { didCopy = true }
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { didCopy = false }
+                            }
 
-                        if let onRemove {
-                            GlassPillButton("Remove", systemImage: "trash", tint: .red) {
+                            if let onRemove {
+                                GlassPillButton("Remove", systemImage: "trash", tint: .red) {
+                                    isPreviewOpen = false
+                                    onRemove()
+                                }
+                            }
+
+                            Spacer()
+
+                            GlassPillButton("Close") {
                                 isPreviewOpen = false
-                                onRemove()
                             }
                         }
-
-                        Spacer()
-
-                        GlassPillButton("Close") {
-                            isPreviewOpen = false
-                        }
                     }
+                } else {
+                    ProgressView()
+                        .frame(width: 140, height: 100)
                 }
-                .padding(10)
-                .background(RoweNativeGlassBackdrop(cornerRadius: 14))
-                .presentationBackground(.clear)
+            }
+            .padding(10)
+            .background(RoweNativeGlassBackdrop(cornerRadius: 14))
+            .presentationBackground(.clear)
+            .task(id: cacheId) {
+                if let cached = PinDecodedImageCache.shared.cachedCGImage(id: cacheId, maxPixel: 640) {
+                    decodedCG = cached
+                    return
+                }
+                decodedCG = await PinDecodedImageCache.shared.decodeIfNeeded(id: cacheId, base64: base64, maxPixel: 640)
             }
         }
     }

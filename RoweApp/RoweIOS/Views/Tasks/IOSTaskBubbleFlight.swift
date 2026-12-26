@@ -42,9 +42,9 @@ struct TaskBubbleFlightPayload: Identifiable {
 @MainActor
 @Observable
 final class IOSTaskFlightCoordinator {
-    var rowFrames: [String: CGRect] = [:]
-    var daySectionFrames: [Date: CGRect] = [:]
-    var calendarTabCenter: CGPoint = .zero
+    @ObservationIgnored var rowFrames: [String: CGRect] = [:]
+    @ObservationIgnored var daySectionFrames: [Date: CGRect] = [:]
+    @ObservationIgnored var calendarTabCenter: CGPoint = .zero
     var hiddenCheckboxBlockId: String? = nil
     var unfurlingBlockId: String? = nil
     var activeEditingBlockId: String? = nil
@@ -95,11 +95,7 @@ final class IOSTaskFlightCoordinator {
     }
 
     func reportDaySectionFrame(_ frame: CGRect, for day: Date) {
-        let key = Calendar.current.startOfDay(for: day)
-        guard frame.width > 10 else { return }
-        if daySectionFrames[key] != frame {
-            daySectionFrames[key] = frame
-        }
+        // Day section frames are unused by flight targeting; keep as no-op to eliminate scroll-time dictionary writes.
     }
 
     private static func isRowVisible(_ frame: CGRect, in screenSize: CGSize) -> Bool {
@@ -151,7 +147,8 @@ final class IOSTaskFlightCoordinator {
         hiddenCheckboxBlockId = blockId
         unfurlingBlockId = blockId
 
-        let initialSnap = captureBackdropSnapshot()
+        // Defer backdrop capture until ~28ms (2 display ticks after composer closes & SwiftUI lays out
+        // the new row) so we only run drawHierarchy ONCE per task creation instead of twice synchronously.
         let payload = TaskBubbleFlightPayload(
             blockId: blockId,
             title: title,
@@ -160,14 +157,12 @@ final class IOSTaskFlightCoordinator {
             isDarkMode: isDarkMode,
             composerCardFrame: composerCardFrame,
             startTime: Date(),
-            backdropSnapshot: initialSnap,
+            backdropSnapshot: nil,
             lockedTarget: nil
         )
         activeFlight = payload
         IOSHaptics.shared.tap()
 
-        // Wait ~28ms (2 display ticks after composer closes & SwiftUI lays out the new row)
-        // to capture a clean composer-free backdrop and lock the destination coordinate so it never jumps mid-flight.
         snapshotLockTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 28_000_000)
             guard !Task.isCancelled, let self, var current = self.activeFlight, current.id == payload.id else { return }

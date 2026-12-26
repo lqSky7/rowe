@@ -131,6 +131,28 @@ struct RoweEventsView: View {
                         .contentShape(Capsule()).calendarGlass()
                 }
             }
+            #if os(macOS)
+            RoweLiquidGlassLensSegmentedBar(
+                items: CalendarLens.allCases,
+                selection: Binding(
+                    get: { lens },
+                    set: { show($0) }
+                ),
+                height: 48,
+                reduceMotion: calm,
+                descriptorForItem: { .symbol($0.symbol, accessibilityLabel: $0.title) },
+                labelBuilder: { mode, isSelected in
+                    AnyView(
+                        Image(systemName: mode.symbol)
+                            .font(.headline)
+                            .foregroundStyle(isSelected ? .primary : .secondary)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .accessibilityLabel(mode.title)
+                    )
+                }
+            )
+            .frame(width: CGFloat(CalendarLens.allCases.count) * 44 + 6, height: 48)
+            #else
             HStack(spacing: 0) {
                 ForEach(CalendarLens.allCases, id: \.self) { mode in
                     Button { show(mode) } label: {
@@ -143,6 +165,7 @@ struct RoweEventsView: View {
                 }
             }
             .padding(2).calendarGlass()
+            #endif
         }
     }
 
@@ -177,7 +200,8 @@ struct RoweEventsView: View {
         return BloubMascotView(state: active ? .play : .idle, expression: active ? .excited : .curious,
             shape: settings.mascotShape, style: settings.mascotStyle, plushTransition: settings.mascotPlushTransition,
             color: BloubMascotView.resolvedColor(for: settings.mascotColor, accent: accent, isDark: dark),
-            size: size, reducedMotion: calm, interactive: false)
+            size: size, frozenAt: active ? nil : BloubStateId.idle.previewPoseTime,
+            reducedMotion: calm, interactive: false)
             .allowsHitTesting(false).accessibilityHidden(true)
     }
 
@@ -430,6 +454,19 @@ struct RoweEventsView: View {
 
     private func agenda(_ size: CGSize) -> some View {
         let list = events
+        // Precompute running max endDate in O(N) instead of O(N²) prefix scans inside ForEach.
+        var precedingMaxEnd: [Date?] = Array(repeating: nil, count: list.count)
+        var runningMax: Date? = nil
+        for i in list.indices {
+            precedingMaxEnd[i] = runningMax
+            if !list[i].isAllDay {
+                if let existing = runningMax {
+                    if list[i].endDate > existing { runningMax = list[i].endDate }
+                } else {
+                    runningMax = list[i].endDate
+                }
+            }
+        }
         return VStack(spacing: 12) {
             Button { show(.month) } label: {
                 HStack {
@@ -453,7 +490,7 @@ struct RoweEventsView: View {
             ForEach(Array(list.enumerated()), id: \.element.id) { index, event in
                 if expanded == nil || expanded == event.id {
                     if expanded == nil, !event.isAllDay,
-                       let end = list.prefix(index).filter({ !$0.isAllDay }).map(\.endDate).max(),
+                       let end = precedingMaxEnd[index],
                        event.startDate.timeIntervalSince(end) >= 60 {
                         let minutes = Int(event.startDate.timeIntervalSince(end) / 60)
                         Text("\(Duration.seconds(minutes * 60).formatted(.units(allowed: [.hours, .minutes]))) free")

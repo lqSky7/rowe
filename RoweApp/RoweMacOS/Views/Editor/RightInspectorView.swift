@@ -28,6 +28,7 @@ struct RightInspectorView: View {
     @State private var infoSubTab: InfoSubTab = .pageInfo
     @State private var insertSearchText: String = ""
     @State private var showWashiGallery = false
+    @State private var cachedDocStats: (words: Int, chars: Int) = (0, 0)
 
     private var activeBlock: Block? {
         guard let id = store.activeBlockId else { return document.blocks.first }
@@ -504,11 +505,18 @@ struct RightInspectorView: View {
             }
 
             inspectorSectionLabel("STATS · FULL DOCUMENT")
-            let (wordCount, charCount) = Self.documentStats(for: document.blocks)
             VStack(alignment: .leading, spacing: 4) {
-                Text("\(document.blocks.count) blocks · \(wordCount) words · \(charCount) chars")
+                Text("\(document.blocks.count) blocks · \(cachedDocStats.words) words · \(cachedDocStats.chars) chars")
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
+            }
+            .task(id: "\(document.id)-\(document.updatedAt.timeIntervalSince1970)-\(document.blocks.count)") {
+                let blocks = document.blocks
+                let computed = await Task.detached(priority: .utility) {
+                    Self.documentStats(for: blocks)
+                }.value
+                guard !Task.isCancelled else { return }
+                cachedDocStats = computed
             }
         } else {
             VStack(spacing: 4) {
@@ -743,7 +751,7 @@ struct RightInspectorView: View {
         showWashiGallery = false
     }
 
-    private static func documentStats(for blocks: [Block]) -> (words: Int, chars: Int) {
+    nonisolated private static func documentStats(for blocks: [Block]) -> (words: Int, chars: Int) {
         var words = 0
         var chars = 0
         for block in blocks {

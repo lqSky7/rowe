@@ -68,6 +68,7 @@ select_sdk() {
     echo "$default_sdk"
 }
 
+/bin/bash "$SCRIPT_DIR/performance-gate.sh"
 SDK="$(select_sdk)"
 ARCH="$(uname -m)"
 TARGET="${ARCH}-apple-macosx15.0"
@@ -107,6 +108,9 @@ swiftc \
     -Xlinker -install_name -Xlinker "@rpath/libRoweCore.dylib" \
     -o "$BUILD_DIR/core/libRoweCore.dylib" \
     "${CORE_SOURCES[@]}"
+
+echo "==> Testing document transitions in an offscreen macOS window..."
+ROWE_SDK="$SDK" /bin/bash "$SCRIPT_DIR/Tests/run_document_transitions.sh"
 
 echo "==> Compiling RoweMacOS (${#APP_SOURCES[@]} files)..."
 swiftc \

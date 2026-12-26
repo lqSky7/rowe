@@ -35,6 +35,7 @@ struct IOSHomeView: View {
     var onOpenShared: () -> Void
 
     @State private var searchText: String = ""
+    @State private var debouncedSearchText: String = ""
     @State private var showStarredOnly: Bool = false
     @State private var isCreatingFolder: Bool = false
     @State private var newFolderName: String = ""
@@ -84,7 +85,7 @@ struct IOSHomeView: View {
         let trashedCount = trashedDocs.count
         let folderDocCounts = summary.folderDocCounts
 
-        let trimmedQuery = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedQuery = debouncedSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
         let isSearching = !trimmedQuery.isEmpty
         let q = trimmedQuery.lowercased()
         let allActive: [RoweDocument] = isSearching
@@ -127,6 +128,16 @@ struct IOSHomeView: View {
             }
         }
         .iosPullDownToSearch(isPresented: $store.isQuickOpenPresented, reduceMotion: store.settings.reduceAnimations)
+        .task(id: searchText) {
+            let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty {
+                debouncedSearchText = ""
+            } else {
+                try? await Task.sleep(nanoseconds: 120_000_000)
+                guard !Task.isCancelled else { return }
+                debouncedSearchText = searchText
+            }
+        }
         .navigationTitle(crazyNavTitle)
         .navigationBarTitleDisplayMode(isCrazyHome ? .inline : .large)
         .toolbar {

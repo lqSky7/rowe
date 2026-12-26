@@ -571,7 +571,8 @@ public enum RoweIconRenderer {
     #if canImport(AppKit)
     nonisolated(unsafe) private static let nsImageCache: NSCache<NSString, NSImage> = {
         let c = NSCache<NSString, NSImage>()
-        c.countLimit = 2048
+        c.countLimit = 512
+        c.totalCostLimit = 16 * 1024 * 1024
         return c
     }()
 
@@ -597,7 +598,7 @@ public enum RoweIconRenderer {
         }
         let img = NSImage(cgImage: cgImg, size: NSSize(width: size, height: size))
         img.isTemplate = !glyph.isMulticolor
-        nsImageCache.setObject(img, forKey: key)
+        nsImageCache.setObject(img, forKey: key, cost: max(512, cgImg.bytesPerRow * cgImg.height))
         return img
     }
     #endif
@@ -605,7 +606,8 @@ public enum RoweIconRenderer {
     #if canImport(UIKit)
     nonisolated(unsafe) private static let uiImageCache: NSCache<NSString, UIImage> = {
         let c = NSCache<NSString, UIImage>()
-        c.countLimit = 2048
+        c.countLimit = 512
+        c.totalCostLimit = 8 * 1024 * 1024
         return c
     }()
 
@@ -632,7 +634,7 @@ public enum RoweIconRenderer {
         }
         let img = UIImage(cgImage: cgImg, scale: scaleFactor, orientation: .up)
             .withRenderingMode(glyph.isMulticolor ? .alwaysOriginal : .alwaysTemplate)
-        uiImageCache.setObject(img, forKey: key)
+        uiImageCache.setObject(img, forKey: key, cost: max(512, cgImg.bytesPerRow * cgImg.height))
         return img
     }
 

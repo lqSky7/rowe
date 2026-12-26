@@ -159,4 +159,90 @@ struct WorkspaceRelaunchTests {
         #expect(!store.workspaceLoadFailed && store.hasLoadedFromDisk)
         #expect(store.space.name == "Recovered")
     }
+
+    @Test func navigationDoesNotRewriteDocuments() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = WorkspaceStore(directoryURL: dir)
+        try await awaitRestore(store)
+        let doc = store.createDocument(title: "Content stays out of navigation")
+        await store.flushPendingPersistenceNow()
+        let file = dir.appendingPathComponent("workspace.json")
+        let navigation = dir.appendingPathComponent("navigation.json")
+        let before = try Data(contentsOf: file)
+        let inode = try FileManager.default.attributesOfItem(atPath: file.path)[.systemFileNumber] as? NSNumber
+        store.navigate(to: .calendar)
+        store.toggleLeftSidebar()
+        store.updateSettings { $0.allDocsViewStyleRaw = "list" }
+        store.updateSettings { $0.allDocsSortOrderRaw = AllDocsSortOrder.titleAsc.rawValue }
+        store.openNewTab(destination: .document(doc.id))
+        for _ in 0..<100 where !FileManager.default.fileExists(atPath: navigation.path) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let bytes = try Data(contentsOf: navigation)
+        print("[PERF] Navigation bytes \(bytes.count)")
+        #expect(bytes.count < 4096)
+        let after = try FileManager.default.attributesOfItem(atPath: file.path)[.systemFileNumber] as? NSNumber
+        #expect(inode != nil && inode == after)
+        #expect(!String(decoding: bytes, as: UTF8.self).contains(doc.title))
+        #expect(try Data(contentsOf: file) == before)
+        let restored = try #require(await RoweDatabaseActor(directoryURL: dir).load())
+        #expect(restored.savedTabs == store.tabs)
+        #expect(restored.savedActiveTabId == store.activeTabId)
+        #expect(restored.savedLeftSidebarVisible == store.isLeftSidebarVisible)
+        #expect(restored.settings.allDocsViewStyleRaw == "list")
+        #expect(restored.settings.allDocsSortOrderRaw == AllDocsSortOrder.titleAsc.rawValue)
+        try Data("broken".utf8).write(to: navigation, options: .atomic)
+        let fallback = try #require(await RoweDatabaseActor(directoryURL: dir).load())
+        #expect(fallback.documents.contains { $0.id == doc.id })
+    }
+
+    @Test func olderCheckpointPreservesNewerSession() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let db = RoweDatabaseActor(directoryURL: dir)
+        var seed = SeedDataFactory.makeInitialWorkspace()
+        let note = RoweDocument(spaceId: seed.space.id, title: "Note")
+        seed.documents = [note]
+        await db.flushNow(seed)
+        let tab = BrowserTab(destination: .tasks)
+        let date = Date(timeIntervalSince1970: 1900000000)
+        let nav = WorkspaceNavigation(spaceID: seed.space.id, revision: 2, tabs: [tab],
+            activeTabID: tab.id, sidebar: false, style: "gallery", stacked: false, viewed: [note.id: date])
+        try await db.saveNavigation(nav)
+        let next = RoweDatabaseActor(directoryURL: dir)
+        _ = try await next.loadIfPresent()
+        try await next.saveNavigation(.init(spaceID: seed.space.id, revision: 3, tabs: [tab],
+            activeTabID: tab.id, sidebar: true, style: "list", stacked: false, viewed: [:]))
+        await next.flushNow(seed)
+        try await next.saveNavigation(nav)
+        let restored = try #require(await RoweDatabaseActor(directoryURL: dir).load())
+        #expect(restored.savedTabs == [tab])
+        #expect(restored.savedLeftSidebarVisible == true)
+        #expect(restored.documents.first?.lastViewedAt == date)
+        #expect(restored.settings.allDocsViewStyleRaw == "list")
+    }
+
+    @Test func canonicalAndLegacyTimestampCompatibility() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let db = RoweDatabaseActor(directoryURL: dir)
+        var seed = SeedDataFactory.makeInitialWorkspace()
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        for ms in 0..<1000 {
+            let timestamp = String(format: "2026-12-24T00:00:00.%03dZ", ms)
+            seed.lastServerUpdatedAtByDoc[String(ms)] = formatter.date(from: timestamp)
+        }
+        await db.flushNow(seed)
+        let file = dir.appendingPathComponent("workspace.json")
+        var json = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        var dates = try #require(json["lastServerUpdatedAtByDoc"] as? [String: String])
+        dates["legacy"] = "2026-12-24T05:30:00+05:30"
+        json["lastServerUpdatedAtByDoc"] = dates
+        try JSONSerialization.data(withJSONObject: json).write(to: file, options: .atomic)
+        seed.lastServerUpdatedAtByDoc["legacy"] = seed.lastServerUpdatedAtByDoc["0"]
+        let restored = try #require(await db.load())
+        #expect(restored.lastServerUpdatedAtByDoc == seed.lastServerUpdatedAtByDoc)
+    }
 }

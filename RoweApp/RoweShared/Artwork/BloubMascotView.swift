@@ -6,10 +6,17 @@ import RoweCore
 private struct RoweArtworkSuspendedKey: EnvironmentKey {
     static let defaultValue = false
 }
+private struct RoweReduceAnimationsKey: EnvironmentKey {
+    static let defaultValue = false
+}
 extension EnvironmentValues {
     var roweArtworkSuspended: Bool {
         get { self[RoweArtworkSuspendedKey.self] }
         set { self[RoweArtworkSuspendedKey.self] = newValue }
+    }
+    var roweReduceAnimations: Bool {
+        get { self[RoweReduceAnimationsKey.self] }
+        set { self[RoweReduceAnimationsKey.self] = newValue }
     }
 }
 
@@ -508,6 +515,8 @@ public struct BloubMascotView: View {
     @State private var isHovered: Bool = false
     @State private var lastHoverActivity = -Double.infinity
     @State private var appeared = false
+    @State private var lastActivity = 0.0
+    @State private var restingFrame: Double?
 
     public init(
         state: BloubStateId = .idle,
@@ -592,6 +601,19 @@ public struct BloubMascotView: View {
                 picture.accessibilityHidden(true)
             }
         }
+        .task(id: lastActivity) {
+            guard isLiveCompanion else { return }
+            do { try await Task.sleep(for: .seconds(MascotChoreography.sleepAfter + 1)) }
+            catch { return }
+            while !Task.isCancelled {
+                if choreography.sample(at: elapsedNow).beat == .asleep {
+                    restingFrame = elapsedNow
+                    return
+                }
+                do { try await Task.sleep(for: .seconds(1)) }
+                catch { return }
+            }
+        }
         .onChange(of: companionReaction?.token) { _, _ in
             guard let cue = companionReaction?.cue else { return }
             receive(cue)
@@ -652,10 +674,12 @@ public struct BloubMascotView: View {
         Group {
             if let frozenAt {
                 still(at: frozenAt)
-            } else if calm || scenePhase != .active {
+            } else if calm || scenePhase != .active || (!interactive && state == .idle) {
+                // Non-interactive idle mascots (e.g. toolbar icons, calendar empty states)
+                // stay completely static instead of ticking a 15 FPS TimelineView forever.
                 still(at: state.previewPoseTime)
             } else {
-                TimelineView(.animation(minimumInterval: state == .idle && !isHovered ? 1 / 24.0 : 1 / 48.0, paused: artworkSuspended || !appeared)) { _ in
+                TimelineView(.animation(minimumInterval: state == .idle && !isHovered ? 1 / 15.0 : 1 / 48.0, paused: artworkSuspended || !appeared || (isLiveCompanion && restingFrame != nil && state == .idle && !isHovered))) { _ in
                     let t = elapsedNow
                     let pose = isLiveCompanion ? choreography.sample(at: t, ambient: state == .idle) : .init()
                     let frame = (pose.beat == .wake ? wakingFace : nil) ?? engine.sample(now: t, reusingContours: true)
@@ -688,6 +712,8 @@ public struct BloubMascotView: View {
         }
         let now = elapsedNow
         let wasWaking = choreography.sample(at: now).beat == .wake
+        restingFrame = nil
+        lastActivity = now
         choreography.receive(cue, at: now)
         if !wasWaking && choreography.sample(at: now).beat == .wake {
             // A task completion can switch the live engine to a faceless comet in
@@ -698,6 +724,8 @@ public struct BloubMascotView: View {
 
     private func resetPerformance() {
         guard frozenAt == nil else { return }
+        restingFrame = nil
+        lastActivity = elapsedNow
         choreography = MascotChoreography(at: elapsedNow)
         wakingFace = nil
         quietCuddle = false
@@ -1145,6 +1173,31 @@ public struct BloubMascotCustomizationCard: View {
                             .font(.system(size: 14, weight: .semibold))
                         Spacer(minLength: 4)
                         // Flat / Plush pill switch
+                        #if os(macOS)
+                        RoweLiquidGlassLensSegmentedBar(
+                            items: Array(BloubRenderStyle.allCases),
+                            selection: Binding(
+                                get: { settings.mascotStyle },
+                                set: { styleOption in
+                                    settings.mascotStyleRaw = styleOption.rawValue
+                                    RoweMascotReactionBus.shared.reactSettingPicker("Style", value: styleOption.label)
+                                }
+                            ),
+                            height: 28,
+                            reduceMotion: settings.reduceAnimations,
+                            descriptorForItem: { .title($0.label) },
+                            labelBuilder: { styleOption, isSelected in
+                                AnyView(
+                                    Text(styleOption.label)
+                                        .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                                        .foregroundStyle(isSelected ? .primary : .secondary)
+                                        .lineLimit(1)
+                                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                )
+                            }
+                        )
+                        .frame(width: 112, height: 28)
+                        #else
                         HStack(spacing: 2) {
                             ForEach(BloubRenderStyle.allCases) { styleOption in
                                 Button {
@@ -1165,6 +1218,7 @@ public struct BloubMascotCustomizationCard: View {
                         }
                         .padding(2)
                         .background(Capsule().fill(Color.primary.opacity(0.06)))
+                        #endif
                     }
 
                     Text("Matches your accent color and reacts live to your activity.")

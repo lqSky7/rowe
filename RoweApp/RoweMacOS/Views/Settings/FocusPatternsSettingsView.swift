@@ -535,11 +535,11 @@ private struct MacAllowlistSelectorSheet: View {
             .padding(.top, 16)
             .padding(.bottom, 10)
 
-            Picker("", selection: $tab) {
-                Text("Popular Sites").tag(0)
-                Text("Installed Apps").tag(1)
-            }
-            .pickerStyle(.segmented)
+            LiquidGlassSegmentedControl(
+                items: [0, 1],
+                selection: $tab,
+                height: 32
+            ) { $0 == 0 ? "Popular Sites" : "Installed Apps" }
             .padding(.horizontal, 18)
             .padding(.bottom, 10)
 

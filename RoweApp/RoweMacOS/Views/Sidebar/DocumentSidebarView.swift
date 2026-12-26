@@ -42,14 +42,12 @@ struct DocumentSidebarView: View {
     @State private var currentMatchIndex: Int = 0
     @State private var showFindOptionsPopover = false
     @State private var showTabsDrawer = false
-    @Namespace private var tocHoverNS
-    @State private var hoveredHeadingId: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             topNavigationRow
                 .padding(.horizontal, 12)
-                .padding(.top, 22)
+                .padding(.top, 14)
                 .padding(.bottom, 8)
 
             headerCard
@@ -70,7 +68,7 @@ struct DocumentSidebarView: View {
             .padding(.vertical, 12)
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
+                LazyVStack(alignment: .leading, spacing: 10) {
                     switch selectedTab {
                     case .toc:
                         tableOfContentsBody
@@ -137,41 +135,13 @@ struct DocumentSidebarView: View {
                 isPaused: macMotionReduced
             )
         } else {
-            VStack(alignment: .leading, spacing: 6) {
+            LazyVStack(alignment: .leading, spacing: 6) {
                 ForEach(headings) { block in
-                    Button {
-                        HapticsManager.shared.tap()
-                        onScrollToBlock(block.id)
-                    } label: {
-                        HStack(spacing: 6) {
-                            if block.textStyle == .pageRegular || block.textStyle == .pageCard {
-                                RoweIcon("doc.plaintext", size: 11)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Text(block.content.isEmpty ? "Untitled Section" : block.content)
-                                .font(.system(size: 12.5, weight: block.textStyle == .title ? .semibold : .regular))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                            Spacer()
-                        }
-                        .padding(.leading, block.textStyle == .heading ? 12 : (block.textStyle == .subtitle ? 6 : 0))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 4)
-                        .background {
-                            if hoveredHeadingId == block.id {
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .fill(Color.primary.opacity(0.06))
-                                    .matchedGeometryEffect(id: "tocHoverPill", in: tocHoverNS)
-                            }
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .onHover { hovering in
-                        withAnimation(RoweMotion.pillGlide(reduceMotion: macMotionReduced)) {
-                            hoveredHeadingId = hovering ? block.id : (hoveredHeadingId == block.id ? nil : hoveredHeadingId)
-                        }
-                    }
+                    DocumentSidebarHeadingRow(
+                        block: block,
+                        reduceMotion: macMotionReduced,
+                        onSelect: { onScrollToBlock(block.id) }
+                    )
                 }
             }
         }
@@ -195,7 +165,7 @@ struct DocumentSidebarView: View {
                 isPaused: macMotionReduced
             )
         } else {
-            VStack(alignment: .leading, spacing: 8) {
+            LazyVStack(alignment: .leading, spacing: 8) {
                 ForEach(tasks) { block in
                     let state = block.task?.state ?? .pending
                     HStack(alignment: .top, spacing: 8) {
@@ -438,6 +408,50 @@ struct DocumentSidebarView: View {
                             )
                     }
                     .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+}
+
+private struct DocumentSidebarHeadingRow: View {
+    let block: Block
+    let reduceMotion: Bool
+    let onSelect: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button {
+            HapticsManager.shared.tap()
+            onSelect()
+        } label: {
+            HStack(spacing: 6) {
+                if block.textStyle == .pageRegular || block.textStyle == .pageCard {
+                    RoweIcon("doc.plaintext", size: 11)
+                        .foregroundStyle(.secondary)
+                }
+                Text(block.content.isEmpty ? "Untitled Section" : block.content)
+                    .font(.system(size: 12.5, weight: block.textStyle == .title ? .semibold : .regular))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Spacer()
+            }
+            .padding(.leading, block.textStyle == .heading ? 12 : (block.textStyle == .subtitle ? 6 : 0))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
+            .background {
+                if isHovered {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(Color.primary.opacity(0.06))
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            if isHovered != hovering {
+                withAnimation(CraftTheme.hoverEase(reduceMotion: reduceMotion)) {
+                    isHovered = hovering
                 }
             }
         }

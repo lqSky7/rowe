@@ -250,53 +250,64 @@ struct SharePopoverView: View {
         panel.allowedContentTypes = [.pdf]
         guard panel.runModal() == .OK, let url = panel.url else { return }
 
-        guard let htmlData = html.data(using: .utf8),
-              let attributed = try? NSAttributedString(
-                  data: htmlData,
-                  options: [
-                      .documentType: NSAttributedString.DocumentType.html,
-                      .characterEncoding: String.Encoding.utf8.rawValue
-                  ],
-                  documentAttributes: nil
-              ) else {
-            statusBanner = "Could not render PDF"
-            return
+        statusBanner = "Rendering PDF…"
+        Task { @MainActor in
+            let htmlData = await Task.detached(priority: .userInitiated) {
+                html.data(using: .utf8)
+            }.value
+            guard let htmlData else {
+                statusBanner = "Could not render PDF"
+                return
+            }
+
+            let attributed = try? NSAttributedString(
+                data: htmlData,
+                options: [
+                    .documentType: NSAttributedString.DocumentType.html,
+                    .characterEncoding: String.Encoding.utf8.rawValue
+                ],
+                documentAttributes: nil
+            )
+            guard let attributed else {
+                statusBanner = "Could not render PDF"
+                return
+            }
+
+            let printInfo = NSPrintInfo.shared.copy() as! NSPrintInfo
+            printInfo.paperSize = NSSize(width: 612, height: 792)
+            printInfo.topMargin = 48
+            printInfo.bottomMargin = 48
+            printInfo.leftMargin = 48
+            printInfo.rightMargin = 48
+            printInfo.horizontalPagination = .fit
+            printInfo.verticalPagination = .automatic
+            printInfo.isHorizontallyCentered = false
+            printInfo.isVerticallyCentered = false
+            printInfo.jobDisposition = .save
+            printInfo.dictionary()[NSPrintInfo.AttributeKey.jobSavingURL] = url
+
+            let printableWidth = printInfo.paperSize.width - printInfo.leftMargin - printInfo.rightMargin
+            let printableHeight = printInfo.paperSize.height - printInfo.topMargin - printInfo.bottomMargin
+
+            let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: printableWidth, height: printableHeight))
+            textView.backgroundColor = .white
+            textView.drawsBackground = true
+            textView.isVerticallyResizable = true
+            textView.isHorizontallyResizable = false
+            textView.textContainerInset = .zero
+            textView.textContainer?.lineFragmentPadding = 0
+            textView.textContainer?.containerSize = NSSize(width: printableWidth, height: CGFloat.greatestFiniteMagnitude)
+            textView.textContainer?.widthTracksTextView = true
+            textView.textStorage?.setAttributedString(attributed)
+            textView.layoutManager?.ensureLayout(for: textView.textContainer!)
+            let usedRect = textView.layoutManager?.usedRect(for: textView.textContainer!) ?? NSRect(x: 0, y: 0, width: printableWidth, height: printableHeight)
+            textView.frame = NSRect(x: 0, y: 0, width: printableWidth, height: max(printableHeight, ceil(usedRect.height) + 16))
+
+            let op = NSPrintOperation(view: textView, printInfo: printInfo)
+            op.showsPrintPanel = false
+            op.showsProgressPanel = false
+            let success = op.run()
+            statusBanner = success ? "Saved PDF to \(url.lastPathComponent)" : "Failed to export PDF"
         }
-
-        let printInfo = NSPrintInfo.shared.copy() as! NSPrintInfo
-        printInfo.paperSize = NSSize(width: 612, height: 792)
-        printInfo.topMargin = 48
-        printInfo.bottomMargin = 48
-        printInfo.leftMargin = 48
-        printInfo.rightMargin = 48
-        printInfo.horizontalPagination = .fit
-        printInfo.verticalPagination = .automatic
-        printInfo.isHorizontallyCentered = false
-        printInfo.isVerticallyCentered = false
-        printInfo.jobDisposition = .save
-        printInfo.dictionary()[NSPrintInfo.AttributeKey.jobSavingURL] = url
-
-        let printableWidth = printInfo.paperSize.width - printInfo.leftMargin - printInfo.rightMargin
-        let printableHeight = printInfo.paperSize.height - printInfo.topMargin - printInfo.bottomMargin
-
-        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: printableWidth, height: printableHeight))
-        textView.backgroundColor = .white
-        textView.drawsBackground = true
-        textView.isVerticallyResizable = true
-        textView.isHorizontallyResizable = false
-        textView.textContainerInset = .zero
-        textView.textContainer?.lineFragmentPadding = 0
-        textView.textContainer?.containerSize = NSSize(width: printableWidth, height: CGFloat.greatestFiniteMagnitude)
-        textView.textContainer?.widthTracksTextView = true
-        textView.textStorage?.setAttributedString(attributed)
-        textView.layoutManager?.ensureLayout(for: textView.textContainer!)
-        let usedRect = textView.layoutManager?.usedRect(for: textView.textContainer!) ?? NSRect(x: 0, y: 0, width: printableWidth, height: printableHeight)
-        textView.frame = NSRect(x: 0, y: 0, width: printableWidth, height: max(printableHeight, ceil(usedRect.height) + 16))
-
-        let op = NSPrintOperation(view: textView, printInfo: printInfo)
-        op.showsPrintPanel = false
-        op.showsProgressPanel = false
-        let success = op.run()
-        statusBanner = success ? "Saved PDF to \(url.lastPathComponent)" : "Failed to export PDF"
     }
 }

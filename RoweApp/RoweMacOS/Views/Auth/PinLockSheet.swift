@@ -286,14 +286,24 @@ struct PinLockSheet: View {
 
         case .changePin:
             if verifiedCurrentPin == nil {
-                if let env = store.vaultEnvelope,
-                   (try? NoteCryptoService.unwrapVaultKey(pin: pin, envelope: env)) != nil {
-                    withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
-                        verifiedCurrentPin = pin
-                        enteredPin = ""
-                    }
-                } else {
+                guard let env = store.vaultEnvelope else {
                     triggerError("Incorrect current PIN")
+                    return
+                }
+                isProcessing = true
+                Task {
+                    let ok = (try? await NoteCryptoService.unwrapVaultKeyAsync(pin: pin, envelope: env)) != nil
+                    await MainActor.run {
+                        isProcessing = false
+                        if ok {
+                            withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
+                                verifiedCurrentPin = pin
+                                enteredPin = ""
+                            }
+                        } else {
+                            triggerError("Incorrect current PIN")
+                        }
+                    }
                 }
             } else if let first = firstSetupPin {
                 if first == pin, let current = verifiedCurrentPin {

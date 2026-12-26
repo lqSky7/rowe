@@ -10,7 +10,7 @@ struct AllDocsView: View {
     @State private var viewport = MacDocumentViewport()
     @State private var layoutAnchorY: CGFloat = 0
     @State private var layoutFocus: String?
-    @State private var visibleByStyle: [String: Set<String>] = [:]
+    @State private var visibility = DocumentVisibility()
     @State private var visibleFocus: String?
     @Namespace private var layoutNamespace
     @Bindable var store: WorkspaceStore
@@ -20,8 +20,8 @@ struct AllDocsView: View {
     let isTrashMode: Bool
 
     @State private var searchText: String = ""
+    @State private var debouncedSearchText: String = ""
     @State private var isSearchExpanded: Bool = false
-    @State private var hoveredDocId: String?
     @State private var dropTargetDocId: String?
     @State private var dropTargetAfter = false
     @State private var gapPredecessor: String?
@@ -92,7 +92,7 @@ struct AllDocsView: View {
     }
 
     private var currentLayoutAnchor: String? {
-        DocumentCardTrip.anchor(ordered: filteredDocuments.map(\.id), visible: visibleByStyle[viewStyle.rawValue] ?? [], selected: selectedDocIds, recent: selectionAnchorDocId)
+        DocumentCardTrip.anchor(ordered: filteredDocuments.map(\.id), visible: visibility[viewStyle.rawValue], selected: selectedDocIds, recent: selectionAnchorDocId)
     }
 
     private var filteredDocuments: [RoweDocument] {
@@ -105,8 +105,8 @@ struct AllDocsView: View {
         if let tagFilter {
             list = list.filter { $0.tags.contains(tagFilter) }
         }
-        if !searchText.trimmingCharacters(in: .whitespaces).isEmpty {
-            let q = searchText.lowercased()
+        if !debouncedSearchText.trimmingCharacters(in: .whitespaces).isEmpty {
+            let q = debouncedSearchText.lowercased()
             list = list.filter {
                 $0.displayTitle.lowercased().contains(q) || $0.previewSnippet.lowercased().contains(q)
             }
@@ -147,9 +147,7 @@ struct AllDocsView: View {
 
     var body: some View {
         let docs = filteredDocuments
-        VStack(spacing: 0) {
-            topBar(docs: docs)
-
+        Group {
             if docs.isEmpty {
                 // Empty-state artwork need not even be mounted behind the editor.
                 if cardFlight?.shown == true { Color.clear } else { emptyState }
@@ -185,7 +183,7 @@ struct AllDocsView: View {
                                     .allowsHitTesting(false)
                             }
                         }
-                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("macWindowSpace")) } action: { viewport.canvas = $0 }
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("macContentSpace")) } action: { viewport.canvas = $0 }
                         .coordinateSpace(name: "allDocsCanvas")
                         .contentShape(Rectangle())
                         .onTapGesture {
@@ -221,10 +219,7 @@ struct AllDocsView: View {
                     }
 
                     .onScrollPhaseChange { _, phase in if phase == .interacting { layoutFocus = nil } }
-                    .onChange(of: visibleByStyle[viewStyle.rawValue]) { _, visible in
-                        visibleFocus = DocumentCardTrip.anchor(ordered: docs.map(\.id), visible: visible ?? [], selected: selectedDocIds, recent: selectionAnchorDocId)
-                    }
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("macWindowSpace")) } action: { viewport.clip = $0 }
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("macContentSpace")) } action: { viewport.clip = $0 }
                     .onChange(of: viewStyle) { _, _ in
                         guard let id = layoutFocus else { return }
                         var placement = Transaction()
@@ -242,10 +237,30 @@ struct AllDocsView: View {
                 .animation(CraftTheme.craftSpring(reduceMotion: reducedReorderMotion), value: !selectedDocIds.isEmpty || isSelectModeActive)
             }
         }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            topBar(docs: docs)
+                .roweStickyTopBarGlass()
+        }
         .onAppear { installKeyMonitor() }
         .onDisappear { removeKeyMonitor() }
-        .onChange(of: folderId) { _, _ in clearSelection() }
-        .onChange(of: isTrashMode) { _, _ in clearSelection() }
+        .task(id: searchText) {
+            let trimmed = searchText.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty {
+                debouncedSearchText = ""
+            } else {
+                try? await Task.sleep(nanoseconds: 120_000_000)
+                guard !Task.isCancelled else { return }
+                debouncedSearchText = searchText
+            }
+        }
+        .onChange(of: folderId) { _, _ in
+            viewport.frames.removeAll(keepingCapacity: true)
+            clearSelection()
+        }
+        .onChange(of: isTrashMode) { _, _ in
+            viewport.frames.removeAll(keepingCapacity: true)
+            clearSelection()
+        }
         .alert("Rename Document", isPresented: Binding(
             get: { renamingDocId != nil },
             set: { if !$0 { renamingDocId = nil } }
@@ -317,7 +332,7 @@ struct AllDocsView: View {
                     guard viewStyle == initialStyle, currentFolderName == initialFolderName,
                           let current = store.document(for: doc.id), !current.isLocked, !current.isTrashed,
                           DocumentPreviewRevision(current) == revision,
-                          visibleByStyle[viewStyle.rawValue]?.contains(doc.id) == true else { return nil }
+                          visibility[viewStyle.rawValue].contains(doc.id) else { return nil }
                     return origin(for: doc.id)
                 }
             }
@@ -578,6 +593,7 @@ struct AllDocsView: View {
         let cardFill = colorScheme == .dark ? Color.white.opacity(0.035) : Color.black.opacity(0.022)
         let cardStroke = Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.08)
         let folderNamesById = Dictionary(uniqueKeysWithValues: store.folders.map { ($0.id, $0.name) })
+        let orderedDocIds = docs.map(\.id)
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
                 Text("Name")
@@ -615,7 +631,9 @@ struct AllDocsView: View {
 
                     LazyVStack(spacing: 0) {
                         ForEach(groupDocs) { doc in
-                            documentListRow(doc, in: docs, folderName: doc.folderId.flatMap { folderNamesById[$0] })
+                            DocumentHover { hovered in
+                                documentListRow(doc, in: docs, orderedDocIds: orderedDocIds, folderName: doc.folderId.flatMap { folderNamesById[$0] }, isHovered: hovered)
+                            }
                         }
                     }
                     .background(
@@ -636,8 +654,7 @@ struct AllDocsView: View {
         .padding(.bottom, 32)
     }
 
-    private func documentListRow(_ doc: RoweDocument, in docs: [RoweDocument], folderName: String?) -> some View {
-        let isHovered = hoveredDocId == doc.id
+    private func documentListRow(_ doc: RoweDocument, in docs: [RoweDocument], orderedDocIds: [String], folderName: String?, isHovered: Bool) -> some View {
         let isSelected = selectedDocIds.contains(doc.id)
         let isDropTarget = dropTargetDocId == doc.id
         let showCheckbox = isSelectModeActive || !selectedDocIds.isEmpty || isHovered
@@ -736,8 +753,11 @@ struct AllDocsView: View {
             .opacity(cardFlight?.hiddenID == doc.id ? 0 : 1)
             .id(doc.id)
             .onScrollVisibilityChange(threshold: 0.15) { [style = viewStyle.rawValue] visible in
-                if visible { visibleByStyle[style, default: []].insert(doc.id) }
-                else { visibleByStyle[style]?.remove(doc.id) }
+                visibility.update(doc.id, style: style, visible: visible) { ids in
+                    guard viewStyle.rawValue == style else { return }
+                    let next = DocumentCardTrip.anchor(ordered: orderedDocIds, visible: ids, selected: selectedDocIds, recent: selectionAnchorDocId)
+                    if visibleFocus != next { visibleFocus = next }
+                }
             }
         .contentShape(Rectangle())
         .onTapGesture {
@@ -748,9 +768,6 @@ struct AllDocsView: View {
         }
         .onDrop(of: [.roweDocumentReorder], delegate: dropDelegate(for: doc, in: docs, horizontal: false))
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("allDocsCanvas")) } action: { viewport.frames[doc.id] = $0 }
-        .onHover { hovering in
-            hoveredDocId = hovering ? doc.id : (hoveredDocId == doc.id ? nil : hoveredDocId)
-        }
         .contextMenu { documentContextMenu(doc, in: docs) }
     }
 
@@ -758,19 +775,21 @@ struct AllDocsView: View {
 
     private func gridLayout(docs: [RoweDocument], cardWidth: CGFloat, isGallery: Bool) -> some View {
         let columns = [GridItem(.adaptive(minimum: cardWidth, maximum: cardWidth + 64), spacing: 18)]
+        let folderNamesById = Dictionary(uniqueKeysWithValues: store.folders.map { ($0.id, $0.name) })
+        let orderedDocIds = docs.map(\.id)
         return LazyVGrid(columns: columns, spacing: 22) {
             ForEach(docs) { doc in
-                documentPreviewCard(doc, in: docs, isGallery: isGallery)
+                DocumentHover { hovered in
+                    documentPreviewCard(doc, in: docs, orderedDocIds: orderedDocIds, folderName: doc.folderId.flatMap { folderNamesById[$0] }, isGallery: isGallery, isHovered: hovered)
+                }
             }
         }
         .padding(24)
     }
 
-    private func documentPreviewCard(_ doc: RoweDocument, in docs: [RoweDocument], isGallery: Bool) -> some View {
-        let isHovered = hoveredDocId == doc.id
+    private func documentPreviewCard(_ doc: RoweDocument, in docs: [RoweDocument], orderedDocIds: [String], folderName: String?, isGallery: Bool, isHovered: Bool) -> some View {
         let isSelected = selectedDocIds.contains(doc.id)
         let isDropTarget = dropTargetDocId == doc.id
-        let folderName = store.folders.first(where: { $0.id == doc.folderId })?.name
         let palette = cardPalette(for: doc)
         let cardHeight: CGFloat = isGallery ? 196 : 154
         let coverName = resolvedCoverArtworkName(for: doc)
@@ -909,8 +928,11 @@ struct AllDocsView: View {
             .opacity(cardFlight?.hiddenID == doc.id ? 0 : 1)
             .id(doc.id)
             .onScrollVisibilityChange(threshold: 0.15) { [style = viewStyle.rawValue] visible in
-                if visible { visibleByStyle[style, default: []].insert(doc.id) }
-                else { visibleByStyle[style]?.remove(doc.id) }
+                visibility.update(doc.id, style: style, visible: visible) { ids in
+                    guard viewStyle.rawValue == style else { return }
+                    let next = DocumentCardTrip.anchor(ordered: orderedDocIds, visible: ids, selected: selectedDocIds, recent: selectionAnchorDocId)
+                    if visibleFocus != next { visibleFocus = next }
+                }
             }
         .contentShape(Rectangle())
         .onTapGesture {
@@ -920,9 +942,6 @@ struct AllDocsView: View {
             dragPreviewBadge(for: doc)
         }
         .onDrop(of: [.roweDocumentReorder], delegate: dropDelegate(for: doc, in: docs, horizontal: true))
-        .onHover { hovering in
-            hoveredDocId = hovering ? doc.id : (hoveredDocId == doc.id ? nil : hoveredDocId)
-        }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("allDocsCanvas")) } action: { viewport.frames[doc.id] = $0 }
         .contextMenu { documentContextMenu(doc, in: docs) }
     }
@@ -963,7 +982,7 @@ struct AllDocsView: View {
                 .frame(height: 1)
                 .padding(.vertical, 2)
         case .code:
-            Text(block.content.trimmingCharacters(in: .whitespacesAndNewlines))
+            Text(String(block.content.trimmingCharacters(in: .whitespacesAndNewlines).prefix(180)))
                 .font(.system(size: 9.5, design: .monospaced))
                 .foregroundStyle(palette.secondaryInk)
                 .lineLimit(1)
@@ -992,7 +1011,7 @@ struct AllDocsView: View {
                         .fill(palette.secondaryInk.opacity(0.7))
                         .frame(width: 3, height: 3)
                 }
-                Text(block.content)
+                Text(String(block.content.prefix(180)))
                     .font(.system(
                         size: (block.textStyle == .title || block.textStyle == .subtitle || block.textStyle == .heading) ? 11 : 10.5,
                         weight: (block.textStyle == .title || block.textStyle == .subtitle || block.textStyle == .heading) ? .semibold : .regular
@@ -1406,5 +1425,15 @@ private struct MacDocumentDrop: @preconcurrency DropDelegate {
             Task { @MainActor in commit(raw, after) }
         }
         return true
+    }
+}
+
+/// Pointer movement should invalidate only the card under the pointer.
+private struct DocumentHover<Content: View>: View {
+    @State private var hovered = false
+    let content: (Bool) -> Content
+
+    var body: some View {
+        content(hovered).onHover { hovered = $0 }
     }
 }

@@ -61,61 +61,47 @@ struct AllTasksView: View {
                 return []
             }
         }()
-        let taskCountLabel = "\(filteredTasks.count.formatted(.number)) \(filteredTasks.count == 1 ? "task" : "tasks")"
+        let tasks = filteredTasks
+        let taskCountLabel = "\(tasks.count.formatted(.number)) \(tasks.count == 1 ? "task" : "tasks")"
         let headerSubtitle = visibleHabits.isEmpty
             ? taskCountLabel
             : "\(taskCountLabel) · \(visibleHabits.count.formatted(.number)) \(visibleHabits.count == 1 ? "habit" : "habits")"
 
         ZStack {
-            VStack(spacing: 0) {
-                RowePageHeader(
-                    title: "Tasks",
-                    subtitle: headerSubtitle,
-                    isSidebarVisible: store.isLeftSidebarVisible,
-                    reduceMotion: macMotionReduced
-                ) {
-                    LiquidGlassSegmentedControl(
-                        items: TaskScopeFilter.allCases,
-                        selection: $scope,
-                        height: 30,
-                        title: \.rawValue
-                    )
-                    .frame(width: 340)
-                }
-
-                HStack(spacing: 10) {
-                    Button {
-                        HapticsManager.shared.tap()
-                        store.activeTaskEditor = .create(defaultDate: todayDate)
-                    } label: {
+            Group {
+                if tasks.isEmpty && visibleHabits.isEmpty {
+                    VStack(spacing: 0) {
                         HStack(spacing: 10) {
-                            RoweIcon("plus.circle.fill", size: 16)
-                                .foregroundStyle(Color.accentColor)
-                            Text("Add Task… (⌘J)")
-                                .font(.system(size: 14))
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.05)))
-                        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
+                            Button {
+                                HapticsManager.shared.tap()
+                                store.activeTaskEditor = .create(defaultDate: todayDate)
+                            } label: {
+                                HStack(spacing: 10) {
+                                    RoweIcon("plus.circle.fill", size: 16)
+                                        .foregroundStyle(Color.accentColor)
+                                    Text("Add Task… (⌘J)")
+                                        .font(.system(size: 14))
+                                        .foregroundStyle(.secondary)
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 10)
+                                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.05)))
+                                .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
 
-                    GlassPillButton("Add Habit", systemImage: "repeat.circle") {
-                        withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
-                            store.activeHabitEditor = .create
+                            GlassPillButton("Add Habit", systemImage: "repeat.circle") {
+                                withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
+                                    store.activeHabitEditor = .create
+                                }
+                            }
                         }
-                    }
-                }
-                .padding(.horizontal, 24)
-                .frame(maxWidth: 920)
-                .frame(maxWidth: .infinity)
-                .padding(.bottom, 12)
+                        .padding(.horizontal, 24)
+                        .padding(.top, 12)
+                        .frame(maxWidth: 920)
+                        .frame(maxWidth: .infinity)
 
-                if filteredTasks.isEmpty && visibleHabits.isEmpty {
-                    VStack {
                         Spacer()
                         RoweIsometricEmptyStateView(
                             kind: .tasksClear,
@@ -142,6 +128,34 @@ struct AllTasksView: View {
                 } else {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 18) {
+                            HStack(spacing: 10) {
+                                Button {
+                                    HapticsManager.shared.tap()
+                                    store.activeTaskEditor = .create(defaultDate: todayDate)
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        RoweIcon("plus.circle.fill", size: 16)
+                                            .foregroundStyle(Color.accentColor)
+                                        Text("Add Task… (⌘J)")
+                                            .font(.system(size: 14))
+                                            .foregroundStyle(.secondary)
+                                        Spacer()
+                                    }
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 10)
+                                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.05)))
+                                    .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+
+                                GlassPillButton("Add Habit", systemImage: "repeat.circle") {
+                                    withAnimation(CraftTheme.craftSpring(reduceMotion: macMotionReduced)) {
+                                        store.activeHabitEditor = .create
+                                    }
+                                }
+                            }
+                            .padding(.top, 12)
+
                             if !visibleHabits.isEmpty {
                                 VStack(alignment: .leading, spacing: 8) {
                                     Text("Daily Habits")
@@ -192,7 +206,7 @@ struct AllTasksView: View {
                                 }
                             }
 
-                            if !filteredTasks.isEmpty {
+                            if !tasks.isEmpty {
                                 VStack(alignment: .leading, spacing: 8) {
                                     if !visibleHabits.isEmpty {
                                         Text(scope.rawValue)
@@ -201,8 +215,8 @@ struct AllTasksView: View {
                                             .padding(.horizontal, 4)
                                     }
 
-                                    let visibleTasks = Array(filteredTasks.prefix(visibleTaskLimit))
-                                    let remainingTaskCount = max(0, filteredTasks.count - visibleTasks.count)
+                                    let visibleTasks = Array(tasks.prefix(visibleTaskLimit))
+                                    let remainingTaskCount = max(0, tasks.count - visibleTasks.count)
                                     LazyVStack(alignment: .leading, spacing: 0) {
                                         ForEach(Array(visibleTasks.enumerated()), id: \.element.id) { index, item in
                                             let state = item.block.task?.state ?? .pending
@@ -385,6 +399,23 @@ struct AllTasksView: View {
                     }
                     .macFlightAnchor(.tasksViewport)
                 }
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                RowePageHeader(
+                    title: "Tasks",
+                    subtitle: headerSubtitle,
+                    isSidebarVisible: store.isLeftSidebarVisible,
+                    reduceMotion: macMotionReduced
+                ) {
+                    LiquidGlassSegmentedControl(
+                        items: TaskScopeFilter.allCases,
+                        selection: $scope,
+                        height: 30,
+                        title: \.rawValue
+                    )
+                    .frame(width: 340)
+                }
+                .roweStickyTopBarGlass()
             }
         }
         .onDisappear {

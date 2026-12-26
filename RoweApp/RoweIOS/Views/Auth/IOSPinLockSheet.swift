@@ -346,11 +346,21 @@ struct IOSPinLockSheet: View {
 
         case .changePin:
             if verifiedCurrentPin == nil {
-                if let env = store.vaultEnvelope,
-                   (try? NoteCryptoService.unwrapVaultKey(pin: pin, envelope: env)) != nil {
-                    withAnimation(IOSTheme.craftSpring()) { verifiedCurrentPin = pin; enteredPin = "" }
-                } else {
+                guard let env = store.vaultEnvelope else {
                     fail("Incorrect current PIN")
+                    return
+                }
+                isProcessing = true
+                Task {
+                    let ok = (try? await NoteCryptoService.unwrapVaultKeyAsync(pin: pin, envelope: env)) != nil
+                    await MainActor.run {
+                        isProcessing = false
+                        if ok {
+                            withAnimation(IOSTheme.craftSpring()) { verifiedCurrentPin = pin; enteredPin = "" }
+                        } else {
+                            fail("Incorrect current PIN")
+                        }
+                    }
                 }
             } else if let first = firstSetupPin {
                 if first == pin, let cur = verifiedCurrentPin {

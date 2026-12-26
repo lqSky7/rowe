@@ -14,9 +14,29 @@ struct MacFlightAnchors: PreferenceKey {
         value.merge(nextValue(), uniquingKeysWith: { _, newest in newest })
     }
 }
+private struct MacCollectFlightAnchorsKey: EnvironmentKey {
+    static let defaultValue = false
+}
+extension EnvironmentValues {
+    var macCollectFlightAnchors: Bool {
+        get { self[MacCollectFlightAnchorsKey.self] }
+        set { self[MacCollectFlightAnchorsKey.self] = newValue }
+    }
+}
+
+private struct MacFlightAnchorSource: View {
+    @Environment(\.macCollectFlightAnchors) private var collecting
+    let id: MacFlightAnchorID?
+    var body: some View {
+        if collecting, let id {
+            Color.clear.anchorPreference(key: MacFlightAnchors.self, value: .bounds) { [id: $0] }
+                .allowsHitTesting(false)
+        }
+    }
+}
 extension View {
     func macFlightAnchor(_ id: MacFlightAnchorID?) -> some View {
-        anchorPreference(key: MacFlightAnchors.self, value: .bounds) { anchor in id.map { [$0: anchor] } ?? [:] }
+        background { MacFlightAnchorSource(id: id) }
     }
 }
 
@@ -61,14 +81,14 @@ struct MacTaskBubbleFlightPayload: Identifiable {
 @MainActor
 @Observable
 final class MacTaskFlightCoordinator {
-    var rowFrames: [String: CGRect] = [:]
+    @ObservationIgnored var rowFrames: [String: CGRect] = [:]
     private(set) var isPreparing = false
     var needsGeometry: Bool { isPreparing || activeFlight != nil }
     @ObservationIgnored weak var windowAnchor: NSView?
     @ObservationIgnored private var anchors: [MacFlightAnchorID: CGRect] = [:]
     @ObservationIgnored private var viewport: CGRect = .zero
 
-    var daySectionFrames: [Date: CGRect] = [:]
+    @ObservationIgnored var daySectionFrames: [Date: CGRect] = [:]
     var hiddenCheckboxBlockId: String? = nil
     var unfurlingBlockId: String? = nil
     var activeEditingBlockId: String? = nil

@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Compact inline summary header for the Calendar Tasks view (macOS & iOS):
 /// "You have [calendar icon] X completed / and [checklist icon] Y tasks today"
-/// paired with a circular total/progress ring on the trailing edge.
+/// paired with the mascot and, on iOS, a circular progress ring.
 public struct DailyTaskSummaryHeader: View {
     public let completedCount: Int
     public let remainingCount: Int
@@ -14,7 +14,6 @@ public struct DailyTaskSummaryHeader: View {
     public var mascotPlushTransition: BloubPlushTransition = .flip
     public var mascotColor: Color? = nil
 
-    @Environment(\.colorScheme) private var colorScheme
     private var reactionBus: RoweMascotReactionBus { RoweMascotReactionBus.shared }
 
     public init(
@@ -43,6 +42,22 @@ public struct DailyTaskSummaryHeader: View {
         completedCount + remainingCount
     }
 
+    #if os(macOS)
+    @State private var nextTrick = 0
+
+    private func playTaskReaction() {
+        let tricks: [(BloubStateId, BloubExpressionId)] = [
+            (.play, .happy), (.orbit, .proud), (.burst, .laughing),
+            (.swirl, .excited), (.wink, .happy), (.comet, .curious)
+        ]
+        let trick = tricks[nextTrick]
+        nextTrick = (nextTrick + 1) % tricks.count
+        let done = remainingCount == 0 && totalCount > 0
+        reactionBus.triggerTasks(state: trick.0, expression: trick.1,
+                                 caption: done ? "All done!" : "\(remainingCount) left!",
+                                 duration: done ? 2.6 : 2.0)
+    }
+    #else
     private var formattedTotalCount: String {
         if totalCount >= 10_000 {
             return String(format: "%.0fk", Double(totalCount) / 1000.0)
@@ -56,6 +71,8 @@ public struct DailyTaskSummaryHeader: View {
         guard totalCount > 0 else { return 0 }
         return min(1, max(0, CGFloat(completedCount) / CGFloat(totalCount)))
     }
+
+    #endif
 
     private var remainingWord: String {
         remainingCount == 1 ? "task" : "tasks"
@@ -151,38 +168,31 @@ public struct DailyTaskSummaryHeader: View {
                     interactive: true,
                     companionReaction: reaction
                 ) {
+                    #if os(macOS)
+                    playTaskReaction()
+                    #else
                     if remainingCount == 0 && totalCount > 0 {
                         reactionBus.triggerTasks(state: .orbit, expression: .proud, caption: "All done!", duration: 2.6)
                     } else {
                         reactionBus.triggerTasks(state: .wink, expression: .happy, caption: "\(remainingCount) left!", duration: 2.0)
                     }
+                    #endif
                 }
                 .accessibilityLabel("Task mascot companion")
+                #if os(macOS)
+                .anchorPreference(key: TaskMascotAnchor.self, value: .bounds) {
+                    reaction.caption?.isEmpty == false ? $0 : nil
+                }
+                #else
                 .overlay(alignment: .top) {
                     if let caption = reaction.caption, !caption.isEmpty {
-                        Text(caption)
-                            .font(.system(size: 11.5, weight: .semibold, design: .rounded))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                            .fixedSize()
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(
-                                Capsule()
-                                    .fill(.ultraThinMaterial)
-                                    .overlay(
-                                        Capsule()
-                                            .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.10), lineWidth: 0.5)
-                                    )
-                                    .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.35 : 0.12), radius: 8, y: 3)
-                            )
-                            .offset(y: -30)
-                            .allowsHitTesting(false)
-                            .transition(.opacity.combined(with: .scale(scale: 0.85, anchor: .bottom)).combined(with: .offset(y: 6)))
+                        TaskMascotCaption(caption: caption)
                     }
                 }
+                #endif
                 .zIndex(20)
 
+                #if !os(macOS)
                 ZStack {
                     Circle()
                         .stroke(Color.primary.opacity(0.11), lineWidth: 3.5)
@@ -206,6 +216,7 @@ public struct DailyTaskSummaryHeader: View {
                 .frame(width: ringSize, height: ringSize)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("\(completedCount) of \(totalCount) tasks completed today")
+                #endif
             }
         }
         .animation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.82), value: completedCount)
@@ -213,6 +224,67 @@ public struct DailyTaskSummaryHeader: View {
         .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.82), value: reaction.caption)
     }
 }
+
+private struct TaskMascotCaption: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let caption: String
+
+    var body: some View {
+        Text(caption)
+            .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+            .foregroundStyle(.primary)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(
+                Capsule()
+                    .fill(.ultraThinMaterial)
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.10), lineWidth: 0.5)
+                    )
+                    .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.35 : 0.12), radius: 8, y: 3)
+            )
+            .offset(y: -30)
+            .allowsHitTesting(false)
+            .transition(.opacity.combined(with: .scale(scale: 0.85, anchor: .bottom)).combined(with: .offset(y: 6)))
+    }
+}
+
+#if os(macOS)
+private struct TaskMascotAnchor: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? { nil }
+
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        if let anchor = nextValue() { value = anchor }
+    }
+}
+
+extension View {
+    /// The caption crosses both the scroll clip and the toolbar's material.
+    /// Resolve its anchor above those siblings without publishing scroll offsets.
+    func taskMascotCaptionOverlay(reduceMotion: Bool) -> some View {
+        overlayPreferenceValue(TaskMascotAnchor.self) { anchor in
+            GeometryReader { proxy in
+                if let anchor, let caption = RoweMascotReactionBus.shared.tasksReaction.caption {
+                    let frame = proxy[anchor]
+                    if frame.intersects(CGRect(origin: .zero, size: proxy.size)) {
+                        Color.clear
+                            .frame(width: frame.width, height: frame.height)
+                            .overlay(alignment: .top) { TaskMascotCaption(caption: caption) }
+                            .position(x: frame.midX, y: frame.midY)
+                            .transition(.opacity.combined(with: .scale(scale: 0.85, anchor: .top)))
+                    }
+                }
+            }
+            .allowsHitTesting(false)
+            .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.82),
+                       value: anchor != nil)
+        }
+    }
+}
+#endif
 
 private struct CalendarCompletedIcon: View {
     let color: Color

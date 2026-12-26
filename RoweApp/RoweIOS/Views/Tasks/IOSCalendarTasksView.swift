@@ -330,11 +330,6 @@ struct IOSCalendarTasksView: View {
                     .opacity(0.28)
             }
             .padding(.horizontal, 18)
-            .onGeometryChange(for: CGRect.self) { proxy in
-                proxy.frame(in: .global)
-            } action: { frame in
-                flightCoordinator?.reportDaySectionFrame(frame, for: day)
-            }
 
             if !pendingHabits.isEmpty {
                 IOSGlassMorphContainer(spacing: 12) {
@@ -370,7 +365,7 @@ struct IOSCalendarTasksView: View {
             }
 
             if !pinnedPendingTasks.isEmpty {
-                VStack(spacing: 6) {
+                LazyVStack(spacing: 6) {
                     ForEach(pinnedPendingTasks) { item in
                         let isHiddenForReveal = downsyncWaveCoordinator?.shouldHidePendingReveal(item.block.id) == true
                         let isHidden = (flightCoordinator?.shouldHideRow(item.block.id) == true) || isHiddenForReveal
@@ -420,7 +415,7 @@ struct IOSCalendarTasksView: View {
             }
 
             if !regularPendingTasks.isEmpty {
-                VStack(spacing: 2) {
+                LazyVStack(spacing: 2) {
                     ForEach(regularPendingTasks) { item in
                         let isDownsynced = downsyncWaveCoordinator?.highlightedTaskIds.contains(item.block.id) == true
                         let isHiddenForReveal = downsyncWaveCoordinator?.shouldHidePendingReveal(item.block.id) == true
@@ -762,7 +757,7 @@ struct IOSCalendarTasksView: View {
             }
 
             if showCompleted && !completed.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
+                LazyVStack(alignment: .leading, spacing: 6) {
                     Text("Completed (\(completed.count))")
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(.secondary)

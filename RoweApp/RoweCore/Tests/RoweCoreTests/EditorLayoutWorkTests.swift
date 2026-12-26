@@ -27,6 +27,25 @@ struct EditorLayoutWorkTests {
         }
     }
 
+    @Test func continuousNotesAreBoundedWithoutSyntheticBreaks() {
+        let rows = (0..<8299).map { Block(documentId: "long", content: String($0)) }
+        let chunks = EditorChunk.splitIntoPageSegments(rows)
+        #expect(chunks.allSatisfy { $0.blocks.count <= 12 && $0.leadingBreakId == nil })
+        #expect(chunks.flatMap { $0.blocks.map(\.id) } == rows.map(\.id))
+        #expect(chunks.filter(\.startsPage).count == 1)
+        #expect(chunks.filter(\.endsPage).count == 1)
+        let br = Block(documentId: "long", kind: .line, separatorStyle: .pageBreak)
+        let pages = EditorChunk.splitIntoPageSegments(Array(rows.prefix(13)) + [br])
+        #expect(pages.count == 3)
+        #expect(pages.last?.leadingBreakId == br.id)
+        #expect(pages.last?.blocks.isEmpty == true)
+        var index = EditorPageLayoutIndex()
+        index.rebuild(count: 3, top: 0, spacing: 20, bottom: 0,
+                      spacingBefore: { pages[$0].startsPage ? 20 : 0 }, height: { _ in 100 })
+        #expect(index.tops == [0, 100, 220])
+        #expect(EditorChunk.splitIntoPageSegments([]).count == 1)
+    }
+
     @Test("Only a real trailing slash command bypasses normal typing debounce")
     func commands() {
         #expect(EditorSlashTrigger.query(in: "/") == "")

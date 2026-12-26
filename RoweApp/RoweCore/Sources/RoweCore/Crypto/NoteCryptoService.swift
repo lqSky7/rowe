@@ -105,8 +105,7 @@ public enum NoteCryptoService {
 
     /// Encrypts a document's blocks to an opaque Base64 AES-256-GCM payload.
     public static func encryptBlocks(_ blocks: [Block], with vaultKey: Data) throws -> String {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
+        let encoder = RoweDatabaseActor.makeFastJSONEncoder()
         let plaintext = try encoder.encode(blocks)
         let key = SymmetricKey(data: vaultKey)
         guard let sealed = try? AES.GCM.seal(plaintext, using: key),
@@ -125,12 +124,43 @@ public enum NoteCryptoService {
         do {
             let box = try AES.GCM.SealedBox(combined: combined)
             let plaintext = try AES.GCM.open(box, using: key)
-            let decoder = JSONDecoder()
-            decoder.dateDecodingStrategy = .iso8601
+            let decoder = RoweDatabaseActor.makeFastJSONDecoder()
             return try decoder.decode([Block].self, from: plaintext)
         } catch {
             throw NoteCryptoError.decryptionFailed
         }
+    }
+
+    // MARK: - Off-Main-Actor Async Helpers (Never Block UI on 210k PBKDF2 or AES-GCM)
+
+    public static func createVaultAsync(pin: String, pinLength: Int = 6) async throws -> (vaultKey: Data, envelope: VaultKeyEnvelope) {
+        try await Task.detached(priority: .userInitiated) {
+            try createVault(pin: pin, pinLength: pinLength)
+        }.value
+    }
+
+    public static func wrapVaultKeyAsync(_ vaultKey: Data, withPin pin: String, pinLength: Int = 6) async throws -> VaultKeyEnvelope {
+        try await Task.detached(priority: .userInitiated) {
+            try wrapVaultKey(vaultKey, withPin: pin, pinLength: pinLength)
+        }.value
+    }
+
+    public static func unwrapVaultKeyAsync(pin: String, envelope: VaultKeyEnvelope) async throws -> Data {
+        try await Task.detached(priority: .userInitiated) {
+            try unwrapVaultKey(pin: pin, envelope: envelope)
+        }.value
+    }
+
+    public static func encryptBlocksAsync(_ blocks: [Block], with vaultKey: Data) async throws -> String {
+        try await Task.detached(priority: .userInitiated) {
+            try encryptBlocks(blocks, with: vaultKey)
+        }.value
+    }
+
+    public static func decryptBlocksAsync(from base64Ciphertext: String, with vaultKey: Data) async throws -> [Block] {
+        try await Task.detached(priority: .userInitiated) {
+            try decryptBlocks(from: base64Ciphertext, with: vaultKey)
+        }.value
     }
 
     /// RFC 2898 PBKDF2-HMAC-SHA256 using Apple CommonCrypto.

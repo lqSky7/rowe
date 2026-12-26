@@ -6,8 +6,8 @@ import CoreGraphics
 /// allocating or decompressing pixel buffers.
 public enum RoweImageDimensionProbe {
     private final class SizeBox: NSObject, @unchecked Sendable {
-        let size: CGSize
-        init(_ size: CGSize) { self.size = size }
+        let size: CGSize?
+        init(_ size: CGSize?) { self.size = size }
     }
 
     nonisolated(unsafe) private static let cache: NSCache<NSString, SizeBox> = {
@@ -17,29 +17,59 @@ public enum RoweImageDimensionProbe {
     }()
 
     /// Returns cached or freshly probed `(width, height)` in pixels, or `nil` if unparseable.
+    /// Strictly uses O(1) UTF-8 byte lengths/slices and bounded prefix decoding so `@MainActor`
+    /// never walks multi-MB Unicode strings or base64-decodes entire images synchronously.
     public static func probeBase64(_ base64: String) -> CGSize? {
-        guard !base64.isEmpty else { return nil }
-        let key = "\(base64.count)-\(base64.prefix(24))-\(base64.suffix(16))" as NSString
+        let utf8 = base64.utf8
+        let byteLen = utf8.count
+        guard byteLen >= 16 else { return nil }
+        let key = Self.makeCacheKey(utf8: utf8, byteLen: byteLen)
         if let hit = cache.object(forKey: key) {
             return hit.size
         }
-        // Decode up to 8KB prefix first (covers PNG, GIF, WebP, and almost all JPEGs).
-        let prefixCharCount = min(base64.count, 10_924) // ~8192 bytes, multiple of 4
-        let alignedPrefixCount = (prefixCharCount / 4) * 4
-        var probed: CGSize? = nil
-        if alignedPrefixCount >= 16,
-           let prefixData = Data(base64Encoded: String(base64.prefix(alignedPrefixCount)), options: .ignoreUnknownCharacters) {
-            probed = probeBytes(prefixData)
+
+        // Fast path: 12 KB decoded prefix (~16 KB base64) covers PNG, GIF, WebP, and most JPEGs.
+        var probed: CGSize? = probeBase64Prefix(utf8: utf8, byteLen: byteLen, maxBase64Bytes: 16_384)
+        // Extended path: 128 KB decoded prefix (~175 KB base64) covers iPhone/camera JPEGs with Display P3 ICC + EXIF.
+        if probed == nil, byteLen > 16_384 {
+            probed = probeBase64Prefix(utf8: utf8, byteLen: byteLen, maxBase64Bytes: 174_764)
         }
-        if probed == nil, alignedPrefixCount < base64.count,
+        // Only fall back to full decode for small images (<= 256 KB base64); never full-decode multi-MB blobs on @MainActor.
+        if probed == nil, byteLen > 174_764, byteLen <= 262_144,
            let fullData = Data(base64Encoded: base64, options: .ignoreUnknownCharacters) {
             probed = probeBytes(fullData)
         }
-        if let probed, probed.width > 0, probed.height > 0 {
-            cache.setObject(SizeBox(probed), forKey: key)
-            return probed
+
+        let valid = (probed != nil && probed!.width > 0 && probed!.height > 0) ? probed : nil
+        cache.setObject(SizeBox(valid), forKey: key)
+        return valid
+    }
+
+    /// O(1) fast cache identity key for base64 image payloads without walking `String.count`.
+    public static func fastBase64CacheId(_ base64: String) -> String {
+        let utf8 = base64.utf8
+        let byteLen = utf8.count
+        guard byteLen > 0 else { return "0" }
+        return makeCacheKey(utf8: utf8, byteLen: byteLen) as String
+    }
+
+    private static func makeCacheKey(utf8: String.UTF8View, byteLen: Int) -> NSString {
+        let prefixEnd = utf8.index(utf8.startIndex, offsetBy: min(24, byteLen))
+        let suffixStart = utf8.index(utf8.endIndex, offsetBy: -min(16, byteLen))
+        let head = String(decoding: utf8[utf8.startIndex..<prefixEnd], as: UTF8.self)
+        let tail = String(decoding: utf8[suffixStart..<utf8.endIndex], as: UTF8.self)
+        return "\(byteLen)-\(head)-\(tail)" as NSString
+    }
+
+    private static func probeBase64Prefix(utf8: String.UTF8View, byteLen: Int, maxBase64Bytes: Int) -> CGSize? {
+        let prefixLen = (min(byteLen, maxBase64Bytes) / 4) * 4
+        guard prefixLen >= 16 else { return nil }
+        let endIdx = utf8.index(utf8.startIndex, offsetBy: prefixLen)
+        let sliceData = Data(utf8[utf8.startIndex..<endIdx])
+        guard let decoded = Data(base64Encoded: sliceData, options: .ignoreUnknownCharacters) else {
+            return nil
         }
-        return nil
+        return probeBytes(decoded)
     }
 
     public static func probeBytes(_ data: Data) -> CGSize? {
