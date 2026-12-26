@@ -89,6 +89,8 @@ public struct SyncDocumentDTO: Codable, Sendable {
     public var baseVersion: Int64?
     public var updatedAt: Date?
     public var deletedAt: Date?
+    /// Server-only, permanent deletion fence. Absent on older servers and ordinary deletes.
+    public var offlinePurged: Bool?
 
     public init(
         id: String,
@@ -103,7 +105,8 @@ public struct SyncDocumentDTO: Codable, Sendable {
         version: Int64 = 1,
         baseVersion: Int64? = nil,
         updatedAt: Date? = nil,
-        deletedAt: Date? = nil
+        deletedAt: Date? = nil,
+        offlinePurged: Bool? = nil
     ) {
         self.id = id
         self.spaceId = spaceId
@@ -118,6 +121,22 @@ public struct SyncDocumentDTO: Codable, Sendable {
         self.baseVersion = baseVersion
         self.updatedAt = updatedAt
         self.deletedAt = deletedAt
+        self.offlinePurged = offlinePurged
+    }
+}
+
+public struct OfflineDocumentPurgeReceipt: Decodable, Sendable {
+    public let id: String
+    public let userId: String
+    public let offlinePurged: Bool
+    public let version: Int64
+    public let serverTime: Int64
+
+    func validated(for documentID: String) throws -> Self {
+        guard id == documentID, !userId.isEmpty, offlinePurged, version > 0, serverTime > 0 else {
+            throw BackendError.decodingFailed
+        }
+        return self
     }
 }
 
@@ -503,6 +522,22 @@ public actor RoweBackendClient {
             deviceId: deviceId,
             body: Optional<String>.none
         )
+    }
+
+    /// Never fall back to a regular delete: it is not a durable denial of future writes.
+    /// The caller also binds the receipt's userId to its captured account/server journal.
+    @discardableResult
+    public func purgeOfflineDocument(
+        serverURL: String, accessToken: String, id: String, deviceId: String? = nil
+    ) async throws -> OfflineDocumentPurgeReceipt {
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.")
+        guard !id.isEmpty, id != ".", id != "..", id.utf8.count <= 256,
+              id.unicodeScalars.allSatisfy(allowed.contains) else { throw BackendError.invalidURL }
+        let receipt: OfflineDocumentPurgeReceipt = try await request(
+            serverURL: serverURL, path: "/api/v1/documents/\(id)/offline",
+            method: "DELETE", bearer: accessToken, deviceId: deviceId, body: Optional<String>.none
+        )
+        return try receipt.validated(for: id)
     }
 
     // MARK: - Focus Behavior Sync

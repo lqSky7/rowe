@@ -96,7 +96,7 @@ struct AllDocsView: View {
     }
 
     private var filteredDocuments: [RoweDocument] {
-        var list = store.visibleDocuments.filter {
+        var list = store.documentCards.filter {
             $0.isTrashed == isTrashMode && (isTrashMode || (!$0.isClassDocument && !$0.isSubdocument))
         }
         if let folderId {
@@ -803,7 +803,7 @@ struct AllDocsView: View {
                         .clipped()
                 } else if doc.style.backdropKind == .gradient && doc.style.backdropColorsHex.count >= 2 {
                     LinearGradient(
-                        colors: doc.style.backdropColorsHex.map(Color.init(hex:)),
+                        colors: doc.style.resolved(forDarkAppearance: colorScheme == .dark).backdropColorsHex.map(Color.init(hex:)),
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
@@ -812,11 +812,7 @@ struct AllDocsView: View {
 
                 VStack(alignment: .leading, spacing: 5) {
                     Text(doc.displayTitle)
-                        .font(.system(
-                            size: isGallery ? 13.5 : 12.5,
-                            weight: .bold,
-                            design: doc.style.fontFamily == .serif ? .serif : (doc.style.fontFamily == .mono ? .monospaced : .default)
-                        ))
+                        .font(CraftTheme.specimenFont(doc.style.fontFamily, size: isGallery ? 13.5 : 12.5, weight: .bold))
                         .foregroundStyle(palette.primaryInk)
                         .lineLimit(1)
                         .padding(.trailing, 22)
@@ -1039,8 +1035,9 @@ struct AllDocsView: View {
     }
 
     private func cardPalette(for doc: RoweDocument) -> CardColorPalette {
-        if let bgHex = doc.style.documentColorHex {
-            let primary = doc.style.textColorHex.map(Color.init(hex:)) ?? Color(hex: "#1F2225")
+        let swatch = doc.style.resolved(forDarkAppearance: colorScheme == .dark)
+        if let bgHex = swatch.documentColorHex {
+            let primary = swatch.safeTextColorHex.map(Color.init(hex:)) ?? Color(hex: "#1F2225")
             return CardColorPalette(
                 surface: Color(hex: bgHex),
                 primaryInk: primary,
@@ -1073,7 +1070,11 @@ struct AllDocsView: View {
         let targetIds: Set<String> = selectedDocIds.contains(doc.id) ? selectedDocIds : [doc.id]
         let isBatch = targetIds.count > 1
 
-        if isTrashMode {
+        if store.offlineLockStatus(for: doc.id) != nil {
+            Button("Open", systemImage: "doc") { store.navigate(to: .document(doc.id)) }
+            Button(store.unlockedDocumentIds.contains(doc.id) ? "Re-lock" : "Unlock", systemImage: "lock") { store.requestToggleLock(for: doc.id) }
+            RoweOfflineLockMenuItem(store: store, id: doc.id)
+        } else if isTrashMode {
             Button(isBatch ? "Restore \(targetIds.count) Documents" : "Restore Document") {
                 HapticsManager.shared.tap()
                 store.restoreDocuments(docIds: targetIds)
@@ -1105,6 +1106,7 @@ struct AllDocsView: View {
             }
 
             if !isBatch {
+                RoweOfflineLockMenuItem(store: store, id: doc.id)
                 Button(doc.isLocked ? "Unlock / Re-lock Note" : "Lock with PIN") {
                     HapticsManager.shared.tap()
                     store.requestToggleLock(for: doc.id)

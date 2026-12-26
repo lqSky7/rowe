@@ -385,9 +385,10 @@ struct PerformanceGateTests {
         let crazyOptics = try read("RoweIOS/DesignSystem/IOSCrazyBubbleOptics.swift")
         require(crazyOptics.contains("isEnabled: shaderActive") && crazyOptics.contains("if opacity <= 0.002"), "IOSCrazyBubbleOptics must gate idle Metal shaders and material fills")
 
+        let sharedWallpaper = try read("RoweShared/Artwork/RoweBundledWallpaper.swift")
         let macWallpaper = try read("RoweMacOS/DesignSystem/CraftCoverArtwork.swift")
         let iosWallpaper = try read("RoweIOS/DesignSystem/IOSGlassComponents.swift")
-        require(macWallpaper.contains("totalCostLimit") && iosWallpaper.contains("totalCostLimit"), "Wallpaper caches on both platforms must enforce totalCostLimit and downsampling")
+        require(sharedWallpaper.contains("totalCostLimit") && sharedWallpaper.contains("kCGImageSourceThumbnailMaxPixelSize") && macWallpaper.contains("RoweBundledWallpaper") && iosWallpaper.contains("RoweBundledWallpaper"), "Wallpaper caches on both platforms must enforce totalCostLimit and downsampling")
 
         let audioSvc = try read("RoweShared/Media/RoweAudioService.swift")
         require(audioSvc.contains("RoweAudioCardFlareBackdrop") && audioSvc.contains(".drawingGroup()"), "RoweAudioService must isolate flare blur from 8 Hz playback updates")

@@ -189,13 +189,16 @@ func (s *SQLiteStore) migrate() error {
 			return err
 		}
 	}
+	if err := s.migrateOfflineDocuments(); err != nil {
+		return err
+	}
 	_ = s.db.exec(`ALTER TABLE users ADD COLUMN avatar_base64 TEXT NOT NULL DEFAULT ''`)
 	_ = s.db.exec(`ALTER TABLE users ADD COLUMN avatar_mime TEXT NOT NULL DEFAULT ''`)
 	nowMs := time.Now().UTC().UnixMilli()
 	_ = s.db.exec(`DELETE FROM refresh_sessions WHERE expires_at < ?`, nowMs)
 	// Purge soft-deleted document tombstones older than 30 days and reclaim freed SQLite pages.
 	tombstoneCutoffMs := nowMs - 30*24*60*60*1000
-	_ = s.db.exec(`DELETE FROM documents WHERE deleted_at IS NOT NULL AND deleted_at < ?`, tombstoneCutoffMs)
+	_ = s.db.exec(`DELETE FROM documents WHERE offline_purged = 0 AND deleted_at IS NOT NULL AND deleted_at < ?`, tombstoneCutoffMs)
 	_ = s.db.exec(`PRAGMA incremental_vacuum(500);`)
 	return nil
 }
@@ -553,6 +556,9 @@ func (s *SQLiteStore) HasOtherDocumentsSince(_ context.Context, userID, excludeD
 
 func (s *SQLiteStore) UpsertDocument(_ context.Context, doc *model.SyncDocument) (*model.SyncDocument, error) {
 	// Strict zero-knowledge invariant: locked notes must NEVER store plaintext payload_json.
+	if doc.OfflinePurged {
+		return nil, ErrConflict
+	}
 	if doc.IsLocked {
 		doc.PayloadJSON = ""
 	}
@@ -578,9 +584,12 @@ func (s *SQLiteStore) UpsertDocument(_ context.Context, doc *model.SyncDocument)
 		var existingVer int64
 		hasExisting := false
 		if err := s.db.queryRowsLocked(
-			`SELECT version FROM documents WHERE user_id = ? AND id = ? LIMIT 1`,
+			`SELECT version, offline_purged FROM documents WHERE user_id = ? AND id = ? LIMIT 1`,
 			[]any{doc.UserID, doc.ID},
 			func(cols []any) error {
+				if asInt64(cols[1]) != 0 {
+					return ErrNotFound
+				}
 				existingVer = asInt64(cols[0])
 				hasExisting = true
 				return nil
@@ -626,7 +635,6 @@ func (s *SQLiteStore) UpsertDocument(_ context.Context, doc *model.SyncDocument)
 		if err := s.checkStorageLocked(doc.UserID); err != nil {
 			return err
 		}
-		s.txLastMs[doc.UserID] = commitMs
 		savedDoc = *doc
 		savedDoc.BaseVersion = 0
 		if hasExisting {
@@ -643,6 +651,7 @@ func (s *SQLiteStore) UpsertDocument(_ context.Context, doc *model.SyncDocument)
 		}
 		return nil
 	}, func() {
+		s.txLastMs[doc.UserID] = commitMs
 		s.recordUserCommitWatermark(doc.UserID, commitMs, []model.SyncDocument{savedDoc}, "", 0)
 	})
 	if err != nil {
@@ -706,6 +715,9 @@ func (s *SQLiteStore) UpsertDocumentsBatchWithOptions(_ context.Context, userID 
 
 		for i := range docs {
 			doc := docs[i]
+			if doc.OfflinePurged || (doc.UserID != "" && doc.UserID != userID) {
+				return ErrConflict
+			}
 			doc.UserID = userID
 			pushedIDs[doc.ID] = struct{}{}
 			if doc.IsLocked {
@@ -747,7 +759,7 @@ func (s *SQLiteStore) UpsertDocumentsBatchWithOptions(_ context.Context, userID 
 					        CASE WHEN p.id IS NOT NULL THEN p.payload_json ELSE d.payload_json END,
 					        CASE WHEN p.id IS NOT NULL THEN p.encrypted_payload ELSE d.encrypted_payload END,
 					        d.is_starred, d.is_trashed,
-					        d.version, d.updated_at, d.deleted_at
+					        d.version, d.updated_at, d.deleted_at, d.offline_purged
 					 FROM documents d
 					 LEFT JOIN document_payloads p ON p.user_id = d.user_id AND p.id = d.id
 					 WHERE d.user_id = ? AND d.id = ? LIMIT 1`,
@@ -762,6 +774,10 @@ func (s *SQLiteStore) UpsertDocumentsBatchWithOptions(_ context.Context, userID 
 				}
 			}
 
+			if existing != nil && existing.OfflinePurged {
+				res.Conflicts = append(res.Conflicts, *existing)
+				continue
+			}
 			identicalToExisting := false
 			if existing != nil {
 				existingHasDeleted := existing.DeletedAt != nil
@@ -890,7 +906,6 @@ func (s *SQLiteStore) UpsertDocumentsBatchWithOptions(_ context.Context, userID 
 			if err := s.recordBoardDayLocked(userID, time.Now()); err != nil {
 				return err
 			}
-			s.txLastMs[userID] = commitMs
 			res.ServerTimeMs = commitMs
 		} else if prevUserMaxMs > 0 {
 			res.ServerTimeMs = prevUserMaxMs
@@ -911,7 +926,7 @@ func (s *SQLiteStore) UpsertDocumentsBatchWithOptions(_ context.Context, userID 
 					        CASE WHEN p.id IS NOT NULL THEN p.payload_json ELSE d.payload_json END,
 					        CASE WHEN p.id IS NOT NULL THEN p.encrypted_payload ELSE d.encrypted_payload END,
 					        d.is_starred, d.is_trashed,
-					        d.version, d.updated_at, d.deleted_at
+					        d.version, d.updated_at, d.deleted_at, d.offline_purged
 					 FROM documents d
 					 LEFT JOIN document_payloads p ON p.user_id = d.user_id AND p.id = d.id
 					 WHERE d.user_id = ? AND d.updated_at > ?
@@ -945,6 +960,7 @@ func (s *SQLiteStore) UpsertDocumentsBatchWithOptions(_ context.Context, userID 
 		return nil
 	}, func() {
 		if wroteAny {
+			s.txLastMs[userID] = commitMs
 			s.recordUserCommitWatermark(userID, commitMs, writtenDocs, "", 0)
 		}
 	})
@@ -954,7 +970,7 @@ func (s *SQLiteStore) UpsertDocumentsBatchWithOptions(_ context.Context, userID 
 	return res, nil
 }
 
-func (s *SQLiteStore) GetDocument(_ context.Context, userID, docID string) (*model.SyncDocument, error) {
+func (s *SQLiteStore) GetSyncDocument(_ context.Context, userID, docID string) (*model.SyncDocument, error) {
 	s.wmMu.RLock()
 	if st, ok := s.watermarks[userID]; ok && st.fullDocsLoaded && st.docs != nil {
 		if d, exists := st.docs[docID]; exists {
@@ -973,7 +989,7 @@ func (s *SQLiteStore) GetDocument(_ context.Context, userID, docID string) (*mod
 		        CASE WHEN p.id IS NOT NULL THEN p.payload_json ELSE d.payload_json END,
 		        CASE WHEN p.id IS NOT NULL THEN p.encrypted_payload ELSE d.encrypted_payload END,
 		        d.is_starred, d.is_trashed,
-		        d.version, d.updated_at, d.deleted_at
+		        d.version, d.updated_at, d.deleted_at, d.offline_purged
 		 FROM documents d
 		 LEFT JOIN document_payloads p ON p.user_id = d.user_id AND p.id = d.id
 		 WHERE d.user_id = ? AND d.id = ? LIMIT 1`,
@@ -995,7 +1011,14 @@ func (s *SQLiteStore) GetDocument(_ context.Context, userID, docID string) (*mod
 
 func (s *SQLiteStore) ListDocumentsSince(_ context.Context, userID string, since time.Time) ([]model.SyncDocument, error) {
 	docs, _, _, err := s.ListDocumentsSinceSnapshot(context.Background(), userID, since.UTC().UnixMilli())
-	return docs, err
+	// Only sync-specific entry points expose deletion fences.
+	out := docs[:0]
+	for _, d := range docs {
+		if !d.OfflinePurged {
+			out = append(out, d)
+		}
+	}
+	return out, err
 }
 
 // ListDocumentsSinceSnapshot returns all documents updated strictly after sinceMs along with an exact
@@ -1052,7 +1075,7 @@ func (s *SQLiteStore) ListDocumentsSinceSnapshot(_ context.Context, userID strin
 		        CASE WHEN p.id IS NOT NULL THEN p.payload_json ELSE d.payload_json END,
 		        CASE WHEN p.id IS NOT NULL THEN p.encrypted_payload ELSE d.encrypted_payload END,
 		        d.is_starred, d.is_trashed,
-		        d.version, d.updated_at, d.deleted_at
+		        d.version, d.updated_at, d.deleted_at, d.offline_purged
 		 FROM documents d
 		 LEFT JOIN document_payloads p ON p.user_id = d.user_id AND p.id = d.id
 		 WHERE d.user_id = ? AND d.updated_at > ?
@@ -1089,14 +1112,17 @@ func (s *SQLiteStore) ListDocumentsSinceSnapshot(_ context.Context, userID strin
 			s.wmMu.Lock()
 			st, ok := s.watermarks[userID]
 			if !ok {
-				st = &userWatermarkState{seq: 1}
+				st = &userWatermarkState{}
 				s.watermarks[userID] = st
 			}
 			// Only install if no concurrent commit mutated this user while our SQLite scan ran.
-			if !st.fullDocsLoaded && (st.seq == seqBefore || (seqBefore == 0 && st.seq <= 1)) && s.totalCacheBytes+needed <= maxGlobalDocCacheBytes {
+			if !st.fullDocsLoaded && st.seq == seqBefore && s.totalCacheBytes+needed <= maxGlobalDocCacheBytes {
 				m := make(map[string]model.SyncDocument, len(docs))
 				for i := range docs {
 					m[docs[i].ID] = docs[i]
+				}
+				if st.seq == 0 {
+					st.seq = 1
 				}
 				st.docs = m
 				st.docsBytes = needed
@@ -1131,6 +1157,14 @@ func (s *SQLiteStore) ListDocumentsSinceSnapshot(_ context.Context, userID strin
 func (s *SQLiteStore) DeleteDocument(_ context.Context, userID, docID string) error {
 	var commitMs int64
 	err := s.db.withTxAfterCommit(func() error {
+		// A late ordinary delete must neither alter the permanent marker nor
+		// publish a fictitious version/timestamp into the write-through cache.
+		if err := s.db.queryRowsLocked(
+			"SELECT 1 FROM documents WHERE user_id=? AND id=? AND offline_purged=1",
+			[]any{userID, docID}, func([]any) error { return ErrNotFound },
+		); err != nil {
+			return err
+		}
 		_, nextMs, err := s.nextCommitTimestampLocked(userID)
 		if err != nil {
 			return err
@@ -1149,9 +1183,9 @@ func (s *SQLiteStore) DeleteDocument(_ context.Context, userID, docID string) er
 		); err != nil {
 			return err
 		}
-		s.txLastMs[userID] = commitMs
 		return nil
 	}, func() {
+		s.txLastMs[userID] = commitMs
 		s.recordUserCommitWatermark(userID, commitMs, nil, docID, commitMs)
 	})
 	if err != nil {
@@ -1181,6 +1215,7 @@ func scanDocument(cols []any) model.SyncDocument {
 		Version:          asInt64(cols[10]),
 		UpdatedAt:        time.UnixMilli(asInt64(cols[11])).UTC(),
 	}
+	doc.OfflinePurged = asInt64(cols[13]) != 0
 	if cols[12] != nil {
 		t := time.UnixMilli(asInt64(cols[12])).UTC()
 		doc.DeletedAt = &t

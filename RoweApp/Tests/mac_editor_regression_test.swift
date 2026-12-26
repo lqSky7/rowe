@@ -115,6 +115,30 @@ private func findScrollViews(in view: NSView) -> [NSScrollView] {
 struct MacEditorRegressionTest {
     @MainActor
     static func main() {
+        // Sample the same SwiftUI model the panels animate with, not a hand-rolled
+        // approximation. Rest-to-rest curves must stay in bounds in both directions.
+        for duration in [0.22, 0.28, 0.34, 0.40, 0.42] {
+            let curve = Spring.rowePanel(duration: duration)
+            precondition(curve.dampingRatio > 1)
+            for target in [-240.0, 240.0] {
+                var previous = 0.0
+                for frame in 0...240 {
+                    let value = curve.value(target: target, time: Double(frame) / 120) / target
+                    precondition(value.isFinite && value >= previous - 1e-8 && value <= 1.000001)
+                    previous = value
+                }
+                precondition(abs(1 - previous) < 0.001)
+            }
+        }
+        let oldWidthSpring = Spring(response: 0.38, dampingRatio: 0.80)
+        let newWidthSpring = Spring.rowePanel(duration: 0.34)
+        func peak(_ spring: Spring) -> Double {
+            (0...240).map { spring.value(target: 240.0, time: Double($0) / 120) }.max() ?? 0
+        }
+        print(String(format: "Wide Page model, 240 pt from rest: old peak %.3f pt, new peak %.3f pt",
+                     peak(oldWidthSpring), peak(newWidthSpring)))
+        print("PASS: native panel springs approach both endpoints monotonically from rest")
+
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
 

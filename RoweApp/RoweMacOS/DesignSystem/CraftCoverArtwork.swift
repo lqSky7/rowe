@@ -3,85 +3,14 @@ import ImageIO
 import SwiftUI
 import RoweCore
 
-/// Bounded, downsampled, off-main-thread cache for bundled JPEG wallpapers so cards & editors
-/// scroll at 120Hz without main-thread decode stalls or unbounded RAM growth.
-private final class RoweWallpaperCache: @unchecked Sendable {
-    static let shared = RoweWallpaperCache()
-
-    private let cache: NSCache<NSString, CGImage> = {
-        let c = NSCache<NSString, CGImage>()
-        c.countLimit = 24
-        c.totalCostLimit = 48 * 1024 * 1024
-        return c
-    }()
-
-    private let urlLock = NSLock()
-    private var urlCache: [String: URL?] = [:]
-
-    func url(named name: String) -> URL? {
-        urlLock.lock()
-        defer { urlLock.unlock() }
-        if let hit = urlCache[name] { return hit }
-        let found = Bundle.main.url(forResource: name, withExtension: "jpg", subdirectory: "Wallpapers")
-        urlCache[name] = found
-        return found
-    }
-
-    func cachedImage(named name: String) -> CGImage? {
-        cache.object(forKey: name as NSString)
-    }
-
-    func decodeIfNeeded(named name: String, maxPixel: Int = 1440) async -> CGImage? {
-        if let hit = cachedImage(named: name) { return hit }
-        guard let url = url(named: name) else { return nil }
-        let decoded = await Task.detached(priority: .userInitiated) { () -> CGImage? in
-            guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else {
-                return nil
-            }
-            let opts: [CFString: Any] = [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceShouldCacheImmediately: true,
-                kCGImageSourceThumbnailMaxPixelSize: maxPixel
-            ]
-            return CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary)
-        }.value
-        if let decoded {
-            cache.setObject(decoded, forKey: name as NSString, cost: max(1024, decoded.bytesPerRow * decoded.height))
-        }
-        return decoded
-    }
-}
-
 /// Resolution-independent Craft-style editorial cover & backdrop artworks + bundled photography wallpapers.
 /// Supports document backdrops, Style Gallery cards, and AllDocs Gallery/Grid cover banners.
 struct CraftCoverArtwork: View {
     let artworkName: String
-    @State private var loadedCG: CGImage?
+    var fullSize = false
 
     var body: some View {
-        let hasBundledWallpaper = RoweWallpaperCache.shared.url(named: artworkName) != nil
-        if hasBundledWallpaper {
-            let resolved = loadedCG ?? RoweWallpaperCache.shared.cachedImage(named: artworkName)
-            GeometryReader { geo in
-                if let cg = resolved {
-                    Image(decorative: cg, scale: 1.0, orientation: .up)
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                        .frame(width: geo.size.width, height: geo.size.height)
-                        .clipped()
-                } else {
-                    Color.primary.opacity(0.05)
-                }
-            }
-            .task(id: artworkName) {
-                if let cached = RoweWallpaperCache.shared.cachedImage(named: artworkName) {
-                    loadedCG = cached
-                } else {
-                    loadedCG = await RoweWallpaperCache.shared.decodeIfNeeded(named: artworkName)
-                }
-            }
-        } else {
+        RoweBundledWallpaper(name: artworkName, fullSize: fullSize) {
             switch artworkName {
             case "ivory_folds":
                 ivoryFoldsCanvas

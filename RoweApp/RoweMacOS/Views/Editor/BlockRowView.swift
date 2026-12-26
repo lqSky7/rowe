@@ -20,7 +20,6 @@ struct BlockRowView: View, Equatable {
     let isBlockSelectionMode: Bool
     let isActiveBlock: Bool
     let targetedCaretRequest: BlockCaretRequest?
-    let evaluatedTableCells: [[EvaluatedTableCell]]?
     let completedTaskStyle: CompletedTaskStyle
     let largeDocumentImages: Bool
     let prefersDarkCheckmark: Bool
@@ -38,7 +37,6 @@ struct BlockRowView: View, Equatable {
         lhs.isBlockSelectionMode == rhs.isBlockSelectionMode &&
         lhs.isActiveBlock == rhs.isActiveBlock &&
         lhs.targetedCaretRequest?.id == rhs.targetedCaretRequest?.id &&
-        lhs.evaluatedTableCells == rhs.evaluatedTableCells &&
         lhs.completedTaskStyle == rhs.completedTaskStyle &&
         lhs.largeDocumentImages == rhs.largeDocumentImages &&
         lhs.prefersDarkCheckmark == rhs.prefersDarkCheckmark &&
@@ -123,7 +121,6 @@ struct BlockRowView: View, Equatable {
                             isBlockSelectionMode: isBlockSelectionMode,
                             isActiveBlock: false,
                             targetedCaretRequest: nil,
-                            evaluatedTableCells: nil,
                             completedTaskStyle: completedTaskStyle,
                             largeDocumentImages: largeDocumentImages,
                             prefersDarkCheckmark: prefersDarkCheckmark,
@@ -1011,7 +1008,15 @@ struct BlockRowView: View, Equatable {
     @ViewBuilder
     private var tableBlockView: some View {
         if let table = block.tableData {
-            let evaluated = evaluatedTableCells
+            RoweEvaluatedTable(table: table) { evaluated in
+                renderedTable(evaluated: evaluated)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func renderedTable(evaluated: [[EvaluatedTableCell]]?) -> some View {
+        if let table = block.tableData {
             let rowCount = table.cells.count
             let colCount = table.cells.first?.count ?? 1
             let colWidths = computedTableColumnWidths(table: table, evaluated: evaluated)

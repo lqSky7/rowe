@@ -125,14 +125,7 @@ struct FocusPatternsSettingsView: View {
 
                     Toggle("", isOn: Binding(
                         get: { store.focusBehavior.isEnabled },
-                        set: { enabled in
-                            store.toggleFocusEnabled(enabled)
-                            if enabled {
-                                tracker.start(with: store)
-                            } else {
-                                tracker.stop()
-                            }
-                        }
+                        set: { store.toggleFocusEnabled($0) }
                     ))
                     .labelsHidden()
                     .toggleStyle(.switch)

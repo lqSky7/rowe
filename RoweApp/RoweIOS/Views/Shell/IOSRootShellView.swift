@@ -368,6 +368,15 @@ struct IOSRootShellView: View {
                     .presentationDetents([.large])
                     .presentationCornerRadius(28)
             }
+            .sheet(item: $store.offlineLockRequest) { req in
+                RoweOfflineLockSheet(store: store, request: req) { id in
+                    homePath.removeAll { $0.documentIdentity == id }
+                    classesPath.removeAll { $0.documentIdentity == id }
+                    calendarPath.removeAll { $0.documentIdentity == id }
+                    eventsPath.removeAll { $0.documentIdentity == id }
+                    pinboardPath.removeAll { $0.documentIdentity == id }
+                }
+            }
             .sheet(item: $store.pinPromptRequest) { req in
                 IOSPinLockSheet(store: store, request: req) {
                     store.pinPromptRequest = nil
@@ -1317,7 +1326,7 @@ private struct IOSRouteDestinationView: View {
                 if let doc = store.document(for: docId) {
                     IOSDocumentEditorView(
                         store: store,
-                        document: doc,
+                        document: store.editorPresentation(for: doc),
                         ownsNativeZoom: route.documentSourceID != nil && !doc.isLocked,
                         onOpenDocument: { targetId in
                             store.navigate(to: .document(targetId))
@@ -1818,7 +1827,7 @@ private struct IOSSharedPlaceholderView: View {
 
     var body: some View {
         List {
-            if store.sharedDocuments.isEmpty {
+            if store.sharedDocumentPreviews.isEmpty {
                 RoweIsometricEmptyStateView(
                     kind: .sharedSpace,
                     title: "Nothing shared yet.",
@@ -1833,7 +1842,7 @@ private struct IOSSharedPlaceholderView: View {
                 .padding(.vertical, 24)
                 .listRowBackground(Color.clear)
             } else {
-                ForEach(store.sharedDocuments) { item in
+                ForEach(store.sharedDocumentPreviews) { item in
                     VStack(alignment: .leading, spacing: 4) {
                         Text(item.title).font(.headline)
                         Text("Shared by \(item.sharedByName)").font(.caption).foregroundStyle(.secondary)

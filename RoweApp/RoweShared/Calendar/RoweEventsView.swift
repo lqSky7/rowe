@@ -26,6 +26,7 @@ struct RoweEventsView: View {
     @Environment(\.openURL) private var openURL
 
     private var calm: Bool { reduced || store.settings.reduceAnimations }
+    private var pageSettle: Animation? { calm ? nil : .spring(.rowePanel(duration: 0.42)) }
     private var spring: Animation? { calm ? nil : .spring(response: 0.48, dampingFraction: 0.83) }
     private var cal: Calendar { .autoupdatingCurrent }
     private var month: Int { cal.component(.month, from: date) - 1 }
@@ -87,7 +88,7 @@ struct RoweEventsView: View {
     }
 
     private func show(_ next: CalendarLens) {
-        withAnimation(spring) {
+        withAnimation(pageSettle) {
             expanded = nil
             lens = next
         }
@@ -97,7 +98,7 @@ struct RoweEventsView: View {
         guard amount != 0 else { return }
         let component: Calendar.Component = lens == .day ? .day : .month
         guard let target = cal.date(byAdding: component, value: amount, to: date) else { return }
-        withAnimation(spring) {
+        withAnimation(lens == .wheel ? spring : pageSettle) {
             expanded = nil
             date = target
             if component == .month { turns += amount }
@@ -120,7 +121,7 @@ struct RoweEventsView: View {
                 Button { move(1) } label: { icon("chevron.right") }.accessibilityLabel("Next")
                 Spacer()
                 Button {
-                    withAnimation(spring) {
+                    withAnimation(pageSettle) {
                         date = cal.startOfDay(for: .now)
                         expanded = nil
                         lens = .day
@@ -419,7 +420,7 @@ struct RoweEventsView: View {
         let list = items(day)
         let today = cal.isDateInToday(day)
         return Button {
-            withAnimation(spring) {
+            withAnimation(pageSettle) {
                 date = day
                 lens = overview ? .month : .day
             }

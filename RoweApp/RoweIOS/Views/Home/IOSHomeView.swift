@@ -56,7 +56,7 @@ struct IOSHomeView: View {
     }
 
     var body: some View {
-        let visible = store.visibleDocuments
+        let visible = store.documentCards
         let trashedIds = Set(visible.lazy.filter(\.isTrashed).map(\.id))
         let summary: (unfiltered: [RoweDocument], trashed: [RoweDocument], folderDocCounts: [String: Int]) = {
             var unfiltered: [RoweDocument] = []
@@ -630,7 +630,7 @@ struct IOSHomeView: View {
                         }
                         .matchedTransitionSource(id: "row-connections", in: zoomNamespace)
                         Divider().opacity(0.25).padding(.leading, 50)
-                        homeRow(icon: "person.2.wave.2", title: "Shared with Me", count: store.sharedDocuments.count) {
+                        homeRow(icon: "person.2.wave.2", title: "Shared with Me", count: store.sharedDocumentPreviews.count) {
                             onOpenShared()
                         }
                         .matchedTransitionSource(id: "row-shared", in: zoomNamespace)
@@ -739,6 +739,11 @@ struct IOSHomeView: View {
 
     @ViewBuilder
     private func documentContextMenu(_ doc: RoweDocument) -> some View {
+        if store.offlineLockStatus(for: doc.id) != nil {
+            Button("Open", systemImage: "doc") { onOpenDoc(doc.id) }
+            Button(store.unlockedDocumentIds.contains(doc.id) ? "Re-lock" : "Unlock", systemImage: "lock") { store.requestToggleLock(for: doc.id) }
+            RoweOfflineLockMenuItem(store: store, id: doc.id)
+        } else {
         Section {
             Button("Open", systemImage: "arrow.right.circle.fill") {
                 IOSHaptics.shared.tap()
@@ -754,6 +759,7 @@ struct IOSHomeView: View {
                     store.toggleStarDocument(docId: doc.id)
                 }
             }
+            RoweOfflineLockMenuItem(store: store, id: doc.id)
             Button(doc.isLocked ? "Unlock / Re-lock" : "Lock with PIN", systemImage: doc.isLocked ? "lock.open" : "lock") {
                 IOSHaptics.shared.tap()
                 store.requestToggleLock(for: doc.id)
@@ -792,6 +798,7 @@ struct IOSHomeView: View {
                     store.moveDocumentToTrash(docId: doc.id)
                 }
             }
+        }
         }
     }
 
@@ -911,12 +918,12 @@ struct IOSHomeRecentCard: View, Equatable {
     }
 
     private var surfaceColor: Color {
-        if let hex = doc.style.documentColorHex { return Color(hex: hex) }
+        if let hex = doc.style.resolved(forDarkAppearance: colorScheme == .dark).documentColorHex { return Color(hex: hex) }
         return colorScheme == .dark ? Color(hex: "#1E1F24") : .white
     }
 
     private var inkColor: Color {
-        if let hex = doc.style.textColorHex { return Color(hex: hex) }
+        if let hex = doc.style.resolved(forDarkAppearance: colorScheme == .dark).safeTextColorHex { return Color(hex: hex) }
         return colorScheme == .dark ? Color(hex: "#F2F3F5") : Color(hex: "#1C1E22")
     }
 
@@ -936,7 +943,7 @@ struct IOSHomeRecentCard: View, Equatable {
                                 .foregroundStyle(.yellow)
                         }
                         Text(doc.displayTitle)
-                            .font(.system(size: 14.5, weight: .bold))
+                            .font(IOSTheme.specimenFont(doc.style.fontFamily, size: 14.5, weight: .bold))
                             .foregroundStyle(inkColor)
                             .lineLimit(2)
                     }

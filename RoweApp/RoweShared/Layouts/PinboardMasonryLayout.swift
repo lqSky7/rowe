@@ -137,24 +137,26 @@ public final class PinDecodedImageCache: @unchecked Sendable {
         cache.setObject(CGImageBox(cgImage), forKey: key, cost: max(1024, cost))
     }
 
-    private func removeInFlight(key: String) {
+    private var privacyGeneration: UInt64 = 0
+
+    /// Conversion is uncommon. Purge both warmed images and pre-conversion work without
+    /// retaining a document-to-image registry for every normal pin.
+    public func invalidateForDocumentPrivacy() {
         inFlightLock.withLock {
-            _ = inFlightTasks.removeValue(forKey: key)
+            privacyGeneration &+= 1
+            inFlightTasks.values.forEach { $0.cancel() }
+            inFlightTasks.removeAll()
+            cache.removeAllObjects()
         }
     }
 
-    public func decodeIfNeeded(id: String, base64: String, maxPixel: Int = 960) async -> CGImage? {
-        if let hit = cachedCGImage(id: id, maxPixel: maxPixel) {
-            return hit
-        }
-        let key = "\(id)-\(maxPixel)"
-        let task: Task<CGImage?, Never> = {
-            inFlightLock.lock()
-            defer { inFlightLock.unlock() }
-            if let existing = inFlightTasks[key] {
-                return existing
-            }
-            let created = Task.detached(priority: .userInitiated) {
+    public static func decodePrivateThumbnail(base64: String, maxPixel: Int) async -> CGImage? {
+        await Task.detached(priority: .userInitiated) {
+            decodeThumbnail(base64: base64, maxPixel: maxPixel)
+        }.value
+    }
+
+    private static func decodeThumbnail(base64: String, maxPixel: Int) -> CGImage? {
                 guard let data = Data(base64Encoded: base64) else { return nil as CGImage? }
                 let srcOpts: [CFString: Any] = [kCGImageSourceShouldCache: false]
                 guard let src = CGImageSourceCreateWithData(data as CFData, srcOpts as CFDictionary) else { return nil }
@@ -165,18 +167,34 @@ public final class PinDecodedImageCache: @unchecked Sendable {
                     kCGImageSourceThumbnailMaxPixelSize: max(128, maxPixel)
                 ]
                 return CGImageSourceCreateThumbnailAtIndex(src, 0, thumbOpts as CFDictionary)
+
+    }
+
+    public func decodeIfNeeded(id: String, base64: String, maxPixel: Int = 960) async -> CGImage? {
+        if let hit = cachedCGImage(id: id, maxPixel: maxPixel) {
+            return hit
+        }
+        let key = "\(id)-\(maxPixel)"
+        let (task, generation): (Task<CGImage?, Never>, UInt64) = {
+            inFlightLock.lock()
+            defer { inFlightLock.unlock() }
+            if let existing = inFlightTasks[key] {
+                return (existing, privacyGeneration)
+            }
+            let created = Task.detached(priority: .userInitiated) {
+                Self.decodeThumbnail(base64: base64, maxPixel: maxPixel)
             }
             inFlightTasks[key] = created
-            return created
+            return (created, privacyGeneration)
         }()
 
         let decoded = await task.value
-        removeInFlight(key: key)
-
-        if let decoded {
-            store(decoded, id: id, maxPixel: maxPixel)
+        return inFlightLock.withLock {
+            guard generation == privacyGeneration else { return nil }
+            inFlightTasks.removeValue(forKey: key)
+            if let decoded { store(decoded, id: id, maxPixel: maxPixel) }
+            return decoded
         }
-        return decoded
     }
 }
 

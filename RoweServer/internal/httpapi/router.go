@@ -105,6 +105,7 @@ func NewRouter(st store.Store, cfg config.Config) http.Handler {
 	mux.Handle("GET /api/v1/focus/state", requireAuth(http.HandlerFunc(syncH.GetFocusState)))
 	mux.Handle("PUT /api/v1/focus/state", requireAuth(http.HandlerFunc(syncH.PutFocusState)))
 	mux.Handle("GET /api/v1/documents/{id}", requireAuth(http.HandlerFunc(syncH.GetDocument)))
+	mux.Handle("DELETE /api/v1/documents/{id}/offline", requireAuth(http.HandlerFunc(syncH.PurgeOfflineDocument)))
 	mux.Handle("DELETE /api/v1/documents/{id}", requireAuth(http.HandlerFunc(syncH.DeleteDocument)))
 
 	// Folders Sync & Server-Backed Connections Management (macOS & iOS)

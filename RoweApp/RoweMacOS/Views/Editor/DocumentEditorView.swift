@@ -54,20 +54,22 @@ struct DocumentEditorView: View {
         macMotionReduced
     }
 
+    private var displayStyle: DocumentStyle { document.style.resolved(forDarkAppearance: appColorScheme == .dark) }
+
     private var paperColorScheme: ColorScheme {
-        guard let isLight = document.style.explicitPaperIsLight else { return appColorScheme }
+        guard let isLight = displayStyle.explicitPaperIsLight else { return appColorScheme }
         return isLight ? .light : .dark
     }
 
     private var pageBackgroundColor: Color {
-        if let hex = document.style.documentColorHex {
+        if let hex = displayStyle.documentColorHex {
             return Color(hex: hex)
         }
         return Color(nsColor: .textBackgroundColor)
     }
 
     private var pageTextColor: Color {
-        if let hex = document.style.safeTextColorHex {
+        if let hex = displayStyle.safeTextColorHex {
             return Color(hex: hex)
         }
         return .primary
@@ -112,6 +114,7 @@ struct DocumentEditorView: View {
                             .padding(.top, Self.chromeHeight)
                             .transition(.opacity.combined(with: .scale(scale: 0.97)))
                     } else {
+                        let rowStyle = displayStyle
                         let blocks = visibleBlocks
                         let listNumbers = computeAllListIndices(in: blocks)
                         let segments = EditorChunk.splitIntoPageSegments(blocks)
@@ -166,7 +169,9 @@ struct DocumentEditorView: View {
                             h.combine(document.style.backdropKind)
                             h.combine(document.style.coverImageName)
                             h.combine(document.style.customBackdropBase64 != nil)
-                            h.combine(document.style.documentColorHex)
+                            h.combine(rowStyle.documentColorHex)
+                            h.combine(rowStyle.textColorHex)
+                            h.combine(rowStyle.separatorStyle)
                             h.combine(document.style.paperPattern)
                             h.combine(paperColorScheme == .dark)
                             h.combine(largeImages)
@@ -289,14 +294,13 @@ struct DocumentEditorView: View {
                                                     BlockRowView(
                                                         store: store,
                                                         documentId: document.id,
-                                                        documentStyle: document.style,
+                                                        documentStyle: rowStyle,
                                                         block: block,
                                                         listNumberIndex: listNumbers[block.id] ?? 1,
                                                         isBlockSelected: selectedIds.contains(block.id),
                                                         isBlockSelectionMode: !selectedIds.isEmpty,
                                                         isActiveBlock: activeId == block.id,
                                                         targetedCaretRequest: (caretReq?.blockId == block.id) ? caretReq : nil,
-                                                        evaluatedTableCells: block.kind == .table ? store.evaluatedTables[block.id] : nil,
                                                         completedTaskStyle: taskStyle,
                                                         largeDocumentImages: largeImages,
                                                         prefersDarkCheckmark: prefersDarkCheck,
@@ -381,7 +385,7 @@ struct DocumentEditorView: View {
                         .transition(.opacity.combined(with: .scale(scale: 0.985)))
                     }
                 }
-                .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: store.isDocumentUnlocked(document.id))
+                .animation(nil, value: store.isDocumentUnlocked(document.id))
 
                 if !document.isLocked || store.isDocumentUnlocked(document.id) {
                     VStack {
@@ -391,7 +395,7 @@ struct DocumentEditorView: View {
                 }
 
                 // Cursor-anchored, keyboard-navigable Liquid Glass Slash Menu
-                if isSlashMenuOpen {
+                if isSlashMenuOpen && store.isDocumentUnlocked(document.id) {
                     GeometryReader { editorGeo in
                         ZStack(alignment: .topLeading) {
                             Color.clear
@@ -415,15 +419,15 @@ struct DocumentEditorView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background {
-                documentBackdrop
+                if store.isDocumentUnlocked(document.id) { documentBackdrop
                     .clipped()
-                    .allowsHitTesting(false)
+                    .allowsHitTesting(false) } else { Color(nsColor: .textBackgroundColor) }
             }
             .clipped()
             .contentShape(Rectangle())
 
             // Overlay right inspector so opening/closing never resizes or re-lays out large docs
-            if store.isRightInspectorVisible {
+            if store.isRightInspectorVisible && store.isDocumentUnlocked(document.id) {
                 HStack(spacing: 0) {
                     Divider().opacity(0.35)
                     RightInspectorView(
@@ -464,6 +468,14 @@ struct DocumentEditorView: View {
             decodeCustomBackdropIfNeeded()
             installBlockSelectionKeyMonitor()
         }
+        .onChange(of: store.isDocumentUnlocked(document.id)) { _, open in
+            if !open {
+                isSharePopoverOpen = false
+                isSlashMenuOpen = false
+                store.isStyleGalleryPresented = false
+            }
+            decodeCustomBackdropIfNeeded()
+        }
         .onChange(of: document.style.customBackdropBase64) { _, _ in
             decodeCustomBackdropIfNeeded()
         }
@@ -471,19 +483,25 @@ struct DocumentEditorView: View {
     }
 
     private func decodeCustomBackdropIfNeeded() {
-        guard let b64 = document.style.customBackdropBase64, !b64.isEmpty else {
+        guard store.isDocumentUnlocked(document.id), let b64 = document.style.customBackdropBase64, !b64.isEmpty else {
             cachedCustomBackdropImage = nil
             return
         }
         let cacheId = "mac-doc-backdrop-\(document.id)-\(RoweImageDimensionProbe.fastBase64CacheId(b64))"
-        if let cached = PinDecodedImageCache.shared.cachedCGImage(id: cacheId, maxPixel: 1800) {
+        let allowsSharedCache = store.documentAllowsPreview(document.id)
+        if allowsSharedCache, let cached = PinDecodedImageCache.shared.cachedCGImage(id: cacheId, maxPixel: 1800) {
             cachedCustomBackdropImage = NSImage(cgImage: cached, size: NSSize(width: cached.width, height: cached.height))
             return
         }
         Task {
-            let cg = await PinDecodedImageCache.shared.decodeIfNeeded(id: cacheId, base64: b64, maxPixel: 1800)
+            let cg: CGImage?
+            if allowsSharedCache {
+                cg = await PinDecodedImageCache.shared.decodeIfNeeded(id: cacheId, base64: b64, maxPixel: 1800)
+            } else {
+                cg = await PinDecodedImageCache.decodePrivateThumbnail(base64: b64, maxPixel: 1800)
+            }
             await MainActor.run {
-                guard document.style.customBackdropBase64 == b64 else { return }
+                guard store.isDocumentUnlocked(document.id), store.document(for: document.id)?.style.customBackdropBase64 == b64 else { return }
                 cachedCustomBackdropImage = cg.map { NSImage(cgImage: $0, size: NSSize(width: $0.width, height: $0.height)) }
             }
         }
@@ -495,7 +513,7 @@ struct DocumentEditorView: View {
         removeBlockSelectionKeyMonitor()
         blockKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             guard !isSlashMenuOpen, !store.isQuickOpenPresented, store.activeTaskEditor == nil,
-                  store.pinPromptRequest == nil, !store.isLoginSheetPresented else {
+                  store.offlineLockRequest == nil, store.isDocumentUnlocked(document.id), store.pinPromptRequest == nil, !store.isLoginSheetPresented else {
                 return event
             }
             if isTitleFocused && event.keyCode == 125 && event.modifierFlags.intersection([.command, .option, .control]).isEmpty {
@@ -706,7 +724,7 @@ struct DocumentEditorView: View {
                 }
             }
 
-            let ancestors = store.ancestorChain(for: document.id)
+            let ancestors = store.ancestorChain(for: document.id).map(store.cardPresentation(for:))
             if ancestors.count > 1 {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 4) {
@@ -748,6 +766,7 @@ struct DocumentEditorView: View {
 
             lockToggleButton
 
+            if store.documentAllowsPreview(document.id) {
             Button {
                 HapticsManager.shared.tap()
                 isSharePopoverOpen.toggle()
@@ -766,6 +785,7 @@ struct DocumentEditorView: View {
             .roweGlassCapsule(interactive: true)
             .popover(isPresented: $isSharePopoverOpen, arrowEdge: .bottom) {
                 SharePopoverView(store: store, document: document)
+            }
             }
 
             HStack(spacing: 3) {
@@ -836,7 +856,7 @@ struct DocumentEditorView: View {
             Spacer(minLength: 40)
             RoweIsometricEmptyStateView(
                 kind: .vaultLock,
-                title: document.displayTitle,
+                title: "Locked Document",
                 subtitleHeadline: "Locked with zero-knowledge PIN.",
                 message: "End-to-end encrypted on your device. Enter your PIN to unlock.",
                 actionTitle: "Enter PIN to Unlock",
@@ -864,7 +884,7 @@ struct DocumentEditorView: View {
                 .resizable()
                 .aspectRatio(contentMode: .fill)
         } else if let cover = document.style.coverImageName {
-            CraftCoverArtwork(artworkName: cover)
+            CraftCoverArtwork(artworkName: cover, fullSize: true)
         } else {
             switch document.style.backdropKind {
             case .none:
@@ -873,12 +893,12 @@ struct DocumentEditorView: View {
                     RowePaperPatternOverlay(pattern: document.style.paperPattern, inkColor: pageTextColor)
                 }
             case .solid:
-                Color(hex: document.style.backdropColorsHex.first ?? "#F5F5F7")
+                Color(hex: displayStyle.backdropColorsHex.first ?? "#F5F5F7")
             case .gradient, .sketch:
                 LinearGradient(
-                    colors: document.style.backdropColorsHex.isEmpty
+                    colors: displayStyle.backdropColorsHex.isEmpty
                         ? [Color(hex: "#FAF6EA"), Color(hex: "#ECE6D4")]
-                        : document.style.backdropColorsHex.map(Color.init(hex:)),
+                        : displayStyle.backdropColorsHex.map(Color.init(hex:)),
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )

@@ -8,6 +8,14 @@ import UIKit
 
 // MARK: - RoweMicroKit Motion & Tactile Feedback
 
+extension Spring {
+    /// Reading surfaces should settle into their bounds rather than pass them and return.
+    /// Opt in per surface; finger-tracked gestures, connected heroes and glyphs keep their own springs.
+    static func rowePanel(duration: TimeInterval) -> Spring {
+        Spring(duration: duration, bounce: -0.12)
+    }
+}
+
 /// Shared playful, elastic motion presets across macOS and iOS.
 /// Respects `reduceMotion` cleanly whenever enabled.
 public enum RoweMotion {

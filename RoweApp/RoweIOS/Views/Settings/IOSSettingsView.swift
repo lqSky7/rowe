@@ -103,7 +103,7 @@ struct IOSSettingsView: View {
                             .font(.system(size: 12.5, weight: .medium))
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
-                        Text("Local-first notes with end-to-end encrypted vault.")
+                        Text("PIN-locked notes sync encrypted. Choose Keep Offline & Lock in a document’s menu to remove its cloud copy and keep it only here.")
                             .font(.system(size: 12))
                             .foregroundStyle(.tertiary)
                     }

@@ -50,15 +50,20 @@ enum IOSTheme {
             }
         }()
 
+        return specimenFont(family, size: size, weight: weight)
+    }
+
+    static func specimenFont(_ family: FontFamily, size: CGFloat, weight: Font.Weight = .regular) -> Font {
         switch family {
-        case .system: return .system(size: size, weight: weight, design: .default)
+        case .system: return .system(size: size, weight: weight)
         case .serif: return .system(size: size, weight: weight, design: .serif)
         case .mono: return .system(size: size, weight: weight, design: .monospaced)
         case .rounded: return .system(size: size, weight: weight, design: .rounded)
-        case .baskerville: return .custom(weight == .bold || weight == .semibold ? "Baskerville-SemiBold" : "Baskerville", size: size)
-        case .georgia: return .custom(weight == .bold || weight == .semibold ? "Georgia-Bold" : "Georgia", size: size)
-        case .avenir: return .custom(weight == .bold || weight == .semibold ? "AvenirNext-DemiBold" : "AvenirNext-Regular", size: size)
-        case .palatino: return .custom(weight == .bold || weight == .semibold ? "Palatino-Bold" : "Palatino-Roman", size: size)
+        default:
+            guard let face = family.postScriptName(bold: weight == .bold || weight == .semibold) else {
+                return .system(size: size, weight: weight)
+            }
+            return .custom(face, size: size)
         }
     }
 
@@ -109,14 +114,10 @@ enum IOSTheme {
                 let base = UIFont.systemFont(ofSize: size, weight: weight)
                 if let desc = base.fontDescriptor.withDesign(.rounded) { return UIFont(descriptor: desc, size: size) }
                 return base
-            case .baskerville:
-                return UIFont(name: weight == .bold || weight == .semibold ? "Baskerville-SemiBold" : "Baskerville", size: size) ?? .systemFont(ofSize: size, weight: weight)
-            case .georgia:
-                return UIFont(name: weight == .bold || weight == .semibold ? "Georgia-Bold" : "Georgia", size: size) ?? .systemFont(ofSize: size, weight: weight)
-            case .avenir:
-                return UIFont(name: weight == .bold || weight == .semibold ? "AvenirNext-DemiBold" : "AvenirNext-Regular", size: size) ?? .systemFont(ofSize: size, weight: weight)
-            case .palatino:
-                return UIFont(name: weight == .bold || weight == .semibold ? "Palatino-Bold" : "Palatino-Roman", size: size) ?? .systemFont(ofSize: size, weight: weight)
+            default:
+                let bold = weight == .bold || weight == .semibold
+                return family.postScriptName(bold: bold).flatMap { UIFont(name: $0, size: size) }
+                    ?? .systemFont(ofSize: size, weight: weight)
             }
         }()
 

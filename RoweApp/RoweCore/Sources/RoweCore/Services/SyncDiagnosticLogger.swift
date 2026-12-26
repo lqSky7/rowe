@@ -13,6 +13,7 @@ public final class SyncDiagnosticLogger: @unchecked Sendable {
     private let lock = NSLock()
     private let ioQueue = DispatchQueue(label: "com.rowe.sync-diagnostic-logger", qos: .utility)
     private var _isEnabled: Bool
+    private var didLoadHistory = false
     private var memoryLines: [String] = []
     private let fileURL: URL
 
@@ -34,14 +35,24 @@ public final class SyncDiagnosticLogger: @unchecked Sendable {
         return "\(short) (\(build))"
     }
 
-    private init() {
-        self._isEnabled = UserDefaults.standard.bool(forKey: Self.enabledDefaultsKey)
+    private convenience init() {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
         let dir = appSupport.appendingPathComponent("Rowe", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        self.fileURL = dir.appendingPathComponent("rowe-sync-diagnostics.log")
+        self.init(fileURL: dir.appendingPathComponent("rowe-sync-diagnostics.log"),
+                  enabled: UserDefaults.standard.bool(forKey: Self.enabledDefaultsKey))
+    }
 
+    init(fileURL: URL, enabled: Bool) {
+        self.fileURL = fileURL
+        self._isEnabled = enabled
+    }
+
+    // Call under lock on the first actual read or append, not when disabled logging
+    // encounters its first message at launch. Historical entries remain exportable.
+    private func loadHistoryIfNeededLocked() {
+        guard !didLoadHistory else { return }
+        didLoadHistory = true
         if let existing = try? String(contentsOf: fileURL, encoding: .utf8), !existing.isEmpty {
             let lines = existing.split(whereSeparator: \.isNewline).map(String.init)
             self.memoryLines = Array(lines.suffix(Self.maxMemoryLines))
@@ -74,9 +85,9 @@ public final class SyncDiagnosticLogger: @unchecked Sendable {
         return date.formatted(isoStyle)
     }
 
-    public func log(_ category: String, _ message: String) {
+    public func log(_ category: String, _ message: @autoclosure () -> String) {
         guard isEnabled else { return }
-        let line = formatLine(category: category, message: message)
+        let line = formatLine(category: category, message: message())
         appendRawLine(line)
     }
 
@@ -88,6 +99,7 @@ public final class SyncDiagnosticLogger: @unchecked Sendable {
 
     private func appendRawLine(_ line: String) {
         lock.lock()
+        loadHistoryIfNeededLocked()
         memoryLines.append(line)
         if memoryLines.count > Self.maxMemoryLines {
             memoryLines.removeFirst(memoryLines.count - Self.maxMemoryLines)
@@ -104,6 +116,7 @@ public final class SyncDiagnosticLogger: @unchecked Sendable {
         let data = Data((line + "\n").utf8)
         let fm = FileManager.default
         if !fm.fileExists(atPath: url.path) {
+            try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? data.write(to: url, options: .atomic)
             return
         }
@@ -124,12 +137,14 @@ public final class SyncDiagnosticLogger: @unchecked Sendable {
     public func recentLines(limit: Int = 200) -> [String] {
         lock.lock()
         defer { lock.unlock() }
+        loadHistoryIfNeededLocked()
         return Array(memoryLines.suffix(max(1, limit)))
     }
 
     public func entryCount() -> Int {
         lock.lock()
         defer { lock.unlock() }
+        loadHistoryIfNeededLocked()
         return memoryLines.count
     }
 
@@ -144,6 +159,7 @@ public final class SyncDiagnosticLogger: @unchecked Sendable {
 
     public func clear() {
         lock.lock()
+        didLoadHistory = true
         memoryLines.removeAll()
         lock.unlock()
         let url = self.fileURL

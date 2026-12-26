@@ -117,7 +117,7 @@ struct IOSAllDocsView: View {
     }
 
     private var filteredDocs: [RoweDocument] {
-        let visible = store.visibleDocuments
+        let visible = store.documentCards
         let trashedIds = isTrashMode ? Set(visible.lazy.filter(\.isTrashed).map(\.id)) : []
         var list = visible.filter { doc in
             guard doc.isTrashed == isTrashMode else { return false }
@@ -782,8 +782,9 @@ struct IOSAllDocsView: View {
     }
 
     private func gridCard(_ doc: RoweDocument, in docs: [RoweDocument], height: CGFloat) -> some View {
-        let surface = doc.style.documentColorHex.map(Color.init(hex:)) ?? (colorScheme == .dark ? Color(hex: "#1E1F24") : .white)
-        let ink = doc.style.textColorHex.map(Color.init(hex:)) ?? (colorScheme == .dark ? Color(hex: "#F2F3F5") : Color(hex: "#1C1E22"))
+        let swatch = doc.style.resolved(forDarkAppearance: colorScheme == .dark)
+        let surface = swatch.documentColorHex.map(Color.init(hex:)) ?? (colorScheme == .dark ? Color(hex: "#1E1F24") : .white)
+        let ink = swatch.safeTextColorHex.map(Color.init(hex:)) ?? (colorScheme == .dark ? Color(hex: "#F2F3F5") : Color(hex: "#1C1E22"))
         let isPicked = selectedIds.contains(doc.id)
         let isDropTarget = dropTargetDocId == doc.id
         let subCount = isTrashMode ? 0 : store.subdocumentCount(for: doc.id)
@@ -809,7 +810,7 @@ struct IOSAllDocsView: View {
                                     .foregroundStyle(.yellow)
                             }
                             Text(doc.displayTitle)
-                                .font(.system(size: 16, weight: .bold))
+                                .font(IOSTheme.specimenFont(doc.style.fontFamily, size: 16, weight: .bold))
                                 .foregroundStyle(ink)
                                 .lineLimit(2)
                         }
@@ -883,7 +884,11 @@ struct IOSAllDocsView: View {
 
     @ViewBuilder
     private func documentContextMenu(_ doc: RoweDocument, in docs: [RoweDocument]) -> some View {
-        if isTrashMode {
+        if store.offlineLockStatus(for: doc.id) != nil {
+            Button("Open", systemImage: "doc") { onOpenDoc(doc.id) }
+            Button(store.unlockedDocumentIds.contains(doc.id) ? "Re-lock" : "Unlock", systemImage: "lock") { store.requestToggleLock(for: doc.id) }
+            RoweOfflineLockMenuItem(store: store, id: doc.id)
+        } else if isTrashMode {
             Section {
                 Button("Restore", systemImage: "arrow.uturn.backward") {
                     IOSHaptics.shared.tap()
@@ -920,6 +925,7 @@ struct IOSAllDocsView: View {
                         store.toggleStarDocument(docId: doc.id)
                     }
                 }
+                RoweOfflineLockMenuItem(store: store, id: doc.id)
                 Button(doc.isLocked ? "Unlock / Re-lock" : "Lock with PIN", systemImage: doc.isLocked ? "lock.open" : "lock") {
                     IOSHaptics.shared.tap()
                     store.requestToggleLock(for: doc.id)

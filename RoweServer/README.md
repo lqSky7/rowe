@@ -117,3 +117,16 @@ measure synced edits, not time spent, genuine effort, or cheat-proof achievement
 No leaderboard route returns document IDs/content, stable account identifiers,
 activity dates, profile avatars, badge ledgers, or workspace metadata. Responses
 are private/no-store. No leaderboard events are broadcast to private sync streams.
+
+### Making a document offline-only
+
+Once the native client has safely written and verified its device-only encrypted copy, it calls
+`DELETE /api/v1/documents/{id}/offline` using the owning account's access token.
+The server atomically removes the active document title, folder, workspace, flags, inline data and
+split payload (including embedded media), leaving only an account-scoped ID, version and
+timestamp. A successful retry returns the original receipt: `id`, `userId`, `offlinePurged: true`,
+`version` and `serverTime` (Unix milliseconds). Only sync APIs expose the redacted deletion
+marker. Old clients cannot write that ID again. A disconnected device or a previously exported
+file/backup may still have earlier content; the receipt is not a physical erasure guarantee.
+An older server without this endpoint must leave the operation pending: ordinary DELETE is **not**
+equivalent. Never send the offline payload or PIN to this endpoint.

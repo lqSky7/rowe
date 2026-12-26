@@ -6,9 +6,9 @@ struct SharedWithMeView: View {
     @Bindable var store: WorkspaceStore
 
     var body: some View {
-        let count = store.sharedDocuments.count
+        let count = store.sharedDocumentPreviews.count
         Group {
-            if store.sharedDocuments.isEmpty {
+            if store.sharedDocumentPreviews.isEmpty {
                 VStack {
                     Spacer()
                     RoweIsometricEmptyStateView(
@@ -40,7 +40,7 @@ struct SharedWithMeView: View {
 
                         Divider().opacity(0.35).padding(.horizontal, 20)
 
-                        ForEach(store.sharedDocuments) { item in
+                        ForEach(store.sharedDocumentPreviews) { item in
                             HStack(spacing: 12) {
                                 RoundedRectangle(cornerRadius: 5, style: .continuous)
                                     .fill(Color(hex: "#F4F0E8"))

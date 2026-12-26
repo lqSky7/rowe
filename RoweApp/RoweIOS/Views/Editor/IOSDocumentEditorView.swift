@@ -83,8 +83,10 @@ struct IOSDocumentEditorView: View {
             : .spring(response: 0.36, dampingFraction: 0.78)
     }
 
+    private var displayStyle: DocumentStyle { document.style.resolved(forDarkAppearance: appColorScheme == .dark) }
+
     private var paperColorScheme: ColorScheme {
-        guard let isLight = document.style.explicitPaperIsLight else { return appColorScheme }
+        guard let isLight = displayStyle.explicitPaperIsLight else { return appColorScheme }
         return isLight ? .light : .dark
     }
 
@@ -93,10 +95,13 @@ struct IOSDocumentEditorView: View {
             return .dark
         }
         if let cover = document.style.coverImageName {
+            // The observatory print is night-blue even on light writing paper.
+            if cover == "RowePlateObservatory" { return .dark }
+            if cover.hasPrefix("RowePlate") { return appColorScheme }
             return cover == "obsidian_silk" ? .dark : .light
         }
         if (document.style.backdropKind == .solid || document.style.backdropKind == .gradient),
-           let firstHex = document.style.backdropColorsHex.first {
+           let firstHex = displayStyle.backdropColorsHex.first {
             return DocumentStyle.isHexLight(firstHex) ? .light : .dark
         }
         return paperColorScheme
@@ -109,12 +114,12 @@ struct IOSDocumentEditorView: View {
     }
 
     private var pageSurfaceColor: Color {
-        if let hex = document.style.documentColorHex { return Color(hex: hex) }
+        if let hex = displayStyle.documentColorHex { return Color(hex: hex) }
         return Color(uiColor: .systemBackground)
     }
 
     private var pageInkColor: Color {
-        if let hex = document.style.safeTextColorHex { return Color(hex: hex) }
+        if let hex = displayStyle.safeTextColorHex { return Color(hex: hex) }
         return .primary
     }
 
@@ -126,11 +131,13 @@ struct IOSDocumentEditorView: View {
 
     var body: some View {
         ZStack {
-            documentBackdrop.ignoresSafeArea()
+            if !document.isLocked || store.isDocumentUnlocked(document.id) {
+                documentBackdrop.ignoresSafeArea()
+            } else { Color(uiColor: .systemBackground).ignoresSafeArea() }
             if document.isLocked && !store.isDocumentUnlocked(document.id) {
-                lockedCoverView.transition(.opacity)
+                lockedCoverView
             } else {
-                editorScrollBody.transition(.opacity)
+                editorScrollBody.transition(document.isLocked ? .identity : .opacity)
             }
         }
         // Native zoom owns the continuous gesture and its cancellation. Keep the
@@ -142,7 +149,7 @@ struct IOSDocumentEditorView: View {
             },
             including: ownsNativeZoom ? .none : .all
         )
-        .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: store.isDocumentUnlocked(document.id))
+        .animation(nil, value: store.isDocumentUnlocked(document.id))
         .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: showFindBar)
         .navigationTitle(isBlockSelectionMode ? "\(store.selectedBlockIds.count) selected" : "")
         .navigationBarTitleDisplayMode(.inline)
@@ -278,6 +285,18 @@ struct IOSDocumentEditorView: View {
                 DocumentScrollPositionStore.shared.save(offset: scrollState.currentScrollY, for: document.id, immediate: true)
             }
         }
+        .onChange(of: store.isDocumentUnlocked(document.id)) { _, open in
+            if !open {
+                previewImage = nil
+                showPhotoPopover = false
+                showStyleSheet = false
+                showTOCSheet = false
+                showInsertSheet = false
+                showFindBar = false
+                isBlockSelectionMode = false
+            }
+            decodeCustomBackdropIfNeeded()
+        }
         .onChange(of: document.style.customBackdropBase64) { _, _ in
             decodeCustomBackdropIfNeeded()
         }
@@ -381,6 +400,7 @@ struct IOSDocumentEditorView: View {
                 }
                 .tint(.primary)
 
+                if store.documentAllowsPreview(document.id) {
                 Menu {
                     Button("Export as PDF", systemImage: "doc.richtext") {
                         exportAndSharePDF()
@@ -394,6 +414,7 @@ struct IOSDocumentEditorView: View {
                 }
                 .tint(.primary)
 
+                }
                 editorMoreMenu
             }
         }
@@ -410,11 +431,13 @@ struct IOSDocumentEditorView: View {
                 if let first = visibleBlocks.first { store.selectSingleBlock(first.id) }
             }
             Divider()
+            if store.documentAllowsPreview(document.id) {
             Button("Export as PDF", systemImage: "doc.richtext") {
                 exportAndSharePDF()
             }
             Button("Export as Markdown", systemImage: "doc.text") {
                 exportAndShareMarkdown()
+            }
             }
             Divider()
             Button(document.isStarred ? "Unstar" : "Star Document", systemImage: document.isStarred ? "star.slash" : "star") {
@@ -433,17 +456,20 @@ struct IOSDocumentEditorView: View {
                     store.requestToggleLock(for: document.id)
                 }
             }
-            if document.isLocked && store.isDocumentUnlocked(document.id) {
+            RoweOfflineLockMenuItem(store: store, id: document.id)
+            if store.offlineLockStatus(for: document.id) == nil && document.isLocked && store.isDocumentUnlocked(document.id) {
                 Button("Remove Lock Permanently", systemImage: "lock.slash") {
                     IOSHaptics.shared.tap()
                     store.removeLockPermanently(docId: document.id)
                 }
             }
             Divider()
+            if store.offlineLockStatus(for: document.id) == nil {
             Button("Move to Trash", systemImage: "trash", role: .destructive) {
                 IOSHaptics.shared.destructive()
                 store.moveDocumentToTrash(docId: document.id)
                 dismiss()
+            }
             }
         } label: {
             RoweMoreArtwork(store: store, label: "Document options")
@@ -535,19 +561,25 @@ struct IOSDocumentEditorView: View {
     }
 
     private func decodeCustomBackdropIfNeeded() {
-        guard let b64 = document.style.customBackdropBase64, !b64.isEmpty else {
+        guard store.isDocumentUnlocked(document.id), let b64 = document.style.customBackdropBase64, !b64.isEmpty else {
             cachedCustomBackdropImage = nil
             return
         }
         let cacheId = "doc-backdrop-\(document.id)-\(RoweImageDimensionProbe.fastBase64CacheId(b64))"
-        if let cached = PinDecodedImageCache.shared.cachedCGImage(id: cacheId, maxPixel: 1600) {
+        let allowsSharedCache = store.documentAllowsPreview(document.id)
+        if allowsSharedCache, let cached = PinDecodedImageCache.shared.cachedCGImage(id: cacheId, maxPixel: 1600) {
             cachedCustomBackdropImage = UIImage(cgImage: cached)
             return
         }
         Task {
-            let cg = await PinDecodedImageCache.shared.decodeIfNeeded(id: cacheId, base64: b64, maxPixel: 1600)
+            let cg: CGImage?
+            if allowsSharedCache {
+                cg = await PinDecodedImageCache.shared.decodeIfNeeded(id: cacheId, base64: b64, maxPixel: 1600)
+            } else {
+                cg = await PinDecodedImageCache.decodePrivateThumbnail(base64: b64, maxPixel: 1600)
+            }
             await MainActor.run {
-                guard document.style.customBackdropBase64 == b64 else { return }
+                guard store.isDocumentUnlocked(document.id), store.document(for: document.id)?.style.customBackdropBase64 == b64 else { return }
                 cachedCustomBackdropImage = cg.map { UIImage(cgImage: $0) }
             }
         }
@@ -573,12 +605,14 @@ struct IOSDocumentEditorView: View {
     }
 
     private func exportAndSharePDF() {
+        guard store.documentAllowsPreview(document.id) else { return }
         IOSHaptics.shared.tap()
         IOSKeyboard.dismiss()
         let doc = document
         let filename = "\(sanitizedExportFilename(doc.displayTitle)).pdf"
         Task { @MainActor in
             let html = await store.exportDocumentHTML(doc)
+            guard store.document(for: doc.id) != nil, store.documentAllowsPreview(doc.id) else { return }
             let formatter = UIMarkupTextPrintFormatter(markupText: html)
             let renderer = UIPrintPageRenderer()
             renderer.addPrintFormatter(formatter, startingAtPageAt: 0)
@@ -593,6 +627,7 @@ struct IOSDocumentEditorView: View {
                     renderer.drawPage(at: i, in: ctx.pdfContextBounds)
                 }
             }
+            guard store.document(for: doc.id) != nil, store.documentAllowsPreview(doc.id) else { return }
             let url = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
             try? pdfData.write(to: url, options: .atomic)
             presentActivitySheet(items: [url])
@@ -600,12 +635,14 @@ struct IOSDocumentEditorView: View {
     }
 
     private func exportAndShareMarkdown() {
+        guard store.documentAllowsPreview(document.id) else { return }
         IOSHaptics.shared.tap()
         IOSKeyboard.dismiss()
         let doc = document
         let filename = "\(sanitizedExportFilename(doc.displayTitle)).md"
         Task { @MainActor in
             let md = await store.exportDocumentMarkdown(doc)
+            guard store.document(for: doc.id) != nil, store.documentAllowsPreview(doc.id) else { return }
             let url = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
             try? md.write(to: url, atomically: true, encoding: .utf8)
             presentActivitySheet(items: [url])
@@ -682,6 +719,7 @@ struct IOSDocumentEditorView: View {
         let listNumbers = computeAllListIndices(in: blocks)
         let segments = EditorChunk.splitIntoPageSegments(blocks)
         let isSingleBlockDoc = blocks.count == 1
+        let rowStyle = displayStyle
         let hasCardSurface = document.style.backdropKind != .none || document.style.coverImageName != nil || cachedCustomBackdropImage != nil || segments.contains { $0.leadingBreakId != nil }
         let selectedIds = store.selectedBlockIds
         let caretReq = store.caretRequest
@@ -757,7 +795,7 @@ struct IOSDocumentEditorView: View {
                                         IOSBlockRowView(
                                             store: store,
                                             documentId: document.id,
-                                            documentStyle: document.style,
+                                            documentStyle: rowStyle,
                                             block: block,
                                             childDocument: childDoc,
                                             childSubdocCount: childSubCount,
@@ -768,7 +806,6 @@ struct IOSDocumentEditorView: View {
                                             isRetiringFocused: retiringFocusedBlockId == block.id,
                                             isBlockSelectionMode: isBlockSelectionMode,
                                             targetedCaretRequest: (caretReq?.blockId == block.id) ? caretReq : nil,
-                                            evaluatedTableCells: block.kind == .table ? store.evaluatedTables[block.id] : nil,
                                             pageInkColor: pageInkColor,
                                             accentColorChoice: store.settings.accentColor,
                                             isDarkAppearance: appColorScheme == .dark,
@@ -2272,7 +2309,7 @@ struct IOSDocumentEditorView: View {
             Spacer()
             RoweIsometricEmptyStateView(
                 kind: .vaultLock,
-                title: document.displayTitle,
+                title: "Locked Document",
                 subtitleHeadline: "Locked with zero-knowledge PIN.",
                 message: "Encrypted on your device with AES-256-GCM. Enter your PIN to unlock.",
                 actionTitle: "Enter PIN to Unlock",
@@ -2541,12 +2578,12 @@ struct IOSDocumentEditorView: View {
                     .clipped()
             }
         } else if let cover = document.style.coverImageName {
-            IOSCoverArtwork(artworkName: cover)
-        } else if document.style.backdropKind == .solid, let first = document.style.backdropColorsHex.first {
+            IOSCoverArtwork(artworkName: cover, fullSize: true)
+        } else if document.style.backdropKind == .solid, let first = displayStyle.backdropColorsHex.first {
             Color(hex: first)
-        } else if document.style.backdropColorsHex.count >= 2 {
+        } else if displayStyle.backdropColorsHex.count >= 2 {
             LinearGradient(
-                colors: document.style.backdropColorsHex.map(Color.init(hex:)),
+                colors: displayStyle.backdropColorsHex.map(Color.init(hex:)),
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
@@ -2575,7 +2612,6 @@ private struct IOSBlockRowView: View, Equatable {
     let isRetiringFocused: Bool
     let isBlockSelectionMode: Bool
     let targetedCaretRequest: BlockCaretRequest?
-    let evaluatedTableCells: [[EvaluatedTableCell]]?
     let pageInkColor: Color
     let accentColorChoice: AccentColorChoice
     let isDarkAppearance: Bool
@@ -2597,7 +2633,6 @@ private struct IOSBlockRowView: View, Equatable {
         lhs.isRetiringFocused == rhs.isRetiringFocused &&
         lhs.isBlockSelectionMode == rhs.isBlockSelectionMode &&
         lhs.targetedCaretRequest?.id == rhs.targetedCaretRequest?.id &&
-        lhs.evaluatedTableCells == rhs.evaluatedTableCells &&
         lhs.accentColorChoice == rhs.accentColorChoice &&
         lhs.isDarkAppearance == rhs.isDarkAppearance &&
         lhs.reduceMotion == rhs.reduceMotion &&
@@ -3270,7 +3305,15 @@ private struct IOSBlockRowView: View, Equatable {
     @ViewBuilder
     private var iosTableBlockView: some View {
         if let table = block.tableData {
-            let evaluated = evaluatedTableCells
+            RoweEvaluatedTable(table: table) { evaluated in
+                renderedTable(evaluated: evaluated)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func renderedTable(evaluated: [[EvaluatedTableCell]]?) -> some View {
+        if let table = block.tableData {
             let rowCount = table.cells.count
             let colCount = table.cells.first?.count ?? 1
             let colWidths = computedIOSTableColumnWidths(table: table, evaluated: evaluated)
