@@ -11,12 +11,12 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: e0364d574030e160052a69903e79507ddbd1fed0
+          ref: 610ae4a8088432da2f0cd329f89c52d8b4ee190f
           persist-credentials: false
       - name: Confirm reviewed source
         run: |
-          test "$(git rev-parse HEAD)" = e0364d574030e160052a69903e79507ddbd1fed0
-          test "$(git rev-parse HEAD^{tree})" = 9d26de34d99c9d29c03e0c8aae980e2024ae564f
+          test "$(git rev-parse HEAD)" = 610ae4a8088432da2f0cd329f89c52d8b4ee190f
+          test "$(git rev-parse HEAD^{tree})" = 7ae9eacff6dab47f04854ca50fe65b4b109cc2a8
           xcodebuild -version
       - name: Shared regressions including equations
         working-directory: RoweApp/RoweCore
@@ -33,12 +33,12 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: e0364d574030e160052a69903e79507ddbd1fed0
+          ref: 610ae4a8088432da2f0cd329f89c52d8b4ee190f
           persist-credentials: false
       - name: Confirm reviewed source and native SDK
         run: |
-          test "$(git rev-parse HEAD)" = e0364d574030e160052a69903e79507ddbd1fed0
-          test "$(git rev-parse HEAD^{tree})" = 9d26de34d99c9d29c03e0c8aae980e2024ae564f
+          test "$(git rev-parse HEAD)" = 610ae4a8088432da2f0cd329f89c52d8b4ee190f
+          test "$(git rev-parse HEAD^{tree})" = 7ae9eacff6dab47f04854ca50fe65b4b109cc2a8
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
       - name: Syntax, device-target Release build and archive integrity
