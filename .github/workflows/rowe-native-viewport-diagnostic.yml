@@ -1,0 +1,45 @@
+name: Rowe native editor viewport and cache diagnosis
+on:
+  push:
+    branches: ['dot/rowe-native-viewport-diagnostic']
+permissions:
+  contents: read
+jobs:
+  editor:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: prior-equation-candidate
+            ref: 6ace1b487d33cb5cac41e31d6379d0661dd74332
+            tree: 75003f0ea1931022645440cd532933b9b755a035
+          - label: true-inline-candidate
+            ref: 35b42668f59363fd1036fb5f856651c833da7163
+            tree: bd110803a7ee1f80e7c0a83c09093876fa9f3f5d
+    runs-on: macos-latest
+    timeout-minutes: 35
+    name: ${{ matrix.label }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - name: Verify exact diagnostic source
+        run: |
+          test "$(git rev-parse HEAD)" = ${{ matrix.ref }}
+          test "$(git rev-parse HEAD^{tree})" = ${{ matrix.tree }}
+          xcodebuild -version
+      - name: Compile release Core dependency for actual native editor regression
+        shell: bash
+        working-directory: RoweApp
+        run: |
+          set -euo pipefail
+          SDK="$(xcrun --sdk macosx --show-sdk-path)"
+          TARGET="$(uname -m)-apple-macosx15.0"
+          mkdir -p build/core build/Rowe.app/Contents/Frameworks
+          CORE_SOURCES=()
+          while IFS= read -r f; do CORE_SOURCES+=("$f"); done < <(find "$PWD/RoweCore/Sources" -name '*.swift' | sort)
+          swiftc -parse-as-library -O -whole-module-optimization -swift-version 6 -target "$TARGET" -sdk "$SDK" -module-name RoweCore -emit-module -emit-module-path "$PWD/build/core/RoweCore.swiftmodule" -emit-library -lsqlite3 -Xlinker -install_name -Xlinker "@rpath/libRoweCore.dylib" -o "$PWD/build/core/libRoweCore.dylib" "${CORE_SOURCES[@]}"
+          cp build/core/libRoweCore.dylib build/Rowe.app/Contents/Frameworks/libRoweCore.dylib
+      - name: Full native editor regression with original guards and diagnostic logging
+        run: bash RoweApp/Tests/run_mac_editor_tests.sh
