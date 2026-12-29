@@ -21,21 +21,48 @@ final class RoweInlineSimulatorTests: XCTestCase {
         let width = Int(view.bounds.width.rounded(.down)), height = Int(view.bounds.height.rounded(.down))
         guard width > 0 && height > 0 else { throw NSError(domain: "RoweInlineQA.emptyCapture", code: 1) }
         view.layoutIfNeeded()
+        let window = try XCTUnwrap(view.window)
+        XCTAssertTrue(window.isKeyWindow && !window.isHidden)
+        // The original isolated drawHierarchy snapshot of the transparent
+        // native UIView was uniformly black (all three actual fixture PNGs).
+        // Capture the real visible window composition, cropped to this view's
+        // coordinates, without changing production background/transparency.
+        let region = view.convert(view.bounds, to: window)
+        print("[INLINE DIAG] visible window crop \(name) region=\(region) windowBounds=\(window.bounds)")
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
-        format.opaque = true
+        format.opaque = false
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: format)
         var recorded = false
-        let image = UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: format).image { context in
+        let image = renderer.image { context in
             UIColor.white.setFill()
             context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-            recorded = view.drawHierarchy(in: view.bounds, afterScreenUpdates: true)
+            context.cgContext.saveGState()
+            context.cgContext.translateBy(x: -region.minX, y: -region.minY)
+            recorded = window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            context.cgContext.restoreGState()
         }
-        XCTAssertTrue(recorded, "Actual simulator view hierarchy must render")
+        XCTAssertTrue(recorded, "Actual foreground simulator window hierarchy must render")
+        if view is RoweIOSStaticTextUIView {
+            // Extra diagnostic only: inspect the same mounted native layer
+            // against white. Never substitute it for the actual screen crop.
+            view.layer.displayIfNeeded()
+            let layerImage = renderer.image { context in
+                UIColor.white.setFill()
+                context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+                view.layer.render(in: context.cgContext)
+            }
+            let layerAttachment = XCTAttachment(image: layerImage)
+            layerAttachment.name = name + "-native-layer-diagnostic"
+            layerAttachment.lifetime = .keepAlways
+            add(layerAttachment)
+        }
         let output = XCTAttachment(image: image)
         output.name = name
         output.lifetime = .keepAlways
         add(output)
         let pixels = try XCTUnwrap(image.cgImage)
+        print("[INLINE DIAG] capture \(name) viewBounds=\(view.bounds) viewScale=\(view.contentScaleFactor) imagePoints=\(image.size) imageScale=\(image.scale) pixels=\(pixels.width)x\(pixels.height) orientation=\(image.imageOrientation.rawValue)")
         let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height,
             bitsPerComponent: 8, bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue))
@@ -44,10 +71,19 @@ final class RoweInlineSimulatorTests: XCTestCase {
         context.draw(pixels, in: CGRect(x: 0, y: 0, width: width, height: height))
         let bytes = try XCTUnwrap(context.data?.assumingMemoryBound(to: UInt8.self))
         var ink: [Bool] = []
+        var dark = 0, white = 0
         for i in stride(from: 0, to: width * height * 4, by: 4) {
             let luminance = (0.2126 * Double(bytes[i]) + 0.7152 * Double(bytes[i + 1]) + 0.0722 * Double(bytes[i + 2])) / 255
-            ink.append(luminance < 0.66)
+            let isDark = luminance < 0.66
+            if isDark { dark += 1 }
+            if luminance > 0.95 { white += 1 }
+            ink.append(isDark)
         }
+        print("[INLINE DIAG] capture \(name) dark=\(dark) white=\(white) pixels=\(width * height)")
+        // All existing captures are positive visible ink fixtures. A uniformly
+        // black or blank screenshot can never act as an equation or alternate.
+        XCTAssertGreaterThanOrEqual(dark, 10, "Visible foreground capture must contain real ink: \(name)")
+        XCTAssertGreaterThanOrEqual(white, 10, "Capture must contain a visible white background, not a uniform black mask: \(name)")
         return Raster(width: width, height: height, ink: ink)
     }
 
@@ -79,6 +115,140 @@ final class RoweInlineSimulatorTests: XCTestCase {
             }
         }
         return best
+    }
+
+    /// Diagnostic only: the original strict untransformed 0.70 match remains
+    /// the sole acceptance predicate. These values distinguish raster flips,
+    /// logical-size mismatch and placement; no transformed score can pass QA.
+    private func diagnoseOverlap(_ raster: Raster, reference: Raster, attachment: CGRect) {
+        func inkBounds(_ r: Raster, x0: Int, x1: Int) -> CGRect? {
+            var left = r.width, right = -1, top = r.height, bottom = -1, count = 0
+            guard x1 > x0 else { return nil }
+            for y in 0..<r.height {
+                for x in x0..<x1 where r.dark(x, y) {
+                    left = min(left, x); right = max(right, x)
+                    top = min(top, y); bottom = max(bottom, y); count += 1
+                }
+            }
+            guard count > 0 else { return nil }
+            print("[INLINE DIAG] dark ink count=\(count) xSearch=\(x0)..<\(x1)")
+            return CGRect(x: left, y: top, width: right - left + 1, height: bottom - top + 1)
+        }
+        let x0 = max(0, min(raster.width, Int(attachment.minX.rounded(.down))))
+        let x1 = max(0, min(raster.width, Int(attachment.maxX.rounded(.up))))
+        let actualBox = inkBounds(raster, x0: 0, x1: raster.width)
+        let attachmentBox = inkBounds(raster, x0: x0, x1: x1)
+        let referenceBox = inkBounds(reference, x0: 0, x1: reference.width)
+        print("[INLINE DIAG] actualRaster=\(raster.width)x\(raster.height) allInk=\(String(describing: actualBox)); attachment=\(attachment) localInk=\(String(describing: attachmentBox)); referenceRaster=\(reference.width)x\(reference.height) ink=\(String(describing: referenceBox))")
+        guard let referenceBox else { return }
+        let rw = Int(referenceBox.width), rh = Int(referenceBox.height)
+        let rx = Int(referenceBox.minX), ry = Int(referenceBox.minY)
+        guard rw > 0, rh > 0 else { return }
+
+        // Integral counts make the diagnostic union computation cheap;
+        // still compare actual bitmap ink at every candidate translation.
+        let stride = raster.width + 1
+        var integral = Array(repeating: 0, count: (raster.height + 1) * stride)
+        for y in 0..<raster.height {
+            var row = 0
+            for x in 0..<raster.width {
+                if raster.dark(x, y) { row += 1 }
+                integral[(y + 1) * stride + x + 1] = integral[y * stride + x + 1] + row
+            }
+        }
+        func imageInkCount(x: Int, y: Int, w: Int, h: Int) -> Int {
+            integral[(y + h) * stride + x + w] - integral[y * stride + x + w] -
+                integral[(y + h) * stride + x] + integral[y * stride + x]
+        }
+        func bestMatch(scale: Double, flipX: Bool, flipY: Bool, fullWidth: Bool) -> (Double, Int, Int) {
+            let w = max(1, Int((Double(rw) * scale).rounded()))
+            let h = max(1, Int((Double(rh) * scale).rounded()))
+            let start = fullWidth ? 0 : max(0, x0 - 12)
+            let end = fullWidth ? raster.width - w : min(raster.width - w, x1 - w + 12)
+            guard raster.height >= h, end >= start else { return (0, -1, -1) }
+            var mask: [(Int, Int)] = []
+            for dy in 0..<h {
+                let sy = min(rh - 1, Int((Double(dy) + 0.5) * Double(rh) / Double(h)))
+                let py = ry + (flipY ? rh - 1 - sy : sy)
+                for dx in 0..<w {
+                    let sx = min(rw - 1, Int((Double(dx) + 0.5) * Double(rw) / Double(w)))
+                    let px = rx + (flipX ? rw - 1 - sx : sx)
+                    if reference.dark(px, py) { mask.append((dx, dy)) }
+                }
+            }
+            var best = 0.0, bx = -1, by = -1
+            for y in 0...(raster.height - h) {
+                for x in start...end {
+                    var intersection = 0
+                    for (dx, dy) in mask where raster.dark(x + dx, y + dy) { intersection += 1 }
+                    let union = mask.count + imageInkCount(x: x, y: y, w: w, h: h) - intersection
+                    if union > 0 {
+                        let score = Double(intersection) / Double(union)
+                        if score > best { best = score; bx = x; by = y }
+                    }
+                }
+            }
+            return (best, bx, by)
+        }
+        for fy in [false, true] {
+            for fx in [false, true] {
+                let result = bestMatch(scale: 1, flipX: fx, flipY: fy, fullWidth: true)
+                print("[INLINE DIAG] full-row exact-size flipX=\(fx) flipY=\(fy) score=\(result.0) x=\(result.1) y=\(result.2)")
+            }
+        }
+        var best = 0.0
+        var description = "none"
+        for scale in [0.50, 0.67, 0.75, 0.85, 0.95, 1.0, 1.05, 1.15, 1.25, 1.50, 2.0] {
+            for fy in [false, true] {
+                for fx in [false, true] {
+                    let result = bestMatch(scale: scale, flipX: fx, flipY: fy, fullWidth: false)
+                    if result.0 > best {
+                        best = result.0
+                        description = "scale=\(scale) flipX=\(fx) flipY=\(fy) x=\(result.1) y=\(result.2)"
+                    }
+                }
+            }
+        }
+        print("[INLINE DIAG] best local diagnostic-only scaled/translated result=\(best) \(description)")
+    }
+
+    @MainActor
+    private func diagnoseNativeMetrics(_ native: RoweIOSStaticTextUIView, font: UIFont, math: RoweInlineMathLayoutSnapshot.Glyph,
+                                       first: RoweInlineMathLayoutSnapshot.Glyph, last: RoweInlineMathLayoutSnapshot.Glyph) {
+        print("[INLINE DIAG] native font=\(font.fontName) size=\(font.pointSize) ascender=\(font.ascender) descender=\(font.descender) xHeight=\(font.xHeight) capHeight=\(font.capHeight) lineHeight=\(font.lineHeight) viewBounds=\(native.bounds)")
+        print("[INLINE DIAG] first=\(first.rect), line=\(first.lineRect), locationY=\(first.baselineY); math=\(math.rect), line=\(math.lineRect), locationY=\(math.baselineY); last=\(last.rect), line=\(last.lineRect), locationY=\(last.baselineY)")
+        // A fixture-only read of the production native view's actual TextKit
+        // objects. Never build a second synthetic storage for these diagnostics.
+        let mirror = Mirror(reflecting: native)
+        func child(_ name: String) -> Any? { mirror.children.first { $0.label == name }?.value }
+        guard let storage = child("textStorage") as? NSTextStorage,
+              let manager = child("layoutManager") as? NSLayoutManager,
+              let container = child("textContainer") as? NSTextContainer,
+              let attachment = storage.attribute(.attachment, at: math.displayedCharacter, effectiveRange: nil) as? NSTextAttachment else {
+            print("[INLINE DIAG] Actual TextKit objects not exposed to Swift Mirror; no synthetic replacement")
+            return
+        }
+        manager.ensureLayout(for: container)
+        for (name, glyph) in [("first", first), ("math", math), ("last", last)] {
+            let range = manager.glyphRange(forCharacterRange: NSRange(location: glyph.displayedCharacter, length: 1), actualCharacterRange: nil)
+            if range.length > 0 {
+                print("[INLINE DIAG] \(name) native glyphRange=\(range) location=\(manager.location(forGlyphAt: range.location)) lineUsed=\(manager.lineFragmentUsedRect(forGlyphAt: range.location, effectiveRange: nil)) nativeRect=\(manager.boundingRect(forGlyphRange: range, in: container))")
+            }
+        }
+        let range = manager.glyphRange(forCharacterRange: NSRange(location: math.displayedCharacter, length: 1), actualCharacterRange: nil)
+        if range.length > 0 {
+            let position = manager.location(forGlyphAt: range.location)
+            let line = manager.lineFragmentRect(forGlyphAt: range.location, effectiveRange: nil)
+            let bounds = attachment.attachmentBounds(for: container, proposedLineFragment: line, glyphPosition: position, characterIndex: math.displayedCharacter)
+            print("[INLINE DIAG] actual attachment rawBounds=\(attachment.bounds), effectiveBounds=\(bounds), container=\(container.size), padding=\(container.lineFragmentPadding), glyphPosition=\(position), line=\(line)")
+        }
+        if let image = attachment.image {
+            print("[INLINE DIAG] actual attachment imagePoints=\(image.size) scale=\(image.scale) pixels=\(image.cgImage?.width ?? -1)x\(image.cgImage?.height ?? -1) orientation=\(image.imageOrientation.rawValue)")
+            let output = XCTAttachment(image: image)
+            output.name = "actual-UIKit-text-attachment-bitmap"
+            output.lifetime = .keepAlways
+            add(output)
+        }
     }
 
     @MainActor
@@ -147,6 +317,7 @@ final class RoweInlineSimulatorTests: XCTestCase {
         XCTAssertEqual(first.lineRect.minY, math.lineRect.minY, accuracy: 0.5)
         XCTAssertEqual(last.lineRect.minY, math.lineRect.minY, accuracy: 0.5)
         XCTAssertEqual(first.baselineY, last.baselineY, accuracy: 1)
+        diagnoseNativeMetrics(native, font: font, math: math, first: first, last: last)
         XCTAssertEqual(first.baselineY, math.baselineY, accuracy: 1)
         XCTAssertLessThan(first.rect.minX, math.rect.minX)
         XCTAssertGreaterThanOrEqual(last.rect.minX, math.rect.maxX - 1)
@@ -172,6 +343,7 @@ final class RoweInlineSimulatorTests: XCTestCase {
         let canonical = try capture(reference.view, name: "independent-UIKit-math-reference")
         let score = overlap(rendered, reference: canonical, attachment: math.rect)
         print("UIKit independent mathematical glyph overlap=\(score)")
+        diagnoseOverlap(rendered, reference: canonical, attachment: math.rect)
         XCTAssertGreaterThanOrEqual(score, 0.70)
         reference.willMove(toParent: nil)
         reference.view.removeFromSuperview()
