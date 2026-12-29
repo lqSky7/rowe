@@ -32,7 +32,9 @@ struct WorkspaceSidebarView: View {
 
     var body: some View {
         let visibleDocs = activeVisibleDocs
-        VStack(spacing: 0) {
+        // Keep child rows anchored at the leading edge even if one of
+        // their intrinsic widths exceeds a constrained sidebar proposal.
+        VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
                 Spacer()
                 GlassCircleButton(systemImage: "sidebar.left", helpText: "Hide Sidebar (⌘[)", size: 32) {
@@ -300,8 +302,10 @@ struct WorkspaceSidebarView: View {
                 }
                 .padding(.horizontal, 8)
                 .padding(.bottom, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .animation(RoweMotion.pillGlide(reduceMotion: macMotionReduced), value: store.currentDestination)
             }
+            .roweSidebarGeometryProbe("workspaceScroll")
             .macFlightAnchor(.sidebarViewport)
 
             Divider().opacity(0.28).padding(.horizontal, 14)
@@ -367,6 +371,7 @@ struct WorkspaceSidebarView: View {
                             .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.75)
                     )
                     .frame(width: 26, height: 26)
+                    .roweSidebarGeometryProbe("spaceAvatar")
 
                 Text(store.space.name)
                     .font(.system(size: 13.5, weight: .semibold))
@@ -483,10 +488,12 @@ struct WorkspaceSidebarView: View {
                 )
                 .foregroundStyle(isSelected ? Color.primary : iconColor)
                 .frame(width: 24, height: 24)
+                .roweSidebarGeometryProbe("icon.\(title)")
                 Text(title)
                     .font(.system(size: 14.5, weight: isSelected ? .semibold : .medium))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
+                    .roweSidebarGeometryProbe("label.\(title)")
                 Spacer()
                 if let badgeCount, badgeCount > 0 {
                     Text("\(badgeCount)")
