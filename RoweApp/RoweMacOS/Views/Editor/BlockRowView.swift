@@ -242,12 +242,15 @@ struct BlockRowView: View, Equatable {
         .help("Click to select · Drag to reorder · Right-click for options")
     }
 
-    private func inactiveLightweightTextView(_ visibleBlock: Block, sourceStart: Int = 0, shouldStrike: Bool) -> some View {
+    private func inactiveLightweightTextView(_ visibleBlock: Block, sourceStart: Int = 0, shouldStrike: Bool,
+                                             inlineMath: [RoweMathReading.InlineEquation] = []) -> some View {
         RoweStaticBlockTextView(
             block: visibleBlock,
             fontFamily: effectiveFontFamily,
             textColor: resolvedNSColor,
             isStruckCompletedTask: shouldStrike,
+            inlineMath: inlineMath,
+            dark: effectiveColorScheme == .dark,
             onTapCharacterIndex: { offset in
                 store.enterInlineEditing(blockId: block.id, utf16Offset: sourceStart + offset)
             }
@@ -419,7 +422,7 @@ struct BlockRowView: View, Equatable {
         let isCompletedTask = block.listStyle == .todo && taskState != .pending
         let shouldStrike = isCompletedTask && completedTaskStyle == .strikethrough
         let reading = isActiveBlock || targetedCaretRequest != nil ? nil :
-            RoweMathReading.segments(in: block, canRender: RoweMathView.canRender)
+            RoweMathReading.readingRows(in: block, canRender: RoweMathView.canRender)
 
         return HStack(alignment: .top, spacing: 8) {
             listPrefixView
@@ -1771,31 +1774,28 @@ struct BlockRowView: View, Equatable {
         }
     }
 
-    /// Keep the common math-only and prose + trailing equation forms as
-    /// direct children of the existing row VStack, without a dynamic subtree.
+    /// The common single native text row (including any inline equations)
+    /// stays shallow. Only explicit double-dollar display math adds card rows.
     @ViewBuilder
-    private func mathReadingRows(_ segments: [RoweMathReading.Segment], shouldStrike: Bool) -> some View {
-        if segments.count == 1, case .equation(_, let latex, let offset) = segments[0] {
-            equationCard(latex: latex, editOffset: offset)
-        } else if segments.count == 2, case .prose(let range) = segments[0],
-                  case .equation(_, let latex, let offset) = segments[1] {
-            let prose = RoweMathReading.prose(range, in: block)
-            if !prose.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                inactiveLightweightTextView(prose, sourceStart: range.location, shouldStrike: shouldStrike)
-            }
-            equationCard(latex: latex, editOffset: offset)
+    private func mathReadingRows(_ rows: [RoweMathReading.ReadingRow], shouldStrike: Bool) -> some View {
+        if rows.count == 1 {
+            mathReadingRow(rows[0], shouldStrike: shouldStrike)
         } else {
-            ForEach(segments) { segment in
-                switch segment {
-                case .prose(let range):
-                    let prose = RoweMathReading.prose(range, in: block)
-                    if !prose.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        inactiveLightweightTextView(prose, sourceStart: range.location, shouldStrike: shouldStrike)
-                    }
-                case .equation(_, let latex, let offset):
-                    equationCard(latex: latex, editOffset: offset)
-                }
+            ForEach(rows) { row in mathReadingRow(row, shouldStrike: shouldStrike) }
+        }
+    }
+
+    @ViewBuilder
+    private func mathReadingRow(_ row: RoweMathReading.ReadingRow, shouldStrike: Bool) -> some View {
+        switch row {
+        case .text(let range, let inline):
+            let prose = range.location == 0 && range.length == block.content.utf16.count ?
+                block : RoweMathReading.prose(range, in: block)
+            if !inline.isEmpty || !prose.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                inactiveLightweightTextView(prose, sourceStart: range.location, shouldStrike: shouldStrike, inlineMath: inline)
             }
+        case .display(_, let latex, let offset):
+            equationCard(latex: latex, editOffset: offset)
         }
     }
 

@@ -14,6 +14,110 @@ public enum RoweMathReading {
         public var id: Int { range.location }
     }
 
+    /// Math ranges relative to one native text row; a single U+FFFC attachment
+    /// replaces the original source only in the inactive view's attributed text.
+    public struct InlineEquation: Hashable, Sendable {
+        public let range: NSRange
+        public let latex: String
+        public let editOffset: Int
+
+        public init(range: NSRange, latex: String, editOffset: Int) {
+            self.range = range
+            self.latex = latex
+            self.editOffset = editOffset
+        }
+    }
+
+    public enum ReadingRow: Equatable, Identifiable, Sendable {
+        case text(NSRange, inline: [InlineEquation])
+        case display(NSRange, latex: String, editOffset: Int)
+
+        public var range: NSRange {
+            switch self {
+            case .text(let range, _), .display(let range, _, _): return range
+            }
+        }
+        public var id: Int { range.location }
+    }
+
+    /// Retain ordinary prose and single-dollar math in the same text flow.
+    /// Double-dollar math alone breaks the flow into a separate display row.
+    public static func readingRows(in block: Block, canRender: (String) -> Bool = { _ in true }) -> [ReadingRow]? {
+        guard let parts = segments(in: block, canRender: canRender) else { return nil }
+        var rows: [ReadingRow] = []
+        var rowStart = 0
+        var inline: [InlineEquation] = []
+        func emitText(until end: Int) {
+            if end > rowStart {
+                rows.append(.text(NSRange(location: rowStart, length: end - rowStart), inline: inline))
+            }
+            inline = []
+        }
+        for part in parts {
+            guard case .equation(let range, let latex, let offset) = part else { continue }
+            if offset - range.location == 2 {
+                emitText(until: range.location)
+                rows.append(.display(range, latex: latex, editOffset: offset))
+                rowStart = NSMaxRange(range)
+            } else {
+                inline.append(InlineEquation(
+                    range: NSRange(location: range.location - rowStart, length: range.length),
+                    latex: latex, editOffset: offset - rowStart
+                ))
+            }
+        }
+        emitText(until: block.content.utf16.count)
+        return rows
+    }
+
+    /// A read-only position map for the inline attachments that were actually
+    /// rendered. Unrenderable equations remain literal text and are not listed.
+    public struct OffsetMap: Equatable, Sendable {
+        public struct Entry: Equatable, Sendable {
+            public let displayedLocation: Int
+            public let equation: InlineEquation
+        }
+
+        public let entries: [Entry]
+        public let sourceLength: Int
+        public let displayedLength: Int
+
+        public init(sourceLength: Int, rendered: [InlineEquation]) {
+            self.sourceLength = max(0, sourceLength)
+            var entries: [Entry] = []
+            var removed = 0
+            var priorEnd = 0
+            for equation in rendered.sorted(by: { $0.range.location < $1.range.location }) {
+                let range = equation.range
+                guard range.location >= priorEnd, range.length > 1,
+                      range.location <= self.sourceLength, range.length <= self.sourceLength - range.location,
+                      equation.editOffset >= range.location, equation.editOffset < NSMaxRange(range) else { continue }
+                entries.append(Entry(displayedLocation: range.location - removed, equation: equation))
+                removed += range.length - 1
+                priorEnd = NSMaxRange(range)
+            }
+            self.entries = entries
+            self.displayedLength = self.sourceLength - removed
+        }
+
+        /// Map a native caret boundary (including the trailing boundary of an
+        /// attachment) back to the corresponding UTF-16 source boundary.
+        public func sourceOffset(forDisplayedOffset offset: Int) -> Int {
+            let location = max(0, min(offset, displayedLength))
+            var removed = 0
+            for entry in entries {
+                guard entry.displayedLocation < location else { break }
+                removed += entry.equation.range.length - 1
+            }
+            return location + removed
+        }
+
+        /// A hit inside the actual glyph rect, not a nearby insertion point.
+        public func attachmentEditOffset(atDisplayedCharacter index: Int) -> Int? {
+            entries.first(where: { $0.displayedLocation == index })?.equation.editOffset
+        }
+    }
+
     /// Returns nil on the common text-only path. Each match consumes its source
     /// exactly once; unmatched delimiters remain in the native prose renderer.
     public static func segments(in block: Block, canRender: (String) -> Bool = { _ in true }) -> [Segment]? {

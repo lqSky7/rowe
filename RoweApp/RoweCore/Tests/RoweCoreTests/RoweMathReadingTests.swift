@@ -88,4 +88,77 @@ final class RoweMathReadingTests: XCTestCase {
         ]
         XCTAssertEqual(parts(styled), ["P:$x$ then $y$ then ", "E:z"])
     }
+
+    func testInlineRowsPreserveContiguousUTF16AndBreakOnlyForDisplayMath() throws {
+        let source = "👩🏽‍💻 lead $x$$y$ then $$E=mc^2$$ after $z$."
+        let ns = source as NSString
+        let x = ns.range(of: "$x$"), y = ns.range(of: "$y$")
+        let display = ns.range(of: "$$E=mc^2$$"), z = ns.range(of: "$z$")
+        let tail = NSMaxRange(display)
+        let actual = try XCTUnwrap(RoweMathReading.readingRows(in: block(source)))
+        XCTAssertEqual(actual, [
+            .text(NSRange(location: 0, length: display.location), inline: [
+                .init(range: x, latex: "x", editOffset: x.location + 1),
+                .init(range: y, latex: "y", editOffset: y.location + 1)
+            ]),
+            .display(display, latex: "E=mc^2", editOffset: display.location + 2),
+            .text(NSRange(location: tail, length: ns.length - tail), inline: [
+                .init(range: NSRange(location: z.location - tail, length: z.length),
+                      latex: "z", editOffset: z.location - tail + 1)
+            ])
+        ])
+        XCTAssertEqual(actual.map { ns.substring(with: $0.range) }.joined(), source)
+        XCTAssertEqual(RoweMathReading.readingRows(in: block("$x$")), [
+            .text(NSRange(location: 0, length: 3), inline: [
+                .init(range: NSRange(location: 0, length: 3), latex: "x", editOffset: 1)
+            ])
+        ])
+        XCTAssertEqual(RoweMathReading.readingRows(in: block("$$x$$")), [
+            .display(NSRange(location: 0, length: 5), latex: "x", editOffset: 2)
+        ])
+        XCTAssertNil(RoweMathReading.readingRows(in: block(#"plain \$5 and $unclosed"#)))
+    }
+
+    func testInlineOffsetMapEveryBoundaryIncludingAdjacentAndFallbackMath() throws {
+        let source = "👩🏽‍💻 $x$$y$ and 🧪 $z$ tail"
+        let ns = source as NSString
+        let x = ns.range(of: "$x$"), y = ns.range(of: "$y$"), z = ns.range(of: "$z$")
+        let terms: [RoweMathReading.InlineEquation] = [
+            .init(range: x, latex: "x", editOffset: x.location + 1),
+            .init(range: y, latex: "y", editOffset: y.location + 1),
+            .init(range: z, latex: "z", editOffset: z.location + 1)
+        ]
+        for rendered in [terms, Array(terms.prefix(2)), [terms[0], terms[2]], []] {
+            let map = RoweMathReading.OffsetMap(sourceLength: ns.length, rendered: Array(rendered.reversed()))
+            var sourceCursor = 0
+            var displayCursor = 0
+            XCTAssertEqual(map.sourceOffset(forDisplayedOffset: 0), 0)
+            while sourceCursor < ns.length {
+                if let term = rendered.first(where: { $0.range.location == sourceCursor }) {
+                    XCTAssertEqual(map.attachmentEditOffset(atDisplayedCharacter: displayCursor), term.editOffset)
+                    sourceCursor = NSMaxRange(term.range)
+                } else {
+                    XCTAssertNil(map.attachmentEditOffset(atDisplayedCharacter: displayCursor))
+                    sourceCursor += 1
+                }
+                displayCursor += 1
+                XCTAssertEqual(map.sourceOffset(forDisplayedOffset: displayCursor), sourceCursor)
+            }
+            XCTAssertEqual(map.displayedLength, displayCursor)
+            XCTAssertEqual(map.sourceOffset(forDisplayedOffset: -100), 0)
+            XCTAssertEqual(map.sourceOffset(forDisplayedOffset: Int.max), ns.length)
+        }
+    }
+
+    func testInlineOffsetMapRejectsInvalidAndOverlappingRanges() {
+        let valid = RoweMathReading.InlineEquation(range: NSRange(location: 2, length: 3), latex: "x", editOffset: 3)
+        let invalid = [
+            RoweMathReading.InlineEquation(range: NSRange(location: 0, length: 2), latex: "bad", editOffset: 10),
+            .init(range: NSRange(location: 3, length: 3), latex: "overlap", editOffset: 4),
+            .init(range: NSRange(location: Int.max, length: 4), latex: "outside", editOffset: Int.max)
+        ]
+        let map = RoweMathReading.OffsetMap(sourceLength: 8, rendered: invalid + [valid])
+        XCTAssertEqual(map.entries.map(\.equation), [valid])
+        XCTAssertEqual(map.displayedLength, 6)
+    }
 }

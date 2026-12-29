@@ -144,7 +144,8 @@ private func verifyEquationEditing(store: WorkspaceStore, doc: RoweDocument) asy
     for invalid in ["{}", #"\!"#, "a^", #"\frac{a}"#] {
         precondition(!RoweMathView.canRender(invalid), "Incomplete equation was accepted: \(invalid)")
     }
-    let source = "$a^2+2ab+b^2$"
+    // Preserve the independently validated display-card visual oracle for $$.
+    let source = "$$a^2+2ab+b^2$$"
     let formula = Block(documentId: doc.id, content: source)
     let projection = RoweMathReading.segments(in: formula, canRender: RoweMathView.canRender)
     diagnostic("projection=\(String(describing: projection)), canRender=\(RoweMathView.canRender("a^2+2ab+b^2"))")
@@ -281,8 +282,8 @@ private func verifyEquationEditing(store: WorkspaceStore, doc: RoweDocument) asy
     // Independently mount the production typesetter (without row/card chrome)
     // in its own real visible native window. The row must match this canonical
     // rendered math, rather than a template derived from the row under test.
-    func referenceCapture(_ latex: String, name: String) async -> Raster {
-        let reference = NSHostingView(rootView: RoweMathView(latex: latex, fontSize: 15.5, inkColor: .primary))
+    func referenceCapture(_ latex: String, name: String, fontSize: CGFloat = 15.5) async -> Raster {
+        let reference = NSHostingView(rootView: RoweMathView(latex: latex, fontSize: fontSize, inkColor: .primary))
         let referenceWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 80),
                                        styleMask: [.titled], backing: .buffered, defer: false)
         referenceWindow.appearance = NSAppearance(named: .aqua)
@@ -371,7 +372,7 @@ private func verifyEquationEditing(store: WorkspaceStore, doc: RoweDocument) asy
     // Negative controls: an equally real different formula rendered through
     // the production row, and an empty row. These cannot match the source
     // equation template (which is therefore not merely its card background).
-    host.rootView = row(Block(documentId: doc.id, content: #"$\frac{1}{2}$"#))
+    host.rootView = row(Block(documentId: doc.id, content: #"$$\frac{1}{2}$$"#))
     await flush()
     precondition(views(RoweStaticTextNSView.self, in: host).isEmpty)
     let alternate = capture("02-alternate")
@@ -413,7 +414,211 @@ private func verifyEquationEditing(store: WorkspaceStore, doc: RoweDocument) asy
                  matches(capture("08-invalid"), "invalid") == 0,
                  "Unreadable math must stay visible as native source text")
     verifyObservedAX(0, state: "invalid")
-    print("PASS: hosted macOS equation reading, source editing, mixed prose and invalid fallback")
+    print("PASS: hosted macOS display equation reading, source editing, mixed prose and invalid fallback")
+
+    // Single-dollar math is a true attachment in one actual native TextKit
+    // paragraph. These checks inspect the mounted storage/layout and exactly
+    // the same source-coordinate method used by the native pointer handler.
+    func onlyNativeText() -> RoweStaticTextNSView {
+        let native = views(RoweStaticTextNSView.self, in: host)
+        precondition(native.count == 1, "Inline prose and equations must share one mounted native text view")
+        return native[0]
+    }
+    func glyph(_ displayedIndex: Int, in snapshot: RoweInlineMathLayoutSnapshot) -> RoweInlineMathLayoutSnapshot.Glyph {
+        guard let glyph = snapshot.glyphs.first(where: { $0.displayedCharacter == displayedIndex }) else {
+            preconditionFailure("Missing actual native glyph at displayed UTF-16 index \(displayedIndex)")
+        }
+        return glyph
+    }
+    func center(_ rect: CGRect) -> CGPoint { CGPoint(x: rect.midX, y: rect.midY) }
+    func checkAttachment(_ glyph: RoweInlineMathLayoutSnapshot.Glyph,
+                         in view: RoweStaticTextNSView, expectedEditOffset: Int) {
+        precondition(glyph.isAttachment && glyph.rect.width > 1 && glyph.rect.height > 1)
+        precondition(glyph.rect.minX >= -1 && glyph.rect.maxX <= view.bounds.width + 1,
+                     "Inline equation escaped native text bounds")
+        precondition(glyph.rect.minY >= -2 && glyph.rect.maxY <= view.bounds.height + 2,
+                     "Inline equation escaped native text height")
+        precondition(glyph.sourceOffset == expectedEditOffset &&
+                     view.sourceOffset(at: center(glyph.rect)) == expectedEditOffset,
+                     "Actual inline glyph hit must open the original equation source")
+    }
+
+    let inlineSource = "Before $a^2+2ab+b^2$ after"
+    let inlineBlock = Block(documentId: doc.id, content: inlineSource)
+    let inlineNS = inlineSource as NSString
+    let inlineTerm = inlineNS.range(of: "$a^2+2ab+b^2$")
+    host.rootView = row(inlineBlock)
+    await flush()
+    let native = onlyNativeText()
+    let snap = native.inlineMathLayoutSnapshot()
+    let projected = "Before \u{FFFC} after"
+    precondition(snap.displayedText == projected && snap.sourceLength == inlineNS.length)
+    let before = glyph(0, in: snap)
+    let attachment = glyph(("Before " as NSString).length, in: snap)
+    let suffix = glyph((projected as NSString).range(of: "after").location, in: snap)
+    precondition(snap.glyphs.filter(\.isAttachment).count == 1)
+    checkAttachment(attachment, in: native, expectedEditOffset: inlineTerm.location + 1)
+    precondition(abs(before.lineRect.minY - attachment.lineRect.minY) < 0.5 &&
+                 abs(suffix.lineRect.minY - attachment.lineRect.minY) < 0.5 &&
+                 before.rect.minX < attachment.rect.minX &&
+                 suffix.rect.minX >= attachment.rect.maxX - 1,
+                 "Single-dollar math must occupy the same line as surrounding prose, in source order")
+    precondition(abs(before.baselineY - suffix.baselineY) <= 1 &&
+                 attachment.baselineY.isFinite && attachment.rect.height <= attachment.lineRect.height + 2,
+                 "Inline math must use native baseline/line-box geometry")
+    let afterOffset = inlineNS.range(of: "after").location
+    precondition(suffix.sourceOffset == afterOffset &&
+                 native.sourceOffset(at: CGPoint(x: suffix.rect.minX + suffix.rect.width * 0.15,
+                                                y: suffix.rect.midY)) == afterOffset,
+                 "Text after an inline equation must address original UTF-16 source")
+    diagnostic("inline same line: before=\(before.rect) attachment=\(attachment.rect) suffix=\(suffix.rect) baseline=\(before.baselineY)")
+
+    // The inline attachment must actually draw the canonical typesetter, not
+    // just allocate an object replacement glyph. Search the independently
+    // rendered native math reference within the actual attachment's x region.
+    let inlineRaster = capture("09-inline", view: native)
+    let bodyFont = CraftTheme.nsFont(for: inlineBlock.textStyle, family: doc.style.fontFamily,
+                                    isBold: inlineBlock.isBold, isItalic: inlineBlock.isItalic,
+                                    isCode: inlineBlock.isInlineCode)
+    let inlineReference = await referenceCapture("a^2+2ab+b^2", name: "10-inline-reference", fontSize: bodyFont.pointSize)
+    window.makeKeyAndOrderFront(nil)
+    await flush()
+    var inlineInk: [(Int, Int)] = []
+    for y in 0..<inlineReference.height {
+        for x in 0..<inlineReference.width where inlineReference.dark(x, y) { inlineInk.append((x, y)) }
+    }
+    precondition(inlineInk.count >= 30)
+    let ix0 = inlineInk.map { $0.0 }.min()!, ix1 = inlineInk.map { $0.0 }.max()!
+    let iy0 = inlineInk.map { $0.1 }.min()!, iy1 = inlineInk.map { $0.1 }.max()!
+    let iw = ix1 - ix0 + 1, ih = iy1 - iy0 + 1
+    let inlineMask = (iy0...iy1).flatMap { y in (ix0...ix1).map { x in inlineReference.dark(x, y) } }
+    func inlineScore(_ raster: Raster, rect: CGRect) -> Double {
+        let lo = max(0, Int(rect.minX.rounded(.down)) - 3)
+        let hi = min(raster.width - iw, Int(rect.maxX.rounded(.up)) - iw + 3)
+        guard raster.height >= ih, hi >= lo else { return 0 }
+        var best = 0.0
+        for y in 0...(raster.height - ih) {
+            for x in lo...hi {
+                var overlap = 0, union = 0
+                for dy in 0..<ih {
+                    for dx in 0..<iw {
+                        let expected = inlineMask[dy * iw + dx]
+                        let actual = raster.dark(x + dx, y + dy)
+                        if expected || actual { union += 1 }
+                        if expected && actual { overlap += 1 }
+                    }
+                }
+                if union > 0 { best = max(best, Double(overlap) / Double(union)) }
+            }
+        }
+        return best
+    }
+    let inlineOverlap = inlineScore(inlineRaster, rect: attachment.rect)
+    diagnostic("independent inline glyph overlap=\(inlineOverlap)")
+    precondition(inlineOverlap >= 0.70, "Native inline attachment must display actual mathematical ink")
+
+    let alternateInline = Block(documentId: doc.id, content: #"Before $\frac{1}{2}$ after"#)
+    host.rootView = row(alternateInline)
+    await flush()
+    let alternateNative = onlyNativeText()
+    let alternateAttachment = alternateNative.inlineMathLayoutSnapshot().glyphs.filter(\.isAttachment)
+    precondition(alternateAttachment.count == 1)
+    let altRaster = capture("11-inline-alternate", view: alternateNative)
+    let altRect = alternateAttachment[0].rect
+    precondition(darkCount(altRaster, fromX: Int(altRect.minX.rounded(.down)),
+                           toX: Int(altRect.maxX.rounded(.up))) >= 10 &&
+                 inlineScore(altRaster, rect: altRect) < 0.70,
+                 "Alternate inline equation must draw different actual glyphs")
+
+    host.rootView = row(inlineBlock, active: true)
+    await flush()
+    precondition(views(RoweNSTextView.self, in: host).map(\.string) == [inlineSource] &&
+                 views(RoweStaticTextNSView.self, in: host).isEmpty,
+                 "Active inline editing must retain original source without native read attachments")
+    _ = capture("12-inline-active")
+
+    // Resize an actual native host so the atomic formula and prose wrap.
+    host.rootView = row(inlineBlock)
+    window.setContentSize(NSSize(width: 175, height: 180))
+    await flush()
+    let narrowNative = onlyNativeText()
+    let narrow = narrowNative.inlineMathLayoutSnapshot()
+    let narrowAttachments = narrow.glyphs.filter(\.isAttachment)
+    precondition(narrow.displayedText == projected && narrowAttachments.count == 1)
+    checkAttachment(narrowAttachments[0], in: narrowNative, expectedEditOffset: inlineTerm.location + 1)
+    let narrowLines = Set(narrow.glyphs.map { Int(($0.lineRect.minY * 2).rounded()) })
+    diagnostic("inline narrow width=\(narrowNative.bounds.width) lines=\(narrowLines.sorted())")
+    precondition(narrowLines.count >= 2, "Narrow native inline layout must wrap without losing formula")
+    _ = capture("13-inline-wrapped", view: narrowNative)
+    window.setContentSize(NSSize(width: 640, height: 180))
+    await flush()
+
+    let tallText = "Before $\\frac{1}{2}$ after\nnext line"
+    host.rootView = row(Block(documentId: doc.id, content: tallText))
+    await flush()
+    let tallNative = onlyNativeText()
+    let tall = tallNative.inlineMathLayoutSnapshot()
+    let tallAttachments = tall.glyphs.filter(\.isAttachment)
+    precondition(tallAttachments.count == 1)
+    checkAttachment(tallAttachments[0], in: tallNative,
+                    expectedEditOffset: (tallText as NSString).range(of: "$").location + 1)
+    let nextGlyph = glyph((tall.displayedText as NSString).range(of: "next").location, in: tall)
+    precondition(nextGlyph.lineRect.minY >= tallAttachments[0].lineRect.maxY - 1,
+                 "Tall inline fraction must not overlap the following native line")
+    _ = capture("14-inline-fraction", view: tallNative)
+
+    let richText = "👩🏽‍💻 Before $α^2$ after 🧪 link"
+    var rich = Block(documentId: doc.id, content: richText)
+    let richNS = richText as NSString
+    let linkRange = richNS.range(of: "link")
+    rich.runs = [
+        TextRunAttributes(location: richNS.range(of: "Before").location, length: 6, isBold: true),
+        TextRunAttributes(location: linkRange.location, length: linkRange.length, linkURL: "https://example.org")
+    ]
+    let originalRich = rich
+    host.rootView = row(rich)
+    await flush()
+    let richNative = onlyNativeText()
+    let richSnap = richNative.inlineMathLayoutSnapshot()
+    let richAttachments = richSnap.glyphs.filter(\.isAttachment)
+    precondition(richSnap.sourceLength == richNS.length && richAttachments.count == 1 &&
+                 richSnap.displayedText == "👩🏽‍💻 Before \u{FFFC} after 🧪 link")
+    checkAttachment(richAttachments[0], in: richNative, expectedEditOffset: richNS.range(of: "$α^2$").location + 1)
+    let linkGlyph = glyph((richSnap.displayedText as NSString).range(of: "link").location, in: richSnap)
+    precondition(linkGlyph.sourceOffset == linkRange.location && rich == originalRich,
+                 "Inline projection must preserve rich text and UTF-16 offsets after emoji")
+    let richRows = RoweMathReading.readingRows(in: rich, canRender: RoweMathView.canRender)
+    guard let firstRichRow = richRows?.first, case .text(_, let richEquations) = firstRichRow else {
+        preconditionFailure("Expected rich inline paragraph")
+    }
+    let attributed = RoweBlockTextView.buildSharedAttributedString(for: rich, fontFamily: doc.style.fontFamily,
+        textColor: .labelColor, isStruckCompletedTask: false, omitParagraphStyle: false, useSwiftUILineSpacing: false)
+    let reading = RoweInlineMathText.project(attributed, inline: richEquations, dark: false)
+    precondition(reading.string == richSnap.displayedText &&
+                 reading.attribute(.link, at: linkGlyph.displayedCharacter, effectiveRange: nil) as? URL ==
+                    URL(string: "https://example.org"),
+                 "The actual shared attributed-text projection must preserve suffix links")
+
+    host.rootView = row(Block(documentId: doc.id, content: "$x$$y$"))
+    await flush()
+    let adjacentNative = onlyNativeText()
+    let adjacent = adjacentNative.inlineMathLayoutSnapshot()
+    let adjacentAttachments = adjacent.glyphs.filter(\.isAttachment)
+    precondition(adjacent.displayedText == "\u{FFFC}\u{FFFC}" && adjacentAttachments.count == 2)
+    checkAttachment(adjacentAttachments[0], in: adjacentNative, expectedEditOffset: 1)
+    checkAttachment(adjacentAttachments[1], in: adjacentNative, expectedEditOffset: 4)
+    precondition(abs(adjacentAttachments[0].lineRect.minY - adjacentAttachments[1].lineRect.minY) < 0.5)
+
+    host.rootView = row(Block(documentId: doc.id, content: "Before $x$ then $$a^2+2ab+b^2$$ after $y$."))
+    await flush()
+    let mixedNative = views(RoweStaticTextNSView.self, in: host)
+    precondition(mixedNative.count == 2)
+    let mixedSnapshots = mixedNative.map { $0.inlineMathLayoutSnapshot() }
+    precondition(mixedSnapshots.allSatisfy { $0.glyphs.filter(\.isAttachment).count == 1 } &&
+                 Set(mixedSnapshots.map(\.displayedText)) == Set(["Before \u{FFFC} then ", " after \u{FFFC}."]) &&
+                 matches(capture("15-inline-and-display"), "mixed inline/display") == 1,
+                 "Only double-dollar display math may interrupt inline native text flow")
+    print("PASS: hosted macOS true inline equations, actual baseline/wrap, rendered glyph, UTF-16 hits, rich links and display separation")
 }
 
 @main
