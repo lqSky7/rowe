@@ -1,4 +1,4 @@
-name: Rowe actual native iOS Simulator inline math regression
+name: Rowe isolated native iOS Simulator inline visual regression (not release gate)
 on:
   push:
     branches: ['dot/rowe-native-inline-ios-simulator']
@@ -11,13 +11,13 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 324eb65cfaae2c08e3d8805d6c06db1396c30e92
+          ref: b49a859f00ab306c722ae56eee7a4a842238fa2a
           persist-credentials: false
       - name: Verify disposable hosted simulator and exact reviewed source
         run: |
           test "$RUNNER_ENVIRONMENT" = github-hosted
-          test "$(git rev-parse HEAD)" = 324eb65cfaae2c08e3d8805d6c06db1396c30e92
-          test "$(git rev-parse HEAD^{tree})" = e06bc9c604579dca5d3ff9ff7909077d75817484
+          test "$(git rev-parse HEAD)" = b49a859f00ab306c722ae56eee7a4a842238fa2a
+          test "$(git rev-parse HEAD^{tree})" = 3d7c1334acc8d3ff630c5bc3ab07eb0ab5f06fb5
           xcodebuild -version
           xcrun --sdk iphonesimulator --show-sdk-version
       - name: Create fresh disposable simulator and run actual hosted UIKit XCTest
