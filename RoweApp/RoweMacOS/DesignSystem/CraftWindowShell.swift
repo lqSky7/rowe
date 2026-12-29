@@ -952,10 +952,18 @@ private struct DocumentSidebarHost<Panel: View>: NSViewRepresentable {
     func makeNSView(context: Context) -> SlideView {
         let view = SlideView()
         view.wantsLayer = true
+        #if ROWE_TRANSITION_TEST
+        DocumentTransitionBenchmark.trace("sidebar make view=\(ObjectIdentifier(view)) layer=\(String(describing: view.layer.map(ObjectIdentifier.init)))")
+        #endif
         return view
     }
 
     func updateNSView(_ view: SlideView, context: Context) {
+        #if ROWE_TRANSITION_TEST
+        if visible != view.wasVisible || view.layer == nil {
+            DocumentTransitionBenchmark.trace("sidebar update view=\(ObjectIdentifier(view)) old=\(String(describing: view.wasVisible)) new=\(visible) reduced=\(reduced) systemEnv=\(context.environment.accessibilityReduceMotion) bounds=\(view.bounds) layer=\(String(describing: view.layer.map(ObjectIdentifier.init))) layerSpeed=\(String(describing: view.layer?.speed)) txnDisables=\(context.transaction.disablesAnimations)")
+        }
+        #endif
         if visible {
             let content = AnyView(panel().environment(\.self, context.environment))
             if let host = view.host {
@@ -974,6 +982,9 @@ private struct DocumentSidebarHost<Panel: View>: NSViewRepresentable {
         }
         guard visible != view.wasVisible, let layer = view.layer else { return }
         let animate = view.wasVisible != nil && !reduced && view.bounds.width > 0
+        #if ROWE_TRANSITION_TEST
+        DocumentTransitionBenchmark.trace("sidebar guard passed view=\(ObjectIdentifier(view)) layer=\(ObjectIdentifier(layer)) animate=\(animate) old=\(String(describing: view.wasVisible)) new=\(visible) reduced=\(reduced) width=\(view.bounds.width) oldKeys=\(String(describing: layer.animationKeys()))")
+        #endif
         view.wasVisible = visible
         view.revision += 1
         let revision = view.revision
@@ -997,6 +1008,7 @@ private struct DocumentSidebarHost<Panel: View>: NSViewRepresentable {
             layer.add(slide, forKey: "rowe.slide")
             #if ROWE_TRANSITION_TEST
             DocumentTransitionBenchmark.sidebarLayer = layer
+            DocumentTransitionBenchmark.trace("sidebar spring added view=\(ObjectIdentifier(view)) layer=\(ObjectIdentifier(layer)) start=\(start) end=\(end) duration=\(slide.duration) keys=\(String(describing: layer.animationKeys()))")
             #endif
             let fade = CASpringAnimation(perceptualDuration: 0.3, bounce: 0.2)
             fade.keyPath = "opacity"
@@ -1006,9 +1018,15 @@ private struct DocumentSidebarHost<Panel: View>: NSViewRepresentable {
             layer.add(fade, forKey: "rowe.fade")
         }
         CATransaction.commit()
+        #if ROWE_TRANSITION_TEST
+        DocumentTransitionBenchmark.trace("sidebar commit view=\(ObjectIdentifier(view)) layer=\(ObjectIdentifier(layer)) keys=\(String(describing: layer.animationKeys())) modelX=\(layer.transform.m41) presentationX=\(String(describing: layer.presentation()?.transform.m41))")
+        #endif
         if !visible {
             DispatchQueue.main.asyncAfter(deadline: .now() + (animate ? 0.55 : 0)) { [weak view] in
                 guard let view, view.revision == revision else { return }
+                #if ROWE_TRANSITION_TEST
+                DocumentTransitionBenchmark.trace("sidebar deferred child removal view=\(ObjectIdentifier(view)) revision=\(revision) keys=\(String(describing: view.layer?.animationKeys()))")
+                #endif
                 view.host?.removeFromSuperview()
                 view.host = nil
             }

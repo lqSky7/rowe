@@ -23,13 +23,27 @@ struct DocumentTransitionBenchmark {
     static var slidePositions = Set<Int>()
     static var sawSlide = false
 
+    static func trace(_ message: String) {
+        FileHandle.standardError.write(Data(("[TRANSITION] uptime \(ProcessInfo.processInfo.systemUptime): \(message)\n").utf8))
+    }
+
     static func pump(_ seconds: Double) async {
+        let began = ProcessInfo.processInfo.systemUptime
         let end = Date(timeIntervalSinceNow: seconds)
+        var maximumGap = 0.0
+        var firstSample = true
         while Date() < end {
             // Yield the main actor to the actual NSApplication event loop so
             // AppKit events, SwiftUI layout, and deferred main-queue work run.
             let interval = max(0, min(0.008, end.timeIntervalSinceNow))
+            let beforeWait = ProcessInfo.processInfo.systemUptime
             try? await Task.sleep(for: .seconds(interval))
+            let gap = ProcessInfo.processInfo.systemUptime - beforeWait
+            maximumGap = max(maximumGap, gap)
+            if firstSample && seconds >= 0.45 {
+                trace("pump first sample requested=\(seconds) elapsed=\(ProcessInfo.processInfo.systemUptime - began) ref=\(String(describing: sidebarLayer.map(ObjectIdentifier.init))) keys=\(String(describing: sidebarLayer?.animationKeys())) presentationX=\(String(describing: sidebarLayer?.presentation()?.transform.m41))")
+                firstSample = false
+            }
             if let layer = sidebarLayer, layer.animation(forKey: "rowe.slide") is CASpringAnimation {
                 sawSlide = true
                 if let position = layer.presentation()?.transform.m41 {
@@ -37,12 +51,20 @@ struct DocumentTransitionBenchmark {
                 }
             }
         }
+        if maximumGap >= 0.1 {
+            trace("pump late requested=\(seconds) actual=\(ProcessInfo.processInfo.systemUptime - began) maxWait=\(maximumGap) sawSlide=\(sawSlide) positions=\(slidePositions.count)")
+        }
     }
 
     static func measure(_ action: () -> Void) async -> Double {
         let start = clock()
+        let began = ProcessInfo.processInfo.systemUptime
+        trace("measure action begin")
         action()
+        trace("measure action returned elapsed=\(ProcessInfo.processInfo.systemUptime - began)")
         await pump(0.60)
+        let cpu = Double(clock() - start) * 1000 / Double(CLOCKS_PER_SEC)
+        trace("measure complete elapsed=\(ProcessInfo.processInfo.systemUptime - began) CPUms=\(cpu)")
         return Double(clock() - start) * 1000 / Double(CLOCKS_PER_SEC)
     }
 
@@ -159,10 +181,12 @@ struct DocumentTransitionBenchmark {
         for _ in 0..<3 {
             let trip = DocumentCardTrip(document: docs[0].id, tab: store.activeTabId, library: .allDocs, locked: false)!
             portalSamples.removeAll()
+            trace("opening portal")
             open.append(await measure {
                 flight.begin(trip, owner: MacDocumentCardFlight.owner(for: store), tile: AnyView(Text(docs[0].title)), tapped: origin) { origin }
                 store.navigate(to: .document(trip.document))
             })
+            trace("opening portal completed positions=\(portalSamples.count)")
             print("[PERF] Opening portal positions \(portalSamples.count)")
             // Do not attribute the spring's settling tail to the next action.
             await pump(0.45)
@@ -181,7 +205,9 @@ struct DocumentTransitionBenchmark {
             }
             slidePositions.removeAll()
             sawSlide = false
+            trace("hiding sidebar storeReduced=\(store.settings.reduceAnimations) systemReduced=\(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) viewport=\(original)")
             hide.append(await measure { withAnimation(CraftTheme.craftSpring(reduceMotion: false)) { store.toggleLeftSidebar() } })
+            trace("hide returned sidebarVisible=\(store.isLeftSidebarVisible) viewport=\(editor!.contentView.bounds.width) layer=\(String(describing: sidebarLayer.map(ObjectIdentifier.init))) keys=\(String(describing: sidebarLayer?.animationKeys())) sawSlide=\(sawSlide) positions=\(slidePositions.count)")
             precondition(!store.isLeftSidebarVisible && editor!.contentView.bounds.width > original)
             precondition(sawSlide && slidePositions.count >= 3, "Missing sidebar hide motion, spring=\(sawSlide), positions=\(slidePositions.count), visible=\(window.occlusionState.contains(.visible))")
             print("[PERF] Hide positions \(slidePositions.count), spring \(sawSlide)")
