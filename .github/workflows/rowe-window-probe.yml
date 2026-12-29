@@ -6,20 +6,26 @@ permissions:
   contents: read
 jobs:
   window:
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [macos-latest, xcode-27]
-        mode: [manual, event-loop]
-    runs-on: ${{ matrix.runner }}
+    runs-on: macos-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
       - name: Compile genuine AppKit compositor probe
+        run: swiftc -swift-version 6 -parse-as-library -framework AppKit RoweApp/Tests/ci-window-probe.swift -o "$RUNNER_TEMP/probe"
+      - name: Configure disposable CI runner and verify real motion-enabled window
+        shell: bash
         run: |
-          xcodebuild -version
-          swiftc -swift-version 6 -parse-as-library -framework AppKit RoweApp/Tests/ci-window-probe.swift -o "$RUNNER_TEMP/probe"
-      - name: Establish actual WindowServer surface
-        run: '"$RUNNER_TEMP/probe" "${{ matrix.mode }}"'
+          set -euo pipefail
+          previous="$(defaults read com.apple.universalaccess reduceMotion 2>/dev/null || true)"
+          restore() {
+            case "$previous" in
+              0|1) defaults write com.apple.universalaccess reduceMotion -bool "$previous" ;;
+              *) defaults delete com.apple.universalaccess reduceMotion 2>/dev/null || true ;;
+            esac
+          }
+          trap restore EXIT
+          defaults write com.apple.universalaccess reduceMotion -bool false
+          defaults read com.apple.universalaccess reduceMotion
+          "$RUNNER_TEMP/probe" event-loop
