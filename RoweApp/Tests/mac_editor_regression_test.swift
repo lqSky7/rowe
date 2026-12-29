@@ -712,6 +712,23 @@ struct MacEditorRegressionTest {
             failures.append(String(format: "editor scroll viewport extends under toolbar: %.1fpt", topClearance))
         }
 
+        // Check the actual native clipping region too: contentInsets may shift
+        // the document origin but do not necessarily keep scrolled text out of
+        // the toolbar. The physical scroll frame and clip must both be below it.
+        func checkClipClearance(_ scroll: NSScrollView, in root: NSView, phase: String) {
+            let rect = scroll.contentView.convert(scroll.contentView.bounds, to: root)
+            let clearance = root.isFlipped ? rect.minY - root.bounds.minY : root.bounds.maxY - rect.maxY
+            print(String(format: "Native clip clearance (%@): %.1fpt, top inset %.1fpt", phase, clearance, scroll.contentInsets.top))
+            if clearance < DocumentEditorView.chromeHeight - 1 || clearance > DocumentEditorView.chromeHeight + 1 {
+                failures.append(String(format: "native clip clearance %@=%.1fpt (expected toolbar height)", phase, clearance))
+            }
+            if abs(scroll.contentInsets.top) > 0.5 || abs(scroll.scrollerInsets.top) > 0.5 {
+                failures.append("Duplicate chrome inset in native scroll view: \(phase)")
+            }
+        }
+        checkClipClearance(sv, in: host, phase: "initial")
+        if abs(sv.contentView.bounds.origin.y) > 1 { failures.append("Top restore did not start at normalized offset zero") }
+
         // 1. Scroll-down stability: 0 upward jumps & < 2pt total height delta
         var prevY = sv.contentView.bounds.origin.y
         var prevH = sv.documentView?.frame.height ?? 0
@@ -742,6 +759,15 @@ struct MacEditorRegressionTest {
         let savedOffset = DocumentScrollPositionStore.shared.offset(for: doc.id)
         if savedOffset < 100 { failures.append(String(format: "savedScrollOffset=%.1f (expected > 100; MacLazyPageScrollView must persist scroll offset)", savedOffset)) }
 
+        // The last forward scroll can mount an unseen page on the final run-loop
+        // turn. Finish its queued geometry/layout transaction before recording
+        // the reverse baseline; this gate is about cached remounts, not that
+        // forward pass's in-flight first measurement. Both traversals and the
+        // original <2pt reverse threshold are unchanged.
+        host.layoutSubtreeIfNeeded()
+        await drainRunLoop(ms: 120)
+        checkClipClearance(sv, in: host, phase: "after forward")
+
         // Second pass (scroll back up): all visited page heights are cached -> heightDelta must be < 2pt
         var cachedHeightDelta: CGFloat = 0
         var cachedPrevH = sv.documentView?.frame.height ?? 0
@@ -757,6 +783,7 @@ struct MacEditorRegressionTest {
             cachedPrevH = h
         }
         if cachedHeightDelta > 2.0 { failures.append(String(format: "cachedHeightDelta=%.1fpt (expected < 2pt)", cachedHeightDelta)) }
+        checkClipClearance(sv, in: host, phase: "after reverse")
 
         // 2. Click-block stability: 0 scroll jumps across 10 blocks
         let textBlocks = doc.blocks.filter { $0.kind == BlockKind.text && !$0.content.isEmpty }
@@ -801,6 +828,27 @@ struct MacEditorRegressionTest {
         await drainRunLoop(ms: 100)
         let resizeDelta = abs(sv.contentView.bounds.origin.y - beforeResizeY)
         if resizeDelta > 20 { failures.append(String(format: "sidebarResizeDelta=%.1fpt (expected <= 20pt)", resizeDelta)) }
+
+        // Reopen an actual native host at a previously stored normalized offset.
+        // The old inset-based scroll origin was offset - chromeHeight; the new
+        // physical clipping row means the same document coordinate is the origin.
+        window.contentView = NSView(frame: host.bounds)
+        await drainRunLoop(ms: 150)
+        store.navigate(to: .allDocs)
+        store.navigate(to: .document(doc.id))
+        let restoredOffset: Double = 600
+        DocumentScrollPositionStore.shared.save(offset: restoredOffset, for: doc.id, immediate: true)
+        let restoredHost = NSHostingView(rootView: RegressionHostView(store: store, docId: doc.id))
+        window.contentView = restoredHost
+        restoredHost.layoutSubtreeIfNeeded()
+        restoredHost.displayIfNeeded()
+        await drainRunLoop(ms: 350)
+        if let restoredScroll = findScrollViews(in: restoredHost).max(by: { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }) {
+            checkClipClearance(restoredScroll, in: restoredHost, phase: "restored")
+            let observed = restoredScroll.contentView.bounds.origin.y
+            print(String(format: "Native restored normalized offset: %.1fpt (expected %.1fpt)", observed, restoredOffset))
+            if abs(observed - CGFloat(restoredOffset)) > 2 { failures.append(String(format: "native restore offset %.1fpt (expected %.1fpt)", observed, restoredOffset)) }
+        } else { failures.append("No native scroll view after reopening saved offset") }
 
         if failures.isEmpty {
             print(String(format: "PASS: macOS editor regression suite (upwardJumps=0, heightDelta=%.1fpt, clickJumps=0, wideDelta=%.1fpt, resizeDelta=%.1fpt)",

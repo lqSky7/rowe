@@ -369,6 +369,10 @@ struct DocumentEditorView: View {
                                 )
                             }
                         )
+                        // Allocate the sticky chrome its own physical row. Content
+                        // insets only changed the initial scroll origin; the clip
+                        // still extended underneath the header while scrolling.
+                        .padding(.top, Self.chromeHeight)
                         .onChange(of: document.id) { oldId, _ in
                             store.flushPendingTextEdit()
                             DocumentScrollPositionStore.shared.save(offset: frameStore.currentScrollY, for: oldId, immediate: true)
@@ -1207,8 +1211,12 @@ struct DocumentEditorView: View {
             sv.hasHorizontalScroller = false
             sv.autohidesScrollers = true
             sv.automaticallyAdjustsContentInsets = false
-            sv.contentInsets = NSEdgeInsets(top: DocumentEditorView.chromeHeight, left: 0, bottom: 0, right: 0)
-            sv.scrollerInsets = NSEdgeInsets(top: DocumentEditorView.chromeHeight, left: 0, bottom: 0, right: 0)
+            // The parent reserves chromeHeight above the entire native viewport.
+            // Keep the existing normalized scroll-offset convention: the former
+            // origin + top inset represented the document coordinate at the
+            // toolbar's bottom; the new origin alone represents that coordinate.
+            sv.contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
+            sv.scrollerInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
             sv.contentView.postsBoundsChangedNotifications = true
             sv.contentView.postsFrameChangedNotifications = true
 
