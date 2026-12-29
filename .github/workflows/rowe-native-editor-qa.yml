@@ -11,12 +11,12 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 7e8e0df9aaf63989ba389f752ce40cafc6075a51
+          ref: b4cf95d48f99a2a3b2afbdad3622c9fd3430d1f0
           persist-credentials: false
       - name: Confirm exact reviewed source
         run: |
-          test "$(git rev-parse HEAD)" = 7e8e0df9aaf63989ba389f752ce40cafc6075a51
-          test "$(git rev-parse HEAD^{tree})" = 7d386572c5bfed6ca42ef47b67e9d8a15c2e720a
+          test "$(git rev-parse HEAD)" = b4cf95d48f99a2a3b2afbdad3622c9fd3430d1f0
+          test "$(git rev-parse HEAD^{tree})" = f7a81b7c13936f390fb80bb6766e6cbd7b723384
           xcodebuild -version
       - name: Compile actual release Core dependency for standalone native regression
         shell: bash
