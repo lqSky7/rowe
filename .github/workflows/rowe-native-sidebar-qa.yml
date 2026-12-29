@@ -1,0 +1,53 @@
+name: Rowe isolated native sidebar restore and geometry
+on:
+  push:
+    branches: ['dot/rowe-native-sidebar-qa']
+permissions:
+  contents: read
+jobs:
+  geometry:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: baseline-instrumented
+            ref: b055f387f5904a20f00a839939ffc1a59396b3d4
+            tree: 817c71c4a3097ac939c4f6457dfdf630ba8e4a9c
+          - label: candidate
+            ref: ea969ef837cdae12ba698555dd64c77b905c31ee
+            tree: b1d89a5d9716635fa964fe4a97793c0f2edca14c
+    runs-on: macos-latest
+    timeout-minutes: 30
+    name: ${{ matrix.label }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - name: Verify exact source
+        run: |
+          test "$(git rev-parse HEAD)" = ${{ matrix.ref }}
+          test "$(git rev-parse HEAD^{tree})" = ${{ matrix.tree }}
+          xcodebuild -version
+      - name: Compile real optimized Core dependency
+        shell: bash
+        working-directory: RoweApp
+        run: |
+          set -euo pipefail
+          SDK="$(xcrun --sdk macosx --show-sdk-path)"
+          TARGET="$(uname -m)-apple-macosx15.0"
+          mkdir -p build/core
+          CORE_SOURCES=()
+          while IFS= read -r f; do CORE_SOURCES+=("$f"); done < <(find "$PWD/RoweCore/Sources" -name '*.swift' | sort)
+          swiftc -parse-as-library -O -whole-module-optimization -swift-version 6 -target "$TARGET" -sdk "$SDK" -module-name RoweCore -emit-module -emit-module-path "$PWD/build/core/RoweCore.swiftmodule" -emit-library -lsqlite3 -Xlinker -install_name -Xlinker "@rpath/libRoweCore.dylib" -o "$PWD/build/core/libRoweCore.dylib" "${CORE_SOURCES[@]}"
+      - name: Actual AppKit window restore, scaling, native scrollbar and resize geometry
+        env:
+          ROWE_SIDEBAR_SNAPSHOT_DIR: ${{ runner.temp }}/sidebar-frames
+        run: bash RoweApp/Tests/run_mac_sidebar_geometry_tests.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sidebar-frames-${{ matrix.label }}
+          path: ${{ runner.temp }}/sidebar-frames/*.png
+          if-no-files-found: ignore
+          retention-days: 3
