@@ -11,13 +11,13 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 978759668d656d04f77ab2f628c2249214f53990
+          ref: 4fdccc3799d77a9b7924ab3bfc8d31f30e0e53ec
           persist-credentials: false
       - name: Verify disposable hosted simulator and exact reviewed source
         run: |
           test "$RUNNER_ENVIRONMENT" = github-hosted
-          test "$(git rev-parse HEAD)" = 978759668d656d04f77ab2f628c2249214f53990
-          test "$(git rev-parse HEAD^{tree})" = 23dec61ac6ad6c4267661a0cafb9ff65a7624c89
+          test "$(git rev-parse HEAD)" = 4fdccc3799d77a9b7924ab3bfc8d31f30e0e53ec
+          test "$(git rev-parse HEAD^{tree})" = ee2201e0426da2338acdc0e1757af32bcc8e6461
           xcodebuild -version
           xcrun --sdk iphonesimulator --show-sdk-version
       - name: Create fresh disposable simulator and run actual hosted UIKit XCTest
