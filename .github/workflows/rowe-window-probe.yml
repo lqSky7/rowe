@@ -1,0 +1,25 @@
+name: Rowe native window probe
+on:
+  push:
+    branches: ['dot/rowe-window-probe']
+permissions:
+  contents: read
+jobs:
+  window:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-latest, xcode-27]
+        mode: [manual, event-loop]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Compile genuine AppKit compositor probe
+        run: |
+          xcodebuild -version
+          swiftc -swift-version 6 -parse-as-library -framework AppKit RoweApp/Tests/ci-window-probe.swift -o "$RUNNER_TEMP/probe"
+      - name: Establish actual WindowServer surface
+        run: '"$RUNNER_TEMP/probe" "${{ matrix.mode }}"'
