@@ -168,6 +168,15 @@ private func verifyEquationEditing(store: WorkspaceStore, doc: RoweDocument) {
     flush()
     precondition(views(RoweNSTextView.self, in: host).map(\.string) == [source] && cardCount() == 0,
                  "Editing must show the exact original source and no duplicate card")
+    let trailing = Block(documentId: doc.id, content: "Before " + source)
+    host.rootView = row(trailing)
+    flush()
+    precondition(views(RoweStaticTextNSView.self, in: host).count == 1 && cardCount() == 1,
+                 "Trailing math must show one source prose row and one accessible equation")
+    host.rootView = row(trailing, active: true)
+    flush()
+    precondition(views(RoweNSTextView.self, in: host).map(\.string) == [trailing.content] && cardCount() == 0,
+                 "Editing trailing math must retain full source with no card")
     host.rootView = row(Block(documentId: doc.id, content: "Before " + source + " after"))
     flush()
     precondition(views(RoweStaticTextNSView.self, in: host).count == 2 && cardCount() == 1,

@@ -418,11 +418,16 @@ struct BlockRowView: View, Equatable {
         let taskState = block.task?.state ?? .pending
         let isCompletedTask = block.listStyle == .todo && taskState != .pending
         let shouldStrike = isCompletedTask && completedTaskStyle == .strikethrough
+        let reading = isActiveBlock || targetedCaretRequest != nil ? nil :
+            RoweMathReading.segments(in: block, canRender: RoweMathView.canRender)
 
         return HStack(alignment: .top, spacing: 8) {
             listPrefixView
 
             VStack(alignment: .leading, spacing: 4) {
+                if let reading {
+                    mathReadingRows(reading, shouldStrike: shouldStrike)
+                } else {
                 ZStack(alignment: .topLeading) {
                     if block.content.isEmpty && isActiveBlock && block.textStyle == .body && block.listStyle == .none {
                         Text("Type '/' for commands…")
@@ -549,23 +554,10 @@ struct BlockRowView: View, Equatable {
                                 store.pendingTextFlushHandler = handler
                             }
                         )
-                    } else if let segments = RoweMathReading.segments(in: block, canRender: RoweMathView.canRender) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            ForEach(segments) { segment in
-                                switch segment {
-                                case .prose(let range):
-                                    let prose = RoweMathReading.prose(range, in: block)
-                                    if !prose.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                        inactiveLightweightTextView(prose, sourceStart: range.location, shouldStrike: shouldStrike)
-                                    }
-                                case .equation(_, let latex, let offset):
-                                    equationCard(latex: latex, editOffset: offset)
-                                }
-                            }
-                        }
                     } else {
                         inactiveLightweightTextView(block, shouldStrike: shouldStrike)
                     }
+                }
                 }
             }
         }
@@ -1776,6 +1768,34 @@ struct BlockRowView: View, Equatable {
         case .number: "number"
         case .date: "calendar"
         case .text: "textformat"
+        }
+    }
+
+    /// Keep the common math-only and prose + trailing equation forms as
+    /// direct children of the existing row VStack, without a dynamic subtree.
+    @ViewBuilder
+    private func mathReadingRows(_ segments: [RoweMathReading.Segment], shouldStrike: Bool) -> some View {
+        if segments.count == 1, case .equation(_, let latex, let offset) = segments[0] {
+            equationCard(latex: latex, editOffset: offset)
+        } else if segments.count == 2, case .prose(let range) = segments[0],
+                  case .equation(_, let latex, let offset) = segments[1] {
+            let prose = RoweMathReading.prose(range, in: block)
+            if !prose.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                inactiveLightweightTextView(prose, sourceStart: range.location, shouldStrike: shouldStrike)
+            }
+            equationCard(latex: latex, editOffset: offset)
+        } else {
+            ForEach(segments) { segment in
+                switch segment {
+                case .prose(let range):
+                    let prose = RoweMathReading.prose(range, in: block)
+                    if !prose.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        inactiveLightweightTextView(prose, sourceStart: range.location, shouldStrike: shouldStrike)
+                    }
+                case .equation(_, let latex, let offset):
+                    equationCard(latex: latex, editOffset: offset)
+                }
+            }
         }
     }
 
