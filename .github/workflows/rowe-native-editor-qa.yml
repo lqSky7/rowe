@@ -1,0 +1,34 @@
+name: Rowe isolated native editor regression
+on:
+  push:
+    branches: ['dot/rowe-native-editor-qa']
+permissions:
+  contents: read
+jobs:
+  editor:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: c7181652b926070da40af55b63257c8160cedd88
+          persist-credentials: false
+      - name: Confirm exact reviewed source
+        run: |
+          test "$(git rev-parse HEAD)" = c7181652b926070da40af55b63257c8160cedd88
+          test "$(git rev-parse HEAD^{tree})" = 29327ce2eca9f3e9b95fa072dc7137507ae6e8e1
+          xcodebuild -version
+      - name: Compile actual release Core dependency for standalone native regression
+        shell: bash
+        working-directory: RoweApp
+        run: |
+          set -euo pipefail
+          SDK="$(xcrun --show-sdk-path)"
+          TARGET="$(uname -m)-apple-macosx15.0"
+          mkdir -p build/core build/Rowe.app/Contents/Frameworks
+          CORE_SOURCES=()
+          while IFS= read -r f; do CORE_SOURCES+=("$f"); done < <(find "$PWD/RoweCore/Sources" -name '*.swift' | sort)
+          swiftc -parse-as-library -O -whole-module-optimization -swift-version 6 -target "$TARGET" -sdk "$SDK" -module-name RoweCore -emit-module -emit-module-path "$PWD/build/core/RoweCore.swiftmodule" -emit-library -lsqlite3 -Xlinker -install_name -Xlinker "@rpath/libRoweCore.dylib" -o "$PWD/build/core/libRoweCore.dylib" "${CORE_SOURCES[@]}"
+          cp build/core/libRoweCore.dylib build/Rowe.app/Contents/Frameworks/libRoweCore.dylib
+      - name: Unmodified full native editor regression suite
+        run: bash RoweApp/Tests/run_mac_editor_tests.sh
