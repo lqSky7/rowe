@@ -146,3 +146,29 @@ targets:
       - sdk: DeviceActivity.framework
       - sdk: FamilyControls.framework
       - sdk: SwiftUI.framework
+
+  RoweInlineSimulatorTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - path: InlineSimulatorQA
+    dependencies:
+      - target: RoweIOS
+      - package: RoweCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.rowe.ios.inline.qa
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "6.0"
+
+schemes:
+  RoweInlineSimulatorQA:
+    build:
+      targets:
+        RoweIOS: all
+        RoweInlineSimulatorTests: [test]
+    test:
+      config: Debug
+      targets:
+        - RoweInlineSimulatorTests
