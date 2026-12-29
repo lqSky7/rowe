@@ -1,0 +1,74 @@
+name: Rowe actual native iOS Simulator inline math regression
+on:
+  push:
+    branches: ['dot/rowe-native-inline-ios-simulator']
+permissions:
+  contents: read
+jobs:
+  simulator:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 324eb65cfaae2c08e3d8805d6c06db1396c30e92
+          persist-credentials: false
+      - name: Verify disposable hosted simulator and exact reviewed source
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git rev-parse HEAD)" = 324eb65cfaae2c08e3d8805d6c06db1396c30e92
+          test "$(git rev-parse HEAD^{tree})" = e06bc9c604579dca5d3ff9ff7909077d75817484
+          xcodebuild -version
+          xcrun --sdk iphonesimulator --show-sdk-version
+      - name: Create fresh disposable simulator and run actual hosted UIKit XCTest
+        shell: bash
+        working-directory: RoweApp/RoweIOS
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          SDK_VERSION="$(xcrun --sdk iphonesimulator --show-sdk-version)"
+          xcrun simctl list devices available -j > "$RUNNER_TEMP/rowe-sim-devices.json"
+          xcrun simctl list devicetypes -j > "$RUNNER_TEMP/rowe-sim-types.json"
+          python3 - "$RUNNER_TEMP/rowe-sim-devices.json" "$RUNNER_TEMP/rowe-sim-types.json" "$SDK_VERSION" > "$RUNNER_TEMP/rowe-sim-choice.txt" <<'PY'
+          import json, sys
+          devices = json.load(open(sys.argv[1]))["devices"]
+          types = {t["name"]: t["identifier"] for t in json.load(open(sys.argv[2]))["devicetypes"]}
+          sdk = tuple(map(int, sys.argv[3].split(".")))
+          choices = []
+          for runtime, rows in devices.items():
+              if ".iOS-" not in runtime: continue
+              version = tuple(map(int, runtime.split(".iOS-")[-1].split("-")))
+              if version > sdk: continue
+              for d in rows:
+                  if not d.get("isAvailable") or not d["name"].startswith(("iPhone","iPad")): continue
+                  kind = d.get("deviceTypeIdentifier") or types.get(d["name"])
+                  if kind:
+                      choices.append((version, d["name"].startswith("iPhone"), d["name"], runtime, kind))
+          if not choices: raise SystemExit("No actually installed supported iOS simulator destination")
+          _, _, name, runtime, kind = max(choices)
+          print(runtime)
+          print(kind)
+          print(name)
+          PY
+          cat "$RUNNER_TEMP/rowe-sim-choice.txt"
+          RUNTIME="$(sed -n '1p' "$RUNNER_TEMP/rowe-sim-choice.txt")"
+          KIND="$(sed -n '2p' "$RUNNER_TEMP/rowe-sim-choice.txt")"
+          UDID="$(xcrun simctl create "RoweInlineQA-$GITHUB_RUN_ID" "$KIND" "$RUNTIME")"
+          trap 'xcrun simctl shutdown "$UDID" || true; xcrun simctl delete "$UDID" || true' EXIT
+          echo "Fresh simulator UDID=$UDID"
+          command -v xcodegen >/dev/null || brew install xcodegen
+          xcodegen generate --spec project.yml
+          xcodebuild -project RoweIOS.xcodeproj -scheme RoweInlineSimulatorQA -showdestinations | tee "$RUNNER_TEMP/rowe-sim-destinations.txt"
+          grep -Fq "$UDID" "$RUNNER_TEMP/rowe-sim-destinations.txt"
+          xcrun simctl bootstatus "$UDID" -b
+          xcodebuild -project RoweIOS.xcodeproj -scheme RoweInlineSimulatorQA -configuration Debug \
+            -destination "platform=iOS Simulator,id=$UDID" -parallel-testing-enabled NO \
+            -resultBundlePath "$RUNNER_TEMP/rowe-inline-ios.xcresult" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO ENABLE_TESTABILITY=YES test
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: actual-ios-inline-simulator-xcresult
+          path: ${{ runner.temp }}/rowe-inline-ios.xcresult
+          if-no-files-found: ignore
+          retention-days: 3
