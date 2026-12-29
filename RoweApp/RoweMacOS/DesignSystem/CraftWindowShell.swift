@@ -23,6 +23,19 @@ enum RoweMacWindowLayout {
     }
 }
 
+extension View {
+    /// Shared top-level workspace content contract. The SwiftUI WindowGroup
+    /// uses .contentMinSize, so the native window derives its minimum from
+    /// these exact content constraints. Direct AppKit hosts use the same view
+    /// with NSHostingView's corresponding .minSize sizing policy.
+    @MainActor
+    func roweWorkspaceWindowBounds() -> some View {
+        frame(minWidth: RoweMacWindowLayout.minimumWindow.width,
+              minHeight: RoweMacWindowLayout.minimumWindow.height)
+            .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
+    }
+}
+
 /// Main desktop window shell with sidebar-managed vertical tabs and a tiered
 /// resizable left sidebar. Narrow windows reserve usable space for both panes.
 struct CraftWindowShell: View {

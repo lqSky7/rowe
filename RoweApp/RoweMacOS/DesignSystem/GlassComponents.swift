@@ -87,6 +87,9 @@ struct RoweWindowConfigurator: NSViewRepresentable {
             SidebarGeometryRegression.noteWindowHook("viewDidMoveToWindow window=\(String(describing: window?.frame))")
             #endif
             guard let window else { return }
+            #if ROWE_SIDEBAR_GEOMETRY_TEST
+            SidebarGeometryRegression.minimumHookAttachmentCount += 1
+            #endif
             RoweWindowConfigurator.configureTrafficLights(window, hidden: hideTrafficLights)
             requestMinimumRepair()
         }

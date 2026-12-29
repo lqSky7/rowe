@@ -13,6 +13,7 @@ struct SidebarGeometryRegression {
     static var frames = [String: CGRect]()
     static var failures = [String]()
     static var minimumRepairCount = 0
+    static var minimumHookAttachmentCount = 0
 
     static func noteWindowHook(_ message: String) {
         FileHandle.standardError.write(Data(("[SIDEBAR WINDOW HOOK] " + message + "\n").utf8))
@@ -82,13 +83,17 @@ struct SidebarGeometryRegression {
         repeat {
             let minimum = window.contentMinSize
             let size = window.contentRect(forFrameRect: window.frame).size
-            let state = "repairCount=\(minimumRepairCount) nativeMin=\(minimum) content=\(size)"
+            let state = "hookAttachments=\(minimumHookAttachmentCount) repairCount=\(minimumRepairCount) nativeMin=\(minimum) content=\(size)"
             if state != lastState {
                 noteWindowHook("\(label) observed \(state)")
                 lastState = state
             }
             let now = ProcessInfo.processInfo.systemUptime
-            if minimumRepairCount > 0 && minimum.width >= 900 && minimum.height >= 620
+            // The actual scene's content-derived minimum can perform
+            // restoration before the fallback hook needs to repair it.
+            // Require the production native hook attached plus the actual
+            // native minimum and actual content size, not a particular setter.
+            if minimumHookAttachmentCount > 0 && minimum.width >= 900 && minimum.height >= 620
                 && size.width >= 899.5 && size.height >= 619.5 {
                 if stableSince == nil { stableSince = now }
                 if let stableSince, now - stableSince >= 0.25 {
@@ -206,10 +211,13 @@ struct SidebarGeometryRegression {
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.ignoresMouseEvents = true
-        let host = NSHostingView(rootView: CraftWindowShell(store: store))
-        // Exercise the workspace's native restoration repair independently of
-        // the scene's SwiftUI min-size negotiation.
-        host.sizingOptions = []
+        // Mount the exact shared window-content bounds used by RoweApp's
+        // WindowGroup. Direct NSHostingView applies its corresponding
+        // .minSize policy; [] would explicitly disable and reset that native
+        // constraint, unlike the shipping scene's .contentMinSize.
+        // No fixture code assigns window.contentMinSize or minSize.
+        let host = NSHostingView(rootView: CraftWindowShell(store: store).roweWorkspaceWindowBounds())
+        host.sizingOptions = [.minSize]
         window.contentView = host
         let app = NSApplication.shared
         app.activate(ignoringOtherApps: true)
@@ -225,14 +233,27 @@ struct SidebarGeometryRegression {
         // guaranteed to have run when the window first becomes key. No manual
         // resize occurs until the restoration assertions and capture finish.
         let restoredStable = await waitForStableMinimum(window, label: "initial restored frame")
-        check(restoredStable, "Production native repair did not retain the required initial minimum")
+        check(restoredStable, "Production window content did not retain the required initial native minimum")
         let restoredContent = window.contentRect(forFrameRect: window.frame).size
-        check(minimumRepairCount > 0, "Production native restoration hook never performed a repair")
+        check(minimumHookAttachmentCount > 0, "Production native restoration hook never attached to window")
         check(window.contentMinSize.width >= 900 && window.contentMinSize.height >= 620,
               "Native window minimum wasn't installed: \(window.contentMinSize)")
         check(restoredContent.width >= 899.5 && restoredContent.height >= 619.5,
               "Undersized restored content frame was not repaired: \(restoredContent)")
         snapshot(host, name: "00-restore")
+
+        // NSWindow's contentMinSize constrains setContentSize and interactive
+        // user resizing. Attempt a genuinely undersized native resize after
+        // restoration, and verify it cannot cross the actual content minimum.
+        // There is no test-only correction of the attempted frame.
+        window.setContentSize(NSSize(width: 720, height: 460))
+        let attemptedContent = window.contentRect(forFrameRect: window.frame).size
+        print("[SIDEBAR] requested native resize 720x460, actual content \(attemptedContent)")
+        check(attemptedContent.width >= 899.5 && attemptedContent.height >= 619.5,
+              "Native resize accepted a content size below its minimum: \(attemptedContent)")
+        let resizeStable = await waitForStableMinimum(window, label: "after attempted below-minimum resize")
+        check(resizeStable, "Native window minimum not retained after attempted undersized resize")
+        snapshot(host, name: "00b-rejected-undersized-resize")
 
         // Hold the exact same physical width while changing accessibility UI
         // scale and preferred sidebar size. An oversized editor/toolbar must
