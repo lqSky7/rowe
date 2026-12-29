@@ -72,6 +72,38 @@ struct SidebarGeometryRegression {
         }
     }
 
+    /// Wait for the deferred production window hook and for the real native
+    /// size/minimum to survive several AppKit event-loop turns. This method
+    /// only observes state; it never sets the native minimum or window size.
+    static func waitForStableMinimum(_ window: NSWindow, label: String) async -> Bool {
+        let deadline = ProcessInfo.processInfo.systemUptime + 3.0
+        var stableSince: TimeInterval?
+        var lastState = ""
+        repeat {
+            let minimum = window.contentMinSize
+            let size = window.contentRect(forFrameRect: window.frame).size
+            let state = "repairCount=\(minimumRepairCount) nativeMin=\(minimum) content=\(size)"
+            if state != lastState {
+                noteWindowHook("\(label) observed \(state)")
+                lastState = state
+            }
+            let now = ProcessInfo.processInfo.systemUptime
+            if minimumRepairCount > 0 && minimum.width >= 900 && minimum.height >= 620
+                && size.width >= 899.5 && size.height >= 619.5 {
+                if stableSince == nil { stableSince = now }
+                if let stableSince, now - stableSince >= 0.25 {
+                    noteWindowHook("\(label) retained native minimum and content for >=250ms")
+                    return true
+                }
+            } else {
+                stableSince = nil
+            }
+            await pump(0.05)
+        } while ProcessInfo.processInfo.systemUptime < deadline
+        noteWindowHook("\(label) timed out: \(lastState)")
+        return false
+    }
+
     static func snapshot(_ host: NSView, name: String) {
         guard let path = ProcessInfo.processInfo.environment["ROWE_SIDEBAR_SNAPSHOT_DIR"],
               let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
@@ -168,6 +200,9 @@ struct SidebarGeometryRegression {
         let window = NSWindow(contentRect: restored,
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
+        let initialRestoredContent = window.contentRect(forFrameRect: window.frame).size
+        check(abs(initialRestoredContent.width - 720) < 1 && abs(initialRestoredContent.height - 460) < 1,
+              "Fixture did not begin from an undersized restored content frame: \(initialRestoredContent)")
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.ignoresMouseEvents = true
@@ -186,6 +221,11 @@ struct SidebarGeometryRegression {
             await pump(0.075)
         }
         check(window.occlusionState.contains(.visible) && window.isKeyWindow, "Expected genuine visible native window")
+        // The first native repair is dispatched after attachment, not
+        // guaranteed to have run when the window first becomes key. No manual
+        // resize occurs until the restoration assertions and capture finish.
+        let restoredStable = await waitForStableMinimum(window, label: "initial restored frame")
+        check(restoredStable, "Production native repair did not retain the required initial minimum")
         let restoredContent = window.contentRect(forFrameRect: window.frame).size
         check(minimumRepairCount > 0, "Production native restoration hook never performed a repair")
         check(window.contentMinSize.width >= 900 && window.contentMinSize.height >= 620,
@@ -292,5 +332,7 @@ struct SidebarGeometryRegression {
             } else { check(false, "Reopened editor geometry absent") }
             snapshot(host, name: "09-document-reopened")
         } else { check(false, "No fixture document") }
+        let retainedStable = await waitForStableMinimum(window, label: "after actual resize, scale and route changes")
+        check(retainedStable, "Native minimum did not persist after actual resize, scale and route changes")
     }
 }
