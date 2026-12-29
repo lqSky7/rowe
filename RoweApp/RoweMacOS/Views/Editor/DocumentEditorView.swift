@@ -4,6 +4,15 @@ import SwiftUI
 import UniformTypeIdentifiers
 import RoweCore
 
+private struct EditorToolbarDiagnosticProbe: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        view.identifier = NSUserInterfaceItemIdentifier("RoweEditorToolbarDiagnostic")
+        return view
+    }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+}
+
 struct DocumentEditorView: View {
     /// The toolbar owns this row. The document scroll view and right inspector
     /// start below it, rather than floating (and intercepting clicks) over text.
@@ -87,6 +96,9 @@ struct DocumentEditorView: View {
                 .padding(.trailing, 18)
                 .frame(height: Self.chromeHeight)
                 .frame(maxWidth: .infinity)
+                .background {
+                    EditorToolbarDiagnosticProbe().allowsHitTesting(false).accessibilityHidden(true)
+                }
                 .roweStickyTopBarGlass()
                 .animation(CraftTheme.craftSpring(reduceMotion: reduceMotion), value: store.isLeftSidebarVisible)
                 .accessibilityElement(children: .contain)
@@ -1313,6 +1325,7 @@ struct DocumentEditorView: View {
                 let nextEffective = DocumentTransitionLayout.pageWidth(viewport: vw, maximum: maximum)
                 lastViewportWidth = vw
                 if abs(nextEffective - prevEffective) > 0.5 {
+                    print("[EDITOR CACHE] invalidate viewport old=\(prevEffective) new=\(nextEffective) entries=\(measuredHeights.count)")
                     layoutNeedsRebuild = true
                     measuredHeights.removeAll(keepingCapacity: true)
                 }
@@ -1357,6 +1370,7 @@ struct DocumentEditorView: View {
                         pendingOffsetCorrection += clamped - old
                     }
                 }
+                print("[EDITOR CACHE] geometry idx=\(idx) sig=\(sig) old=\(cachedHeight(for: idx)) new=\(clamped) hadCache=\(measuredHeights[idx]?.signature == sig) viewport=\(String(describing: scrollView?.contentView.bounds)) host=\(String(describing: mountedHosts[idx]?.view.frame))")
                 measuredHeights[idx] = (sig, clamped)
                 layoutNeedsRebuild = true
                 guard !pendingLayoutSync else { return }
@@ -1400,6 +1414,7 @@ struct DocumentEditorView: View {
                 }
                 if self.parent?.segmentSignatures != parent.segmentSignatures ||
                     self.parent?.estimatedHeights != parent.estimatedHeights {
+                    print("[EDITOR CACHE] parent update sigChanged=\(self.parent?.segmentSignatures != parent.segmentSignatures) estimatesChanged=\(self.parent?.estimatedHeights != parent.estimatedHeights)")
                     layoutNeedsRebuild = true
                 }
                 if let previous = self.parent, previous.documentId == parent.documentId,
@@ -1545,6 +1560,7 @@ struct DocumentEditorView: View {
                         mountedSignatures[idx] = segSig
                         host = created
                         needsMeasure = (measuredHeights[idx]?.signature != segSig)
+                        print("[EDITOR CACHE] mount idx=\(idx) old=\(oldH) cached=\(!needsMeasure) recycled=\(recycled != nil) viewport=\(visibleRect) width=\(hostWidth)")
                     }
 
                     // Scroll mounts use the estimate until the normal geometry pass
@@ -1554,6 +1570,7 @@ struct DocumentEditorView: View {
                         let measuredSz = host.sizeThatFits(in: CGSize(width: hostWidth, height: CGFloat.greatestFiniteMagnitude))
                         let measuredH = max(60, ceil(measuredSz.height))
                         if abs(measuredH - oldH) > 0.5 {
+                            print("[EDITOR CACHE] syncMeasure idx=\(idx) old=\(oldH) new=\(measuredH) viewport=\(visibleRect) width=\(hostWidth)")
                             measuredHeights[idx] = (segSig, measuredH)
                             anyHeightChanged = true
                             if allowScrollCompensation && yOffsets[idx] + oldH <= visibleRect.minY {

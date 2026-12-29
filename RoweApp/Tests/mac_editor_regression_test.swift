@@ -704,6 +704,20 @@ struct MacEditorRegressionTest {
 
         // Test the native NSScrollView's actual rect, not just a SwiftUI padding constant:
         // the titlebar row must not cover document text after scrolling or restoration.
+        func toolbar(in view: NSView) -> NSView? {
+            if view.identifier?.rawValue == "RoweEditorToolbarDiagnostic" { return view }
+            for child in view.subviews { if let found = toolbar(in: child) { return found } }
+            return nil
+        }
+        func viewportDiagnostic(_ phase: String) {
+            let clip = sv.contentView.convert(sv.contentView.bounds, to: host)
+            let bar = toolbar(in: host).map { $0.convert($0.bounds, to: host) }
+            let document = sv.documentView.map { $0.convert($0.bounds, to: host) }
+            let pages = sv.documentView?.subviews.map { $0.convert($0.bounds, to: host) }.filter { $0.intersects(clip) } ?? []
+            let overlap = bar.map { !clip.intersection($0).isNull && clip.intersection($0).height > 0.5 }
+            print("[EDITOR VIEWPORT] \(phase) root=\(host.bounds) flipped=\(host.isFlipped) outer=\(sv.convert(sv.bounds, to: host)) clip=\(clip) toolbar=\(String(describing: bar)) overlaps=\(String(describing: overlap)) doc=\(String(describing: document)) visiblePages=\(pages) insets=\(sv.contentInsets) scrollerInsets=\(sv.scrollerInsets) clipBounds=\(sv.contentView.bounds)")
+        }
+        viewportDiagnostic("initial")
         let scrollRect = sv.convert(sv.bounds, to: host)
         let topClearance = host.isFlipped
             ? scrollRect.minY - host.bounds.minY
@@ -718,7 +732,8 @@ struct MacEditorRegressionTest {
         var upwardJumps = 0
         var totalHeightDelta: CGFloat = 0
 
-        for _ in 1...45 {
+        print("[EDITOR PHASE] forward begin")
+        for step in 1...45 {
             let curY = sv.contentView.bounds.origin.y
             let docH = sv.documentView?.frame.height ?? 0
             let maxScroll = max(0, docH - sv.contentView.bounds.height)
@@ -731,6 +746,8 @@ struct MacEditorRegressionTest {
 
             let afterY = sv.contentView.bounds.origin.y
             let afterH = sv.documentView?.frame.height ?? 0
+            print("[EDITOR STEP] forward \(step) y=\(afterY) height=\(afterH) delta=\(afterH - prevH)")
+            if step == 4 || step == 45 { viewportDiagnostic("forward-\(step)") }
             totalHeightDelta += abs(afterH - prevH)
             if afterY < prevY - 5 {
                 upwardJumps += 1
@@ -745,7 +762,8 @@ struct MacEditorRegressionTest {
         // Second pass (scroll back up): all visited page heights are cached -> heightDelta must be < 2pt
         var cachedHeightDelta: CGFloat = 0
         var cachedPrevH = sv.documentView?.frame.height ?? 0
-        for _ in 1...15 {
+        print("[EDITOR PHASE] reverse begin")
+        for step in 1...15 {
             let curY = sv.contentView.bounds.origin.y
             let targetY = max(0, curY - 400)
             sv.contentView.scroll(to: NSPoint(x: 0, y: targetY))
@@ -753,6 +771,8 @@ struct MacEditorRegressionTest {
             host.layoutSubtreeIfNeeded()
             await drainRunLoop(ms: 25)
             let h = sv.documentView?.frame.height ?? cachedPrevH
+            print("[EDITOR STEP] reverse \(step) y=\(sv.contentView.bounds.origin.y) height=\(h) delta=\(h - cachedPrevH)")
+            if step == 1 || step == 15 { viewportDiagnostic("reverse-\(step)") }
             cachedHeightDelta += abs(h - cachedPrevH)
             cachedPrevH = h
         }
