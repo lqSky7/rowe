@@ -419,6 +419,12 @@ struct CraftWindowShell: View {
             store.selectedSettingsSectionId = SettingsCategory.achievements.rawValue
             store.navigate(to: .settings)
         })
+        .sheet(isPresented: Binding(
+            get: { MacAppUpdater.shared.isRelaunchPromptPresented },
+            set: { MacAppUpdater.shared.isRelaunchPromptPresented = $0 }
+        )) {
+            MacUpdateRelaunchSheet(store: store)
+        }
         .onChange(of: store.settings.hasCompletedOnboarding) { _, completed in
             withAnimation(CraftTheme.craftSpring(reduceMotion: shellReducedMotion)) {
                 showOnboarding = !completed
@@ -479,6 +485,7 @@ struct CraftWindowShell: View {
                 MacFocusTracker.shared.stop()
             }
             MacBubbleMetalCache.shared.prewarm()
+            MacAppUpdater.shared.scheduleQuietLaunchCheckIfNeeded()
         }
         .onChange(of: store.focusBehavior.isEnabled) { _, enabled in
             if enabled {
