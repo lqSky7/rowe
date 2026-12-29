@@ -758,11 +758,24 @@ enum RoweInlineMathText {
             let rect = manager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
             let line = manager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
             let location = manager.location(forGlyphAt: glyph)
+            var baseline = line.minY + location.y + origin.y
+            #if os(iOS)
+            // TextKit 1 reports an attachment's draw anchor, not its text
+            // baseline. Convert with the actual, width-dependent attachment
+            // bounds. Native simulator verification measured 28.2pt anchor
+            // plus -4.990234375pt origin = 23.209765625pt prose baseline.
+            if attachment != nil, character < storage.length,
+               let native = storage.attribute(.attachment, at: character, effectiveRange: nil) as? RoweInlineMathAttachment {
+                let effectiveBounds = native.attachmentBounds(for: container, proposedLineFragment: line,
+                                                              glyphPosition: location, characterIndex: character)
+                baseline += effectiveBounds.origin.y
+            }
+            #endif
             glyphs.append(.init(displayedCharacter: character,
                                 sourceOffset: attachment ?? map?.sourceOffset(forDisplayedOffset: character) ?? character,
                                 rect: rect.offsetBy(dx: origin.x, dy: origin.y),
                                 lineRect: line.offsetBy(dx: origin.x, dy: origin.y),
-                                baselineY: line.minY + location.y + origin.y,
+                                baselineY: baseline,
                                 isAttachment: attachment != nil))
         }
         return RoweInlineMathLayoutSnapshot(displayedText: storage.string, glyphs: glyphs,
