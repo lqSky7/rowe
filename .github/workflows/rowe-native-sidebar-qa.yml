@@ -11,8 +11,8 @@ jobs:
       matrix:
         include:
           - label: candidate
-            ref: aa3772ad3d5e3f9762206d3bbaa50f9384174149
-            tree: 65bba5ddb16713f72baf82dfff8752ba42e0fe07
+            ref: 16f07049f9a83ab7db70a4a70bdca09a1dc0d32c
+            tree: da364810db350f9de85ea48c5698cc7dab914a46
     runs-on: macos-latest
     timeout-minutes: 30
     name: ${{ matrix.label }}
