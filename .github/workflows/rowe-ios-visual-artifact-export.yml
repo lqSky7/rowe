@@ -1,0 +1,31 @@
+name: Rowe export actual simulator visual test attachments
+on:
+  push:
+    branches: ['dot/rowe-ios-visual-artifact-export']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  export:
+    runs-on: xcode-27
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: actual-ios-inline-simulator-xcresult
+          run-id: 52589703672
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/rowe-inline-ios.xcresult
+      - name: Export actual native XCTest visual attachments from exact result
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -d "$RUNNER_TEMP/rowe-inline-ios.xcresult"
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/rowe-inline-ios.xcresult" --output-path "$RUNNER_TEMP/rowe-native-test-attachments"
+          find "$RUNNER_TEMP/rowe-native-test-attachments" -type f -maxdepth 2 -print
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rowe-actual-native-ios-visual-attachments
+          path: ${{ runner.temp }}/rowe-native-test-attachments/
+          if-no-files-found: error
+          retention-days: 3
