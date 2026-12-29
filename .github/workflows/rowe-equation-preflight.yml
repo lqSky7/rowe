@@ -11,12 +11,12 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: a5def83420ef84bdf2f7e4a76cd93720579a6f04
+          ref: 05f8c6fa31f18863cf80c4467f3e17ccda24b4e8
           persist-credentials: false
       - name: Confirm reviewed source
         run: |
-          test "$(git rev-parse HEAD)" = a5def83420ef84bdf2f7e4a76cd93720579a6f04
-          test "$(git rev-parse HEAD^{tree})" = f0d0df7a72281c0e9842ae78de6b0099f62c5154
+          test "$(git rev-parse HEAD)" = 05f8c6fa31f18863cf80c4467f3e17ccda24b4e8
+          test "$(git rev-parse HEAD^{tree})" = 7979abcd55b0932a4f3d9baebee6f88fb4c3f612
           xcodebuild -version
       - name: Shared regressions including equations
         working-directory: RoweApp/RoweCore
@@ -33,12 +33,12 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: a5def83420ef84bdf2f7e4a76cd93720579a6f04
+          ref: 05f8c6fa31f18863cf80c4467f3e17ccda24b4e8
           persist-credentials: false
       - name: Confirm reviewed source and native SDK
         run: |
-          test "$(git rev-parse HEAD)" = a5def83420ef84bdf2f7e4a76cd93720579a6f04
-          test "$(git rev-parse HEAD^{tree})" = f0d0df7a72281c0e9842ae78de6b0099f62c5154
+          test "$(git rev-parse HEAD)" = 05f8c6fa31f18863cf80c4467f3e17ccda24b4e8
+          test "$(git rev-parse HEAD^{tree})" = 7979abcd55b0932a4f3d9baebee6f88fb4c3f612
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
       - name: Syntax, device-target Release build and archive integrity
@@ -48,3 +48,47 @@ jobs:
           bash scripts/build-ipa.sh release
           V=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" RoweApp/RoweIOS/Info.plist)
           unzip -tq "Rowe-${V}-unsigned.ipa"
+  mac_ui:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 05f8c6fa31f18863cf80c4467f3e17ccda24b4e8
+          persist-credentials: false
+      - name: Verify exact merged source in disposable hosted runner
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git rev-parse HEAD)" = 05f8c6fa31f18863cf80c4467f3e17ccda24b4e8
+          test "$(git rev-parse HEAD^{tree})" = 7979abcd55b0932a4f3d9baebee6f88fb4c3f612
+          xcodebuild -version
+      - name: Compile actual optimized RoweCore for standalone native UI tests
+        shell: bash
+        working-directory: RoweApp
+        run: |
+          set -euo pipefail
+          SDK="$(xcrun --sdk macosx --show-sdk-path)"
+          TARGET="$(uname -m)-apple-macosx15.0"
+          mkdir -p build/core build/Rowe.app/Contents/Frameworks
+          CORE_SOURCES=()
+          while IFS= read -r f; do CORE_SOURCES+=("$f"); done < <(find "$PWD/RoweCore/Sources" -name '*.swift' | sort)
+          swiftc -parse-as-library -O -whole-module-optimization -swift-version 6 -target "$TARGET" -sdk "$SDK" -module-name RoweCore -emit-module -emit-module-path "$PWD/build/core/RoweCore.swiftmodule" -emit-library -lsqlite3 -Xlinker -install_name -Xlinker "@rpath/libRoweCore.dylib" -o "$PWD/build/core/libRoweCore.dylib" "${CORE_SOURCES[@]}"
+          cp build/core/libRoweCore.dylib build/Rowe.app/Contents/Frameworks/libRoweCore.dylib
+      - name: Actual full native editor regression
+        env:
+          ROWE_EQUATION_SNAPSHOT_DIR: ${{ runner.temp }}/rowe-equation-frames
+        run: bash RoweApp/Tests/run_mac_editor_tests.sh
+      - name: Actual native sidebar restore and geometry
+        if: always()
+        env:
+          ROWE_SIDEBAR_SNAPSHOT_DIR: ${{ runner.temp }}/rowe-sidebar-frames
+        run: bash RoweApp/Tests/run_mac_sidebar_geometry_tests.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: actual-integrated-mac-ui-frames
+          path: |
+            ${{ runner.temp }}/rowe-equation-frames/*.png
+            ${{ runner.temp }}/rowe-sidebar-frames/*.png
+          if-no-files-found: ignore
+          retention-days: 3
