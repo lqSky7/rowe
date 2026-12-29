@@ -1,0 +1,68 @@
+name: Rowe true inline math native preflight
+on:
+  push:
+    branches: ['dot/rowe-native-inline-qa']
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 76c3a3b5605eea408ebda6efac6455015376c8d7
+          persist-credentials: false
+      - name: Verify exact source
+        run: |
+          test "$(git rev-parse HEAD)" = 76c3a3b5605eea408ebda6efac6455015376c8d7
+          test "$(git rev-parse HEAD^{tree})" = 7f9018fd748d6a9c01a25e16f44a721622945bf1
+          xcodebuild -version
+      - name: Shared regressions including true inline projection and source offsets
+        working-directory: RoweApp/RoweCore
+        run: swift test
+      - name: Compile actual release Core dependency
+        shell: bash
+        working-directory: RoweApp
+        run: |
+          set -euo pipefail
+          SDK="$(xcrun --sdk macosx --show-sdk-path)"
+          TARGET="$(uname -m)-apple-macosx15.0"
+          mkdir -p build/core build/Rowe.app/Contents/Frameworks
+          CORE_SOURCES=()
+          while IFS= read -r f; do CORE_SOURCES+=("$f"); done < <(find "$PWD/RoweCore/Sources" -name '*.swift' | sort)
+          swiftc -parse-as-library -O -whole-module-optimization -swift-version 6 -target "$TARGET" -sdk "$SDK" -module-name RoweCore -emit-module -emit-module-path "$PWD/build/core/RoweCore.swiftmodule" -emit-library -lsqlite3 -Xlinker -install_name -Xlinker "@rpath/libRoweCore.dylib" -o "$PWD/build/core/libRoweCore.dylib" "${CORE_SOURCES[@]}"
+          cp build/core/libRoweCore.dylib build/Rowe.app/Contents/Frameworks/libRoweCore.dylib
+      - name: Actual native inline and display equation regression
+        env:
+          ROWE_EQUATION_SNAPSHOT_DIR: ${{ runner.temp }}/rowe-equation-frames
+        run: bash RoweApp/Tests/run_mac_editor_tests.sh --equations-only
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: actual-inline-and-display-regression-frames
+          path: ${{ runner.temp }}/rowe-equation-frames/*.png
+          if-no-files-found: ignore
+          retention-days: 3
+  ios:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 76c3a3b5605eea408ebda6efac6455015376c8d7
+          persist-credentials: false
+      - name: Confirm reviewed source and native SDK
+        run: |
+          test "$(git rev-parse HEAD)" = 76c3a3b5605eea408ebda6efac6455015376c8d7
+          test "$(git rev-parse HEAD^{tree})" = 7f9018fd748d6a9c01a25e16f44a721622945bf1
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun simctl list devices available
+      - name: Syntax, device-target Release build and archive integrity
+        run: |
+          bash RoweApp/Tests/run_ios_syntax_tests.sh
+          if ! command -v xcodegen >/dev/null 2>&1; then brew install xcodegen; fi
+          bash scripts/build-ipa.sh release
+          V=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" RoweApp/RoweIOS/Info.plist)
+          unzip -tq "Rowe-${V}-unsigned.ipa"
