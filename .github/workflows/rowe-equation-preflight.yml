@@ -1,0 +1,50 @@
+name: Rowe equation preflight
+on:
+  push:
+    branches: ['dot/rowe-equation-qa']
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 35712c4b700dfbadf46483c88e4f044806d71f91
+          persist-credentials: false
+      - name: Confirm reviewed source
+        run: |
+          test "$(git rev-parse HEAD)" = 35712c4b700dfbadf46483c88e4f044806d71f91
+          test "$(git rev-parse HEAD^{tree})" = 77e3ddaea6c74892c9895ed9b3526cf4da295d96
+          xcodebuild -version
+      - name: Shared regressions including equations
+        working-directory: RoweApp/RoweCore
+        run: swift test
+      - name: Production app, unmodified transition and performance gates
+        run: |
+          bash RoweApp/install.sh --build-only
+          codesign --verify --deep --strict RoweApp/build/Rowe.app
+      - name: Native editor tests
+        run: bash RoweApp/Tests/run_mac_editor_tests.sh
+  ios:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 35712c4b700dfbadf46483c88e4f044806d71f91
+          persist-credentials: false
+      - name: Confirm reviewed source and native SDK
+        run: |
+          test "$(git rev-parse HEAD)" = 35712c4b700dfbadf46483c88e4f044806d71f91
+          test "$(git rev-parse HEAD^{tree})" = 77e3ddaea6c74892c9895ed9b3526cf4da295d96
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+      - name: Syntax, device-target Release build and archive integrity
+        run: |
+          bash RoweApp/Tests/run_ios_syntax_tests.sh
+          if ! command -v xcodegen >/dev/null 2>&1; then brew install xcodegen; fi
+          bash scripts/build-ipa.sh release
+          V=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" RoweApp/RoweIOS/Info.plist)
+          unzip -tq "Rowe-${V}-unsigned.ipa"
