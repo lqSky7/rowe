@@ -9,6 +9,9 @@ struct RoweWindowConfigurator: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView {
         let view = WindowHookView()
         view.hideTrafficLights = hideTrafficLights
+        #if ROWE_SIDEBAR_GEOMETRY_TEST
+        SidebarGeometryRegression.noteWindowHook("makeNSView")
+        #endif
         return view
     }
 
@@ -54,6 +57,10 @@ struct RoweWindowConfigurator: NSViewRepresentable {
     private static func enforceMinimumContentSize(_ window: NSWindow) {
         guard needsMinimumRepair(window) else { return }
         let required = requiredMinimum(window)
+        #if ROWE_SIDEBAR_GEOMETRY_TEST
+        SidebarGeometryRegression.noteWindowHook("repair style=\(window.styleMask.rawValue), frame=\(window.frame), previous minimum=\(window.contentMinSize), required=\(required)")
+        SidebarGeometryRegression.minimumRepairCount += 1
+        #endif
         if window.contentMinSize != required { window.contentMinSize = required }
         let current = window.contentRect(forFrameRect: window.frame).size
         guard current.width + 0.5 < required.width || current.height + 0.5 < required.height else { return }
@@ -76,6 +83,9 @@ struct RoweWindowConfigurator: NSViewRepresentable {
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
+            #if ROWE_SIDEBAR_GEOMETRY_TEST
+            SidebarGeometryRegression.noteWindowHook("viewDidMoveToWindow window=\(String(describing: window?.frame))")
+            #endif
             guard let window else { return }
             RoweWindowConfigurator.configureTrafficLights(window, hidden: hideTrafficLights)
             requestMinimumRepair()

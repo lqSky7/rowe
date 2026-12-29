@@ -94,10 +94,6 @@ struct CraftWindowShell: View {
             ZStack(alignment: .topLeading) {
                 // Keep elevated workspace chrome below modal scrims and dialogs.
                 ZStack(alignment: .topLeading) {
-                RoweWindowConfigurator(hideTrafficLights: !sidebarShown)
-                    .frame(width: 0, height: 0)
-                    .allowsHitTesting(false)
-
                 let connected = retained && docFlight.shown
                 let libraryRoute = retained ? (docFlight.trip?.library ?? store.currentDestination) : store.currentDestination
                 let docSpring: Animation = (systemDocumentReduceMotion || store.settings.reduceAnimations)
@@ -372,6 +368,14 @@ struct CraftWindowShell: View {
                 }
             }
             .frame(width: scaledWidth, height: scaledHeight, alignment: .topLeading)
+            .background(alignment: .topLeading) {
+                // A zero-sized representable can be omitted by SwiftUI before
+                // its NSView ever attaches to the actual restored window.
+                RoweWindowConfigurator(hideTrafficLights: !sidebarShown)
+                    .frame(width: 1, height: 1)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
             .coordinateSpace(name: "macWindowSpace")
             .roweSidebarGeometryProbe("shell")
             .scaleEffect(uiScale, anchor: .topLeading)

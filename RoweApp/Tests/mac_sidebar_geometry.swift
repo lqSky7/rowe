@@ -12,6 +12,11 @@ struct SidebarGeometryRegression {
     static let sampling = Sampling()
     static var frames = [String: CGRect]()
     static var failures = [String]()
+    static var minimumRepairCount = 0
+
+    static func noteWindowHook(_ message: String) {
+        FileHandle.standardError.write(Data(("[SIDEBAR WINDOW HOOK] " + message + "\n").utf8))
+    }
 
     static func record(_ name: String, sample: Sample) {
         guard sample.generation == sampling.generation else { return }
@@ -182,6 +187,7 @@ struct SidebarGeometryRegression {
         }
         check(window.occlusionState.contains(.visible) && window.isKeyWindow, "Expected genuine visible native window")
         let restoredContent = window.contentRect(forFrameRect: window.frame).size
+        check(minimumRepairCount > 0, "Production native restoration hook never performed a repair")
         check(window.contentMinSize.width >= 900 && window.contentMinSize.height >= 620,
               "Native window minimum wasn't installed: \(window.contentMinSize)")
         check(restoredContent.width >= 899.5 && restoredContent.height >= 619.5,
@@ -251,6 +257,7 @@ struct SidebarGeometryRegression {
             await pump()
             await freshFrames()
             checkWorkspace("06-route-\(destination)", contentWidth: 900, scale: 1.35, expectedSidebar: 240)
+            if destination == .settings { snapshot(host, name: "06-settings-overflow") }
         }
 
         // Document host has a separate nested NSHostingView. Check the actual
