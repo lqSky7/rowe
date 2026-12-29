@@ -111,6 +111,74 @@ private func findScrollViews(in view: NSView) -> [NSScrollView] {
     return result
 }
 
+/// Mount the real macOS editor row, including its AppKit text renderers and
+/// SwiftUI math card. No external process or Accessibility permission is needed.
+@MainActor
+private func verifyEquationEditing(store: WorkspaceStore, doc: RoweDocument) {
+    for invalid in ["{}", #"\!"#, "a^", #"\frac{a}"#] {
+        precondition(!RoweMathView.canRender(invalid), "Incomplete equation was accepted: \(invalid)")
+    }
+    let source = "$a^2+2ab+b^2$"
+    let formula = Block(documentId: doc.id, content: source)
+    func row(_ block: Block, active: Bool = false) -> BlockRowView {
+        BlockRowView(store: store, documentId: doc.id, documentStyle: doc.style, block: block,
+                     listNumberIndex: 1, isBlockSelected: false, isBlockSelectionMode: false,
+                     isActiveBlock: active, targetedCaretRequest: nil, completedTaskStyle: .strikethrough,
+                     largeDocumentImages: false, prefersDarkCheckmark: false, reduceMotion: true,
+                     childDocument: nil, childSubdocCount: 0, onOpenSlashMenu: { _, _ in })
+    }
+    let host = NSHostingView(rootView: row(formula))
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 180),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.contentView = host
+    window.makeKeyAndOrderFront(nil)
+    defer { window.orderOut(nil) }
+    func flush() {
+        host.layoutSubtreeIfNeeded()
+        host.displayIfNeeded()
+        drainRunLoop(ms: 100)
+    }
+    func views<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
+        let own = (view as? T).map { [$0] } ?? []
+        return own + view.subviews.flatMap { views(type, in: $0) }
+    }
+    // Read SwiftUI's exposed accessibility tree in-process. One labeled card
+    // proves that a zero source-view count does not merely mean blank output.
+    func cardCount() -> Int {
+        var queue: [NSObject] = [window, host]
+        var seen = Set<ObjectIdentifier>(), count = 0
+        let children = NSSelectorFromString("accessibilityChildren")
+        let label = NSSelectorFromString("accessibilityLabel")
+        while let node = queue.popLast() {
+            guard seen.insert(ObjectIdentifier(node)).inserted else { continue }
+            if node.responds(to: label),
+               let name = node.perform(label)?.takeUnretainedValue() as? String,
+               name == "Equation: a^2+2ab+b^2" { count += 1 }
+            if node.responds(to: children),
+               let nested = node.perform(children)?.takeUnretainedValue() as? [NSObject] {
+                queue.append(contentsOf: nested)
+            }
+        }
+        return count
+    }
+    flush()
+    precondition(views(RoweStaticTextNSView.self, in: host).isEmpty && cardCount() == 1,
+                 "Reading must show one accessible equation without a raw source row")
+    host.rootView = row(formula, active: true)
+    flush()
+    precondition(views(RoweNSTextView.self, in: host).map(\.string) == [source] && cardCount() == 0,
+                 "Editing must show the exact original source and no duplicate card")
+    host.rootView = row(Block(documentId: doc.id, content: "Before " + source + " after"))
+    flush()
+    precondition(views(RoweStaticTextNSView.self, in: host).count == 2 && cardCount() == 1,
+                 "Mixed content must have its two separate prose regions and one equation")
+    host.rootView = row(Block(documentId: doc.id, content: "${}$"))
+    flush()
+    precondition(views(RoweStaticTextNSView.self, in: host).count == 1 && cardCount() == 0,
+                 "Unreadable math must stay visible as native source text")
+    print("PASS: hosted macOS equation reading, source editing, mixed prose and invalid fallback")
+}
+
 @main
 struct MacEditorRegressionTest {
     @MainActor
@@ -149,6 +217,8 @@ struct MacEditorRegressionTest {
 
         let store = WorkspaceStore(directoryURL: tmpDir)
         store.documents = [doc]
+        verifyEquationEditing(store: store, doc: doc)
+        if CommandLine.arguments.contains("--equations-only") { return }
         store.navigate(to: .document(doc.id))
         DocumentScrollPositionStore.shared.save(offset: 0, for: doc.id, immediate: true)
 

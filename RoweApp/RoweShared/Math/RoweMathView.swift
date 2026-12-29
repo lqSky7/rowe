@@ -33,6 +33,11 @@ public struct RoweMathView: View, Equatable {
         return parsed
     }
 
+    /// Leave empty or incomplete typesetting results in the original prose.
+    public static func canRender(_ latex: String) -> Bool {
+        cachedAST(for: latex).readiness == .visible
+    }
+
     public init(latex: String, fontSize: CGFloat = 15, inkColor: Color = .primary) {
         self.latex = latex
         self.fontSize = fontSize
@@ -61,6 +66,39 @@ private indirect enum MathNode {
     case script(base: MathNode, sup: MathNode?, sub: MathNode?)
     case largeOp(symbol: String, lower: MathNode?, upper: MathNode?)
     case accent(mark: String, body: MathNode)
+}
+
+private extension MathNode {
+    enum Readiness { case empty, incomplete, visible }
+
+    var readiness: Readiness {
+        switch self {
+        case .empty: return .empty
+        case .text(let text, _), .variable(let text), .number(let text), .op(let text), .symbol(let text):
+            return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .empty : .visible
+        case .row(let children):
+            var visible = false
+            for child in children {
+                switch child.readiness {
+                case .incomplete: return .incomplete
+                case .visible: visible = true
+                case .empty: break
+                }
+            }
+            return visible ? .visible : .empty
+        case .fraction(let num, let den):
+            return num.readiness == .visible && den.readiness == .visible ? .visible : .incomplete
+        case .sqrt(let index, let body):
+            return body.readiness == .visible && index?.readiness != .incomplete ? .visible : .incomplete
+        case .script(let base, let sup, let sub):
+            return base.readiness == .visible && (sup == nil || sup?.readiness == .visible) &&
+                (sub == nil || sub?.readiness == .visible) ? .visible : .incomplete
+        case .largeOp(_, let lower, let upper):
+            return (lower == nil || lower?.readiness == .visible) &&
+                (upper == nil || upper?.readiness == .visible) ? .visible : .incomplete
+        case .accent(_, let body): return body.readiness == .visible ? .visible : .incomplete
+        }
+    }
 }
 
 // MARK: - Recursive-Descent LaTeX Parser

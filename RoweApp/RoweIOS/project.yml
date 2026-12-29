@@ -12,7 +12,7 @@ packages:
     branch: main
   Portal:
     url: https://github.com/Aeastr/Portal.git
-    from: "7.0.0"
+    exactVersion: "7.1.0"
 targets:
   RoweIOS:
     type: application

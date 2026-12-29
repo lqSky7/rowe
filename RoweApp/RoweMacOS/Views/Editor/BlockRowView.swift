@@ -242,19 +242,17 @@ struct BlockRowView: View, Equatable {
         .help("Click to select · Drag to reorder · Right-click for options")
     }
 
-    @ViewBuilder
-    private func inactiveLightweightTextView(shouldStrike: Bool) -> some View {
+    private func inactiveLightweightTextView(_ visibleBlock: Block, sourceStart: Int = 0, shouldStrike: Bool) -> some View {
         RoweStaticBlockTextView(
-            block: block,
+            block: visibleBlock,
             fontFamily: effectiveFontFamily,
             textColor: resolvedNSColor,
             isStruckCompletedTask: shouldStrike,
             onTapCharacterIndex: { offset in
-                store.enterInlineEditing(blockId: block.id, utf16Offset: offset)
+                store.enterInlineEditing(blockId: block.id, utf16Offset: sourceStart + offset)
             }
         )
     }
-
     private var blockFrameAlignment: Alignment {
         switch block.alignment {
         case .leading, .justified: .leading
@@ -551,44 +549,23 @@ struct BlockRowView: View, Equatable {
                                 store.pendingTextFlushHandler = handler
                             }
                         )
-                    } else {
-                        inactiveLightweightTextView(shouldStrike: shouldStrike)
-                    }
-                }
-
-                let formulas = extractInlineFormulas(from: block.content)
-                if !formulas.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(Array(formulas.enumerated()), id: \.offset) { _, latex in
-                            HStack(spacing: 8) {
-                                RoweIcon("function", size: 11, weight: .medium)
-                                    .foregroundStyle(pageInkColor.opacity(0.45))
-                                let formula = RoweMathView(latex: latex, fontSize: 15.5, inkColor: pageInkColor)
-                                    .equatable()
-                                    .padding(.vertical, 2)
-                                ViewThatFits(in: .horizontal) {
-                                    formula
-                                    RowePassThroughHorizontalScrollContainer(showsIndicators: false) { formula }
+                    } else if let segments = RoweMathReading.segments(in: block, canRender: RoweMathView.canRender) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(segments) { segment in
+                                switch segment {
+                                case .prose(let range):
+                                    let prose = RoweMathReading.prose(range, in: block)
+                                    if !prose.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                        inactiveLightweightTextView(prose, sourceStart: range.location, shouldStrike: shouldStrike)
+                                    }
+                                case .equation(_, let latex, let offset):
+                                    equationCard(latex: latex, editOffset: offset)
                                 }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                            .background(
-                                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                    .fill(pageInkColor.opacity(0.055))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                            .strokeBorder(pageInkColor.opacity(0.09), lineWidth: 0.75)
-                                    )
-                            )
-                            .onTapGesture {
-                                store.enterInlineEditing(blockId: block.id, utf16Offset: block.content.utf16.count)
                             }
                         }
+                    } else {
+                        inactiveLightweightTextView(block, shouldStrike: shouldStrike)
                     }
-                    .padding(.top, 2)
-                    .transition(.roweUnblur)
                 }
             }
         }
@@ -1802,22 +1779,35 @@ struct BlockRowView: View, Equatable {
         }
     }
 
-    private static let inlineFormulaRegex = try? NSRegularExpression(pattern: #"\$\$([\s\S]+?)\$\$|(?<!\$)\$([^\$\n]+?)\$(?!\$)"#)
-
-    private func extractInlineFormulas(from text: String) -> [String] {
-        guard text.contains("$"), let regex = Self.inlineFormulaRegex else { return [] }
-        var results: [String] = []
-        let ns = text as NSString
-        for match in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
-            let r1 = match.range(at: 1)
-            let r2 = match.range(at: 2)
-            let r = (r1.location != NSNotFound) ? r1 : r2
-            if r.location != NSNotFound {
-                let inner = ns.substring(with: r).trimmingCharacters(in: .whitespacesAndNewlines)
-                if !inner.isEmpty { results.append(inner) }
+    private func equationCard(latex: String, editOffset: Int) -> some View {
+        HStack(spacing: 8) {
+            RoweIcon("function", size: 11, weight: .medium)
+                .foregroundStyle(pageInkColor.opacity(0.45))
+            let formula = RoweMathView(latex: latex, fontSize: 15.5, inkColor: pageInkColor)
+                .equatable()
+                .padding(.vertical, 2)
+            ViewThatFits(in: .horizontal) {
+                formula
+                RowePassThroughHorizontalScrollContainer(showsIndicators: false) { formula }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        return results
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(pageInkColor.opacity(0.055))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(pageInkColor.opacity(0.09), lineWidth: 0.75)
+                )
+        )
+        .contentShape(Rectangle())
+        .onTapGesture { store.enterInlineEditing(blockId: block.id, utf16Offset: editOffset) }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text("Equation: \(latex)"))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { store.enterInlineEditing(blockId: block.id, utf16Offset: editOffset) }
     }
 
     private func pillTint(for value: String) -> Color {

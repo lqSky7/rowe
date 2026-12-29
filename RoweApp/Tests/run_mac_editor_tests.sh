@@ -27,5 +27,5 @@ swiftc -parse-as-library -Onone -swift-version 6 -target "$TARGET" -sdk "$SDK" \
   "$SCRIPT_DIR/mac_editor_regression_test.swift" \
   -o "$OUT_BIN"
 
-"$OUT_BIN"
+"$OUT_BIN" "$@"
 rm -f "$OUT_BIN"

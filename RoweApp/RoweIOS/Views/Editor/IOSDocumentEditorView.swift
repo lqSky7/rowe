@@ -2672,7 +2672,6 @@ private struct IOSBlockRowView: View, Equatable {
         return resized.jpegData(compressionQuality: 0.75)?.base64EncodedString()
     }
 
-    private static let iosFormulaRegex = try? NSRegularExpression(pattern: #"\$\$([\s\S]+?)\$\$|(?<!\$)\$([^\$\n]+?)\$(?!\$)"#)
 
     private var ink: Color {
         block.color == .primary ? pageInkColor : Color(hex: block.color.hex)
@@ -3048,21 +3047,22 @@ private struct IOSBlockRowView: View, Equatable {
                                 store.pendingTextFlushHandler = handler
                             }
                         )
-                    } else {
-                        RoweIOSStaticTextView(
-                            block: block,
-                            fontFamily: block.fontOverride ?? documentStyle.fontFamily,
-                            font: resolvedUIFont,
-                            inkColor: UIColor(ink),
-                            isStrikethrough: resolvedStrike,
-                            onTapCharacterIndex: { offset in
-                                if isBlockSelectionMode {
-                                    onToggleSelection()
-                                } else {
-                                    onTapToEdit(offset)
+                    } else if let segments = RoweMathReading.segments(in: block, canRender: RoweMathView.canRender) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(segments) { segment in
+                                switch segment {
+                                case .prose(let range):
+                                    let prose = RoweMathReading.prose(range, in: block)
+                                    if !prose.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                        staticProse(prose, sourceStart: range.location, font: resolvedUIFont, strike: resolvedStrike)
+                                    }
+                                case .equation(_, let latex, let offset):
+                                    equationCard(latex: latex, editOffset: offset)
                                 }
                             }
-                        )
+                        }
+                    } else {
+                        staticProse(block, sourceStart: 0, font: resolvedUIFont, strike: resolvedStrike)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -3082,31 +3082,6 @@ private struct IOSBlockRowView: View, Equatable {
                         .fill(Color.accentColor)
                         .frame(width: 3.5)
                 }
-            }
-
-            let formulas = extractIOSFormulas(from: block.content)
-            if !formulas.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(Array(formulas.enumerated()), id: \.offset) { _, latex in
-                        let formula = RoweMathView(latex: latex, fontSize: 15.5, inkColor: pageInkColor)
-                            .equatable()
-                            .padding(.vertical, 2)
-                        ViewThatFits(in: .horizontal) {
-                            formula
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                formula
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                        .background(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(pageInkColor.opacity(0.06))
-                        )
-                    }
-                }
-                .padding(.top, 4)
             }
         }
     }
@@ -3931,20 +3906,44 @@ private struct IOSBlockRowView: View, Equatable {
         }
     }
 
-    private func extractIOSFormulas(from text: String) -> [String] {
-        guard text.contains("$"), let regex = Self.iosFormulaRegex else { return [] }
-        var results: [String] = []
-        let ns = text as NSString
-        for match in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
-            let r1 = match.range(at: 1)
-            let r2 = match.range(at: 2)
-            let r = (r1.location != NSNotFound) ? r1 : r2
-            if r.location != NSNotFound {
-                let inner = ns.substring(with: r).trimmingCharacters(in: .whitespacesAndNewlines)
-                if !inner.isEmpty { results.append(inner) }
+    private func staticProse(_ visibleBlock: Block, sourceStart: Int, font: UIFont, strike: Bool) -> some View {
+        RoweIOSStaticTextView(
+            block: visibleBlock,
+            fontFamily: block.fontOverride ?? documentStyle.fontFamily,
+            font: font,
+            inkColor: UIColor(ink),
+            isStrikethrough: strike,
+            onTapCharacterIndex: { offset in activateText(at: sourceStart + offset) }
+        )
+    }
+
+    private func activateText(at offset: Int) {
+        if isBlockSelectionMode { onToggleSelection() } else { onTapToEdit(offset) }
+    }
+
+    private func equationCard(latex: String, editOffset: Int) -> some View {
+        let formula = RoweMathView(latex: latex, fontSize: 15.5, inkColor: pageInkColor)
+            .equatable()
+            .padding(.vertical, 2)
+        return ViewThatFits(in: .horizontal) {
+            formula
+            ScrollView(.horizontal, showsIndicators: false) {
+                formula
             }
         }
-        return results
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(pageInkColor.opacity(0.06))
+        )
+        .contentShape(Rectangle())
+        .onTapGesture { activateText(at: editOffset) }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text("Equation: \(latex)"))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { activateText(at: editOffset) }
     }
 }
 
