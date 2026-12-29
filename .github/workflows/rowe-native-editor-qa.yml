@@ -11,12 +11,12 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 8195df3ad6f7ee754f9f3b33f97858e70e577908
+          ref: 7e8e0df9aaf63989ba389f752ce40cafc6075a51
           persist-credentials: false
       - name: Confirm exact reviewed source
         run: |
-          test "$(git rev-parse HEAD)" = 8195df3ad6f7ee754f9f3b33f97858e70e577908
-          test "$(git rev-parse HEAD^{tree})" = 873b20e1a4b7d762dfb397456a86b9080e113f0e
+          test "$(git rev-parse HEAD)" = 7e8e0df9aaf63989ba389f752ce40cafc6075a51
+          test "$(git rev-parse HEAD^{tree})" = 7d386572c5bfed6ca42ef47b67e9d8a15c2e720a
           xcodebuild -version
       - name: Compile actual release Core dependency for standalone native regression
         shell: bash
@@ -30,10 +30,10 @@ jobs:
           while IFS= read -r f; do CORE_SOURCES+=("$f"); done < <(find "$PWD/RoweCore/Sources" -name '*.swift' | sort)
           swiftc -parse-as-library -O -whole-module-optimization -swift-version 6 -target "$TARGET" -sdk "$SDK" -module-name RoweCore -emit-module -emit-module-path "$PWD/build/core/RoweCore.swiftmodule" -emit-library -lsqlite3 -Xlinker -install_name -Xlinker "@rpath/libRoweCore.dylib" -o "$PWD/build/core/libRoweCore.dylib" "${CORE_SOURCES[@]}"
           cp build/core/libRoweCore.dylib build/Rowe.app/Contents/Frameworks/libRoweCore.dylib
-      - name: Native visual equation regression against independent typesetter reference
+      - name: Full native editor regression including independent equation typesetter reference
         env:
           ROWE_EQUATION_SNAPSHOT_DIR: ${{ runner.temp }}/rowe-equation-frames
-        run: bash RoweApp/Tests/run_mac_editor_tests.sh --equations-only
+        run: bash RoweApp/Tests/run_mac_editor_tests.sh
 
       - uses: actions/upload-artifact@v4
         if: always()
