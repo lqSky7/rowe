@@ -2,9 +2,29 @@ import AppKit
 import SwiftUI
 import RoweCore
 
-/// Main desktop window shell with sidebar-managed vertical tabs (maximizing vertical
-/// canvas space) and Craft's tiered resizable left sidebar (200pt min, 152-200pt snap,
-/// 280/400pt caps across 640/880pt breakpoints).
+/// Shared desktop window sizing. Window dimensions are native points; sidebar
+/// and content dimensions are logical points before the user-selected UI scale.
+enum RoweMacWindowLayout {
+    static let minimumWindow = CGSize(width: 900, height: 620)
+    static let minimumSidebar = 220.0
+    static let preferredSidebar = 240.0
+    static let minimumContent = 420.0
+
+    static func sidebarCap(containerWidth: Double) -> Double {
+        guard containerWidth.isFinite, containerWidth > minimumSidebar + minimumContent else { return 0 }
+        let tier = containerWidth <= 880 ? 280.0 : 400.0
+        return min(tier, containerWidth - minimumContent)
+    }
+
+    static func sidebarWidth(preferred: Double, containerWidth: Double) -> Double {
+        let cap = sidebarCap(containerWidth: containerWidth)
+        guard cap >= minimumSidebar else { return 0 }
+        return min(max(minimumSidebar, preferred.isFinite ? preferred : preferredSidebar), cap)
+    }
+}
+
+/// Main desktop window shell with sidebar-managed vertical tabs and a tiered
+/// resizable left sidebar. Narrow windows reserve usable space for both panes.
 struct CraftWindowShell: View {
     @Environment(\.accessibilityReduceMotion) private var systemDocumentReduceMotion
     @State private var docFlight: MacDocumentCardFlight
@@ -63,7 +83,9 @@ struct CraftWindowShell: View {
             let scaledWidth = geo.size.width / uiScale
             let scaledHeight = geo.size.height / uiScale
             let containerWidth = scaledWidth
-            let appliedSidebarWidth = computeAppliedSidebarWidth(containerWidth: containerWidth)
+            let appliedSidebarWidth = RoweMacWindowLayout.sidebarWidth(
+                preferred: store.leftSidebarWidth, containerWidth: containerWidth
+            )
             let sidebarShown = store.isLeftSidebarVisible && !store.isFocusMode && appliedSidebarWidth > 0
             let retained = docFlight.retains(store)
             let inDocument = store.currentDestination.isDocumentPane || retained
@@ -85,7 +107,8 @@ struct CraftWindowShell: View {
                     DocumentSidebarHost(visible: sidebarShown, reduced: shellReducedMotion) {
                         sidebarPanel(width: appliedSidebarWidth, containerWidth: containerWidth)
                     }
-                    .frame(width: appliedSidebarWidth, height: scaledHeight)
+                    .frame(width: appliedSidebarWidth, height: scaledHeight, alignment: .topLeading)
+                    .roweSidebarGeometryProbe("documentSidebar")
                     .allowsHitTesting(sidebarShown)
                     .accessibilityHidden(!sidebarShown)
                     .zIndex(2)
@@ -183,10 +206,15 @@ struct CraftWindowShell: View {
                     }
                     .coordinateSpace(name: "macContentSpace")
                     .environment(\.documentSidebarInset, sidebarShown ? appliedSidebarWidth : 0)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    // Some pane contents have a larger intrinsic width (e.g. toolbars).
+                    // An infinity maximum still permits overflow and can center the
+                    // whole HStack outside the window, clipping the sidebar's icons.
+                    .frame(width: contentWidth, height: scaledHeight, alignment: .topLeading)
                     .clipped()
+                    .roweSidebarGeometryProbe("content")
                     .zIndex(1)
                 }
+                .frame(width: scaledWidth, height: scaledHeight, alignment: .topLeading)
 
                 // Floating glass sidebar-reopen button aligned dead-level with top bar buttons
                 if !sidebarShown && !store.isFocusMode {
@@ -343,8 +371,9 @@ struct CraftWindowShell: View {
                     .accessibilityHidden(true)
                 }
             }
+            .frame(width: scaledWidth, height: scaledHeight, alignment: .topLeading)
             .coordinateSpace(name: "macWindowSpace")
-            .frame(width: scaledWidth, height: scaledHeight)
+            .roweSidebarGeometryProbe("shell")
             .scaleEffect(uiScale, anchor: .topLeading)
         }
         .ignoresSafeArea(edges: .top)
@@ -470,8 +499,10 @@ struct CraftWindowShell: View {
     private func leftSidebarPane(width: Double, containerWidth: Double) -> some View {
         ZStack(alignment: .trailing) {
             leftSidebarContent
-                .frame(width: width)
+                .frame(width: width, alignment: .leading)
+                .clipped()
                 .background(MacSidebarBackdrop())
+                .roweSidebarGeometryProbe("sidebar")
 
             Rectangle()
                 .fill(Color.clear)
@@ -484,9 +515,11 @@ struct CraftWindowShell: View {
                     DragGesture(minimumDistance: 1, coordinateSpace: .global)
                         .onChanged { value in
                             if dragStartSidebarWidth == nil {
-                                dragStartSidebarWidth = store.leftSidebarWidth
+                                // Start from the allocated width, not a stale preferred
+                                // width which may be capped on this display or at this scale.
+                                dragStartSidebarWidth = width
                             }
-                            let proposed = (dragStartSidebarWidth ?? 240) + value.translation.width
+                            let proposed = (dragStartSidebarWidth ?? width) + value.translation.width
                             applySidebarResize(proposed: proposed, containerWidth: containerWidth)
                         }
                         .onEnded { _ in
@@ -567,32 +600,14 @@ struct CraftWindowShell: View {
                          identity: MacDocumentPortal(progress: 1, origin: origin, size: size, tile: tile))
     }
 
-    /// Mirrors Craft's recovered LukiSplitViewController width tiering:
-    /// <= 640 -> 0 cap, 640..<880 -> 280 cap, > 880 -> 400 cap.
-    private func computeAppliedSidebarWidth(containerWidth: Double) -> Double {
-        let cap: Double
-        if containerWidth <= 640 {
-            cap = 0
-        } else if containerWidth <= 880 {
-            cap = 280
-        } else {
-            cap = 400
-        }
-        guard cap > 0 else { return 0 }
-        return min(max(200, store.leftSidebarWidth), cap)
-    }
-
     private func applySidebarResize(proposed: Double, containerWidth: Double) {
-        if proposed < 152 { return }
-        let cap = containerWidth <= 880 ? 280.0 : 400.0
-        let snapped: Double
-        if proposed < 200 {
-            if store.leftSidebarWidth != 200 {
-                HapticsManager.shared.boundarySnap()
-            }
-            snapped = 200
-        } else {
-            snapped = min(proposed.rounded(), cap)
+        // Keep the existing 48-point snap band below the usable minimum.
+        let minimum = RoweMacWindowLayout.minimumSidebar
+        guard proposed.isFinite, proposed >= minimum - 48 else { return }
+        let snapped = RoweMacWindowLayout.sidebarWidth(preferred: proposed.rounded(), containerWidth: containerWidth)
+        guard snapped > 0 else { return }
+        if proposed < minimum && store.leftSidebarWidth != minimum {
+            HapticsManager.shared.boundarySnap()
         }
         store.leftSidebarWidth = snapped
     }
@@ -929,6 +944,29 @@ private struct PortalFade: AnimatableModifier {
 
 extension EnvironmentValues {
     @Entry var documentSidebarInset: CGFloat = 0
+}
+
+extension View {
+    /// Native geometry telemetry exists only in the isolated sidebar fixture.
+    @MainActor @ViewBuilder
+    func roweSidebarGeometryProbe(_ name: String) -> some View {
+        #if ROWE_SIDEBAR_GEOMETRY_TEST
+        let generation = SidebarGeometryRegression.sampling.generation
+        background {
+            GeometryReader { proxy in
+                let sample = SidebarGeometryRegression.Sample(generation: generation, frame: proxy.frame(in: .global))
+                Color.clear
+                    .onChange(of: sample, initial: true) { _, sample in
+                        SidebarGeometryRegression.record(name, sample: sample)
+                    }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+        #else
+        self
+        #endif
+    }
 }
 
 private extension WorkspaceDestination {

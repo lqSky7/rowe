@@ -16,10 +16,12 @@ struct RoweApp: App {
                     .modifier(RoweMascotActivityScope(store: store))
             }
                 .onAppear { quitDelegate.store = store }
-                .frame(minWidth: 900, minHeight: 620)
+                .frame(minWidth: RoweMacWindowLayout.minimumWindow.width,
+                       minHeight: RoweMacWindowLayout.minimumWindow.height)
                 .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
         }
         .windowStyle(.hiddenTitleBar)
+        .windowResizability(.contentMinSize)
         .commands {
             CommandGroup(replacing: .newItem) {
                 Group {
