@@ -86,6 +86,7 @@ struct CraftWindowShell: View {
                         sidebarPanel(width: appliedSidebarWidth, containerWidth: containerWidth)
                     }
                     .frame(width: appliedSidebarWidth, height: scaledHeight)
+                    .roweSidebarGeometryProbe("documentSidebar")
                     .allowsHitTesting(sidebarShown)
                     .accessibilityHidden(!sidebarShown)
                     .zIndex(2)
@@ -185,6 +186,7 @@ struct CraftWindowShell: View {
                     .environment(\.documentSidebarInset, sidebarShown ? appliedSidebarWidth : 0)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .clipped()
+                    .roweSidebarGeometryProbe("content")
                     .zIndex(1)
                 }
 
@@ -345,6 +347,7 @@ struct CraftWindowShell: View {
             }
             .coordinateSpace(name: "macWindowSpace")
             .frame(width: scaledWidth, height: scaledHeight)
+            .roweSidebarGeometryProbe("shell")
             .scaleEffect(uiScale, anchor: .topLeading)
         }
         .ignoresSafeArea(edges: .top)
@@ -472,6 +475,7 @@ struct CraftWindowShell: View {
             leftSidebarContent
                 .frame(width: width)
                 .background(MacSidebarBackdrop())
+                .roweSidebarGeometryProbe("sidebar")
 
             Rectangle()
                 .fill(Color.clear)
@@ -929,6 +933,29 @@ private struct PortalFade: AnimatableModifier {
 
 extension EnvironmentValues {
     @Entry var documentSidebarInset: CGFloat = 0
+}
+
+extension View {
+    /// Native geometry telemetry exists only in the isolated sidebar fixture.
+    @MainActor @ViewBuilder
+    func roweSidebarGeometryProbe(_ name: String) -> some View {
+        #if ROWE_SIDEBAR_GEOMETRY_TEST
+        let generation = SidebarGeometryRegression.sampling.generation
+        background {
+            GeometryReader { proxy in
+                let sample = SidebarGeometryRegression.Sample(generation: generation, frame: proxy.frame(in: .global))
+                Color.clear
+                    .onChange(of: sample, initial: true) { _, sample in
+                        SidebarGeometryRegression.record(name, sample: sample)
+                    }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+        #else
+        self
+        #endif
+    }
 }
 
 private extension WorkspaceDestination {
