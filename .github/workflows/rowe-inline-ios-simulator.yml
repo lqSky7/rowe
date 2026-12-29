@@ -11,13 +11,13 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: b49a859f00ab306c722ae56eee7a4a842238fa2a
+          ref: 978759668d656d04f77ab2f628c2249214f53990
           persist-credentials: false
       - name: Verify disposable hosted simulator and exact reviewed source
         run: |
           test "$RUNNER_ENVIRONMENT" = github-hosted
-          test "$(git rev-parse HEAD)" = b49a859f00ab306c722ae56eee7a4a842238fa2a
-          test "$(git rev-parse HEAD^{tree})" = 3d7c1334acc8d3ff630c5bc3ab07eb0ab5f06fb5
+          test "$(git rev-parse HEAD)" = 978759668d656d04f77ab2f628c2249214f53990
+          test "$(git rev-parse HEAD^{tree})" = 23dec61ac6ad6c4267661a0cafb9ff65a7624c89
           xcodebuild -version
           xcrun --sdk iphonesimulator --show-sdk-version
       - name: Create fresh disposable simulator and run actual hosted UIKit XCTest
@@ -72,5 +72,19 @@ jobs:
         with:
           name: actual-ios-inline-simulator-xcresult
           path: ${{ runner.temp }}/rowe-inline-ios.xcresult
+          if-no-files-found: ignore
+          retention-days: 3
+      - name: Export actual UIKit native-window and reference capture attachments
+        if: always()
+        shell: bash
+        run: |
+          if [ -d "$RUNNER_TEMP/rowe-inline-ios.xcresult" ]; then
+            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/rowe-inline-ios.xcresult" --output-path "$RUNNER_TEMP/rowe-native-test-attachments"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: actual-ios-visible-window-attachments
+          path: ${{ runner.temp }}/rowe-native-test-attachments/
           if-no-files-found: ignore
           retention-days: 3
