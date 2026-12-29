@@ -96,10 +96,10 @@ private func buildInterviewPrepLikeDocument() -> RoweDocument {
 }
 
 @MainActor
-private func drainRunLoop(ms: Int = 50) {
+private func drainRunLoop(ms: Int = 50) async {
     let deadline = Date().addingTimeInterval(Double(ms) / 1000.0)
     while Date() < deadline {
-        _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.005))
+        try? await Task.sleep(for: .seconds(max(0, min(0.005, deadline.timeIntervalSinceNow))))
     }
 }
 
@@ -114,12 +114,41 @@ private func findScrollViews(in view: NSView) -> [NSScrollView] {
 /// Mount the real macOS editor row, including its AppKit text renderers and
 /// SwiftUI math card. No external process or Accessibility permission is needed.
 @MainActor
-private func verifyEquationEditing(store: WorkspaceStore, doc: RoweDocument) {
+private func verifyEquationEditing(store: WorkspaceStore, doc: RoweDocument) async {
+    func diagnostic(_ message: String) {
+        FileHandle.standardError.write(Data(("[EQUATION] " + message + "\n").utf8))
+    }
+    // Some locally hosted SwiftUI trees expose only an AXGroup shell. Preserve
+    // the cross-platform card label, button trait and source-edit action as a
+    // source contract; this is not a claim of native VoiceOver verification.
+    let appRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+    for (relativePath, editAction) in [
+        ("RoweMacOS/Views/Editor/BlockRowView.swift", ".accessibilityAction { store.enterInlineEditing(blockId: block.id, utf16Offset: editOffset) }"),
+        ("RoweIOS/Views/Editor/IOSDocumentEditorView.swift", ".accessibilityAction { activateText(at: editOffset) }")
+    ] {
+        let file = try! String(contentsOf: appRoot.appendingPathComponent(relativePath), encoding: .utf8)
+        guard let cardStart = file.range(of: "private func equationCard(latex: String, editOffset: Int)") else {
+            preconditionFailure("Missing equation card in \(relativePath)")
+        }
+        let tail = file[cardStart.lowerBound...]
+        guard let cardEnd = tail.range(of: "\n    }") else {
+            preconditionFailure("Missing equation card body in \(relativePath)")
+        }
+        let card = tail[..<cardEnd.lowerBound]
+        precondition(card.contains(#".accessibilityLabel(Text("Equation: \(latex)"))"#) &&
+                     card.contains(".accessibilityElement(children: .ignore)") &&
+                     card.contains(".accessibilityAddTraits(.isButton)") &&
+                     card.contains(editAction),
+                     "Equation accessibility source contract changed: \(relativePath)")
+    }
     for invalid in ["{}", #"\!"#, "a^", #"\frac{a}"#] {
         precondition(!RoweMathView.canRender(invalid), "Incomplete equation was accepted: \(invalid)")
     }
     let source = "$a^2+2ab+b^2$"
     let formula = Block(documentId: doc.id, content: source)
+    let projection = RoweMathReading.segments(in: formula, canRender: RoweMathView.canRender)
+    diagnostic("projection=\(String(describing: projection)), canRender=\(RoweMathView.canRender("a^2+2ab+b^2"))")
+    precondition(projection?.count == 1 && RoweMathView.canRender("a^2+2ab+b^2"))
     func row(_ block: Block, active: Bool = false) -> BlockRowView {
         BlockRowView(store: store, documentId: doc.id, documentStyle: doc.style, block: block,
                      listNumberIndex: 1, isBlockSelected: false, isBlockSelectionMode: false,
@@ -130,22 +159,41 @@ private func verifyEquationEditing(store: WorkspaceStore, doc: RoweDocument) {
     let host = NSHostingView(rootView: row(formula))
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 180),
                           styleMask: [.titled], backing: .buffered, defer: false)
+    // Fixed light appearance makes actual glyph contrast comparisons repeatable.
+    window.appearance = NSAppearance(named: .aqua)
+    window.backgroundColor = .white
     window.contentView = host
+    let onRunner = ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true"
+    if onRunner {
+        window.center()
+        window.collectionBehavior = [.moveToActiveSpace]
+        window.level = .floating
+        NSApplication.shared.activate(ignoringOtherApps: true)
+    }
     window.makeKeyAndOrderFront(nil)
     defer { window.orderOut(nil) }
-    func flush() {
+    func flush() async {
         host.layoutSubtreeIfNeeded()
         host.displayIfNeeded()
-        drainRunLoop(ms: 100)
+        await drainRunLoop(ms: 100)
+    }
+    if onRunner {
+        for _ in 0..<50 where !window.occlusionState.contains(.visible) || !window.isKeyWindow || !NSApplication.shared.isActive {
+            await drainRunLoop(ms: 100)
+        }
+        let visible = window.occlusionState.contains(.visible)
+        diagnostic("window frame=\(window.frame) host bounds=\(host.bounds) ordered=\(window.isVisible) visible=\(visible) key=\(window.isKeyWindow) active=\(NSApplication.shared.isActive)")
+        precondition(visible && window.isKeyWindow && NSApplication.shared.isActive,
+                     "Hosted equation test requires a genuine active visible window")
     }
     func views<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
         let own = (view as? T).map { [$0] } ?? []
         return own + view.subviews.flatMap { views(type, in: $0) }
     }
-    // Read SwiftUI's exposed accessibility tree in-process. One labeled card
-    // proves that a zero source-view count does not merely mean blank output.
-    func cardCount() -> Int {
-        var queue: [NSObject] = [window, host]
+    // In-process AppKit accessibility may expose only the SwiftUI host shell.
+    // Report the independently observed tree; never assume empty means accessible.
+    func cardCount(_ roots: [NSObject], route: String) -> Int {
+        var queue: [NSObject] = roots
         var seen = Set<ObjectIdentifier>(), count = 0
         let children = NSSelectorFromString("accessibilityChildren")
         let label = NSSelectorFromString("accessibilityLabel")
@@ -159,39 +207,239 @@ private func verifyEquationEditing(store: WorkspaceStore, doc: RoweDocument) {
                 queue.append(contentsOf: nested)
             }
         }
+        diagnostic("AX \(route): visited=\(seen.count) exactCards=\(count)")
         return count
     }
-    flush()
-    precondition(views(RoweStaticTextNSView.self, in: host).isEmpty && cardCount() == 1,
-                 "Reading must show one accessible equation without a raw source row")
+    // Render the actual visible native hosting view, not a recreated icon,
+    // parser marker, or hidden screenshot of a different view.
+    struct Raster {
+        let width: Int
+        let height: Int
+        let ink: [Bool]
+        func dark(_ x: Int, _ y: Int) -> Bool { ink[y * width + x] }
+    }
+
+    func capture(_ name: String, view: NSView? = nil) -> Raster {
+        let surface = view ?? host
+        surface.layoutSubtreeIfNeeded()
+        surface.displayIfNeeded()
+        let width = Int(surface.bounds.width.rounded(.down))
+        let height = Int(surface.bounds.height.rounded(.down))
+        if width <= 0 || height <= 0 {
+            diagnostic("bitmap \(name): native surface has no positive area")
+            return Raster(width: max(0, width), height: max(0, height), ink: [])
+        }
+        guard let bitmap = surface.bitmapImageRepForCachingDisplay(in: surface.bounds) else {
+            preconditionFailure("Could not capture actual hosted equation view: \(name)")
+        }
+        surface.cacheDisplay(in: surface.bounds, to: bitmap)
+        precondition(bitmap.pixelsWide > 0 && bitmap.pixelsHigh > 0)
+        var ink: [Bool] = []
+        ink.reserveCapacity(width * height)
+        for y in 0..<height {
+            for x in 0..<width {
+                let px = min(bitmap.pixelsWide - 1, Int((Double(x) + 0.5) * Double(bitmap.pixelsWide) / Double(width)))
+                let py = min(bitmap.pixelsHigh - 1, Int((Double(y) + 0.5) * Double(bitmap.pixelsHigh) / Double(height)))
+                guard let color = bitmap.colorAt(x: px, y: py)?.usingColorSpace(.deviceRGB) else {
+                    preconditionFailure("Could not read captured pixel")
+                }
+                // Composite transparency onto the fixed white window. The
+                // card's 5.5% fill/9% border and empty background are not ink.
+                let luminance = (0.2126 * color.redComponent + 0.7152 * color.greenComponent + 0.0722 * color.blueComponent) * color.alphaComponent + (1 - color.alphaComponent)
+                ink.append(luminance < 0.66)
+            }
+        }
+        if let directory = ProcessInfo.processInfo.environment["ROWE_EQUATION_SNAPSHOT_DIR"] {
+            let url = URL(fileURLWithPath: directory, isDirectory: true)
+            try! FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            guard let data = bitmap.representation(using: .png, properties: [:]) else { preconditionFailure("Could not encode captured PNG") }
+            try! data.write(to: url.appendingPathComponent(name + ".png"))
+        }
+        diagnostic("bitmap \(name): \(width)x\(height) points, \(bitmap.pixelsWide)x\(bitmap.pixelsHigh) pixels")
+        return Raster(width: width, height: height, ink: ink)
+    }
+
+    await flush()
+    let staticViews = views(RoweStaticTextNSView.self, in: host)
+    let editingViews = views(RoweNSTextView.self, in: host)
+    diagnostic("initial static=\(staticViews.count) frames=\(staticViews.map(\.frame)); editing=\(editingViews.map(\.string)); host=\(host.bounds)")
+    let hostAX = cardCount([host], route: "host-only")
+    let windowAX = cardCount([window], route: "window-only")
+    precondition(hostAX <= 1 && windowAX <= 1, "Duplicate equation accessibility label in a native AX route")
+    if hostAX == 0 && windowAX == 0 {
+        diagnostic("Native accessibility not observable through either in-process route; equation visual gate is independent")
+    }
+    // Only a route which actually exposed the initial equation is capable of
+    // validating its presence and absence. An empty AXGroup is not evidence.
+    func verifyObservedAX(_ expected: Int, state: String) {
+        if hostAX == 1 { precondition(cardCount([host], route: state + "-host") == expected) }
+        if windowAX == 1 { precondition(cardCount([window], route: state + "-window") == expected) }
+    }
+    precondition(staticViews.isEmpty && editingViews.isEmpty, "Reading cannot mount raw source views")
+    let formatted = capture("01-formatted")
+
+    // Independently mount the production typesetter (without row/card chrome)
+    // in its own real visible native window. The row must match this canonical
+    // rendered math, rather than a template derived from the row under test.
+    func referenceCapture(_ latex: String, name: String) async -> Raster {
+        let reference = NSHostingView(rootView: RoweMathView(latex: latex, fontSize: 15.5, inkColor: .primary))
+        let referenceWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 80),
+                                       styleMask: [.titled], backing: .buffered, defer: false)
+        referenceWindow.appearance = NSAppearance(named: .aqua)
+        referenceWindow.backgroundColor = .white
+        referenceWindow.contentView = reference
+        referenceWindow.center()
+        if onRunner {
+            referenceWindow.collectionBehavior = [.moveToActiveSpace]
+            referenceWindow.level = .floating
+        }
+        referenceWindow.makeKeyAndOrderFront(nil)
+        referenceWindow.orderFrontRegardless()
+        defer { referenceWindow.orderOut(nil) }
+        for _ in 0..<50 where !referenceWindow.occlusionState.contains(.visible) || !referenceWindow.isKeyWindow {
+            await drainRunLoop(ms: 100)
+        }
+        precondition(referenceWindow.occlusionState.contains(.visible) && referenceWindow.isKeyWindow,
+                     "Canonical math reference must be a genuine visible native view")
+        await drainRunLoop(ms: 100)
+        return capture(name, view: reference)
+    }
+
+    let reference = await referenceCapture("a^2+2ab+b^2", name: "00-typesetter-reference")
+    window.makeKeyAndOrderFront(nil)
+    await flush()
+
+    func darkCount(_ raster: Raster, fromX: Int = 0, toX: Int = Int.max) -> Int {
+        let start = max(0, fromX), end = min(raster.width, toX)
+        guard raster.height > 0, end > start else { return 0 }
+        return (0..<raster.height).reduce(0) { sum, y in
+            sum + (start..<end).reduce(0) { $0 + (raster.dark($1, y) ? 1 : 0) }
+        }
+    }
+    var points: [(Int, Int)] = []
+    for y in 0..<reference.height {
+        for x in 0..<reference.width where reference.dark(x, y) {
+            points.append((x, y))
+        }
+    }
+    precondition(points.count >= 35, "Canonical typesetter contains insufficient equation glyph ink")
+    let minX = points.map { $0.0 }.min()!, maxX = points.map { $0.0 }.max()!
+    let minY = points.map { $0.1 }.min()!, maxY = points.map { $0.1 }.max()!
+    let glyphWidth = maxX - minX + 1, glyphHeight = maxY - minY + 1
+    precondition(glyphWidth > 40 && glyphHeight >= 7, "Canonical equation ink does not span an actual expression")
+    let template = (minY...maxY).flatMap { y in (minX...maxX).map { x in reference.dark(x, y) } }
+
+    // Locate complete equation glyph patterns, excluding incidental card/icon
+    // ink. Group adjacent matching y offsets as one instance, not multiple.
+    func matches(_ raster: Raster, _ name: String) -> Int {
+        // The production row reserves 22pt handle, spacings, 12pt padding,
+        // and an 11pt function icon. Search only the following formula start.
+        let startX = 56, endX = min(95, raster.width - glyphWidth)
+        guard raster.height >= glyphHeight, endX >= startX else {
+            diagnostic("match \(name): no room for equation glyphs")
+            return 0
+        }
+        var runs = 0, inside = false
+        var best = 0.0
+        for y in 0...(raster.height - glyphHeight) {
+            var score = 0.0
+            for x in startX...endX {
+                var intersection = 0, union = 0
+                for dy in 0..<glyphHeight {
+                    for dx in 0..<glyphWidth {
+                        let expected = template[dy * glyphWidth + dx]
+                        let actual = raster.dark(x + dx, y + dy)
+                        if expected || actual { union += 1 }
+                        if expected && actual { intersection += 1 }
+                    }
+                }
+                if union > 0 { score = max(score, Double(intersection) / Double(union)) }
+            }
+            best = max(best, score)
+            if score >= 0.75 {
+                if !inside { runs += 1 }
+                inside = true
+            } else { inside = false }
+        }
+        diagnostic("match \(name): distinct instances=\(runs), best glyph overlap=\(best)")
+        return runs
+    }
+
+    precondition(darkCount(formatted, fromX: 60, toX: 280) >= 35 &&
+                 matches(formatted, "formatted") == 1,
+                 "Hosted row must render exactly one copy of independently rendered canonical math")
+    // Negative controls: an equally real different formula rendered through
+    // the production row, and an empty row. These cannot match the source
+    // equation template (which is therefore not merely its card background).
+    host.rootView = row(Block(documentId: doc.id, content: #"$\frac{1}{2}$"#))
+    await flush()
+    precondition(views(RoweStaticTextNSView.self, in: host).isEmpty)
+    let alternate = capture("02-alternate")
+    precondition(darkCount(alternate, fromX: 60, toX: 280) >= 12,
+                 "Different equation control must itself have visible glyph ink")
+    precondition(matches(alternate, "alternate") == 0, "Different equation must not reproduce the source equation glyph pattern")
+    host.rootView = row(Block(documentId: doc.id, content: ""))
+    await flush()
+    precondition(matches(capture("03-blank"), "blank") == 0, "Empty row must not match the equation")
+
     host.rootView = row(formula, active: true)
-    flush()
-    precondition(views(RoweNSTextView.self, in: host).map(\.string) == [source] && cardCount() == 0,
-                 "Editing must show the exact original source and no duplicate card")
+    await flush()
+    precondition(views(RoweNSTextView.self, in: host).map(\.string) == [source] &&
+                 matches(capture("04-raw-edit"), "raw edit") == 0,
+                 "Editing must show the exact original source and no duplicate rendered equation")
+    verifyObservedAX(0, state: "raw-edit")
     let trailing = Block(documentId: doc.id, content: "Before " + source)
     host.rootView = row(trailing)
-    flush()
-    precondition(views(RoweStaticTextNSView.self, in: host).count == 1 && cardCount() == 1,
-                 "Trailing math must show one source prose row and one accessible equation")
+    await flush()
+    precondition(views(RoweStaticTextNSView.self, in: host).count == 1 &&
+                 matches(capture("05-trailing"), "trailing") == 1,
+                 "Trailing math must show one source prose row and one actual rendered equation")
+    verifyObservedAX(1, state: "trailing")
     host.rootView = row(trailing, active: true)
-    flush()
-    precondition(views(RoweNSTextView.self, in: host).map(\.string) == [trailing.content] && cardCount() == 0,
-                 "Editing trailing math must retain full source with no card")
+    await flush()
+    precondition(views(RoweNSTextView.self, in: host).map(\.string) == [trailing.content] &&
+                 matches(capture("06-trailing-edit"), "trailing edit") == 0,
+                 "Editing trailing math must retain full source with no rendered card")
+    verifyObservedAX(0, state: "trailing-edit")
     host.rootView = row(Block(documentId: doc.id, content: "Before " + source + " after"))
-    flush()
-    precondition(views(RoweStaticTextNSView.self, in: host).count == 2 && cardCount() == 1,
-                 "Mixed content must have its two separate prose regions and one equation")
+    await flush()
+    precondition(views(RoweStaticTextNSView.self, in: host).count == 2 &&
+                 matches(capture("07-mixed"), "mixed") == 1,
+                 "Mixed content must have two prose regions and one actual rendered equation")
+    verifyObservedAX(1, state: "mixed")
     host.rootView = row(Block(documentId: doc.id, content: "${}$"))
-    flush()
-    precondition(views(RoweStaticTextNSView.self, in: host).count == 1 && cardCount() == 0,
+    await flush()
+    precondition(views(RoweStaticTextNSView.self, in: host).count == 1 &&
+                 matches(capture("08-invalid"), "invalid") == 0,
                  "Unreadable math must stay visible as native source text")
+    verifyObservedAX(0, state: "invalid")
     print("PASS: hosted macOS equation reading, source editing, mixed prose and invalid fallback")
 }
 
 @main
 struct MacEditorRegressionTest {
+    @MainActor final class Session: NSObject, NSApplicationDelegate {
+        func applicationDidFinishLaunching(_ notification: Notification) {
+            Task { @MainActor in
+                await MacEditorRegressionTest.run()
+                exit(0)
+            }
+        }
+    }
+
     @MainActor
     static func main() {
+        let app = NSApplication.shared
+        let onRunner = ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true"
+        app.setActivationPolicy(onRunner ? .regular : .accessory)
+        let session = Session()
+        app.delegate = session
+        withExtendedLifetime(session) { app.run() }
+        preconditionFailure("AppKit event loop exited before editor regression finished")
+    }
+
+    @MainActor
+    static func run() async {
         // Sample the same SwiftUI model the panels animate with, not a hand-rolled
         // approximation. Rest-to-rest curves must stay in bounds in both directions.
         for duration in [0.22, 0.28, 0.34, 0.40, 0.42] {
@@ -216,9 +464,6 @@ struct MacEditorRegressionTest {
                      peak(oldWidthSpring), peak(newWidthSpring)))
         print("PASS: native panel springs approach both endpoints monotonically from rest")
 
-        let app = NSApplication.shared
-        app.setActivationPolicy(.accessory)
-
         let doc = buildInterviewPrepLikeDocument()
         let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("rowe-reg-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
@@ -226,7 +471,7 @@ struct MacEditorRegressionTest {
 
         let store = WorkspaceStore(directoryURL: tmpDir)
         store.documents = [doc]
-        verifyEquationEditing(store: store, doc: doc)
+        await verifyEquationEditing(store: store, doc: doc)
         if CommandLine.arguments.contains("--equations-only") { return }
         store.navigate(to: .document(doc.id))
         DocumentScrollPositionStore.shared.save(offset: 0, for: doc.id, immediate: true)
@@ -243,7 +488,7 @@ struct MacEditorRegressionTest {
         window.makeKeyAndOrderFront(nil)
         host.layoutSubtreeIfNeeded()
         host.displayIfNeeded()
-        drainRunLoop(ms: 300)
+        await drainRunLoop(ms: 300)
 
         guard let sv = findScrollViews(in: host).max(by: { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }) else {
             fputs("FAIL: No NSScrollView found\n", stderr)
@@ -277,7 +522,7 @@ struct MacEditorRegressionTest {
             sv.reflectScrolledClipView(sv.contentView)
             host.layoutSubtreeIfNeeded()
             host.displayIfNeeded()
-            drainRunLoop(ms: 35)
+            await drainRunLoop(ms: 35)
 
             let afterY = sv.contentView.bounds.origin.y
             let afterH = sv.documentView?.frame.height ?? 0
@@ -301,7 +546,7 @@ struct MacEditorRegressionTest {
             sv.contentView.scroll(to: NSPoint(x: 0, y: targetY))
             sv.reflectScrolledClipView(sv.contentView)
             host.layoutSubtreeIfNeeded()
-            drainRunLoop(ms: 25)
+            await drainRunLoop(ms: 25)
             let h = sv.documentView?.frame.height ?? cachedPrevH
             cachedHeightDelta += abs(h - cachedPrevH)
             cachedPrevH = h
@@ -319,12 +564,12 @@ struct MacEditorRegressionTest {
             sv.contentView.scroll(to: NSPoint(x: 0, y: scrollY))
             sv.reflectScrolledClipView(sv.contentView)
             host.layoutSubtreeIfNeeded()
-            drainRunLoop(ms: 80)
+            await drainRunLoop(ms: 80)
 
             let beforeY = sv.contentView.bounds.origin.y
             store.enterInlineEditing(blockId: blk.id, utf16Offset: 3)
             host.layoutSubtreeIfNeeded()
-            drainRunLoop(ms: 100)
+            await drainRunLoop(ms: 100)
             let afterY = sv.contentView.bounds.origin.y
             if abs(afterY - beforeY) > 10 {
                 clickJumps += 1
@@ -336,19 +581,19 @@ struct MacEditorRegressionTest {
         let midY = max(0, (sv.documentView?.frame.height ?? 2000) * 0.45)
         sv.contentView.scroll(to: NSPoint(x: 0, y: midY))
         sv.reflectScrolledClipView(sv.contentView)
-        drainRunLoop(ms: 80)
+        await drainRunLoop(ms: 80)
 
         let beforeWideY = sv.contentView.bounds.origin.y
         store.updateDocumentStyle(docId: doc.id) { $0.isWidePage.toggle() }
         host.layoutSubtreeIfNeeded()
-        drainRunLoop(ms: 100)
+        await drainRunLoop(ms: 100)
         let wideDelta = abs(sv.contentView.bounds.origin.y - beforeWideY)
         if wideDelta > 20 { failures.append(String(format: "widePageDelta=%.1fpt (expected <= 20pt)", wideDelta)) }
 
         let beforeResizeY = sv.contentView.bounds.origin.y
         host.frame = NSRect(x: 0, y: 0, width: 840, height: 780)
         host.layoutSubtreeIfNeeded()
-        drainRunLoop(ms: 100)
+        await drainRunLoop(ms: 100)
         let resizeDelta = abs(sv.contentView.bounds.origin.y - beforeResizeY)
         if resizeDelta > 20 { failures.append(String(format: "sidebarResizeDelta=%.1fpt (expected <= 20pt)", resizeDelta)) }
 
