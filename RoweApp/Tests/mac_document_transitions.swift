@@ -2,11 +2,17 @@ import AppKit
 import SwiftUI
 import RoweCore
 
-/// Exercise the production shell in a non-key test window. Use process
-/// CPU instead of wall time so a busy CI host doesn't look like extra layout.
+/// Exercise the production shell with a real visible compositor surface in CI.
+/// Use process CPU instead of wall time so a busy CI host doesn't look like extra layout.
 @main @MainActor
 struct DocumentTransitionBenchmark {
     @MainActor final class Widths { var values = Set<Int>() }
+    // AppKit's ordinary borderless NSWindow cannot become key. Keep the same
+    // borderless geometry while allowing the hosted runner to activate this one.
+    @MainActor final class BenchmarkWindow: NSWindow {
+        override var canBecomeKey: Bool { true }
+        override var canBecomeMain: Bool { true }
+    }
 
     static var portalSamples = Set<Int>()
     static func observePortal(_ progress: CGFloat) {
@@ -50,7 +56,9 @@ struct DocumentTransitionBenchmark {
         // The hosted runner can stop presenting layers in fully occluded windows.
         // Keep local runs invisible and use the runner's disposable desktop in CI.
         let onRunner = ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true"
-        NSApplication.shared.setActivationPolicy(onRunner ? .accessory : .prohibited)
+        let app = NSApplication.shared
+        app.setActivationPolicy(onRunner ? .regular : .prohibited)
+        if onRunner { app.finishLaunching() }
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = WorkspaceStore(directoryURL: dir)
@@ -74,20 +82,48 @@ struct DocumentTransitionBenchmark {
         store.isLeftSidebarVisible = true
         store.navigate(to: .allDocs)
         let flight = MacDocumentCardFlight()
-        let rect = CGRect(x: -16000, y: -16000, width: 1440, height: 900)
-        let window = NSWindow(contentRect: rect, styleMask: [.borderless], backing: .buffered, defer: false)
+        var rect = CGRect(x: -16000, y: -16000, width: 1440, height: 900)
+        if onRunner {
+            guard let screen = NSScreen.main ?? NSScreen.screens.first else {
+                fatalError("Transition benchmark needs a WindowServer display")
+            }
+            let visible = screen.visibleFrame
+            rect.origin = CGPoint(x: visible.midX - rect.width / 2, y: visible.midY - rect.height / 2)
+        }
+        let window: NSWindow
+        if onRunner {
+            window = BenchmarkWindow(contentRect: rect, styleMask: [.borderless], backing: .buffered, defer: false)
+        } else {
+            window = NSWindow(contentRect: rect, styleMask: [.borderless], backing: .buffered, defer: false)
+        }
         window.ignoresMouseEvents = true
         window.alphaValue = onRunner ? 1 : 0
         let host = NSHostingView(rootView: CraftWindowShell(store: store, documentFlight: flight))
         window.contentView = host
         if onRunner {
-            window.center()
+            window.collectionBehavior = [.moveToActiveSpace]
+            window.level = .floating
+            app.activate(ignoringOtherApps: true)
+            window.makeKeyAndOrderFront(nil)
             window.orderFrontRegardless()
         } else {
             window.orderBack(nil)
         }
         host.layoutSubtreeIfNeeded()
         pump(0.8)
+        if onRunner {
+            // Presentation-layer assertions are only meaningful with a real
+            // visible window. Give launch/activation/WindowServer time to settle
+            // outside any timed measurements. Fail closed if no surface exists.
+            for _ in 0..<50 where !window.occlusionState.contains(.visible) || !window.isKeyWindow {
+                pump(0.1)
+            }
+            let systemReduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            print("[PERF] CI display frame \(window.frame), screen \(String(describing: window.screen?.frame)), visible \(window.occlusionState.contains(.visible)), key \(window.isKeyWindow), appActive \(app.isActive), reduceMotion \(systemReduced)")
+            precondition(window.occlusionState.contains(.visible) && window.isKeyWindow && app.isActive,
+                         "Transition benchmark could not acquire an active visible WindowServer surface")
+            precondition(!systemReduced, "Transition benchmark requires the runner's Reduce Motion setting to be off")
+        }
         let origin = PinFlightOrigin(card: CGRect(x: 30, y: 100, width: 220, height: 200),
                                      viewport: CGRect(x: 0, y: 0, width: 1100, height: 900))!
         var open = [Double](), hide = [Double](), show = [Double](), close = [Double]()
