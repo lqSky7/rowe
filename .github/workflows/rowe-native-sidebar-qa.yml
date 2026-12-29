@@ -10,12 +10,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - label: baseline-instrumented
-            ref: a943b919605e81ed2fb93c688b5ad23f604d54af
-            tree: a035061c0898d29dadee7ca78241452238283385
           - label: candidate
-            ref: 50287af18080bee719ab1d171f72da42a667aa77
-            tree: 05a0b09b3af4144a8ce2e0ee9a8869b020c13006
+            ref: aa3772ad3d5e3f9762206d3bbaa50f9384174149
+            tree: 65bba5ddb16713f72baf82dfff8752ba42e0fe07
     runs-on: macos-latest
     timeout-minutes: 30
     name: ${{ matrix.label }}
