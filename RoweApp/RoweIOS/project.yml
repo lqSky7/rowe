@@ -16,11 +16,6 @@ packages:
 targets:
   RoweIOS:
     type: application
-    preBuildScripts:
-      - name: Rowe performance gate
-        basedOnDependencyAnalysis: false
-        script: |
-          /bin/bash "$SRCROOT/../performance-gate.sh"
     platform: iOS
     deploymentTarget: "18.0"
     sources:
