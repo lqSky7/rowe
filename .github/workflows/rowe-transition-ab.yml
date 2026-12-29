@@ -1,0 +1,32 @@
+name: Rowe disposable native transition A-B diagnostic
+on:
+  push:
+    branches: ['dot/rowe-transition-ab']
+permissions:
+  contents: read
+jobs:
+  transition:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - source: baseline
+            ref: 124068164b1a329c7561df2df62e44dc80fde24b
+            tree: 4645f397baa87d9a8fe70eceb6fce86ba64692fa
+          - source: candidate
+            ref: 4be47faf3b6612b828bd875630aeaceb65bd9e4e
+            tree: e5a0ac1ff73a536657bb99f4d34bb225a271c870
+    runs-on: macos-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - name: Verify exact diagnostic source
+        run: |
+          test "$(git rev-parse HEAD)" = "${{ matrix.ref }}"
+          test "$(git rev-parse HEAD^{tree})" = "${{ matrix.tree }}"
+          xcodebuild -version
+      - name: Original native production build and transition gates with diagnostic-only traces
+        run: bash RoweApp/install.sh --build-only
