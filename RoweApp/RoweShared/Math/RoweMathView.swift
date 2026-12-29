@@ -635,8 +635,16 @@ enum RoweInlineMathText {
             .padding(.vertical, 1)
             .fixedSize()
             .environment(\.colorScheme, dark ? .dark : .light)
-        let renderer = ImageRenderer(content: math)
         let scale: CGFloat = 3
+        #if os(iOS)
+        // Match the native 3x SwiftUI math layout as well as the bitmap
+        // resolution. rasterizationScale alone does not set the view's
+        // displayScale environment or ImageRenderer's default 1x scale.
+        let renderer = ImageRenderer(content: math.environment(\.displayScale, scale))
+        renderer.scale = scale
+        #else
+        let renderer = ImageRenderer(content: math)
+        #endif
         var result: Bitmap?
         renderer.render(rasterizationScale: scale) { size, draw in
             // ImageRenderer provides logical bounds before allocating pixels.
