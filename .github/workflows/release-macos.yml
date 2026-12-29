@@ -94,15 +94,68 @@ jobs:
           echo "zip=$ZIP_NAME" >> "$GITHUB_OUTPUT"
           echo "dmg=$DMG_NAME" >> "$GITHUB_OUTPUT"
 
+      - name: Generate delta update manifest & binary patches
+        id: delta
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V="${{ steps.meta.outputs.version }}"
+          B="${{ steps.meta.outputs.build }}"
+          TAG="${{ steps.meta.outputs.tag }}"
+          ZIP_NAME="${{ steps.pkg.outputs.zip }}"
+          UPDATE_OUT="$RUNNER_TEMP/update-assets"
+          PREV_ROOT="$RUNNER_TEMP/prev-apps"
+          rm -rf "$UPDATE_OUT" "$PREV_ROOT"
+          mkdir -p "$UPDATE_OUT" "$PREV_ROOT"
+
+          if ! command -v bsdiff >/dev/null 2>&1; then
+            brew install bsdiff || true
+          fi
+
+          # Fetch up to 5 recent previous macOS releases to precompute binary bsdiff deltas.
+          PREV_ARGS=()
+          PREV_TAGS=$(gh release list --limit 30 --json tagName,isDraft,isPrerelease \
+            --jq "[.[] | select(.isDraft == false and .isPrerelease == false and (.tagName | startswith(\"macos-v\")) and .tagName != \"$TAG\")][0:5] | .[].tagName" || true)
+
+          for ptag in $PREV_TAGS; do
+            pdir="$PREV_ROOT/$ptag"
+            mkdir -p "$pdir"
+            if gh release download "$ptag" --pattern "*.zip" --dir "$pdir" 2>/dev/null; then
+              pzip=$(ls "$pdir"/*.zip 2>/dev/null | head -n 1 || true)
+              if [[ -n "$pzip" && -f "$pzip" ]]; then
+                ditto -x -k "$pzip" "$pdir/unpacked" || true
+                if [[ -d "$pdir/unpacked/Rowe.app" ]]; then
+                  PREV_ARGS+=(--previous-app "$pdir/unpacked/Rowe.app")
+                fi
+              fi
+            fi
+          done
+
+          python3 scripts/package_macos_update.py \
+            --app RoweApp/build/Rowe.app \
+            --zip "$ZIP_NAME" \
+            --version "$V" \
+            --build "$B" \
+            --tag "$TAG" \
+            --arch "$(uname -m)" \
+            --out-dir "$UPDATE_OUT" \
+            "${PREV_ARGS[@]}"
+
+          echo "out_dir=$UPDATE_OUT" >> "$GITHUB_OUTPUT"
+
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="${{ steps.meta.outputs.tag }}"
+          ASSETS=("${{ steps.pkg.outputs.dmg }}" "${{ steps.pkg.outputs.zip }}")
+          for extra in "${{ steps.delta.outputs.out_dir }}"/*.manifest.json "${{ steps.delta.outputs.out_dir }}"/*.rwdelta; do
+            [[ -f "$extra" ]] && ASSETS+=("$extra")
+          done
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "${{ steps.pkg.outputs.dmg }}" "${{ steps.pkg.outputs.zip }}" --clobber
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
           else
-            gh release create "$TAG" "${{ steps.pkg.outputs.dmg }}" "${{ steps.pkg.outputs.zip }}" \
+            gh release create "$TAG" "${ASSETS[@]}" \
               --target "${{ github.sha }}" \
               --title "Rowe macOS ${{ steps.meta.outputs.version }}" \
               --notes-file "$RUNNER_TEMP/notes.txt"

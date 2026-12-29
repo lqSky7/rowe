@@ -21,6 +21,16 @@ struct RoweApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") {
+                    HapticsManager.shared.tap()
+                    store.selectedSettingsSectionId = SettingsCategory.about.rawValue
+                    store.navigate(to: .settings)
+                    MacAppUpdater.shared.checkForUpdates(userInitiated: true)
+                }
+                .disabled(!store.hasLoadedFromDisk)
+            }
+
             CommandGroup(replacing: .newItem) {
                 Group {
                     Button("New Document") {

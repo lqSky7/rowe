@@ -42,7 +42,6 @@ struct SettingsView: View {
     @State private var editedEmail: String = ""
     @State private var editedBio: String = ""
     @State private var copiedVersionToast = false
-    @State private var updateCheckStatus: String? = nil
     @Namespace private var settingsNavNS
     @State private var hoveredCategory: SettingsCategory? = nil
     @State private var navHoverTriggers: [SettingsCategory: Int] = [:]
@@ -192,6 +191,11 @@ struct SettingsView: View {
                         .padding(.horizontal, 6)
                         .padding(.vertical, 1.5)
                         .background(Capsule().fill(Color.primary.opacity(0.08)))
+                }
+                if cat == .about && MacAppUpdater.shared.hasPendingUpdateBadge {
+                    Circle()
+                        .fill(Color(hex: store.settings.accentColor.resolvedHex(isDark: colorScheme == .dark)))
+                        .frame(width: 7, height: 7)
                 }
                 Spacer()
             }
@@ -1215,15 +1219,7 @@ struct SettingsView: View {
             Text("Support & Updates")
                 .font(.system(size: 13, weight: .semibold))
             settingsCard {
-                aboutDisclosureRow(
-                    title: "Check for Updates",
-                    subtitle: updateCheckStatus ?? "Running Rowe \(shortVersion) (\(buildNumber))",
-                    icon: "arrow.down.circle"
-                ) {
-                    withAnimation(.easeInOut(duration: 0.18)) {
-                        updateCheckStatus = "Up to date on \(shortVersion) (Build \(buildNumber))"
-                    }
-                }
+                MacAppUpdaterCard(store: store)
                 Divider().opacity(0.25)
                 aboutDisclosureRow(
                     title: "Report a Bug",
