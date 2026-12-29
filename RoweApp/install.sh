@@ -52,7 +52,7 @@ select_sdk() {
     fi
 
     local default_sdk
-    default_sdk="$(xcrun --show-sdk-path)"
+    default_sdk="$(xcrun --sdk macosx --show-sdk-path)"
     local dev_dir
     dev_dir="$(xcode-select -p)"
 
