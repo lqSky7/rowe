@@ -1,0 +1,63 @@
+name: Rowe sequential release-mode native transition diagnosis
+on:
+  push:
+    branches: ['dot/rowe-native-transition-isolated-ab']
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: macos-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: b4ff9e58c39fd26132e84c429240082621f36006
+          path: baseline
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: c7181652b926070da40af55b63257c8160cedd88
+          path: candidate
+          persist-credentials: false
+      - name: Verify exact baseline and equation candidate
+        shell: bash
+        run: |
+          test "$(git -C baseline rev-parse HEAD)" = b4ff9e58c39fd26132e84c429240082621f36006
+          test "$(git -C baseline rev-parse HEAD^{tree})" = f0eb520f1bc7d3b08a6639f1d7044a9771f4a3e8
+          test "$(git -C candidate rev-parse HEAD)" = c7181652b926070da40af55b63257c8160cedd88
+          test "$(git -C candidate rev-parse HEAD^{tree})" = 29327ce2eca9f3e9b95fa072dc7137507ae6e8e1
+          xcodebuild -version
+          # Same real AppKit test harness, fixture and hosted preference restoration, no production changes.
+          cp candidate/RoweApp/Tests/mac_document_transitions.swift baseline/RoweApp/Tests/mac_document_transitions.swift
+          cp candidate/RoweApp/Tests/run_document_transitions.sh baseline/RoweApp/Tests/run_document_transitions.sh
+      - name: Standalone release-optimized native transition comparison (no packaging)
+        shell: bash
+        run: |
+          set -euo pipefail
+          build_and_measure() (
+            set -euo pipefail
+            cd "$1/RoweApp"
+            echo "EXACT SOURCE: $1 $(git rev-parse HEAD)"
+            SDK="$(xcrun --show-sdk-path)"
+            TARGET="$(uname -m)-apple-macosx15.0"
+            mkdir -p build/core
+            CORE_SOURCES=()
+            while IFS= read -r f; do CORE_SOURCES+=("$f"); done < <(find "$PWD/RoweCore/Sources" -name '*.swift' | sort)
+            swiftc -parse-as-library -O -whole-module-optimization -swift-version 6 -target "$TARGET" -sdk "$SDK" -module-name RoweCore -emit-module -emit-module-path "$PWD/build/core/RoweCore.swiftmodule" -emit-library -lsqlite3 -Xlinker -install_name -Xlinker "@rpath/libRoweCore.dylib" -o "$PWD/build/core/libRoweCore.dylib" "${CORE_SOURCES[@]}"
+            test "$(grep -Fc -- '-Onone' Tests/run_document_transitions.sh)" -eq 1
+            probe=Tests/.rowe-transition-release-diagnostic.sh
+            test ! -e "$probe"
+            trap 'rm -f "$probe"' EXIT
+            sed 's/ -Onone / -O /' Tests/run_document_transitions.sh > "$probe"
+            diff -u Tests/run_document_transitions.sh "$probe" || test "$?" = 1
+            ROWE_SDK="$SDK" bash "$probe"
+          )
+          set +e
+          build_and_measure baseline
+          base_status=$?
+          echo "BASELINE_EXIT=$base_status"
+          build_and_measure candidate
+          candidate_status=$?
+          echo "CANDIDATE_EXIT=$candidate_status"
+          set -e
+          test "$base_status" = 0 && test "$candidate_status" = 0
