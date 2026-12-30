@@ -1,0 +1,295 @@
+name: Rowe gallery same-host ABBA (diagnostic only)
+on:
+  push:
+    branches: ['dot/rowe-gallery-ab-qa']
+permissions:
+  contents: read
+
+env:
+  # Optional additional production-optimized probe. Never replaces the four
+  # exact release-gate executions, and never contributes to their verdict.
+  RUN_OPTIMIZED_DIAGNOSTIC: 'false'
+
+jobs:
+  gallery_ab:
+    runs-on: xcode-27
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: cef8668d98d3adfd7b0f38f85bf2d9fe037a42b2
+          path: ab-a
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ac3dfcb6853ec9e7ba9b70928b993f5ca9c13be2
+          path: ab-b
+          persist-credentials: false
+      - name: Verify exact sources and same native toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          D="$RUNNER_TEMP/rowe-gallery-ab"
+          mkdir -p "$D"
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(uname -m)" = arm64
+          test "$(git -C ab-a rev-parse HEAD)" = cef8668d98d3adfd7b0f38f85bf2d9fe037a42b2
+          test "$(git -C ab-a rev-parse HEAD^{tree})" = 9cbcd9394b89789107de1a14b39019fd8c296695
+          test "$(git -C ab-b rev-parse HEAD)" = ac3dfcb6853ec9e7ba9b70928b993f5ca9c13be2
+          test "$(git -C ab-b rev-parse HEAD^{tree})" = 404d3d7c0e6115365c3f28e4235921db77452e18
+          for p in ab-a ab-b; do
+            test "$(git -C "$p" rev-parse HEAD:RoweApp/install.sh)" = 4730b163ccc58854531e15be8fced07babf9e7bc
+            test "$(git -C "$p" rev-parse HEAD:RoweApp/Tests/run_document_transitions.sh)" = 42ecb429c3aedcd63607f7fc1ebc39e6c6fd41be
+            git -C "$p" diff --exit-code
+          done
+          cmp ab-a/RoweApp/Tests/stage_mac_icon_fixture.sh ab-b/RoweApp/Tests/stage_mac_icon_fixture.sh
+          python3 - <<'PY'
+          import hashlib, pathlib
+          a, b = [pathlib.Path(p, "RoweApp/Tests/mac_document_transitions.swift").read_text() for p in ("ab-a", "ab-b")]
+          # All the actual interaction/scroll/resize/idle/back scenarios,
+          # plus the initial transition measurement body, are identical.
+          for begin, end in (("    static func runBenchmark(", "        window.orderOut(nil)"),
+                             ("    static func interactionBudgets(", None)):
+              ae = a.index(end, a.index(begin)) + len(end) if end else len(a)
+              be = b.index(end, b.index(begin)) + len(end) if end else len(b)
+              x = a[a.index(begin):ae]
+              y = b[b.index(begin):be]
+              assert x == y, "Timed fixture differs"
+              print("Exact timed fixture SHA256", begin, hashlib.sha256(x.encode()).hexdigest())
+          assets = [pathlib.Path(p, "RoweApp/RoweShared/Icons/Assets/RoweIconSe.bundle") for p in ("ab-a", "ab-b")]
+          def manifest(root):
+              return {str(f.relative_to(root)): hashlib.sha256(f.read_bytes()).hexdigest()
+                      for f in root.rglob("*") if f.is_file()}
+          m1, m2 = map(manifest, assets)
+          assert m1 == m2 and len(m1) == 362, (len(m1), len(m2))
+          print("Identical bundled native artwork files:", len(m1))
+          PY
+          {
+            sw_vers
+            xcodebuild -version
+            xcrun --sdk macosx --show-sdk-path
+            swiftc --version
+            uname -m
+            sysctl hw.ncpu hw.memsize
+          } | tee "$D/toolchain.txt"
+          xcodebuild -version | grep -Fx 'Xcode 27.1'
+          SDK="$(xcrun --sdk macosx --show-sdk-path)"
+          [[ "$SDK" == */MacOSX27.0.sdk ]]
+          printf '%s\n' "DEVELOPER_DIR=$(xcode-select -p)" "ROWE_AB_SDK=$SDK" >> "$GITHUB_ENV"
+      - name: Build both exact optimized RoweCore dylibs once and run unchanged ABBA gates
+        shell: bash
+        run: |
+          set -euo pipefail
+          D="$RUNNER_TEMP/rowe-gallery-ab"
+          printf 'arm\tstatus\n' > "$D/core-status.tsv"
+          printf 'case\tarm\tmode\tstatus\n' > "$D/run-status.tsv"
+          compile_core() (
+            set -euo pipefail
+            cd "$GITHUB_WORKSPACE/$1/RoweApp"
+            mkdir -p build/core
+            CORE_SOURCES=()
+            while IFS= read -r file; do CORE_SOURCES+=("$file"); done < <(find "$PWD/RoweCore/Sources" -name '*.swift' | sort)
+            core="$PWD/build/core"
+            # Byte-for-byte flag parity with both pinned install.sh files.
+            swiftc -parse-as-library -O -whole-module-optimization -swift-version 6 \
+              -target "$(uname -m)-apple-macosx15.0" -sdk "$ROWE_AB_SDK" \
+              -module-name RoweCore -emit-module -emit-module-path "$core/RoweCore.swiftmodule" \
+              -emit-library -lsqlite3 -Xlinker -install_name -Xlinker "@rpath/libRoweCore.dylib" \
+              -o "$core/libRoweCore.dylib" "${CORE_SOURCES[@]}"
+          )
+          for arm in a b; do
+            echo "Compiling optimized RoweCore: $arm"
+            # The child shell has its own fail-fast behavior; save the return
+            # code explicitly instead of letting the first error end the pair.
+            set +e
+            compile_core "ab-$arm" > "$D/core-$arm.log" 2>&1
+            rc=$?
+            set -e
+            printf '%s\t%s\n' "$arm" "$rc" >> "$D/core-status.tsv"
+            echo "RoweCore $arm status: $rc"
+            if [[ "$rc" != 0 ]]; then tail -100 "$D/core-$arm.log"; fi
+          done
+          run_case() {
+            local label="$1" arm="$2" mode="$3" script="$4" rc core_rc
+            core_rc="$(awk -F '\t' -v arm="$arm" '$1==arm {print $2}' "$D/core-status.tsv")"
+            if [[ "$core_rc" != 0 ]]; then
+              printf '%s\t%s\t%s\tNOT_RUN_CORE_%s\n' "$label" "$arm" "$mode" "$core_rc" >> "$D/run-status.tsv"
+              echo "$label could not start: RoweCore build failed ($core_rc)"
+              return
+            fi
+            test "$(xcrun --sdk macosx --show-sdk-path)" = "$ROWE_AB_SDK"
+            echo "::group::$label exact native fixture"
+            { date -u; uptime; vm_stat; } > "$D/$label-host-before.txt"
+            # Exactly the existing real bundle, fresh process, source,
+            # event-loop fixture, 24 measured movements and assertions.
+            # No prior preview rendering or timing threshold changes.
+            set +e
+            (cd "$GITHUB_WORKSPACE/ab-$arm/RoweApp" && ROWE_SDK="$ROWE_AB_SDK" /bin/bash "$script") > "$D/$label.log" 2>&1
+            rc=$?
+            set -e
+            printf '%s\t%s\t%s\t%s\n' "$label" "$arm" "$mode" "$rc" >> "$D/run-status.tsv"
+            { date -u; uptime; vm_stat; } > "$D/$label-host-after.txt"
+            grep -E '\[SCROLL\]|\[PERF\]|Precondition failed|error:|error generated|PASS:' "$D/$label.log" || :
+            if [[ "$rc" != 0 ]]; then tail -30 "$D/$label.log"; fi
+            echo "$label mode=$mode unchanged fixture exit=$rc"
+            echo "::endgroup::"
+            # Same pause every time, outside the measurements; no prewarming.
+            sleep 5
+          }
+          run_case A1 a Onone Tests/run_document_transitions.sh
+          run_case B1 b Onone Tests/run_document_transitions.sh
+          run_case B2 b Onone Tests/run_document_transitions.sh
+          run_case A2 a Onone Tests/run_document_transitions.sh
+
+          if [[ "$RUN_OPTIMIZED_DIAGNOSTIC" == true ]]; then
+            # Optional same-host production optimization proxy, after ABBA.
+            # Isolated *untracked* wrapper differs by exactly one compiler flag,
+            # all fixture sources, runtime checks and budgets are unchanged.
+            python3 - <<'PY'
+          from pathlib import Path
+          for arm in ("a", "b"):
+              original = Path("ab-" + arm, "RoweApp/Tests/run_document_transitions.sh")
+              target = original.with_name(".gallery-ab-optimized-only.sh")
+              s = original.read_text()
+              assert s.count(" -Onone ") == 1
+              target.write_text(s.replace(" -Onone ", " -O "))
+          PY
+            for arm in a b; do /bin/bash -n "ab-$arm/RoweApp/Tests/.gallery-ab-optimized-only.sh"; done
+            run_case O-A a O-proxy Tests/.gallery-ab-optimized-only.sh
+            run_case O-B b O-proxy Tests/.gallery-ab-optimized-only.sh
+          fi
+          git -C ab-a diff --exit-code
+          git -C ab-b diff --exit-code
+      - name: Compare same-host raw samples without substituting the gate
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import csv, json, math, os, pathlib, re, statistics
+          d = pathlib.Path(os.environ["RUNNER_TEMP"], "rowe-gallery-ab")
+          d.mkdir(exist_ok=True)
+          status = d / "run-status.tsv"
+          runs = list(csv.DictReader(status.open(), delimiter="\t")) if status.exists() else []
+          row = re.compile(r"\[SCROLL\] (All Docs|Long editor) #(\d+) (forward|reverse) y=(-?\d+)->(-?\d+) cpuMS=(\S+) wallMS=(\S+) scrollAndReflectMS=(\S+) iconRequests=(\d+) iconRasterMisses=(\d+) motionMisses=(\d+) rasterMS=(\S+)")
+          begin = re.compile(r"\[SCROLL\] (All Docs|Long editor) begin 24 movements; (.*)")
+          def upper(values):
+              return sorted(values)[len(values)//2]
+          def p95(values):
+              return sorted(values)[math.ceil(0.95*len(values))-1]
+          def fmt(x):
+              return f"{x:.3f}"
+          for r in runs:
+              f = d / (r["case"] + ".log")
+              log = f.read_text(errors="replace") if f.exists() else ""
+              r["geometry"] = dict(begin.findall(log))
+              r["samples"] = {}
+              for match in row.finditer(log):
+                  phase, index, direction, start, end, cpu, wall, sync, requests, misses, motion, raster = match.groups()
+                  s = dict(index=int(index), direction=direction, start=int(start), end=int(end),
+                           cpu=float(cpu), wall=float(wall), sync=float(sync), iconRequests=int(requests),
+                           iconRasterMisses=int(misses), motionMisses=int(motion), raster=float(raster))
+                  r["samples"].setdefault(phase, []).append(s)
+          def complete(seq):
+              return [s["index"] for s in seq] == list(range(1,25)) and [s["direction"] for s in seq] == ["forward"]*12+["reverse"]*12
+          report = ["## Rowe gallery same-host ABBA — diagnostic only",
+                    "Exact gate scenarios retained. Failures below remain failures; an optional -O proxy is not a release gate.",
+                    "", "| Case | Mode | Exit | Phase | CPU upper median | CPU p95 | CPU peak | Wall p95 | Forward/reverse median | Icon requests/misses |",
+                    "|---|---|---:|---|---:|---:|---:|---:|---:|---:|"]
+          lookup = {r["case"]:r for r in runs}
+          for r in runs:
+              for phase in ("All Docs", "Long editor"):
+                  s = r["samples"].get(phase, [])
+                  prefix = f'| {r["case"]} | {r["mode"]} | {r["status"]} | {phase} |'
+                  if not complete(s):
+                      report.append(prefix + f" incomplete {len(s)}/24 | — | — | — | — | — |")
+                      continue
+                  cpu=[x["cpu"] for x in s]; wall=[x["wall"] for x in s]
+                  report.append(prefix + f' {fmt(upper(cpu))} | {fmt(p95(cpu))} | {fmt(max(cpu))} | {fmt(p95(wall))} | {fmt(upper(cpu[:12]))}/{fmt(upper(cpu[12:]))} | {sum(x["iconRequests"] for x in s)}/{sum(x["iconRasterMisses"] for x in s)} |')
+          report.extend(["", "Matched-direction/coordinate comparison (negative CPU delta = faster B, milliseconds):"])
+          for ca, cb in (("A1","B1"),("A2","B2"),("O-A","O-B")):
+              if ca not in lookup or cb not in lookup:
+                  continue
+              a,b = lookup[ca],lookup[cb]
+              for phase in ("All Docs","Long editor"):
+                  aa,bb = (r["samples"].get(phase,[]) for r in (a,b))
+                  key=lambda s:[(x["index"],x["direction"],x["start"],x["end"]) for x in s]
+                  if not(complete(aa) and complete(bb) and key(aa)==key(bb) and phase in a["geometry"] and a["geometry"][phase]==b["geometry"].get(phase)):
+                      report.append(f"- {ca} / {cb}, {phase}: incomplete or different geometry/coordinates; not a matched estimate.")
+                      continue
+                  delta=[y["cpu"]-x["cpu"] for x,y in zip(aa,bb)]
+                  relative=(upper([x["cpu"] for x in bb])/upper([x["cpu"] for x in aa])-1)*100
+                  report.append(f"- {ca} / {cb}, {phase}: CPU upper-median change {relative:+.1f}%; per-step delta median {statistics.median(delta):+.3f}; forward {statistics.median(delta[:12]):+.3f}; reverse {statistics.median(delta[12:]):+.3f}; B faster on {sum(x<0 for x in delta)}/24 moves.")
+          payload="\n".join(report)+"\n"
+          (d/"report.md").write_text(payload)
+          (d/"samples.json").write_text(json.dumps(runs, indent=2))
+          print(payload)
+          with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as f:
+              f.write(payload)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rowe-gallery-matched-ABBA-raw
+          path: ${{ runner.temp }}/rowe-gallery-ab
+          if-no-files-found: error
+          retention-days: 3
+      - name: Preserve all original gate failures
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import csv, os, pathlib, sys
+          status=pathlib.Path(os.environ["RUNNER_TEMP"],"rowe-gallery-ab","run-status.tsv")
+          if not status.exists():
+              sys.exit("No original gate executions were recorded")
+          with status.open() as f:
+              rows=list(csv.DictReader(f,delimiter="\t"))
+          originals=[r for r in rows if r["mode"]=="Onone"]
+          expect=[("A1","a"),("B1","b"),("B2","b"),("A2","a")]
+          if [(r["case"],r["arm"]) for r in originals]!=expect:
+              sys.exit("An original test execution is missing or out of order")
+          failures=[(r["case"],r["status"]) for r in originals if r["status"]!="0"]
+          if failures:
+              sys.exit(f"Original native gate failures preserved: {failures}")
+          print("All four original diagnostic gate invocations passed. This is not a release job.")
+          PY
+
+  mac_default:
+    runs-on: macos-latest
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ac3dfcb6853ec9e7ba9b70928b993f5ca9c13be2
+          persist-credentials: false
+      - name: Native Quartz actual authored poses and activation policy
+        run: |
+          test "$(git rev-parse HEAD)" = ac3dfcb6853ec9e7ba9b70928b993f5ca9c13be2
+          test "$(git rev-parse HEAD^{tree})" = 404d3d7c0e6115365c3f28e4235921db77452e18
+          sw_vers
+          xcrun --sdk macosx --show-sdk-path
+          xcodebuild -version
+          sysctl hw.ncpu hw.memsize
+          bash bench/iconse-native/run.sh
+      - name: Shared native suite
+        working-directory: RoweApp/RoweCore
+        run: swift test --no-parallel
+      - name: Original macOS release gates, build and signing
+        run: |
+          bash RoweApp/install.sh --build-only
+          codesign --verify --deep --strict RoweApp/build/Rowe.app
+          bash RoweApp/Tests/run_mac_icon_pack_menu_smoke.sh
+          bash RoweApp/Tests/run_mac_icon_interaction_smoke.sh
+      - name: Verify exact real app bundle artwork
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          src=Path('RoweApp/RoweShared/Icons/Assets/RoweIconSe.bundle')
+          dst=Path('RoweApp/build/Rowe.app/Contents/Resources/RoweIconSe.bundle')
+          def files(p): return {x.relative_to(p).as_posix():x for x in p.rglob('*') if x.is_file()}
+          a,b=files(src),files(dst)
+          assert set(a)==set(b) and all(a[k].read_bytes()==b[k].read_bytes() for k in a)
+          print(f'Actual bundled Mac iconSe resources, byte-exact: {len(a)} files')
+          PY
