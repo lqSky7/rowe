@@ -1,0 +1,166 @@
+name: Rowe iconSe native preflight
+on:
+  push:
+    branches: ['dot/rowe-iconse-qa']
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: e71a3ce232694f94f1b07fe4269365115258e5b9
+          persist-credentials: false
+      - name: Verify exact candidate and assets
+        run: |
+          test "$(git rev-parse HEAD)" = e71a3ce232694f94f1b07fe4269365115258e5b9
+          test "$(git rev-parse HEAD^{tree})" = d2af18e9d5e338b5889d7700fc8d7046c9e30c1d
+          python3 -m venv "$RUNNER_TEMP/iconse-verify"
+          "$RUNNER_TEMP/iconse-verify/bin/pip" install PyMuPDF numpy
+          "$RUNNER_TEMP/iconse-verify/bin/python" tools/iconse/verify.py
+          python3 RoweApp/Tests/test_ios_icon_routing.py
+          python3 RoweApp/Tests/test_macos_icon_pack_wiring.py
+          python3 RoweApp/Tests/test_ios_tab_activation.py
+          python3 RoweApp/Tests/test_macos_icon_activation.py
+          "$RUNNER_TEMP/iconse-verify/bin/python" tools/iconse/verify-tab-viewport.py
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: RoweServer/go.mod
+          cache: false
+      - name: Backend regressions
+        working-directory: RoweServer
+        run: go test ./...
+  mac:
+    runs-on: xcode-27
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: e71a3ce232694f94f1b07fe4269365115258e5b9
+          persist-credentials: false
+      - name: Native Quartz actual authored poses and activation policy
+        run: |
+          test "$(git rev-parse HEAD^{tree})" = d2af18e9d5e338b5889d7700fc8d7046c9e30c1d
+          xcodebuild -version
+          bash bench/iconse-native/run.sh
+      - name: Shared native suite
+        working-directory: RoweApp/RoweCore
+        run: swift test --no-parallel
+      - name: Original macOS release gates, build and signing
+        run: |
+          bash RoweApp/install.sh --build-only
+          codesign --verify --deep --strict RoweApp/build/Rowe.app
+          bash RoweApp/Tests/run_mac_icon_pack_menu_smoke.sh
+          bash RoweApp/Tests/run_mac_icon_interaction_smoke.sh
+      - name: Verify exact real app bundle artwork
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          src=Path('RoweApp/RoweShared/Icons/Assets/RoweIconSe.bundle')
+          dst=Path('RoweApp/build/Rowe.app/Contents/Resources/RoweIconSe.bundle')
+          def files(p): return {x.relative_to(p).as_posix():x for x in p.rglob('*') if x.is_file()}
+          a,b=files(src),files(dst)
+          assert set(a)==set(b) and all(a[k].read_bytes()==b[k].read_bytes() for k in a)
+          print(f'Actual bundled Mac iconSe resources, byte-exact: {len(a)} files')
+          PY
+  mac_ui:
+    runs-on: macos-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: e71a3ce232694f94f1b07fe4269365115258e5b9
+          persist-credentials: false
+      - name: Compile actual optimized RoweCore for standalone native UI tests
+        shell: bash
+        working-directory: RoweApp
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^{tree})" = d2af18e9d5e338b5889d7700fc8d7046c9e30c1d
+          SDK="$(xcrun --sdk macosx --show-sdk-path)"
+          TARGET="$(uname -m)-apple-macosx15.0"
+          mkdir -p build/core build/Rowe.app/Contents/Frameworks
+          CORE_SOURCES=()
+          while IFS= read -r f; do CORE_SOURCES+=("$f"); done < <(find "$PWD/RoweCore/Sources" -name '*.swift' | sort)
+          swiftc -parse-as-library -O -whole-module-optimization -swift-version 6 -target "$TARGET" -sdk "$SDK" -module-name RoweCore -emit-module -emit-module-path "$PWD/build/core/RoweCore.swiftmodule" -emit-library -lsqlite3 -Xlinker -install_name -Xlinker "@rpath/libRoweCore.dylib" -o "$PWD/build/core/libRoweCore.dylib" "${CORE_SOURCES[@]}"
+          cp build/core/libRoweCore.dylib build/Rowe.app/Contents/Frameworks/libRoweCore.dylib
+      - name: Standalone native interaction diagnostics (not a release package)
+        run: |
+          mkdir -p RoweApp/build/Rowe.app/Contents/Resources
+          cp -R RoweApp/RoweShared/Icons/Assets/RoweIconSe.bundle RoweApp/build/Rowe.app/Contents/Resources/
+          bash RoweApp/Tests/run_mac_icon_pack_menu_smoke.sh
+          bash RoweApp/Tests/run_mac_icon_interaction_smoke.sh
+      - name: Actual native editor regression
+        if: always()
+        env:
+          ROWE_EQUATION_SNAPSHOT_DIR: ${{ runner.temp }}/rowe-editor-frames
+        run: bash RoweApp/Tests/run_mac_editor_tests.sh
+      - name: Actual native sidebar restore and geometry
+        if: always()
+        env:
+          ROWE_SIDEBAR_SNAPSHOT_DIR: ${{ runner.temp }}/rowe-sidebar-frames
+        run: bash RoweApp/Tests/run_mac_sidebar_geometry_tests.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: actual-mac-ui
+          path: |
+            ${{ runner.temp }}/rowe-editor-frames/*.png
+            ${{ runner.temp }}/rowe-sidebar-frames/*.png
+          if-no-files-found: ignore
+          retention-days: 3
+  ios:
+    runs-on: xcode-27
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: e71a3ce232694f94f1b07fe4269365115258e5b9
+          persist-credentials: false
+      - name: Normal native iOS Release build and syntax
+        run: |
+          test "$(git rev-parse HEAD^{tree})" = d2af18e9d5e338b5889d7700fc8d7046c9e30c1d
+          bash RoweApp/Tests/run_ios_syntax_tests.sh
+          if ! command -v xcodegen >/dev/null 2>&1; then brew install xcodegen; fi
+          bash scripts/build-ipa.sh release
+          V=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" RoweApp/RoweIOS/Info.plist)
+          unzip -tq "Rowe-${V}-unsigned.ipa"
+      - name: Verify original packaged glyph assets
+        run: |
+          python3 - <<'PY'
+          import pathlib, plistlib, zipfile
+          src=pathlib.Path('RoweApp/RoweShared/Icons/Assets/RoweIconSe.bundle')
+          a={x.relative_to(src).as_posix():x for x in src.rglob('*') if x.is_file()}
+          info=plistlib.load(open('RoweApp/RoweIOS/Info.plist','rb'))
+          version=info['CFBundleShortVersionString']
+          with zipfile.ZipFile('Rowe-'+version+'-unsigned.ipa') as z:
+              prefix=[x.removesuffix('catalog.json') for x in z.namelist() if x.endswith('/RoweIconSe.bundle/catalog.json')]
+              assert len(prefix)==1,prefix
+              b={x[len(prefix[0]):]:x for x in z.namelist() if x.startswith(prefix[0]) and not x.endswith('/')}
+              assert set(a)==set(b) and all(a[k].read_bytes()==z.read(b[k]) for k in a)
+              print(f'Actual packaged iOS iconSe resources, byte-exact: {len(a)} files')
+          PY
+  ios_native:
+    runs-on: xcode-27
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: e71a3ce232694f94f1b07fe4269365115258e5b9
+          persist-credentials: false
+      - name: Native iPhone simulator rendering and tab activation
+        env:
+          IOS_ICONSE_RESULT_BUNDLE: ${{ runner.temp }}/RoweIconSe.xcresult
+        run: |
+          test "$(git rev-parse HEAD^{tree})" = d2af18e9d5e338b5889d7700fc8d7046c9e30c1d
+          if ! command -v xcodegen >/dev/null 2>&1; then brew install xcodegen; fi
+          bash bench/iconse-native/run-ios.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: actual-ios-iconse-results
+          path: ${{ runner.temp }}/RoweIconSe.xcresult
+          if-no-files-found: ignore
+          retention-days: 3
