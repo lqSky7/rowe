@@ -194,11 +194,15 @@ final class TabActivationTests: XCTestCase {
                 let ink = try selectedInk(shot)
                 XCTAssertEqual(ink.width, baseline.width)
                 XCTAssertEqual(ink.height, baseline.height)
-                let diff = ink.pixels.symmetricDifference(baseline.pixels)
-                let localized = diff.filter { k in
+                func insideGlyphRegion(_ k: Int) -> Bool {
                     local?.contains(CGPoint(x: CGFloat(k % ink.width), y: CGFloat(k / ink.width))) ?? false
                 }
-                let delta = localized.count
+                // A disappeared/blank glyph is not evidence of motion. Every
+                // painted frame must retain actual selected tint in this ROI.
+                XCTAssertGreaterThan(ink.pixels.filter(insideGlyphRegion).count, 12,
+                                     "Animated native glyph disappeared: " + names[i])
+                let diff = ink.pixels.symmetricDifference(baseline.pixels)
+                let delta = diff.filter(insideGlyphRegion).count
                 if delta > strongest { strongest = delta; changed = shot }
                 print("TAB POSE \(labels[i]) frame=\(pose) ink=\(ink.pixels.count) changedLocal=\(delta) changedOutside=\(diff.count-delta)")
                 XCTAssertEqual(selected.selectedImage?.size, size)
