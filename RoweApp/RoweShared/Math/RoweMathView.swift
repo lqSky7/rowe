@@ -623,9 +623,9 @@ enum RoweInlineMathText {
         #endif
     }
 
-    private static func bitmap(latex: String, fontSize: CGFloat, ink: ResolvedInk, dark: Bool, struck: Bool) -> Bitmap? {
+    private static func bitmap(latex: String, fontSize: CGFloat, ink: ResolvedInk, dark: Bool, struck: Bool, scale: CGFloat) -> Bitmap? {
         guard latex.utf16.count <= 384, fontSize.isFinite, fontSize >= 8, fontSize <= 72 else { return nil }
-        let key = "\(latex.utf16.count):\(latex)|\(Double(fontSize).bitPattern)|\(ink.key)|\(dark)|\(struck)" as NSString
+        let key = "\(latex.utf16.count):\(latex)|\(Double(fontSize).bitPattern)|\(ink.key)|\(dark)|\(struck)|\(Double(scale).bitPattern)" as NSString
         if let cached = cache.object(forKey: key) { return cached }
 
         let math = RoweMathView(latex: latex, fontSize: fontSize, inkColor: ink.color)
@@ -635,16 +635,10 @@ enum RoweInlineMathText {
             .padding(.vertical, 1)
             .fixedSize()
             .environment(\.colorScheme, dark ? .dark : .light)
-        let scale: CGFloat = 3
-        #if os(iOS)
-        // Match the native 3x SwiftUI math layout as well as the bitmap
-        // resolution. rasterizationScale alone does not set the view's
-        // displayScale environment or ImageRenderer's default 1x scale.
+        // Match the native display layout and bitmap resolution. Setting
+        // rasterizationScale alone leaves ImageRenderer at its default 1x layout.
         let renderer = ImageRenderer(content: math.environment(\.displayScale, scale))
         renderer.scale = scale
-        #else
-        let renderer = ImageRenderer(content: math)
-        #endif
         var result: Bitmap?
         renderer.render(rasterizationScale: scale) { size, draw in
             // ImageRenderer provides logical bounds before allocating pixels.
@@ -678,8 +672,14 @@ enum RoweInlineMathText {
     /// Replace only successfully rendered single-dollar spans in the original
     /// attributed prose. All unaffected rich-text attributes remain byte-for-byte
     /// native. On failure the original literal span remains untouched.
-    static func project(_ attributed: NSAttributedString, inline: [RoweMathReading.InlineEquation], dark: Bool) -> NSAttributedString {
+    static func project(_ attributed: NSAttributedString, inline: [RoweMathReading.InlineEquation], dark: Bool, displayScale: CGFloat? = nil) -> NSAttributedString {
         guard !inline.isEmpty else { return attributed }
+        #if os(macOS)
+        let nativeScale = displayScale ?? NSScreen.main?.backingScaleFactor ?? 1
+        let scale = nativeScale.isFinite ? min(3, max(1, nativeScale)) : 1
+        #else
+        let scale: CGFloat = 3
+        #endif
         let result = NSMutableAttributedString(attributedString: attributed)
         let accepted = RoweMathReading.OffsetMap(sourceLength: attributed.length, rendered: inline).entries
         for entry in accepted.reversed() {
@@ -691,7 +691,7 @@ enum RoweInlineMathText {
                   let ink = attrs[.foregroundColor] as? InlinePlatformColor,
                   let color = resolved(ink, dark: dark),
                   let image = bitmap(latex: equation.latex, fontSize: font.pointSize, ink: color, dark: dark,
-                                     struck: (attrs[.strikethroughStyle] as? Int ?? 0) != 0) else { continue }
+                                     struck: (attrs[.strikethroughStyle] as? Int ?? 0) != 0, scale: scale) else { continue }
             // The renderer's base symbols share the center of its math row;
             // align that math axis with the native prose's typographic center.
             let axis = (font.ascender + font.descender) / 2
