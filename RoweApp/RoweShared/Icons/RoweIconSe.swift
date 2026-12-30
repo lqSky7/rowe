@@ -90,6 +90,18 @@ enum RoweIconSe {
     }
     private final class Document { let pdf: CGPDFDocument; init(_ pdf: CGPDFDocument) { self.pdf = pdf } }
 
+    #if ROWE_TRANSITION_TEST
+    // Probe-only: attribute actual native raster work to the measured scroll
+    // samples. The normal app has neither counters nor timing calls.
+    struct TransitionRasterWork {
+        var requests = 0
+        var misses = 0
+        var motionMisses = 0
+        var missSeconds = 0.0
+    }
+    private(set) static var transitionRasterWork = TransitionRasterWork()
+    #endif
+
     private static let root = Bundle.main.url(forResource: "RoweIconSe", withExtension: "bundle")
     private static let manifest: Manifest? = {
         guard let u = root?.appendingPathComponent("catalog.json"),
@@ -169,7 +181,16 @@ enum RoweIconSe {
         let n = 5 * unit, out = padded ? n : 3 * unit, offset = padded ? 0 : unit
         let f = max(0, min(e.frames - 1, frame))
         let key = "\(e.id)|\(e.degrees)|\(unit)|\(f)|\(padded)" as NSString
+        #if ROWE_TRANSITION_TEST
+        transitionRasterWork.requests += 1
+        #endif
         if let hit = images.object(forKey: key) { return hit }
+        #if ROWE_TRANSITION_TEST
+        let rasterBegan = ProcessInfo.processInfo.systemUptime
+        transitionRasterWork.misses += 1
+        if f > 0 { transitionRasterWork.motionMisses += 1 }
+        defer { transitionRasterWork.missSeconds += ProcessInfo.processInfo.systemUptime - rasterBegan }
+        #endif
         guard let pdf = document(e.id, animated:f>0), let page = pdf.page(at: f>0 ? f+1 : 1),
               let cs = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
         let bits = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue

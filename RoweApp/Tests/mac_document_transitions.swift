@@ -312,15 +312,28 @@ struct DocumentTransitionBenchmark {
         let distance = body.bounds.height - clip.bounds.height
         precondition(distance > 900, "Fixture too small to exercise scrolling")
         let step = min(200, distance / 13)
+        func trace(_ message: String) {
+            FileHandle.standardError.write(Data(("[SCROLL] " + message + "\n").utf8))
+        }
+        // stdout goes through tee on CI and may never flush if a precondition
+        // traps. Emit the phase now, and each sample AFTER both timing endpoints.
+        fflush(nil)
+        trace("\(name) begin 24 movements; viewport=\(clip.bounds.size) content=\(body.bounds.size) step=\(step)")
         for i in Array(1...12) + Array((0..<12).reversed()) {
             let previous = clip.bounds.minY
+            let rasterStart = RoweIconSe.transitionRasterWork
             let began = ProcessInfo.processInfo.systemUptime
             let start = clock()
             clip.scroll(to: CGPoint(x: clip.bounds.minX, y: CGFloat(i) * step))
             scroll.reflectScrolledClipView(clip)
+            let reflected = ProcessInfo.processInfo.systemUptime
             await pump(0.032)
             samples.append(Double(clock() - start) * 1000 / Double(CLOCKS_PER_SEC))
             elapsed.append((ProcessInfo.processInfo.systemUptime - began) * 1000)
+            let rasterEnd = RoweIconSe.transitionRasterWork
+            let rasterMS = (rasterEnd.missSeconds - rasterStart.missSeconds) * 1000
+            let direction = clip.bounds.minY > previous ? "forward" : "reverse"
+            trace("\(name) #\(samples.count) \(direction) y=\(Int(previous))->\(Int(clip.bounds.minY)) cpuMS=\(samples.last!) wallMS=\(elapsed.last!) scrollAndReflectMS=\((reflected - began) * 1000) iconRequests=\(rasterEnd.requests - rasterStart.requests) iconRasterMisses=\(rasterEnd.misses - rasterStart.misses) motionMisses=\(rasterEnd.motionMisses - rasterStart.motionMisses) rasterMS=\(rasterMS)")
             precondition(abs(clip.bounds.minY - previous) > 1, "Scroll did not move")
         }
         let p95 = samples.sorted()[Int(ceil(Double(samples.count) * 0.95)) - 1]
@@ -329,6 +342,8 @@ struct DocumentTransitionBenchmark {
         // main-thread work as well as CPU consumed by the process.
         let wallP95 = elapsed.sorted()[Int(ceil(Double(elapsed.count) * 0.95)) - 1]
         print("[PERF] \(name) scroll wall p95 \(Int(wallP95)) ms including 32 ms pump")
+        fflush(nil)
+        trace("\(name) end wallP95MS=\(wallP95) cpuMedianMS=\(samples.sorted()[samples.count / 2]) cpuP95MS=\(p95) cpuMaxMS=\(samples.max()!)")
         precondition(wallP95 < 110, "Scroll event loop stalled")
         budget("\(name) scrolling", samples, 28)
         precondition(p95 < 100 && samples.max()! < 200, "Scroll CPU spike")
