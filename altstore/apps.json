@@ -18,6 +18,15 @@
       "category": "productivity",
       "versions": [
         {
+          "version": "1.0.120",
+          "buildVersion": "116",
+          "date": "2026-12-30",
+          "localizedDescription": "Version 1.0.120: Fixed inline & display LaTeX equation rendering (no more duplicated raw source and preview when unfocused), removed My Space card on iOS Home, fixed All Docs top navbar flicker on scroll, prevented accidental swipe-to-close on iOS documents (back button only), replaced the illustrated Calendar Events view with the clean hourly timeline on both iOS and macOS (with animated Events/Tasks switching on macOS), fixed task checklist refresh performance, and losslessly reduced both iOS and macOS app bundle sizes.",
+          "downloadURL": "https://github.com/lqSky7/rowe/releases/download/ios-v1.0.120/Rowe-1.0.120.ipa",
+          "size": 59600007,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "1.0.119",
           "buildVersion": "115",
           "date": "2026-12-30",
