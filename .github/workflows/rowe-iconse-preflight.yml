@@ -11,12 +11,12 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: cef8668d98d3adfd7b0f38f85bf2d9fe037a42b2
+          ref: ac3dfcb6853ec9e7ba9b70928b993f5ca9c13be2
           persist-credentials: false
       - name: Verify exact candidate and assets
         run: |
-          test "$(git rev-parse HEAD)" = cef8668d98d3adfd7b0f38f85bf2d9fe037a42b2
-          test "$(git rev-parse HEAD^{tree})" = 9cbcd9394b89789107de1a14b39019fd8c296695
+          test "$(git rev-parse HEAD)" = ac3dfcb6853ec9e7ba9b70928b993f5ca9c13be2
+          test "$(git rev-parse HEAD^{tree})" = 404d3d7c0e6115365c3f28e4235921db77452e18
           python3 -m venv "$RUNNER_TEMP/iconse-verify"
           "$RUNNER_TEMP/iconse-verify/bin/pip" install PyMuPDF numpy
           "$RUNNER_TEMP/iconse-verify/bin/python" tools/iconse/verify.py
@@ -38,11 +38,11 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: cef8668d98d3adfd7b0f38f85bf2d9fe037a42b2
+          ref: ac3dfcb6853ec9e7ba9b70928b993f5ca9c13be2
           persist-credentials: false
       - name: Native Quartz actual authored poses and activation policy
         run: |
-          test "$(git rev-parse HEAD^{tree})" = 9cbcd9394b89789107de1a14b39019fd8c296695
+          test "$(git rev-parse HEAD^{tree})" = 404d3d7c0e6115365c3f28e4235921db77452e18
           xcodebuild -version
           bash bench/iconse-native/run.sh
       - name: Shared native suite
@@ -71,14 +71,14 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: cef8668d98d3adfd7b0f38f85bf2d9fe037a42b2
+          ref: ac3dfcb6853ec9e7ba9b70928b993f5ca9c13be2
           persist-credentials: false
       - name: Compile actual optimized RoweCore for standalone native UI tests
         shell: bash
         working-directory: RoweApp
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^{tree})" = 9cbcd9394b89789107de1a14b39019fd8c296695
+          test "$(git rev-parse HEAD^{tree})" = 404d3d7c0e6115365c3f28e4235921db77452e18
           SDK="$(xcrun --sdk macosx --show-sdk-path)"
           TARGET="$(uname -m)-apple-macosx15.0"
           mkdir -p build/core build/Rowe.app/Contents/Frameworks
@@ -117,11 +117,11 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: cef8668d98d3adfd7b0f38f85bf2d9fe037a42b2
+          ref: ac3dfcb6853ec9e7ba9b70928b993f5ca9c13be2
           persist-credentials: false
       - name: Normal native iOS Release build and syntax
         run: |
-          test "$(git rev-parse HEAD^{tree})" = 9cbcd9394b89789107de1a14b39019fd8c296695
+          test "$(git rev-parse HEAD^{tree})" = 404d3d7c0e6115365c3f28e4235921db77452e18
           bash RoweApp/Tests/run_ios_syntax_tests.sh
           if ! command -v xcodegen >/dev/null 2>&1; then brew install xcodegen; fi
           bash scripts/build-ipa.sh release
@@ -148,13 +148,13 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: cef8668d98d3adfd7b0f38f85bf2d9fe037a42b2
+          ref: ac3dfcb6853ec9e7ba9b70928b993f5ca9c13be2
           persist-credentials: false
       - name: Native iPhone simulator rendering and tab activation
         env:
           IOS_ICONSE_RESULT_BUNDLE: ${{ runner.temp }}/RoweIconSe.xcresult
         run: |
-          test "$(git rev-parse HEAD^{tree})" = 9cbcd9394b89789107de1a14b39019fd8c296695
+          test "$(git rev-parse HEAD^{tree})" = 404d3d7c0e6115365c3f28e4235921db77452e18
           if ! command -v xcodegen >/dev/null 2>&1; then brew install xcodegen; fi
           bash bench/iconse-native/run-ios.sh
       - uses: actions/upload-artifact@v4
@@ -171,13 +171,13 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: cef8668d98d3adfd7b0f38f85bf2d9fe037a42b2
+          ref: ac3dfcb6853ec9e7ba9b70928b993f5ca9c13be2
           persist-credentials: false
       - name: Actual native iPhone tab clicks and reselection
         env:
           IOS_ICONSE_CLICK_RESULT_BUNDLE: ${{ runner.temp }}/TabClick.xcresult
         run: |
-          test "$(git rev-parse HEAD^{tree})" = 9cbcd9394b89789107de1a14b39019fd8c296695
+          test "$(git rev-parse HEAD^{tree})" = 404d3d7c0e6115365c3f28e4235921db77452e18
           if ! command -v xcodegen >/dev/null 2>&1; then brew install xcodegen; fi
           bash bench/iconse-native/run-ios-click.sh
       - uses: actions/upload-artifact@v4
