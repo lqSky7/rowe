@@ -842,14 +842,14 @@ struct IOSCalendarTaskComposerOverlay: View {
             // 1. Top bar: Schedule Date + Close
             HStack {
                 Menu {
-                    Button("Today", systemImage: "sun.max") {
+                    Button(roweTitle: Text("Today"), symbol: "sun.max") {
                         IOSHaptics.shared.tap()
                         coordinator.scheduleDate = Calendar.current.startOfDay(for: Date())
                         withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
                             coordinator.showCalendarPicker = false
                         }
                     }
-                    Button("Tomorrow", systemImage: "sunrise") {
+                    Button(roweTitle: Text("Tomorrow"), symbol: "sunrise") {
                         IOSHaptics.shared.tap()
                         coordinator.scheduleDate = Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: Date())) ?? Date()
                         withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
@@ -857,7 +857,7 @@ struct IOSCalendarTaskComposerOverlay: View {
                         }
                     }
                     Divider()
-                    Button("Open Calendar…", systemImage: "calendar") {
+                    Button(roweTitle: Text("Open Calendar…"), symbol: "calendar") {
                         IOSHaptics.shared.tap()
                         isTextFocused = false
                         IOSKeyboard.dismiss()
@@ -891,6 +891,7 @@ struct IOSCalendarTaskComposerOverlay: View {
                         .background(Circle().fill(Color.primary.opacity(0.10)))
                         .contentShape(Circle())
                 }
+                .accessibilityLabel("Close task composer")
                 .buttonStyle(RowePressScaleStyle())
             }
 
@@ -975,7 +976,7 @@ struct IOSCalendarTaskComposerOverlay: View {
                                 startDate: coordinator.scheduleDate
                             )
                         } label: {
-                            Label(freq.rawValue, systemImage: coordinator.repeatRule?.frequency == freq ? "checkmark" : "")
+                            IOSPackLabel(title: Text(freq.rawValue), symbol: coordinator.repeatRule?.frequency == freq ? "checkmark" : "")
                         }
                     }
                 } label: {
@@ -1013,6 +1014,7 @@ struct IOSCalendarTaskComposerOverlay: View {
                         )
                         .contentShape(Circle())
                 }
+                .accessibilityLabel("Choose photos")
                 .buttonStyle(RowePressScaleStyle())
 
                 if coordinator.isEditing {
@@ -1032,6 +1034,7 @@ struct IOSCalendarTaskComposerOverlay: View {
                             .background(Circle().fill(Color.red.opacity(0.10)))
                             .contentShape(Circle())
                     }
+                    .accessibilityLabel("Delete task")
                     .buttonStyle(RowePressScaleStyle())
                 } else {
                     Button {
@@ -1046,6 +1049,7 @@ struct IOSCalendarTaskComposerOverlay: View {
                             .foregroundStyle(coordinator.undoStack.isEmpty ? Color.secondary.opacity(0.35) : .primary)
                             .frame(width: 28, height: 28)
                     }
+                    .accessibilityLabel("Undo")
                     .disabled(coordinator.undoStack.isEmpty)
                     .buttonStyle(RowePressScaleStyle())
 
@@ -1061,6 +1065,7 @@ struct IOSCalendarTaskComposerOverlay: View {
                             .foregroundStyle(coordinator.redoStack.isEmpty ? Color.secondary.opacity(0.35) : .primary)
                             .frame(width: 28, height: 28)
                     }
+                    .accessibilityLabel("Redo")
                     .disabled(coordinator.redoStack.isEmpty)
                     .buttonStyle(RowePressScaleStyle())
                 }
@@ -1126,19 +1131,20 @@ struct IOSCalendarTaskComposerOverlay: View {
                             RoweIcon("xmark", size: 9, weight: .bold)
                                 .foregroundStyle(.secondary)
                         }
+                        .accessibilityLabel("Remove attachment")
                         .buttonStyle(.plain)
                     }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 5)
                     .background(Capsule().fill(Color.primary.opacity(0.08)))
                     .contextMenu {
-                        Button("Copy Image", systemImage: "doc.on.doc") { copyImage(at: idx) }
-                        Button("Preview", systemImage: "eye") {
+                        Button(roweTitle: Text("Copy Image"), symbol: "doc.on.doc") { copyImage(at: idx) }
+                        Button(roweTitle: Text("Preview"), symbol: "eye") {
                             didCopyPreviewImage = false
                             previewImageIndex = idx
                         }
                         Divider()
-                        Button("Remove", systemImage: "trash", role: .destructive) {
+                        Button(roweTitle: Text("Remove"), symbol: "trash", role: .destructive) {
                             IOSHaptics.shared.tap()
                             coordinator.attachedImagesBase64.remove(at: idx)
                         }
@@ -1171,7 +1177,7 @@ struct IOSCalendarTaskComposerOverlay: View {
                     .photosPickerDisabledCapabilities(.collectionNavigation)
                     .photosPickerAccessoryVisibility(.hidden)
                     .overlay(alignment: .topLeading) {
-                        photoOverlayButton(systemImage: "chevron.left") {
+                        photoOverlayButton(.back) {
                             IOSHaptics.shared.tap()
                             switchToCompose(screenSize: screenSize, refocus: true)
                         }
@@ -1180,20 +1186,20 @@ struct IOSCalendarTaskComposerOverlay: View {
                     .overlay(alignment: .topTrailing) {
                         HStack(spacing: 8) {
                             if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                                photoOverlayButton(systemImage: "camera.fill") {
+                                photoOverlayButton(.camera) {
                                     IOSHaptics.shared.tap()
                                     withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
                                         showInlineCamera = true
                                     }
                                 }
                             }
-                            photoOverlayButton(systemImage: "doc.on.clipboard") {
+                            photoOverlayButton(.pasteImage) {
                                 pasteClipboardImage()
                                 if !coordinator.attachedImagesBase64.isEmpty {
                                     switchToCompose(screenSize: screenSize, refocus: true)
                                 }
                             }
-                            photoOverlayButton(systemImage: "arrow.up.left.and.arrow.down.right") {
+                            photoOverlayButton(.expandPhotos) {
                                 IOSHaptics.shared.tap()
                                 expandPhotoPicker = true
                             }
@@ -1207,13 +1213,14 @@ struct IOSCalendarTaskComposerOverlay: View {
     }
 
     @ViewBuilder
-    private func photoOverlayButton(systemImage: String, action: @escaping () -> Void) -> some View {
+    private func photoOverlayButton(_ item: IOSMediaIconAction, action: @escaping () -> Void) -> some View {
         let btn = Button(action: action) {
-            RoweIcon(systemImage, size: 13, weight: .semibold)
+            RoweIcon(item.symbol, size: 13, weight: .semibold)
                 .foregroundStyle(.primary)
-                .frame(width: 32, height: 32)
+                .frame(width: 44, height: 44)
                 .contentShape(Circle())
         }
+        .accessibilityLabel(Text(item.title))
         if #available(iOS 26.0, *) {
             btn.buttonStyle(.glass)
         } else {
@@ -1288,7 +1295,7 @@ struct IOSCalendarTaskComposerOverlay: View {
                         copyImage(at: index)
                         withAnimation(.easeInOut(duration: 0.16)) { didCopyPreviewImage = true }
                     } label: {
-                        Label(didCopyPreviewImage ? "Copied" : "Copy Image", systemImage: didCopyPreviewImage ? "checkmark" : "doc.on.doc")
+                        IOSPackLabel(title: Text(didCopyPreviewImage ? "Copied" : "Copy Image"), symbol: didCopyPreviewImage ? "checkmark" : "doc.on.doc")
                             .font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(didCopyPreviewImage ? .green : .primary)
                             .frame(maxWidth: .infinity)
@@ -1304,7 +1311,7 @@ struct IOSCalendarTaskComposerOverlay: View {
                         }
                         previewImageIndex = nil
                     } label: {
-                        Label("Remove", systemImage: "trash")
+                        IOSPackLabel(title: Text("Remove"), symbol: "trash")
                             .font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(.red)
                             .padding(.horizontal, 20)

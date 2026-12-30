@@ -28,6 +28,7 @@ struct StyleGalleryModal: View {
                     RoweIcon("xmark.circle.fill", size: 18)
                         .foregroundStyle(.secondary)
                 }
+                .accessibilityLabel(Text("Close style gallery"))
                 .buttonStyle(.plain)
             }
 

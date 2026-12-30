@@ -262,6 +262,7 @@ struct IOSPinLockSheet: View {
                             .frame(width: 82, height: 82)
                             .contentShape(Circle())
                     }
+                    .accessibilityLabel("Delete last digit")
                     .buttonStyle(RowePressScaleStyle())
                     .disabled(enteredPin.isEmpty || isProcessing)
                 }

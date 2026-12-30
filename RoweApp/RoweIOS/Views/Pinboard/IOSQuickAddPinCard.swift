@@ -138,6 +138,7 @@ struct IOSQuickAddPinCard: View {
                         .background(Circle().fill(Color.primary.opacity(0.10)))
                         .contentShape(Circle())
                 }
+                .accessibilityLabel("Close pin composer")
                 .buttonStyle(RowePressScaleStyle())
             }
 
@@ -187,6 +188,7 @@ struct IOSQuickAddPinCard: View {
                                 .frame(width: 18, height: 18)
                                 .background(Circle().fill(.black.opacity(0.68)))
                         }
+                        .accessibilityLabel("Remove attachment")
                         .offset(x: 4, y: -4)
                     }
                 }
@@ -210,6 +212,7 @@ struct IOSQuickAddPinCard: View {
                     )
                     .contentShape(Circle())
             }
+            .accessibilityLabel("Choose photos")
             .buttonStyle(RowePressScaleStyle())
 
             Button {
@@ -221,6 +224,7 @@ struct IOSQuickAddPinCard: View {
                     .background(Circle().fill(Color.primary.opacity(0.06)))
                     .contentShape(Circle())
             }
+            .accessibilityLabel("Paste image from clipboard")
             .buttonStyle(RowePressScaleStyle())
 
             Button {
@@ -235,6 +239,7 @@ struct IOSQuickAddPinCard: View {
                     .foregroundStyle(undoStack.isEmpty ? Color.secondary.opacity(0.35) : .primary)
                     .frame(width: 28, height: 28)
             }
+            .accessibilityLabel("Undo")
             .disabled(undoStack.isEmpty)
             .buttonStyle(RowePressScaleStyle())
 
@@ -250,6 +255,7 @@ struct IOSQuickAddPinCard: View {
                     .foregroundStyle(redoStack.isEmpty ? Color.secondary.opacity(0.35) : .primary)
                     .frame(width: 28, height: 28)
             }
+            .accessibilityLabel("Redo")
             .disabled(redoStack.isEmpty)
             .buttonStyle(RowePressScaleStyle())
 
@@ -287,7 +293,7 @@ struct IOSQuickAddPinCard: View {
         .frame(maxWidth: .infinity)
         .frame(height: 256)
         .overlay(alignment: .topLeading) {
-            overlayCircleButton(systemImage: "chevron.left") {
+            overlayCircleButton(.back) {
                 IOSHaptics.shared.tap()
                 switchMode(to: .compose, refocusWhenCompose: true)
             }
@@ -295,13 +301,13 @@ struct IOSQuickAddPinCard: View {
         }
         .overlay(alignment: .topTrailing) {
             HStack(spacing: 8) {
-                overlayCircleButton(systemImage: "doc.on.clipboard") {
+                overlayCircleButton(.pasteImage) {
                     pasteClipboardImage()
                     if !attachments.isEmpty {
                         switchMode(to: .compose, refocusWhenCompose: true)
                     }
                 }
-                overlayCircleButton(systemImage: "arrow.up.left.and.arrow.down.right") {
+                overlayCircleButton(.expandPhotos) {
                     IOSHaptics.shared.tap()
                     expandPhotoPicker = true
                 }
@@ -312,14 +318,15 @@ struct IOSQuickAddPinCard: View {
     }
 
     @ViewBuilder
-    private func overlayCircleButton(systemImage: String, action: @escaping () -> Void) -> some View {
+    private func overlayCircleButton(_ item: IOSMediaIconAction, action: @escaping () -> Void) -> some View {
         let btn = Button(action: action) {
-            RoweIcon(systemImage, size: 13, weight: .semibold)
+            RoweIcon(item.symbol, size: 13, weight: .semibold)
                 .foregroundStyle(.primary)
-                .frame(width: 32, height: 32)
+                .frame(width: 44, height: 44)
                 .contentShape(Circle())
         }
 
+        .accessibilityLabel(Text(item.title))
         if #available(iOS 26.0, *) {
             btn.buttonStyle(.glass)
         } else {

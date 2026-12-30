@@ -239,8 +239,7 @@ public struct RoweAppearanceDioramaCard: View {
     // 1. UI Sound Effects — speaker + sculpted acoustic bars
     private var soundStage: some View {
         HStack(spacing: 10) {
-            Image(systemName: isOn ? "speaker.wave.2.fill" : "speaker.slash.fill")
-                .font(.system(size: 18, weight: .semibold))
+            RoweIcon(isOn ? "speaker.wave.2.fill" : "speaker.slash.fill", size: 18, weight: .semibold)
                 .foregroundStyle(isOn ? accentColor : .secondary.opacity(0.75))
                 .scaleEffect(1.0 + demoPhase * 0.14)
 
@@ -312,8 +311,7 @@ public struct RoweAppearanceDioramaCard: View {
                                 .overlay(Capsule().strokeBorder(accentColor.opacity(0.55), lineWidth: 0.8))
                                 .frame(width: 28, height: 22)
                         }
-                        Image(systemName: symbol)
-                            .font(.system(size: 10.5, weight: .semibold))
+                        RoweIcon(symbol, size: 10.5, weight: .semibold)
                             .foregroundStyle(isTarget ? accentColor : .secondary)
                     }
                     .frame(width: isTarget ? 28 : 22, height: 22)
@@ -383,8 +381,7 @@ public struct RoweAppearanceDioramaCard: View {
                     )
 
                 // Crisp mini photo icon inside the frame
-                Image(systemName: "photo.fill")
-                    .font(.system(size: isOn ? 12 : 9, weight: .semibold))
+                RoweIcon("photo.fill", size: isOn ? 12 : 9, weight: .semibold)
                     .foregroundStyle(.white.opacity(0.88))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -415,8 +412,7 @@ public struct RoweAppearanceDioramaCard: View {
                     .fill(accentColor)
                     .frame(width: 16, height: 16)
                     .shadow(color: isOn ? accentColor.opacity(0.55) : .clear, radius: 5)
-                Image(systemName: "checkmark")
-                    .font(.system(size: 8.5, weight: .bold))
+                RoweIcon("checkmark", size: 8.5, weight: .bold)
                     .foregroundStyle(.white)
             }
 
@@ -591,8 +587,7 @@ public struct RoweAppearanceDioramaCard: View {
             if isOn {
                 // Floating crystal glass composer bubble emerging from bottom-trailing
                 HStack(spacing: 6) {
-                    Image(systemName: icon)
-                        .font(.system(size: 10, weight: .semibold))
+                    RoweIcon(icon, size: 10, weight: .semibold)
                         .foregroundStyle(accentColor)
                     RoundedRectangle(cornerRadius: 1.5)
                         .fill(Color.primary.opacity(0.35))
@@ -612,8 +607,7 @@ public struct RoweAppearanceDioramaCard: View {
                 VStack(spacing: 4) {
                     Capsule().fill(Color.primary.opacity(0.22)).frame(width: 18, height: 2.5)
                     HStack(spacing: 5) {
-                        Image(systemName: icon)
-                            .font(.system(size: 9, weight: .medium))
+                        RoweIcon(icon, size: 9, weight: .medium)
                             .foregroundStyle(.secondary)
                         RoundedRectangle(cornerRadius: 1.5)
                             .fill(Color.primary.opacity(0.24))
@@ -654,8 +648,7 @@ public struct RoweAppearanceDioramaCard: View {
 
                     HStack(spacing: 6) {
                         if isClass {
-                            Image(systemName: "books.vertical.fill")
-                                .font(.system(size: 9.5, weight: .semibold))
+                            RoweIcon("books.vertical.fill", size: 9.5, weight: .semibold)
                                 .foregroundStyle(accentColor)
                         }
                         VStack(alignment: .leading, spacing: 3) {
@@ -686,8 +679,7 @@ public struct RoweAppearanceDioramaCard: View {
                     ForEach(0..<2, id: \.self) { _ in
                         VStack(alignment: .leading, spacing: 3.5) {
                             if isClass {
-                                Image(systemName: "books.vertical.fill")
-                                    .font(.system(size: 8.5, weight: .medium))
+                                RoweIcon("books.vertical.fill", size: 8.5, weight: .medium)
                                     .foregroundStyle(.secondary)
                             }
                             RoundedRectangle(cornerRadius: 1)

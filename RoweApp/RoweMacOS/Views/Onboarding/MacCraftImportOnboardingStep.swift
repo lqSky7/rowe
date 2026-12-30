@@ -254,6 +254,7 @@ public struct MacCraftImportOnboardingStep: View {
                                 RoweIcon("xmark.circle.fill", size: 12)
                                     .foregroundStyle(.tertiary)
                             }
+                            .accessibilityLabel(Text("Clear document search"))
                             .buttonStyle(.plain)
                         }
                         if options.preset == .selective {

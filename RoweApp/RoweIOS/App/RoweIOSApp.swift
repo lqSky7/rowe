@@ -34,7 +34,10 @@ struct RoweIOSApp: App {
                     .overlay {
                         if concealInactiveDocument && scenePhase != .active {
                             Color(uiColor: .systemBackground).ignoresSafeArea()
-                                .overlay { Image(systemName: "lock.fill").accessibilityLabel("Locked Document") }
+                                .overlay { RoweIcon("lock.fill", size: 22, pack: store.settings.iconPack) }
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel("Locked Document")
+                                .accessibilityAddTraits(.isImage)
                         }
                     }
                     .onChange(of: scenePhase) { _, phase in
@@ -57,6 +60,9 @@ struct RoweIOSApp: App {
                         }
                     }
             }
+            // Set the pack outside presentation modifiers so it reaches login,
+            // PIN, and creation sheets as well as the normal shell.
+            .environment(\.roweIconPack, store.settings.iconPack)
         }
     }
 }

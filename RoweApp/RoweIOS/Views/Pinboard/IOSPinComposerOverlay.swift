@@ -1045,6 +1045,7 @@ struct IOSPinComposerOverlay: View {
                                         .background(Circle().fill(.black.opacity(0.62)))
                                         .padding(4)
                                 }
+                                .accessibilityLabel("Remove attachment")
                             }
                         }
                     }

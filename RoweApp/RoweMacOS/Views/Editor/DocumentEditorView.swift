@@ -10,6 +10,7 @@ struct DocumentEditorView: View {
     static let chromeHeight: CGFloat = 60
 
     @RoweMacReducedMotion private var macMotionReduced
+    @Environment(\.roweIconPack) private var iconPack
     @Environment(\.colorScheme) private var appColorScheme
     @Bindable var store: WorkspaceStore
     let document: RoweDocument
@@ -178,6 +179,9 @@ struct DocumentEditorView: View {
                             h.combine(taskStyle)
                             h.combine(prefersDarkCheck)
                             h.combine(hasCardSurface)
+                            // Mounted AppKit hosts reuse their roots while this signature matches.
+                            h.combine(iconPack)
+                            h.combine(reduceMotion)
                             for b in seg.blocks {
                                 h.combine(b.id)
                                 h.combine(b.updatedAt.timeIntervalSince1970)
@@ -366,6 +370,9 @@ struct DocumentEditorView: View {
                                     }
                                     .padding(.horizontal, 28)
                                     .frame(maxWidth: .infinity)
+                                    .environment(\.roweIconPack, iconPack)
+                                    .environment(\.roweAppReduceMotion, reduceMotion)
+                                    .environment(\.roweReduceAnimations, reduceMotion)
                                 )
                             }
                         )
@@ -660,12 +667,12 @@ struct DocumentEditorView: View {
     }
 
     private func blockBarAction(_ label: String, icon: String, isDestructive: Bool = false, action: @escaping () -> Void) -> some View {
-        Button {
+        RoweIconActionButton {
             HapticsManager.shared.tap()
             action()
-        } label: {
+        } label: { epoch in
             VStack(spacing: 3) {
-                RoweIcon(icon, size: 13.5, weight: .medium)
+                RoweKineticIcon(icon, size: 13.5, weight: .medium, trigger: epoch, authoredOnly: true)
                 Text(label)
                     .font(.system(size: 10, weight: .medium))
             }
@@ -805,7 +812,7 @@ struct DocumentEditorView: View {
 
     private func inspectorToggleButton(icon: String, tab: InspectorTab) -> some View {
         let isActive = store.isRightInspectorVisible && inspectorTab == tab
-        return Button {
+        return RoweIconActionButton {
             HapticsManager.shared.tap()
             withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
                 if store.isRightInspectorVisible && inspectorTab == tab {
@@ -815,14 +822,15 @@ struct DocumentEditorView: View {
                     store.isRightInspectorVisible = true
                 }
             }
-        } label: {
-            RoweIcon(icon, size: 15)
+        } label: { epoch in
+            RoweKineticIcon(icon, size: 15, trigger: epoch, authoredOnly: true)
                 .font(.system(size: 13, weight: isActive ? .semibold : .medium))
                 .foregroundStyle(isActive ? .primary : .secondary)
                 .frame(width: 30, height: 26)
                 .background(Capsule().fill(isActive ? Color.primary.opacity(0.14) : Color.clear))
                 .contentShape(Capsule())
         }
+        .accessibilityLabel(Text(isActive ? "Hide \(tab.rawValue) inspector" : "Show \(tab.rawValue) inspector"))
         .buttonStyle(RowePressScaleButtonStyle())
     }
 
@@ -841,10 +849,8 @@ struct DocumentEditorView: View {
                 store.requestToggleLock(for: document.id)
             }
         } label: {
-            Image(systemName: iconName)
-                .font(.system(size: 13.5, weight: .semibold))
+            RoweMacLockIndicator(name: iconName, size: 13.5, reduceMotion: reduceMotion)
                 .foregroundStyle(tint)
-                .contentTransition(.symbolEffect(.replace))
                 .frame(width: 32, height: 32)
                 .contentShape(Circle())
         }
@@ -852,6 +858,7 @@ struct DocumentEditorView: View {
         .frame(width: 32, height: 32)
         .roweGlass(in: Circle(), interactive: true)
         .help(helpLabel)
+        .accessibilityLabel(Text(helpLabel))
     }
 
     private func lockedDocumentCover(maxPageWidth: CGFloat) -> some View {
@@ -1700,6 +1707,7 @@ struct DocumentEditorView: View {
                             .frame(width: 36, height: 32)
                             .contentShape(Capsule())
                     }
+                    .accessibilityLabel(Text("Open Command Menu (/)"))
                     .buttonStyle(RowePressScaleButtonStyle())
                     .help("Open Command Menu (/)")
 
@@ -1713,6 +1721,7 @@ struct DocumentEditorView: View {
                             .frame(width: 36, height: 32)
                             .contentShape(Capsule())
                     }
+                    .accessibilityLabel(Text("Insert Image"))
                     .buttonStyle(RowePressScaleButtonStyle())
                     .help("Insert Image")
 
@@ -1729,6 +1738,7 @@ struct DocumentEditorView: View {
                             .frame(width: 36, height: 32)
                             .contentShape(Capsule())
                     }
+                    .accessibilityLabel(Text("Record Voice Note"))
                     .buttonStyle(RowePressScaleButtonStyle())
                     .help("Record Voice Note")
 

@@ -162,10 +162,11 @@ struct IOSLoginSheet: View {
                                     } label: {
                                         RoweIcon(showPassword ? "eye.slash" : "eye", size: 14, weight: .medium)
                                             .foregroundStyle(.secondary)
-                                            .frame(width: 28, height: 28)
+                                            .frame(width: 44, height: 44)
                                             .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.plain)
+                                    .accessibilityLabel(showPassword ? "Hide password" : "Show password")
                                 }
                             }
                             .id(LoginField.password)

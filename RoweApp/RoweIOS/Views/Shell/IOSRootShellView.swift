@@ -328,7 +328,6 @@ struct IOSRootShellView: View {
             .background(Color(uiColor: .systemBackground).ignoresSafeArea())
             .preferredColorScheme(preferredScheme)
             .tint(resolvedAccent)
-            .environment(\.roweIconPack, store.settings.iconPack)
             .animation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations), value: shouldHideBottomControls)
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
                 handleKeyboardFrameChange(note)
@@ -534,6 +533,7 @@ struct IOSRootShellView: View {
                 calendarPath: $calendarPath,
                 eventsPath: $eventsPath,
                 hidesTabBar: shouldHideBottomControls,
+                tabArtworkObscured: showQuickAddSheet || showPinQuickAddSheet || store.isQuickOpenPresented,
                 preferredScheme: preferredScheme,
                 resolvedAccent: resolvedAccent,
                 flightCoordinator: flightCoordinator,
@@ -667,6 +667,7 @@ struct IOSRootShellView: View {
                                             .frame(width: buttonSize, height: buttonSize)
                                             .contentShape(Circle())
                                     }
+                                    .accessibilityLabel(selectedTab == .calendar ? "Create task" : selectedTab == .pinboard ? "Create pin" : selectedTab == .classes ? "Create class" : "Create document")
                                     .buttonStyle(RowePressScaleStyle())
                                     .roweIOSGlass(in: Circle(), interactive: true)
                                     .roweIOSGlassMorphID("taskComposerMorph", in: composerMorphNS)
@@ -1103,6 +1104,13 @@ struct IOSRootShellView: View {
 // MARK: - Native UIKit Compact UITabBarController (No Private APIs)
 
 final class CompactTabBarController: UITabBarController {
+    let iconPlayback = IOSTabIconPlayback()
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        iconPlayback.stop()
+    }
+
     var hidesCompactTabBar: Bool = false {
         didSet {
             setCompactTabBarHidden(hidesCompactTabBar, animated: oldValue != hidesCompactTabBar)
@@ -1160,6 +1168,7 @@ final class CompactTabBarController: UITabBarController {
     }
 
     func setCompactTabBarHidden(_ hidden: Bool, animated: Bool) {
+        if hidden { iconPlayback.stop() }
         if #available(iOS 18.0, *) {
             if isTabBarHidden != hidden {
                 setTabBarHidden(hidden, animated: animated)
@@ -1272,6 +1281,8 @@ final class CompactTabBarController: UITabBarController {
 @MainActor
 @Observable
 private final class IOSTabShellBridge {
+    var artworkSuspended = true
+    var activeTab: IOSTab?
     var resolvedAccent: Color
     @ObservationIgnored var resolvedAccentHex: String
     @ObservationIgnored var onOpenQuickAdd: (Date?) -> Void
@@ -1509,7 +1520,26 @@ private struct IOSEventsTabRoot: View {
     }
 }
 
+/// A UIHostingController starts a new SwiftUI environment. Observe the source
+/// preferences in each root so changing pack or Reduce Motion updates already
+/// mounted tabs and pushed destinations without rebuilding navigation stacks.
+private struct IOSHostedTabPreferences<Content: View>: View {
+    let store: WorkspaceStore
+    let bridge: IOSTabShellBridge
+    let tab: IOSTab
+    let content: Content
+
+    var body: some View {
+        content
+            .environment(\.roweIconPack, store.settings.iconPack)
+            .environment(\.roweReduceAnimations, store.settings.reduceAnimations)
+            .environment(\.roweArtworkSuspended, bridge.artworkSuspended || bridge.activeTab != tab)
+    }
+}
+
 private struct CompactTabBarContainer: UIViewControllerRepresentable {
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.roweArtworkSuspended) private var artworkSuspended
     @Bindable var store: WorkspaceStore
     let visibleTabs: [IOSTab]
     let calendarSearch: IOSCalendarSearchReveal
@@ -1520,6 +1550,7 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
     @Binding var calendarPath: [IOSRoute]
     @Binding var eventsPath: [IOSRoute]
     let hidesTabBar: Bool
+    let tabArtworkObscured: Bool
     let preferredScheme: ColorScheme?
     let resolvedAccent: Color
     let flightCoordinator: IOSTaskFlightCoordinator
@@ -1556,6 +1587,15 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
         }
     }
 
+    private var allowsTabIconPlayback: Bool {
+        store.settings.iconPack == .iconSe && !store.settings.reduceAnimations
+            && !artworkSuspended && !hidesTabBar && !tabArtworkObscured
+    }
+
+    static func dismantleUIViewController(_ controller: CompactTabBarController, coordinator: Coordinator) {
+        controller.iconPlayback.stop()
+    }
+
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
     }
@@ -1564,21 +1604,23 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
         let controller = CompactTabBarController()
         controller.delegate = context.coordinator
         let bridge = context.coordinator.bridge
+        bridge.artworkSuspended = artworkSuspended
+        bridge.activeTab = selectedTab
 
         let homeVC = makeTabHostingController(
-            tab: .home,
+            tab: .home, bridge: bridge,
             rootView: IOSHomeTabRoot(store: store, path: $homePath, bridge: bridge)
         )
         let classesVC = makeTabHostingController(
-            tab: .classes,
+            tab: .classes, bridge: bridge,
             rootView: IOSClassesTabRoot(store: store, path: $classesPath, bridge: bridge)
         )
         let pinboardVC = makeTabHostingController(
-            tab: .pinboard,
+            tab: .pinboard, bridge: bridge,
             rootView: IOSPinboardTabRoot(store: store, path: $pinboardPath, pinBubbleCoordinator: pinBubbleCoordinator, bridge: bridge)
         )
         let calVC = makeTabHostingController(
-            tab: .calendar,
+            tab: .calendar, bridge: bridge,
             rootView: IOSCalendarTabRoot(
                 store: store,
                 path: $calendarPath,
@@ -1590,7 +1632,7 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
         )
 
         let eventsVC = makeTabHostingController(
-            tab: .events,
+            tab: .events, bridge: bridge,
             rootView: IOSEventsTabRoot(store: store, path: $eventsPath, bridge: bridge)
         )
 
@@ -1613,6 +1655,7 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
         context.coordinator.lastInterfaceStyle = uiInterfaceStyle
         context.coordinator.lastAccentKey = resolvedAccentKey
         context.coordinator.lastIconPack = store.settings.iconPack
+        context.coordinator.lastIconScale = displayScale
         flightCoordinator.snapshotSourceView = controller.view
         return controller
     }
@@ -1620,6 +1663,14 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: CompactTabBarController, context: Context) {
         let coord = context.coordinator
         coord.parent = self
+        if !allowsTabIconPlayback || coord.lastVisibleTabs != visibleTabs {
+            // Restore before replacing a pack's resting images or reordering items.
+            uiViewController.iconPlayback.stop()
+        }
+        if coord.bridge.artworkSuspended != artworkSuspended {
+            coord.bridge.artworkSuspended = artworkSuspended
+        }
+        if coord.bridge.activeTab != selectedTab { coord.bridge.activeTab = selectedTab }
         coord.bridge.onOpenQuickAdd = onOpenQuickAdd
         coord.bridge.onCreateClass = onCreateClass
         coord.bridge.onOpenPinComposer = onOpenPinComposer
@@ -1637,6 +1688,7 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
         let targetIdx = visibleTabs.firstIndex(of: selectedTab) ?? 0
         if uiViewController.selectedIndex != targetIdx,
            targetIdx < (uiViewController.viewControllers?.count ?? 0) {
+            uiViewController.iconPlayback.stop()
             uiViewController.selectedIndex = targetIdx
         }
         if uiViewController.hidesCompactTabBar != hidesTabBar {
@@ -1658,10 +1710,12 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
             applyAppearanceStyle(to: uiViewController)
         }
 
-        if coord.lastIconPack != store.settings.iconPack {
+        if coord.lastIconPack != store.settings.iconPack || coord.lastIconScale != displayScale {
+            uiViewController.iconPlayback.stop()
             coord.lastIconPack = store.settings.iconPack
+            coord.lastIconScale = displayScale
             for (tab, vc) in coord.tabControllers {
-                let imgs = RoweIconRenderer.tabBarImages(systemName: tab.icon, size: 22, pack: store.settings.iconPack)
+                let imgs = RoweIconRenderer.tabBarImages(systemName: tab.icon, size: 22, pack: store.settings.iconPack, displayScale: displayScale)
                 vc.tabBarItem.image = imgs.image
                 vc.tabBarItem.selectedImage = imgs.selectedImage
             }
@@ -1672,11 +1726,11 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
         }
     }
 
-    private func makeTabHostingController<Content: View>(tab: IOSTab, rootView: Content) -> UIHostingController<Content> {
-        let vc = UIHostingController(rootView: rootView)
+    private func makeTabHostingController<Content: View>(tab: IOSTab, bridge: IOSTabShellBridge, rootView: Content) -> UIViewController {
+        let vc = UIHostingController(rootView: IOSHostedTabPreferences(store: store, bridge: bridge, tab: tab, content: rootView))
         vc.overrideUserInterfaceStyle = uiInterfaceStyle
         vc.view.backgroundColor = .systemBackground
-        let imgs = RoweIconRenderer.tabBarImages(systemName: tab.icon, size: 22, pack: store.settings.iconPack)
+        let imgs = RoweIconRenderer.tabBarImages(systemName: tab.icon, size: 22, pack: store.settings.iconPack, displayScale: displayScale)
         let item = UITabBarItem(title: nil, image: imgs.image, selectedImage: imgs.selectedImage)
         item.tag = tab.rawValue
         item.accessibilityLabel = tab.label
@@ -1693,7 +1747,8 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
         let bridge: IOSTabShellBridge
         var lastInterfaceStyle: UIUserInterfaceStyle?
         var lastAccentKey: String = ""
-        var lastIconPack: IconPackChoice = .sfSymbols
+        var lastIconPack: IconPackChoice?
+        var lastIconScale: CGFloat?
         var tabControllers: [IOSTab: UIViewController] = [:]
         var lastVisibleTabs: [IOSTab] = IOSTab.allCases
 
@@ -1729,6 +1784,9 @@ private struct CompactTabBarContainer: UIViewControllerRepresentable {
             IOSHaptics.shared.toggle()
             IOSKeyboard.dismiss()
             guard let tab = IOSTab(rawValue: viewController.tabBarItem.tag) else { return }
+            if let host = tabBarController as? CompactTabBarController {
+                host.iconPlayback.play(tab.icon, in: host, allowed: parent.allowsTabIconPlayback)
+            }
             if tab == parent.selectedTab {
                 switch tab {
                 case .home:

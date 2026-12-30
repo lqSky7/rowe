@@ -236,7 +236,7 @@ struct IOSInlineCameraView: View {
             .clipped()
         }
         .overlay(alignment: .topLeading) {
-            inlineCameraIconButton(systemImage: "chevron.left") {
+            inlineCameraIconButton(.back) {
                 IOSHaptics.shared.tap()
                 controller.stop()
                 onBack()
@@ -245,7 +245,7 @@ struct IOSInlineCameraView: View {
         }
         .overlay(alignment: .topTrailing) {
             if !permissionDenied {
-                inlineCameraIconButton(systemImage: "arrow.triangle.2.circlepath.camera") {
+                inlineCameraIconButton(.switchCamera) {
                     IOSHaptics.shared.tap()
                     controller.toggleCameraPosition()
                 }
@@ -324,13 +324,14 @@ struct IOSInlineCameraView: View {
     }
 
     @ViewBuilder
-    private func inlineCameraIconButton(systemImage: String, action: @escaping () -> Void) -> some View {
+    private func inlineCameraIconButton(_ item: IOSMediaIconAction, action: @escaping () -> Void) -> some View {
         let btn = Button(action: action) {
-            RoweIcon(systemImage, size: 13, weight: .semibold)
+            RoweIcon(item.symbol, size: 13, weight: .semibold)
                 .foregroundStyle(.white)
-                .frame(width: 32, height: 32)
+                .frame(width: 44, height: 44)
                 .contentShape(Circle())
         }
+        .accessibilityLabel(Text(item.title))
         if #available(iOS 26.0, *) {
             btn.buttonStyle(.glass)
         } else {
@@ -445,6 +446,7 @@ struct IOSCompactImagePicker<Label: View, S: InsettableShape>: View {
                 .frame(width: 30, height: 30)
                 .contentShape(Circle())
         }
+        .accessibilityLabel("Open camera")
 
         if #available(iOS 26.0, *) {
             btn.buttonStyle(.glass)
@@ -466,6 +468,7 @@ struct IOSCompactImagePicker<Label: View, S: InsettableShape>: View {
                 .frame(width: 30, height: 30)
                 .contentShape(Circle())
         }
+        .accessibilityLabel("Expand photo picker")
 
         if #available(iOS 26.0, *) {
             btn.buttonStyle(.glass)

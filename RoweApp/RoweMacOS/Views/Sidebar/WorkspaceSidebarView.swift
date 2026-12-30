@@ -14,7 +14,6 @@ struct WorkspaceSidebarView: View {
     @State private var isImportingMarkdown = false
     @Namespace private var sidebarNavNS
     @State private var hoveredRowId: String? = nil
-    @State private var rowTriggers: [String: Int] = [:]
 
     private var starredSection: SidebarSectionState {
         store.sidebarSections.first(where: { $0.type == .starred }) ?? SidebarSectionState(type: .starred)
@@ -58,7 +57,7 @@ struct WorkspaceSidebarView: View {
                             .padding(.horizontal, 8)
                     }
 
-                    sidebarActionRow(title: "New Document", icon: "doc.badge.plus", isSelected: false) {
+                    sidebarActionRow(title: "New Document", icon: "doc.badge.plus") {
                         let currentFolder: String? = if case .folder(let fId) = store.currentDestination { fId } else { nil }
                         store.createDocument(folderId: currentFolder)
                     }
@@ -467,28 +466,25 @@ struct WorkspaceSidebarView: View {
         icon: String,
         iconColor: Color = .secondary,
         badgeCount: Int? = nil,
-        isSelected: Bool,
+        isSelected selection: Bool? = nil,
         isDropTarget: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
         let id = rowId ?? title
         let isHovered = hoveredRowId == id
         let reduceMotion = macMotionReduced
-        return Button {
+        let isSelected = selection == true
+        return RoweMacInteractionButton(selection: selection, previews: .allPacks, hoverChanged: { inside in
+            updateRowHover(id, inside: inside)
+        }) {
             HapticsManager.shared.tap()
             action()
-        } label: {
+        } label: { glyph in
             HStack(spacing: 11) {
-                RoweKineticIcon(
-                    icon,
-                    size: 16.5,
-                    weight: .medium,
-                    trigger: rowTriggers[id, default: 0],
-                    reduceMotion: reduceMotion
-                )
-                .foregroundStyle(isSelected ? Color.primary : iconColor)
-                .frame(width: 24, height: 24)
-                .roweSidebarGeometryProbe("icon.\(title)")
+                glyph(icon, size: 16.5, weight: .medium)
+                    .foregroundStyle(isSelected ? Color.primary : iconColor)
+                    .frame(width: 24, height: 24)
+                    .roweSidebarGeometryProbe("icon.\(title)")
                 Text(title)
                     .font(.system(size: 14.5, weight: isSelected ? .semibold : .medium))
                     .foregroundStyle(.primary)
@@ -527,13 +523,11 @@ struct WorkspaceSidebarView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { hovering in
-            withAnimation(RoweMotion.pillGlide(reduceMotion: reduceMotion)) {
-                hoveredRowId = hovering ? id : (hoveredRowId == id ? nil : hoveredRowId)
-            }
-            if hovering {
-                rowTriggers[id, default: 0] += 1
-            }
+    }
+
+    private func updateRowHover(_ id: String, inside: Bool) {
+        withAnimation(RoweMotion.pillGlide(reduceMotion: macMotionReduced)) {
+            hoveredRowId = inside ? id : (hoveredRowId == id ? nil : hoveredRowId)
         }
     }
 
@@ -543,23 +537,19 @@ struct WorkspaceSidebarView: View {
         let isDropTarget = dropHighlightTarget == "folder:\(folder.id)"
         let isHovered = hoveredRowId == rowId
         let reduceMotion = macMotionReduced
-        return Button {
+        return RoweMacInteractionButton(selection: isSelected, previews: .allPacks, hoverChanged: { inside in
+            updateRowHover(rowId, inside: inside)
+        }) {
             HapticsManager.shared.tap()
             store.navigate(to: .folder(folder.id))
-        } label: {
+        } label: { glyph in
             HStack(spacing: 8) {
                 RoweIcon("chevron.right", size: 10.5, weight: .semibold)
                     .foregroundStyle(.tertiary)
                     .frame(width: 12)
-                RoweKineticIcon(
-                    folder.iconName,
-                    size: 15.5,
-                    weight: .medium,
-                    trigger: rowTriggers[rowId, default: 0],
-                    reduceMotion: reduceMotion
-                )
-                .foregroundStyle(.secondary)
-                .frame(width: 22, height: 22)
+                glyph(folder.iconName, size: 15.5, weight: .medium)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 22, height: 22)
                 Text(folder.name)
                     .font(.system(size: 14, weight: isSelected ? .semibold : .medium))
                     .foregroundStyle(.primary)
@@ -597,14 +587,6 @@ struct WorkspaceSidebarView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { hovering in
-            withAnimation(RoweMotion.pillGlide(reduceMotion: reduceMotion)) {
-                hoveredRowId = hovering ? rowId : (hoveredRowId == rowId ? nil : hoveredRowId)
-            }
-            if hovering {
-                rowTriggers[rowId, default: 0] += 1
-            }
-        }
     }
 
     private var bottomUtilityBar: some View {
@@ -613,18 +595,12 @@ struct WorkspaceSidebarView: View {
         let trashedCount = store.visibleDocuments.lazy.filter(\.isTrashed).count
         let reduceMotion = macMotionReduced
         return HStack(spacing: 12) {
-            Button {
+            RoweMacInteractionButton(selection: isTrashSelected, previews: .allPacks) {
                 HapticsManager.shared.tap()
                 store.navigate(to: .trash)
-            } label: {
+            } label: { glyph in
                 HStack(spacing: 5) {
-                    RoweKineticIcon(
-                        isTrashDrop ? "trash.fill" : "trash",
-                        size: 13.5,
-                        weight: .medium,
-                        trigger: rowTriggers["util-trash", default: 0],
-                        reduceMotion: reduceMotion
-                    )
+                    glyph(isTrashDrop ? "trash.fill" : "trash", size: 13.5, weight: .medium)
                     if trashedCount > 0 {
                         Text("\(trashedCount.formatted(.number))")
                             .font(.system(size: 11, weight: .medium))
@@ -653,7 +629,6 @@ struct WorkspaceSidebarView: View {
             }
             .buttonStyle(.plain)
             .help("Trash (Drop documents here to move to Trash)")
-            .onHover { if $0 { rowTriggers["util-trash", default: 0] += 1 } }
             .dropDestination(for: String.self) { items, _ in
                 guard let docIds = extractDroppedDocIds(from: items) else { return false }
                 HapticsManager.shared.destructive()
@@ -663,31 +638,31 @@ struct WorkspaceSidebarView: View {
                 dropHighlightTarget = targeted ? "trash" : (dropHighlightTarget == "trash" ? nil : dropHighlightTarget)
             }
 
-            Button {
+            RoweMacInteractionButton(selection: store.currentDestination == .settings, previews: .allPacks) {
                 HapticsManager.shared.tap()
                 store.navigate(to: .settings)
-            } label: {
-                RoweKineticIcon("gearshape", size: 13, trigger: rowTriggers["util-settings", default: 0], reduceMotion: reduceMotion)
+            } label: { glyph in
+                glyph("gearshape", size: 13)
                     .foregroundStyle(store.currentDestination == .settings ? .primary : .secondary)
                     .padding(5)
             }
+            .accessibilityLabel(Text("Settings"))
             .buttonStyle(.plain)
             .help("Settings (⌘,)")
-            .onHover { if $0 { rowTriggers["util-settings", default: 0] += 1 } }
 
             Spacer()
 
-            Button {
+            RoweMacInteractionButton(previews: .allPacks) {
                 HapticsManager.shared.tap()
                 store.isQuickOpenPresented = true
-            } label: {
-                RoweKineticIcon("magnifyingglass", size: 13, trigger: rowTriggers["util-search", default: 0], reduceMotion: reduceMotion)
+            } label: { glyph in
+                glyph("magnifyingglass", size: 13)
                     .foregroundStyle(.secondary)
                     .padding(5)
             }
+            .accessibilityLabel(Text("Quick Open"))
             .buttonStyle(.plain)
             .help("Quick Open (⌘O)")
-            .onHover { if $0 { rowTriggers["util-search", default: 0] += 1 } }
         }
     }
 

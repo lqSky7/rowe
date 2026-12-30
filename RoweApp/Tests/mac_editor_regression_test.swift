@@ -289,8 +289,22 @@ private func verifyEquationEditing(store: WorkspaceStore, doc: RoweDocument) asy
     // Independently mount the production typesetter (without row/card chrome)
     // in its own real visible native window. The row must match this canonical
     // rendered math, rather than a template derived from the row under test.
-    func referenceCapture(_ latex: String, name: String, fontSize: CGFloat = 15.5, physical: Bool = false) async -> Raster {
-        let reference = NSHostingView(rootView: RoweMathView(latex: latex, fontSize: fontSize, inkColor: .primary))
+    func referenceCapture(_ latex: String, name: String, fontSize: CGFloat = 15.5, physical: Bool = false,
+                          displayOriginX: CGFloat? = nil) async -> Raster {
+        let math = RoweMathView(latex: latex, fontSize: fontSize, inkColor: .primary)
+        // Render only the independent typesetter: no BlockRowView, icon, source text,
+        // card background or test-derived pixels. A fixed-width blank canvas supplies
+        // the same fractional layout origin as a row with a scaled leading icon.
+        // Individual SwiftUI Text children snap independently to backing pixels.
+        // Shifting a completed zero-origin bitmap is not equivalent at 1x.
+        let referenceRoot: AnyView
+        if let origin = displayOriginX {
+            referenceRoot = AnyView(math.padding(.leading, origin)
+                .frame(width: 256, alignment: .leading))
+        } else {
+            referenceRoot = AnyView(math)
+        }
+        let reference = NSHostingView(rootView: referenceRoot)
         let referenceWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 80),
                                        styleMask: [.titled], backing: .buffered, defer: false)
         referenceWindow.appearance = NSAppearance(named: .aqua)
@@ -324,29 +338,33 @@ private func verifyEquationEditing(store: WorkspaceStore, doc: RoweDocument) asy
             sum + (start..<end).reduce(0) { $0 + (raster.dark($1, y) ? 1 : 0) }
         }
     }
-    var points: [(Int, Int)] = []
-    for y in 0..<reference.height {
-        for x in 0..<reference.width where reference.dark(x, y) {
-            points.append((x, y))
-        }
+    struct DisplayTemplate {
+        let width: Int
+        let height: Int
+        let ink: [Bool]
     }
-    precondition(points.count >= 35, "Canonical typesetter contains insufficient equation glyph ink")
-    let minX = points.map { $0.0 }.min()!, maxX = points.map { $0.0 }.max()!
-    let minY = points.map { $0.1 }.min()!, maxY = points.map { $0.1 }.max()!
-    let glyphWidth = maxX - minX + 1, glyphHeight = maxY - minY + 1
-    precondition(glyphWidth > 40 && glyphHeight >= 7, "Canonical equation ink does not span an actual expression")
-    let template = (minY...maxY).flatMap { y in (minX...maxX).map { x in reference.dark(x, y) } }
+    func displayTemplate(_ reference: Raster) -> DisplayTemplate {
+        var points: [(Int, Int)] = []
+        for y in 0..<reference.height {
+            for x in 0..<reference.width where reference.dark(x, y) { points.append((x, y)) }
+        }
+        precondition(points.count >= 35, "Canonical typesetter contains insufficient equation glyph ink")
+        let minX = points.map { $0.0 }.min()!, maxX = points.map { $0.0 }.max()!
+        let minY = points.map { $0.1 }.min()!, maxY = points.map { $0.1 }.max()!
+        let width = maxX - minX + 1, height = maxY - minY + 1
+        precondition(width > 40 && height >= 7, "Canonical equation ink does not span an actual expression")
+        return DisplayTemplate(width: width, height: height,
+            ink: (minY...maxY).flatMap { y in (minX...maxX).map { x in reference.dark(x, y) } })
+    }
 
     // Locate complete equation glyph patterns, excluding incidental card/icon
     // ink. Group adjacent matching y offsets as one instance, not multiple.
-    func matches(_ raster: Raster, _ name: String) -> Int {
+    func displayMatch(_ raster: Raster, _ pattern: DisplayTemplate) -> (count: Int, overlap: Double) {
+        let glyphWidth = pattern.width, glyphHeight = pattern.height, template = pattern.ink
         // The production row reserves 22pt handle, spacings, 12pt padding,
         // and an 11pt function icon. Search only the following formula start.
         let startX = 56, endX = min(95, raster.width - glyphWidth)
-        guard raster.height >= glyphHeight, endX >= startX else {
-            diagnostic("match \(name): no room for equation glyphs")
-            return 0
-        }
+        guard raster.height >= glyphHeight, endX >= startX else { return (0, 0) }
         var runs = 0, inside = false
         var best = 0.0
         for y in 0...(raster.height - glyphHeight) {
@@ -369,13 +387,62 @@ private func verifyEquationEditing(store: WorkspaceStore, doc: RoweDocument) asy
                 inside = true
             } else { inside = false }
         }
-        diagnostic("match \(name): distinct instances=\(runs), best glyph overlap=\(best)")
-        return runs
+        return (runs, best)
+    }
+
+    let zeroOrigin = displayTemplate(reference)
+    var chosen = zeroOrigin
+    var calibration = displayMatch(formatted, zeroOrigin)
+    diagnostic("display reference zero origin: overlap=\(calibration.overlap)")
+    if calibration.overlap < 0.75 {
+        // Exact authored-art slot, not a raster-derived location. Cover at most
+        // one backing pixel in eighths for independent SwiftUI layout snapping;
+        // every reference is a newly hosted canonical formula, never a warped mask.
+        let origin: CGFloat = 4 + 22 + 6 + 12 + 8 + RoweIcon.iconSeSize(11)
+        let pixel = 1 / max(1, window.backingScaleFactor)
+        for phase in 0..<8 {
+            let x = origin + CGFloat(phase) * pixel / 8
+            let actual = await referenceCapture("a^2+2ab+b^2", name: "00-display-phase-\(phase)", displayOriginX: x)
+            let pattern = displayTemplate(actual)
+            precondition(abs(pattern.width - zeroOrigin.width) <= 1 && abs(pattern.height - zeroOrigin.height) <= 1,
+                         "Subpixel phase must not rescale canonical glyphs")
+            let result = displayMatch(formatted, pattern)
+            diagnostic("display reference native origin=\(x): count=\(result.count) overlap=\(result.overlap)")
+            if result.overlap > calibration.overlap { chosen = pattern; calibration = result }
+            if calibration.overlap >= 0.95 { break }
+        }
+        window.makeKeyAndOrderFront(nil)
+        await flush()
+        // Preserve the original >=75% zero-origin path on platforms where it
+        // already works. A replacement native phase must pass a stricter 90%.
+        precondition(calibration.overlap >= 0.90,
+                     "Phase-calibrated native display formula must match at least 90% of union ink")
+    }
+    // Calibrate once, then freeze this exact template for *all* positives and
+    // negatives. No per-glyph motion, resampling, dilation or threshold relaxation.
+    let frozenTemplate = chosen
+    func matches(_ raster: Raster, _ name: String) -> Int {
+        let result = displayMatch(raster, frozenTemplate)
+        diagnostic("match \(name): distinct instances=\(result.count), best glyph overlap=\(result.overlap)")
+        return result.count
     }
 
     precondition(darkCount(formatted, fromX: 60, toX: 280) >= 35 &&
                  matches(formatted, "formatted") == 1,
                  "Hosted row must render exactly one copy of independently rendered canonical math")
+    // Sensitivity control: the same real row with two display expressions must
+    // report two, not collapse both into a single passing positive.
+    let twoDisplays = Block(documentId: doc.id, content: source + "\n" + source)
+    let displayOffsets = RoweMathReading.readingRows(in: twoDisplays, canRender: RoweMathView.canRender)?.compactMap { item -> Int? in
+        if case .display(let range, let latex, _) = item, latex == "a^2+2ab+b^2" { return range.location }
+        return nil
+    }
+    precondition(displayOffsets == [0, source.utf16.count + 1],
+                 "Duplicate control must project two independently identified display rows")
+    host.rootView = row(twoDisplays)
+    await flush()
+    precondition(matches(capture("01b-two-display-copies"), "two display copies") == 2,
+                 "Visual instance counter must distinguish a duplicated display equation")
     // Negative controls: an equally real different formula rendered through
     // the production row, and an empty row. These cannot match the source
     // equation template (which is therefore not merely its card background).
@@ -708,6 +775,11 @@ struct MacEditorRegressionTest {
         defer { try? FileManager.default.removeItem(at: tmpDir) }
 
         let store = WorkspaceStore(directoryURL: tmpDir)
+        // Do not let a missing fixture resource silently test SF fallback.
+        guard store.settings.iconPack == .iconSe,
+              let entry = RoweIconSe.resolve("slider.horizontal.3", size: 18.9), entry.frames == 85,
+              RoweIconSe.planes(entry, size: 18.9, scale: 2, frame: 0, padded: false) != nil
+        else { preconditionFailure("Expected bundled iconSe editor artwork in the native fixture") }
         store.documents = [doc]
         await verifyEquationEditing(store: store, doc: doc)
         if CommandLine.arguments.contains("--equations-only") { return }

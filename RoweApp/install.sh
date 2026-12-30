@@ -314,6 +314,8 @@ if [[ -d "$SCRIPT_DIR/RoweMacOS/Resources/Wallpapers" ]]; then
 fi
 
 cp "$SCRIPT_DIR/RoweShared/Calendar/"*.png "$APP_BUNDLE/Contents/Resources/"
+# Keep the exact same offline iconSe vectors, manifest and notices as the iOS target.
+cp -R "$SCRIPT_DIR/RoweShared/Icons/Assets/RoweIconSe.bundle" "$APP_BUNDLE/Contents/Resources/"
 
 if [[ -d "$SCRIPT_DIR/RoweMacOS/Resources/OnboardingPreviews" ]]; then
     cp -R "$SCRIPT_DIR/RoweMacOS/Resources/OnboardingPreviews" "$APP_BUNDLE/Contents/Resources/OnboardingPreviews"

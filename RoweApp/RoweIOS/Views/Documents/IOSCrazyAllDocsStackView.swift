@@ -522,58 +522,58 @@ struct IOSCrazyAllDocsStackView: View {
         )
         .contextMenu {
             if store.offlineLockStatus(for: doc.id) != nil {
-            Button("Open", systemImage: "doc") { onOpenDoc(doc.id) }
-            Button(store.unlockedDocumentIds.contains(doc.id) ? "Re-lock" : "Unlock", systemImage: "lock") { store.requestToggleLock(for: doc.id) }
+            Button(roweTitle: Text("Open"), symbol: "doc") { onOpenDoc(doc.id) }
+            Button(roweTitle: Text(store.unlockedDocumentIds.contains(doc.id) ? "Re-lock" : "Unlock"), symbol: "lock") { store.requestToggleLock(for: doc.id) }
             RoweOfflineLockMenuItem(store: store, id: doc.id)
         } else if isTrashMode {
-                Button("Restore Document", systemImage: "arrow.uturn.backward") {
+                Button(roweTitle: Text("Restore Document"), symbol: "arrow.uturn.backward") {
                     IOSHaptics.shared.tap()
                     store.restoreDocument(docId: doc.id)
                 }
-                Button("Delete Forever", systemImage: "trash", role: .destructive) {
+                Button(roweTitle: Text("Delete Forever"), symbol: "trash", role: .destructive) {
                     onRequestPermanentDelete(doc)
                 }
             } else if doc.isClassDocument {
-                Button("Open Class", systemImage: "arrow.right.circle") {
+                Button(roweTitle: Text("Open Class"), symbol: "arrow.right.circle") {
                     onOpenDoc(doc.id)
                 }
                 if let onCustomizeClass {
-                    Button("Customize Card…", systemImage: "paintbrush") {
+                    Button(roweTitle: Text("Customize Card…"), symbol: "paintbrush") {
                         onCustomizeClass(doc)
                     }
                 }
-                Button("Rename…", systemImage: "pencil") {
+                Button(roweTitle: Text("Rename…"), symbol: "pencil") {
                     onRenameDoc(doc)
                 }
-                Button(doc.isStarred ? "Unstar" : "Star", systemImage: doc.isStarred ? "star.slash" : "star") {
+                Button(roweTitle: Text(doc.isStarred ? "Unstar" : "Star"), symbol: doc.isStarred ? "star.slash" : "star") {
                     store.toggleStarDocument(docId: doc.id)
                 }
                 if let onToggleLock {
-                    Button(doc.isLocked ? "Unlock / Re-lock" : "Lock with PIN", systemImage: doc.isLocked ? "lock.open" : "lock") {
+                    Button(roweTitle: Text(doc.isLocked ? "Unlock / Re-lock" : "Lock with PIN"), symbol: doc.isLocked ? "lock.open" : "lock") {
                         onToggleLock(doc)
                     }
                 }
                 Divider()
-                Button("Move to Trash", systemImage: "trash", role: .destructive) {
+                Button(roweTitle: Text("Move to Trash"), symbol: "trash", role: .destructive) {
                     IOSHaptics.shared.destructive()
                     store.moveDocumentToTrash(docId: doc.id)
                 }
             } else {
                 RoweOfflineLockMenuItem(store: store, id: doc.id)
-                Button("Open", systemImage: "doc.text") {
+                Button(roweTitle: Text("Open"), symbol: "doc.text") {
                     onOpenDoc(doc.id)
                 }
-                Button(doc.isStarred ? "Unstar" : "Star", systemImage: doc.isStarred ? "star.slash" : "star") {
+                Button(roweTitle: Text(doc.isStarred ? "Unstar" : "Star"), symbol: doc.isStarred ? "star.slash" : "star") {
                     store.toggleStarDocument(docId: doc.id)
                 }
-                Button("Rename…", systemImage: "pencil") {
+                Button(roweTitle: Text("Rename…"), symbol: "pencil") {
                     onRenameDoc(doc)
                 }
-                Button("Duplicate", systemImage: "plus.square.on.square") {
+                Button(roweTitle: Text("Duplicate"), symbol: "plus.square.on.square") {
                     store.duplicateDocument(docId: doc.id)
                 }
                 Divider()
-                Button("Move to Trash", systemImage: "trash", role: .destructive) {
+                Button(roweTitle: Text("Move to Trash"), symbol: "trash", role: .destructive) {
                     IOSHaptics.shared.destructive()
                     store.moveDocumentToTrash(docId: doc.id)
                 }
@@ -1436,17 +1436,17 @@ struct IOSCrazyHomeSectionsStackView: View {
         )
         .contextMenu {
             if case .folder(let folder) = item {
-                Button("Open Folder", systemImage: "folder") {
+                Button(roweTitle: Text("Open Folder"), symbol: "folder") {
                     launchSectionWithAccordionZoom(item)
                 }
-                Button("New Document Here", systemImage: "doc.badge.plus") {
+                Button(roweTitle: Text("New Document Here"), symbol: "doc.badge.plus") {
                     onNewDocInFolder(folder)
                 }
-                Button("Rename Folder…", systemImage: "pencil") {
+                Button(roweTitle: Text("Rename Folder…"), symbol: "pencil") {
                     onRenameFolder(folder)
                 }
                 Divider()
-                Button("Delete Folder", systemImage: "trash", role: .destructive) {
+                Button(roweTitle: Text("Delete Folder"), symbol: "trash", role: .destructive) {
                     onDeleteFolder(folder)
                 }
             }

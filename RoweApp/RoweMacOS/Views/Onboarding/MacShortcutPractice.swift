@@ -91,7 +91,7 @@ struct MacShortcutLesson: View {
                                 }
                             }
                             .modifier(PracticeKeyPress(trigger: demo.keyPresses[key, default: 0], calm: calm))
-                            Label(key.title, systemImage: demo.tried.contains(key) ? "checkmark.circle.fill" : "circle")
+                            RoweMacIconLabel(Text(key.title), icon: demo.tried.contains(key) ? "checkmark.circle.fill" : "circle")
                                 .font(.callout.weight(.medium))
                         }
                         .frame(width: 150, height: 76)

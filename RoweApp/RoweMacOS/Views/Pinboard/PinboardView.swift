@@ -485,6 +485,7 @@ struct PinboardView: View {
                         RoweIcon("xmark.circle.fill", size: 12)
                             .foregroundStyle(.secondary)
                     }
+                    .accessibilityLabel(Text("Clear pin search"))
                     .buttonStyle(.plain)
                 }
             }
@@ -629,6 +630,7 @@ struct PinboardView: View {
                         .background(Circle().fill(Color.primary.opacity(0.08)))
                         .contentShape(Circle())
                 }
+                .accessibilityLabel(Text("Done"))
                 .buttonStyle(.plain)
                 .help("Done (Esc)")
             }
@@ -1152,6 +1154,7 @@ private struct MacPinMasonryCard: View, Equatable {
                     }
                     .shadow(color: .black.opacity(0.18), radius: 3, y: 1)
                 }
+                .accessibilityLabel(Text(isSelected ? "Deselect pin" : "Select pin"))
                 .buttonStyle(.plain)
                 .padding(8)
                 .transition(.opacity)
@@ -1343,6 +1346,7 @@ private struct MacPinDetailModal: View {
                         .background(Circle().fill(Color.primary.opacity(isDark ? 0.10 : 0.06)))
                         .contentShape(Circle())
                 }
+                .accessibilityLabel(Text("Delete Pin"))
                 .buttonStyle(.plain)
                 .onHover { isTrashHovered = $0 }
                 .help("Delete Pin")
@@ -1357,6 +1361,7 @@ private struct MacPinDetailModal: View {
                         .background(Circle().fill(Color.primary.opacity(isDark ? 0.10 : 0.06)))
                         .contentShape(Circle())
                 }
+                .accessibilityLabel(Text("Close"))
                 .buttonStyle(.plain)
                 .keyboardShortcut(.escape, modifiers: [])
                 .help("Close (Esc)")
@@ -1443,6 +1448,7 @@ private struct MacPinDetailModal: View {
                             .frame(width: 34, height: 34)
                             .contentShape(Circle())
                     }
+                    .accessibilityLabel(Text("Previous attachment"))
                     .buttonStyle(.plain)
                     .roweGlass(in: Circle(), interactive: true)
 
@@ -1456,6 +1462,7 @@ private struct MacPinDetailModal: View {
                             .frame(width: 34, height: 34)
                             .contentShape(Circle())
                     }
+                    .accessibilityLabel(Text("Next attachment"))
                     .buttonStyle(.plain)
                     .roweGlass(in: Circle(), interactive: true)
                 }
@@ -1511,6 +1518,7 @@ private struct MacPinDetailModal: View {
                                 .frame(width: 14, height: 14)
                                 .contentShape(Circle())
                         }
+                        .accessibilityLabel(Text("Remove tag \(tag)"))
                         .buttonStyle(.plain)
                     }
                     .padding(.leading, 10)
@@ -1546,6 +1554,7 @@ private struct MacPinDetailModal: View {
                             RoweIcon(newTagDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "xmark" : "checkmark", size: 9.5, weight: .bold)
                                 .foregroundStyle(.primary)
                         }
+                        .accessibilityLabel(Text(newTagDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Cancel new tag" : "Add tag"))
                         .buttonStyle(.plain)
                     }
                     .padding(.horizontal, 10)

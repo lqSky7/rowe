@@ -103,7 +103,12 @@ struct IOSWorkspaceStatusPill: View {
                                 .frame(width: 9.5, height: 9.5)
                                 .scaleEffect(dotScale)
 
-                            RoweIcon(isExpanded ? "chevron.up" : "chevron.down", size: 10.5, weight: .bold)
+                            RoweKineticIcon(
+                                isExpanded ? "chevron.up" : "chevron.down",
+                                size: 10.5, weight: .bold,
+                                trigger: isExpanded ? 1 : 0,
+                                reduceMotion: reduceMotion
+                            )
                                 .foregroundStyle(.tertiary)
                         }
                         .padding(.horizontal, 14)

@@ -398,20 +398,22 @@ struct IOSDocumentEditorView: View {
                     RoweIcon("magnifyingglass", size: 15)
                         .foregroundStyle(.primary)
                 }
+                .accessibilityLabel(showFindBar ? "Close document search" : "Find in document")
                 .tint(.primary)
 
                 if store.documentAllowsPreview(document.id) {
                 Menu {
-                    Button("Export as PDF", systemImage: "doc.richtext") {
+                    Button(roweTitle: Text("Export as PDF"), symbol: "doc.richtext") {
                         exportAndSharePDF()
                     }
-                    Button("Export as Markdown", systemImage: "doc.text") {
+                    Button(roweTitle: Text("Export as Markdown"), symbol: "doc.text") {
                         exportAndShareMarkdown()
                     }
                 } label: {
                     RoweIcon("square.and.arrow.up", size: 15)
                         .foregroundStyle(.primary)
                 }
+                .accessibilityLabel("Export document")
                 .tint(.primary)
 
                 }
@@ -422,7 +424,7 @@ struct IOSDocumentEditorView: View {
 
     private var editorMoreMenu: some View {
         Menu {
-            Button("Select Blocks", systemImage: "checkmark.circle") {
+            Button(roweTitle: Text("Select Blocks"), symbol: "checkmark.circle") {
                 IOSHaptics.shared.tap()
                 IOSKeyboard.dismiss()
                 focusedBlockId = nil
@@ -432,23 +434,22 @@ struct IOSDocumentEditorView: View {
             }
             Divider()
             if store.documentAllowsPreview(document.id) {
-            Button("Export as PDF", systemImage: "doc.richtext") {
+            Button(roweTitle: Text("Export as PDF"), symbol: "doc.richtext") {
                 exportAndSharePDF()
             }
-            Button("Export as Markdown", systemImage: "doc.text") {
+            Button(roweTitle: Text("Export as Markdown"), symbol: "doc.text") {
                 exportAndShareMarkdown()
             }
             }
             Divider()
-            Button(document.isStarred ? "Unstar" : "Star Document", systemImage: document.isStarred ? "star.slash" : "star") {
+            Button(roweTitle: Text(document.isStarred ? "Unstar" : "Star Document"), symbol: document.isStarred ? "star.slash" : "star") {
                 IOSHaptics.shared.tap()
                 store.toggleStarDocument(docId: document.id)
             }
             let isLocked = document.isLocked
             let isUnlocked = store.isDocumentUnlocked(document.id)
             Button(
-                isLocked ? (isUnlocked ? "Lock Document" : "Unlock Document") : "Lock Document",
-                systemImage: isLocked ? (isUnlocked ? "lock.fill" : "lock.open") : "lock"
+                roweTitle: Text(isLocked ? (isUnlocked ? "Lock Document" : "Unlock Document") : "Lock Document"), symbol: isLocked ? (isUnlocked ? "lock.fill" : "lock.open") : "lock"
             ) {
                 IOSHaptics.shared.tap()
                 IOSKeyboard.dismiss()
@@ -458,14 +459,14 @@ struct IOSDocumentEditorView: View {
             }
             RoweOfflineLockMenuItem(store: store, id: document.id)
             if store.offlineLockStatus(for: document.id) == nil && document.isLocked && store.isDocumentUnlocked(document.id) {
-                Button("Remove Lock Permanently", systemImage: "lock.slash") {
+                Button(roweTitle: Text("Remove Lock Permanently"), symbol: "lock.slash") {
                     IOSHaptics.shared.tap()
                     store.removeLockPermanently(docId: document.id)
                 }
             }
             Divider()
             if store.offlineLockStatus(for: document.id) == nil {
-            Button("Move to Trash", systemImage: "trash", role: .destructive) {
+            Button(roweTitle: Text("Move to Trash"), symbol: "trash", role: .destructive) {
                 IOSHaptics.shared.destructive()
                 store.moveDocumentToTrash(docId: document.id)
                 dismiss()
@@ -674,6 +675,7 @@ struct IOSDocumentEditorView: View {
                 RoweIcon("chevron.up", size: 13, weight: .semibold)
                     .frame(width: 28, height: 28)
             }
+            .accessibilityLabel("Previous match")
             .disabled(matches.isEmpty)
             Button {
                 IOSHaptics.shared.tap()
@@ -682,6 +684,7 @@ struct IOSDocumentEditorView: View {
                 RoweIcon("chevron.down", size: 13, weight: .semibold)
                     .frame(width: 28, height: 28)
             }
+            .accessibilityLabel("Next match")
             .disabled(matches.isEmpty)
             Button {
                 IOSHaptics.shared.tap()
@@ -697,6 +700,7 @@ struct IOSDocumentEditorView: View {
                     .frame(width: 26, height: 26)
                     .background(Circle().fill(Color.primary.opacity(0.08)))
             }
+            .accessibilityLabel("Close document search")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -744,7 +748,7 @@ struct IOSDocumentEditorView: View {
                                         store.deleteBlock(in: document.id, blockId: breakId)
                                     }
                                 } label: {
-                                    Label("Page Break · Tap to Remove", systemImage: "xmark")
+                                    IOSPackLabel(title: Text("Page Break · Tap to Remove"), symbol: "xmark")
                                         .font(.system(size: 11, weight: .semibold))
                                         .foregroundStyle(.secondary)
                                         .padding(.horizontal, 12)
@@ -1259,6 +1263,7 @@ struct IOSDocumentEditorView: View {
                         .frame(width: 24, height: 24)
                         .background(Circle().fill(Color.primary.opacity(0.10)))
                 }
+                .accessibilityLabel("Close slash commands")
                 .buttonStyle(RowePressScaleStyle())
             }
             .padding(.horizontal, 4)
@@ -1430,6 +1435,7 @@ struct IOSDocumentEditorView: View {
                         .frame(width: barHeight, height: barHeight)
                         .contentShape(Circle())
                 }
+                .accessibilityLabel("Dismiss keyboard")
                 .buttonStyle(RowePressScaleStyle())
                 .roweIOSGlass(in: Circle(), interactive: true)
             }
@@ -1464,6 +1470,7 @@ struct IOSDocumentEditorView: View {
                                         .frame(width: barHeight, height: barHeight)
                                         .contentShape(Circle())
                                 }
+                                .accessibilityLabel("Choose photo")
                                 .buttonStyle(.plain)
                             },
                             onSelection: { item in
@@ -1489,6 +1496,7 @@ struct IOSDocumentEditorView: View {
                                 .frame(width: barHeight, height: barHeight)
                                 .contentShape(Circle())
                         }
+                        .accessibilityLabel("Record voice note")
                         .buttonStyle(.plain)
                         .roweIOSGlass(in: Circle(), interactive: true)
                         .roweIOSGlassTransitionMaterialize()
@@ -1508,14 +1516,14 @@ struct IOSDocumentEditorView: View {
         let accentFill = Color(hex: store.settings.accentColor.resolvedHex(isDark: isDark))
         let closedInk: Color = store.settings.accentColor.prefersDarkForeground(isDark: isDark) ? .black : .white
 
-        return Button {
+        return RoweIconActionButton {
             IOSHaptics.shared.tap()
             IOSKeyboard.dismiss()
             withAnimation(insertMenuMorphSpring) {
                 showInsertMenu.toggle()
             }
-        } label: {
-            RoweIcon("plus", size: 19, weight: .semibold)
+        } label: { activation in
+            RoweKineticIcon("plus", size: 19, weight: .semibold, trigger: activation, authoredOnly: true)
                 .foregroundStyle(showInsertMenu ? Color.primary : closedInk)
                 .rotationEffect(.degrees(showInsertMenu ? 45 : 0))
                 .frame(width: barHeight, height: barHeight)
@@ -1645,6 +1653,7 @@ struct IOSDocumentEditorView: View {
                 } label: {
                     RoweIcon("plus.circle.fill", size: 17, weight: .semibold)
                 }
+                .accessibilityLabel("Insert block")
 
                 Button {
                     IOSHaptics.shared.tap()
@@ -1654,6 +1663,7 @@ struct IOSDocumentEditorView: View {
                 } label: {
                     RoweIcon("photo", size: 15, weight: .medium)
                 }
+                .accessibilityLabel("Choose photo")
 
                 Button {
                     IOSHaptics.shared.tap()
@@ -1666,6 +1676,7 @@ struct IOSDocumentEditorView: View {
                 } label: {
                     RoweIcon("waveform", size: 15, weight: .medium)
                 }
+                .accessibilityLabel("Record voice note")
 
                 Button {
                     IOSHaptics.shared.tap()
@@ -1700,6 +1711,7 @@ struct IOSDocumentEditorView: View {
                 } label: {
                     RoweIcon("chevron.left.forwardslash.chevron.right", size: 14, weight: .medium)
                 }
+                .accessibilityLabel("Toggle inline code")
                 .disabled(blockFormatDisabled)
                 .opacity(blockFormatDisabled ? 0.35 : 1.0)
 
@@ -1712,6 +1724,7 @@ struct IOSDocumentEditorView: View {
                 } label: {
                     RoweIcon("checkmark.square", size: 15, weight: .medium)
                 }
+                .accessibilityLabel("Toggle checklist")
                 .disabled(blockFormatDisabled)
                 .opacity(blockFormatDisabled ? 0.35 : 1.0)
 
@@ -1721,6 +1734,7 @@ struct IOSDocumentEditorView: View {
                 } label: {
                     RoweIcon("decrease.indent", size: 15, weight: .medium)
                 }
+                .accessibilityLabel("Decrease indent")
                 .disabled(blockFormatDisabled)
                 .opacity(blockFormatDisabled ? 0.35 : 1.0)
 
@@ -1730,6 +1744,7 @@ struct IOSDocumentEditorView: View {
                 } label: {
                     RoweIcon("increase.indent", size: 15, weight: .medium)
                 }
+                .accessibilityLabel("Increase indent")
                 .disabled(blockFormatDisabled)
                 .opacity(blockFormatDisabled ? 0.35 : 1.0)
 
@@ -1739,6 +1754,7 @@ struct IOSDocumentEditorView: View {
                 } label: {
                     RoweIcon("arrow.uturn.backward", size: 15, weight: .medium)
                 }
+                .accessibilityLabel("Undo")
 
                 Button {
                     IOSHaptics.shared.tap()
@@ -1746,6 +1762,7 @@ struct IOSDocumentEditorView: View {
                 } label: {
                     RoweIcon("arrow.uturn.forward", size: 15, weight: .medium)
                 }
+                .accessibilityLabel("Redo")
             }
             .foregroundStyle(.primary)
             .scrollTargetLayout()
@@ -1767,21 +1784,23 @@ struct IOSDocumentEditorView: View {
                     .frame(width: 46, height: 46)
                     .contentShape(Rectangle())
             }
+            .accessibilityLabel("Document style")
             .buttonStyle(.plain)
             .matchedTransitionSource(id: "editor-style", in: editorSheetNS)
 
-            Button {
+            RoweIconActionButton {
                 IOSHaptics.shared.tap()
                 IOSKeyboard.dismiss()
                 isBlockSelectionMode = true
                 if let id = store.activeBlockId ?? visibleBlocks.first?.id {
                     store.selectSingleBlock(id)
                 }
-            } label: {
-                RoweIcon("textformat", size: 17, weight: .medium)
+            } label: { activation in
+                RoweKineticIcon("textformat", size: 17, weight: .medium, trigger: activation, authoredOnly: true)
                     .frame(width: 46, height: 46)
                     .contentShape(Rectangle())
             }
+            .accessibilityLabel("Select blocks")
             .buttonStyle(.plain)
 
             Button {
@@ -1793,6 +1812,7 @@ struct IOSDocumentEditorView: View {
                     .frame(width: 46, height: 46)
                     .contentShape(Rectangle())
             }
+            .accessibilityLabel("Table of contents")
             .buttonStyle(.plain)
             .matchedTransitionSource(id: "editor-toc", in: editorSheetNS)
         }
@@ -1823,7 +1843,7 @@ struct IOSDocumentEditorView: View {
                     .photosPickerDisabledCapabilities(.collectionNavigation)
                     .photosPickerAccessoryVisibility(.hidden)
                     .overlay(alignment: .topLeading) {
-                        docPhotoOverlayButton(systemImage: "xmark") {
+                        docPhotoOverlayButton(.close) {
                             IOSHaptics.shared.tap()
                             withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
                                 showKeyboardPhotoPicker = false
@@ -1834,14 +1854,14 @@ struct IOSDocumentEditorView: View {
                     .overlay(alignment: .topTrailing) {
                         HStack(spacing: 8) {
                             if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                                docPhotoOverlayButton(systemImage: "camera.fill") {
+                                docPhotoOverlayButton(.camera) {
                                     IOSHaptics.shared.tap()
                                     withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
                                         showDocInlineCamera = true
                                     }
                                 }
                             }
-                            docPhotoOverlayButton(systemImage: "arrow.up.left.and.arrow.down.right") {
+                            docPhotoOverlayButton(.expandPhotos) {
                                 IOSHaptics.shared.tap()
                                 expandKeyboardPhotoPicker = true
                             }
@@ -1866,13 +1886,14 @@ struct IOSDocumentEditorView: View {
     }
 
     @ViewBuilder
-    private func docPhotoOverlayButton(systemImage: String, action: @escaping () -> Void) -> some View {
+    private func docPhotoOverlayButton(_ item: IOSMediaIconAction, action: @escaping () -> Void) -> some View {
         let btn = Button(action: action) {
-            RoweIcon(systemImage, size: 13, weight: .semibold)
+            RoweIcon(item.symbol, size: 13, weight: .semibold)
                 .foregroundStyle(.primary)
-                .frame(width: 32, height: 32)
+                .frame(width: 44, height: 44)
                 .contentShape(Circle())
         }
+        .accessibilityLabel(Text(item.title))
         if #available(iOS 26.0, *) {
             btn.buttonStyle(.glass)
         } else {
@@ -1928,6 +1949,7 @@ struct IOSDocumentEditorView: View {
                         .frame(width: 30, height: 30)
                         .background(Circle().fill(Color.primary.opacity(0.08)))
                 }
+                .accessibilityLabel("Close insert menu")
                 .buttonStyle(RowePressScaleStyle())
             }
             .padding(.horizontal, 18)
@@ -2136,52 +2158,54 @@ struct IOSDocumentEditorView: View {
             }
 
             HStack(spacing: 8) {
-                formatIconTile("checkmark.square", active: currentActive?.listStyle == .todo) {
+                formatIconTile("checkmark.square", title: "Toggle checklist", active: currentActive?.listStyle == .todo) {
                     updateTargetBlocks {
                         $0.listStyle = ($0.listStyle == .todo) ? .none : .todo
                         if $0.listStyle == .todo && $0.task == nil { $0.task = TaskMetadata() }
                     }
                 }
-                formatIconTile("arrowtriangle.right.fill", active: currentActive?.listStyle == .toggle) {
+                formatIconTile("arrowtriangle.right.fill", title: "Toggle collapsible list", active: currentActive?.listStyle == .toggle) {
                     updateTargetBlocks { $0.listStyle = ($0.listStyle == .toggle) ? .none : .toggle }
                 }
-                formatIconTile("list.bullet", active: currentActive?.listStyle == .bullet) {
+                formatIconTile("list.bullet", title: "Toggle bulleted list", active: currentActive?.listStyle == .bullet) {
                     updateTargetBlocks { $0.listStyle = ($0.listStyle == .bullet) ? .none : .bullet }
                 }
-                formatIconTile("list.number", active: currentActive?.listStyle == .numbered) {
+                formatIconTile("list.number", title: "Toggle numbered list", active: currentActive?.listStyle == .numbered) {
                     updateTargetBlocks { $0.listStyle = ($0.listStyle == .numbered) ? .none : .numbered }
                 }
-                formatIconTile("decrease.indent", active: false) {
+                formatIconTile("decrease.indent", title: "Decrease indent", active: false) {
                     updateTargetBlocks { $0.indentLevel = max(0, $0.indentLevel - 1) }
                 }
-                formatIconTile("increase.indent", active: false) {
+                formatIconTile("increase.indent", title: "Increase indent", active: false) {
                     updateTargetBlocks { $0.indentLevel = min(8, $0.indentLevel + 1) }
                 }
             }
 
             HStack(spacing: 8) {
-                Button {
+                RoweIconActionButton {
                     IOSHaptics.shared.tap()
                     withAnimation(IOSTheme.microSpring(reduceMotion: reduceMotion)) {
                         store.moveBlocks(in: document.id, blockIds: store.selectedBlockIds, offset: -1)
                     }
-                } label: {
-                    RoweIcon("arrow.up", size: 15, weight: .semibold)
+                } label: { activation in
+                    RoweKineticIcon("arrow.up", size: 15, weight: .semibold, trigger: activation, authoredOnly: true)
                         .frame(width: 42, height: 44)
                         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.08)))
                 }
+                .accessibilityLabel("Move selected blocks up")
                 .buttonStyle(RowePressScaleStyle())
 
-                Button {
+                RoweIconActionButton {
                     IOSHaptics.shared.tap()
                     withAnimation(IOSTheme.microSpring(reduceMotion: reduceMotion)) {
                         store.moveBlocks(in: document.id, blockIds: store.selectedBlockIds, offset: 1)
                     }
-                } label: {
-                    RoweIcon("arrow.down", size: 15, weight: .semibold)
+                } label: { activation in
+                    RoweKineticIcon("arrow.down", size: 15, weight: .semibold, trigger: activation, authoredOnly: true)
                         .frame(width: 42, height: 44)
                         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.08)))
                 }
+                .accessibilityLabel("Move selected blocks down")
                 .buttonStyle(RowePressScaleStyle())
 
                 Button {
@@ -2236,15 +2260,15 @@ struct IOSDocumentEditorView: View {
                 .buttonStyle(RowePressScaleStyle())
 
                 Menu {
-                    Button("Copy Text", systemImage: "doc.on.doc") {
+                    Button(roweTitle: Text("Copy Text"), symbol: "doc.on.doc") {
                         let text = visibleBlocks.filter { store.selectedBlockIds.contains($0.id) }.map(\.content).joined(separator: "\n")
                         UIPasteboard.general.string = text
                     }
-                    Button("Duplicate", systemImage: "plus.square.on.square") {
+                    Button(roweTitle: Text("Duplicate"), symbol: "plus.square.on.square") {
                         store.duplicateBlocks(in: document.id, blockIds: store.selectedBlockIds)
                     }
                     Divider()
-                    Button("Delete Selected", systemImage: "trash", role: .destructive) {
+                    Button(roweTitle: Text("Delete Selected"), symbol: "trash", role: .destructive) {
                         IOSHaptics.shared.destructive()
                         store.deleteBlocks(in: document.id, blockIds: store.selectedBlockIds)
                         exitBlockSelection()
@@ -2285,12 +2309,12 @@ struct IOSDocumentEditorView: View {
         .buttonStyle(RowePressScaleStyle())
     }
 
-    private func formatIconTile(_ icon: String, active: Bool, action: @escaping () -> Void) -> some View {
-        Button {
+    private func formatIconTile(_ icon: String, title: LocalizedStringKey, active: Bool, action: @escaping () -> Void) -> some View {
+        RoweIconActionButton {
             IOSHaptics.shared.tap()
             action()
-        } label: {
-            RoweIcon(icon, size: 15, weight: .medium)
+        } label: { activation in
+            RoweKineticIcon(icon, size: 15, weight: .medium, trigger: activation, authoredOnly: true)
                 .foregroundStyle(active ? Color.accentColor : .primary)
                 .frame(maxWidth: .infinity)
                 .frame(height: 42)
@@ -2299,6 +2323,7 @@ struct IOSDocumentEditorView: View {
                         .fill(active ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.08))
                 )
         }
+        .accessibilityLabel(Text(title))
         .buttonStyle(RowePressScaleStyle())
     }
 
@@ -2349,6 +2374,7 @@ struct IOSDocumentEditorView: View {
                         .frame(width: 30, height: 30)
                         .background(Circle().fill(Color.primary.opacity(0.08)))
                 }
+                .accessibilityLabel("Close table of contents")
                 .buttonStyle(RowePressScaleStyle())
             }
             .padding(.horizontal, 18)
@@ -2473,6 +2499,7 @@ struct IOSDocumentEditorView: View {
                         .frame(width: 28, height: 28)
                         .background(Circle().fill(Color.primary.opacity(0.08)))
                 }
+                .accessibilityLabel("Close color picker")
             }
             .padding(.horizontal, 20)
             .padding(.top, 16)
@@ -2740,6 +2767,7 @@ private struct IOSBlockRowView: View, Equatable {
                         }
                     }
                 }
+                .accessibilityLabel(isSelected ? "Deselect block" : "Select block")
                 .buttonStyle(RowePressScaleStyle())
                 .padding(.trailing, 8)
             }
@@ -2879,15 +2907,15 @@ private struct IOSBlockRowView: View, Equatable {
         .buttonStyle(RowePressScaleStyle())
         .padding(.vertical, isCard ? 4 : 2)
         .contextMenu {
-            Button("Open \(isCard ? "Card" : "Page")", systemImage: isCard ? "rectangle.on.rectangle" : "doc.plaintext") {
+            Button(roweTitle: Text("Open \(isCard ? "Card" : "Page")"), symbol: isCard ? "rectangle.on.rectangle" : "doc.plaintext") {
                 openAction()
             }
-            Button(isCard ? "Convert to Page" : "Convert to Card", systemImage: isCard ? "doc.plaintext" : "rectangle.on.rectangle") {
+            Button(roweTitle: Text(isCard ? "Convert to Page" : "Convert to Card"), symbol: isCard ? "doc.plaintext" : "rectangle.on.rectangle") {
                 let nextStyle: BlockTextStyle = isCard ? .pageRegular : .pageCard
                 _ = store.convertBlockToSubdocument(docId: documentId, blockId: block.id, style: nextStyle, openImmediately: false)
             }
             Divider()
-            Button("Delete", systemImage: "trash", role: .destructive) {
+            Button(roweTitle: Text("Delete"), symbol: "trash", role: .destructive) {
                 IOSHaptics.shared.destructive()
                 store.deleteBlock(in: documentId, blockId: block.id)
             }
@@ -2930,6 +2958,7 @@ private struct IOSBlockRowView: View, Equatable {
                             .foregroundStyle(done ? todoAccent : pageInkColor.opacity(0.45))
                             .padding(.top, 2)
                     }
+                    .accessibilityLabel(done ? "Mark task incomplete" : "Mark task complete")
                     .buttonStyle(.plain)
                 } else if block.listStyle == .bullet {
                     Circle()
@@ -2948,6 +2977,7 @@ private struct IOSBlockRowView: View, Equatable {
                             .rotationEffect(.degrees(block.isToggleExpanded ? 90 : 0))
                             .padding(.top, 6)
                     }
+                    .accessibilityLabel(block.isToggleExpanded ? "Collapse list" : "Expand list")
                     .buttonStyle(.plain)
                 } else if block.listStyle == .numbered {
                     Text("\(listNumberIndex).")
@@ -3167,7 +3197,7 @@ private struct IOSBlockRowView: View, Equatable {
                     IOSHaptics.shared.tap()
                     UIPasteboard.general.string = block.content
                 } label: {
-                    Label("Copy", systemImage: "doc.on.doc")
+                    IOSPackLabel(title: Text("Copy"), symbol: "doc.on.doc")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(pageInkColor.opacity(0.65))
                 }
@@ -3350,6 +3380,7 @@ private struct IOSBlockRowView: View, Equatable {
                                                 } label: {
                                                     RoweIcon("arrow.left", size: 10, weight: .bold)
                                                 }
+                                                .accessibilityLabel("Move column left")
                                                 .disabled(colIdx == 0)
                                                 .opacity(colIdx == 0 ? 0.25 : 0.9)
                                             }
@@ -3369,6 +3400,7 @@ private struct IOSBlockRowView: View, Equatable {
                                                 } label: {
                                                     RoweIcon("arrow.right", size: 10, weight: .bold)
                                                 }
+                                                .accessibilityLabel("Move column right")
                                                 .disabled(colIdx >= colCount - 1)
                                                 .opacity(colIdx >= colCount - 1 ? 0.25 : 0.9)
                                             }
@@ -3399,6 +3431,7 @@ private struct IOSBlockRowView: View, Equatable {
                                                 } label: {
                                                     RoweIcon("chevron.up", size: 8.5, weight: .bold)
                                                 }
+                                                .accessibilityLabel("Move row up")
                                             }
                                             Text("\(rowIdx + 1)")
                                                 .font(.system(size: 10, weight: isRowActive ? .bold : .medium, design: .monospaced))
@@ -3413,6 +3446,7 @@ private struct IOSBlockRowView: View, Equatable {
                                                 } label: {
                                                     RoweIcon("chevron.down", size: 8.5, weight: .bold)
                                                 }
+                                                .accessibilityLabel("Move row down")
                                             }
                                         }
                                         .frame(width: 28)
@@ -3478,41 +3512,41 @@ private struct IOSBlockRowView: View, Equatable {
                                             )
                                             .contextMenu {
                                                 Section("Row \(rowIdx + 1)") {
-                                                    Button("Insert Row Above", systemImage: "arrow.up.to.line") {
+                                                    Button(roweTitle: Text("Insert Row Above"), symbol: "arrow.up.to.line") {
                                                         store.updateBlock(in: documentId, blockId: block.id) { $0.tableData?.insertRow(at: rowIdx) }
                                                     }
-                                                    Button("Insert Row Below", systemImage: "arrow.down.to.line") {
+                                                    Button(roweTitle: Text("Insert Row Below"), symbol: "arrow.down.to.line") {
                                                         store.updateBlock(in: documentId, blockId: block.id) { $0.tableData?.insertRow(at: rowIdx + 1) }
                                                     }
-                                                    Button("Move Row Up", systemImage: "arrow.up") {
+                                                    Button(roweTitle: Text("Move Row Up"), symbol: "arrow.up") {
                                                         store.updateBlock(in: documentId, blockId: block.id) { $0.tableData?.moveRow(from: rowIdx, to: rowIdx - 1) }
                                                     }
                                                     .disabled(rowIdx == 0)
-                                                    Button("Move Row Down", systemImage: "arrow.down") {
+                                                    Button(roweTitle: Text("Move Row Down"), symbol: "arrow.down") {
                                                         store.updateBlock(in: documentId, blockId: block.id) { $0.tableData?.moveRow(from: rowIdx, to: rowIdx + 1) }
                                                     }
                                                     .disabled(rowIdx >= rowCount - 1)
-                                                    Button("Delete Row", systemImage: "trash", role: .destructive) {
+                                                    Button(roweTitle: Text("Delete Row"), symbol: "trash", role: .destructive) {
                                                         store.updateBlock(in: documentId, blockId: block.id) { $0.tableData?.deleteRow(at: rowIdx) }
                                                     }
                                                     .disabled(rowCount <= 1)
                                                 }
                                                 Section("Column \(columnLetter(colIdx))") {
-                                                    Button("Insert Column Left", systemImage: "arrow.left.to.line") {
+                                                    Button(roweTitle: Text("Insert Column Left"), symbol: "arrow.left.to.line") {
                                                         store.updateBlock(in: documentId, blockId: block.id) { $0.tableData?.insertColumn(at: colIdx) }
                                                     }
-                                                    Button("Insert Column Right", systemImage: "arrow.right.to.line") {
+                                                    Button(roweTitle: Text("Insert Column Right"), symbol: "arrow.right.to.line") {
                                                         store.updateBlock(in: documentId, blockId: block.id) { $0.tableData?.insertColumn(at: colIdx + 1) }
                                                     }
-                                                    Button("Move Column Left", systemImage: "arrow.left") {
+                                                    Button(roweTitle: Text("Move Column Left"), symbol: "arrow.left") {
                                                         store.updateBlock(in: documentId, blockId: block.id) { $0.tableData?.moveColumn(from: colIdx, to: colIdx - 1) }
                                                     }
                                                     .disabled(colIdx == 0)
-                                                    Button("Move Column Right", systemImage: "arrow.right") {
+                                                    Button(roweTitle: Text("Move Column Right"), symbol: "arrow.right") {
                                                         store.updateBlock(in: documentId, blockId: block.id) { $0.tableData?.moveColumn(from: colIdx, to: colIdx + 1) }
                                                     }
                                                     .disabled(colIdx >= colCount - 1)
-                                                    Button("Delete Column", systemImage: "trash", role: .destructive) {
+                                                    Button(roweTitle: Text("Delete Column"), symbol: "trash", role: .destructive) {
                                                         store.updateBlock(in: documentId, blockId: block.id) { $0.tableData?.deleteColumn(at: colIdx) }
                                                     }
                                                     .disabled(colCount <= 1)
@@ -3543,6 +3577,7 @@ private struct IOSBlockRowView: View, Equatable {
                                 .frame(maxHeight: .infinity)
                                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(pageInkColor.opacity(0.06)))
                             }
+                            .accessibilityLabel("Add column")
                             .buttonStyle(.plain)
                         }
 
@@ -3583,16 +3618,16 @@ private struct IOSBlockRowView: View, Equatable {
                         .font(.system(size: 11.5, weight: .bold, design: .monospaced))
                         .foregroundStyle(Color.accentColor)
                         .padding(.horizontal, 6)
-                    iosTableBtn("arrow.left", disabled: coord.col == 0) {
+                    iosTableBtn("arrow.left", title: "Focus previous cell", disabled: coord.col == 0) {
                         focusCell(IOSTableCellCoord(row: coord.row, col: coord.col - 1), in: table)
                     }
-                    iosTableBtn("arrow.up", disabled: coord.row == 0) {
+                    iosTableBtn("arrow.up", title: "Focus cell above", disabled: coord.row == 0) {
                         focusCell(IOSTableCellCoord(row: coord.row - 1, col: coord.col), in: table)
                     }
-                    iosTableBtn("arrow.down", disabled: coord.row >= rowCount - 1) {
+                    iosTableBtn("arrow.down", title: "Focus cell below", disabled: coord.row >= rowCount - 1) {
                         focusCell(IOSTableCellCoord(row: coord.row + 1, col: coord.col), in: table)
                     }
-                    iosTableBtn("arrow.right", disabled: coord.col >= colCount - 1) {
+                    iosTableBtn("arrow.right", title: "Focus next cell", disabled: coord.col >= colCount - 1) {
                         focusCell(IOSTableCellCoord(row: coord.row, col: coord.col + 1), in: table)
                     }
                 }
@@ -3603,20 +3638,20 @@ private struct IOSBlockRowView: View, Equatable {
                 // Row reorder/insert/delete
                 HStack(spacing: 4) {
                     Text("Row").font(.system(size: 11, weight: .semibold)).foregroundStyle(pageInkColor.opacity(0.55)).padding(.leading, 4)
-                    iosTableBtn("arrow.up", disabled: coord.row == 0) {
+                    iosTableBtn("arrow.up", title: "Move row up", disabled: coord.row == 0) {
                         store.updateBlock(in: documentId, blockId: block.id) { $0.tableData?.moveRow(from: coord.row, to: coord.row - 1) }
                         activeTableCell = IOSTableCellCoord(row: coord.row - 1, col: coord.col)
                     }
-                    iosTableBtn("arrow.down", disabled: coord.row >= rowCount - 1) {
+                    iosTableBtn("arrow.down", title: "Move row down", disabled: coord.row >= rowCount - 1) {
                         store.updateBlock(in: documentId, blockId: block.id) { $0.tableData?.moveRow(from: coord.row, to: coord.row + 1) }
                         activeTableCell = IOSTableCellCoord(row: coord.row + 1, col: coord.col)
                     }
-                    iosTableBtn("plus", disabled: false) {
+                    iosTableBtn("plus", title: "Insert row below", disabled: false) {
                         let at = coord.row + 1
                         store.updateBlock(in: documentId, blockId: block.id) { $0.tableData?.insertRow(at: at) }
                         activeTableCell = IOSTableCellCoord(row: at, col: coord.col)
                     }
-                    iosTableBtn("trash", destructive: true, disabled: rowCount <= 1) {
+                    iosTableBtn("trash", title: "Delete row", destructive: true, disabled: rowCount <= 1) {
                         store.updateBlock(in: documentId, blockId: block.id) { $0.tableData?.deleteRow(at: coord.row) }
                         activeTableCell = IOSTableCellCoord(row: max(0, min(coord.row, rowCount - 2)), col: coord.col)
                     }
@@ -3628,20 +3663,20 @@ private struct IOSBlockRowView: View, Equatable {
                 // Col reorder/insert/delete
                 HStack(spacing: 4) {
                     Text("Col").font(.system(size: 11, weight: .semibold)).foregroundStyle(pageInkColor.opacity(0.55)).padding(.leading, 4)
-                    iosTableBtn("arrow.left", disabled: coord.col == 0) {
+                    iosTableBtn("arrow.left", title: "Move column left", disabled: coord.col == 0) {
                         store.updateBlock(in: documentId, blockId: block.id) { $0.tableData?.moveColumn(from: coord.col, to: coord.col - 1) }
                         activeTableCell = IOSTableCellCoord(row: coord.row, col: coord.col - 1)
                     }
-                    iosTableBtn("arrow.right", disabled: coord.col >= colCount - 1) {
+                    iosTableBtn("arrow.right", title: "Move column right", disabled: coord.col >= colCount - 1) {
                         store.updateBlock(in: documentId, blockId: block.id) { $0.tableData?.moveColumn(from: coord.col, to: coord.col + 1) }
                         activeTableCell = IOSTableCellCoord(row: coord.row, col: coord.col + 1)
                     }
-                    iosTableBtn("plus", disabled: false) {
+                    iosTableBtn("plus", title: "Insert column to the right", disabled: false) {
                         let at = coord.col + 1
                         store.updateBlock(in: documentId, blockId: block.id) { $0.tableData?.insertColumn(at: at) }
                         activeTableCell = IOSTableCellCoord(row: coord.row, col: at)
                     }
-                    iosTableBtn("trash", destructive: true, disabled: colCount <= 1) {
+                    iosTableBtn("trash", title: "Delete column", destructive: true, disabled: colCount <= 1) {
                         store.updateBlock(in: documentId, blockId: block.id) { $0.tableData?.deleteColumn(at: coord.col) }
                         activeTableCell = IOSTableCellCoord(row: coord.row, col: max(0, min(coord.col, colCount - 2)))
                     }
@@ -3663,7 +3698,7 @@ private struct IOSBlockRowView: View, Equatable {
         }
     }
 
-    private func iosTableBtn(_ icon: String, destructive: Bool = false, disabled: Bool, action: @escaping () -> Void) -> some View {
+    private func iosTableBtn(_ icon: String, title: LocalizedStringKey, destructive: Bool = false, disabled: Bool, action: @escaping () -> Void) -> some View {
         Button {
             IOSHaptics.shared.tap()
             action()
@@ -3673,6 +3708,7 @@ private struct IOSBlockRowView: View, Equatable {
                 .frame(width: 28, height: 26)
                 .contentShape(Rectangle())
         }
+        .accessibilityLabel(Text(title))
         .disabled(disabled)
     }
 
@@ -3709,6 +3745,7 @@ private struct IOSBlockRowView: View, Equatable {
                             .frame(width: 30, height: 30)
                             .background(Circle().fill(pageInkColor.opacity(0.08)))
                     }
+                    .accessibilityLabel("Add collection field")
                     .buttonStyle(.plain)
 
                     Button {
@@ -3725,6 +3762,7 @@ private struct IOSBlockRowView: View, Equatable {
                             .frame(width: 30, height: 30)
                             .background(Circle().fill(pageInkColor.opacity(0.08)))
                     }
+                    .accessibilityLabel("Add collection item")
                     .buttonStyle(.plain)
                 }
 
@@ -3757,19 +3795,19 @@ private struct IOSBlockRowView: View, Equatable {
                                     .padding(.horizontal, 8)
                                     .frame(width: 130, height: 30)
                                     .contextMenu {
-                                        Button("Rename Column…", systemImage: "pencil") {
+                                        Button(roweTitle: Text("Rename Column…"), symbol: "pencil") {
                                             renameColDraft = col.title
                                             renamingColId = col.id
                                         }
-                                        Button("Move Left", systemImage: "arrow.left") {
+                                        Button(roweTitle: Text("Move Left"), symbol: "arrow.left") {
                                             store.updateBlock(in: documentId, blockId: block.id) { $0.collectionData?.moveColumn(id: col.id, delta: -1) }
                                         }
                                         .disabled(colIdx == 0)
-                                        Button("Move Right", systemImage: "arrow.right") {
+                                        Button(roweTitle: Text("Move Right"), symbol: "arrow.right") {
                                             store.updateBlock(in: documentId, blockId: block.id) { $0.collectionData?.moveColumn(id: col.id, delta: 1) }
                                         }
                                         .disabled(colIdx >= collection.columns.count - 1)
-                                        Button("Delete Column", systemImage: "trash", role: .destructive) {
+                                        Button(roweTitle: Text("Delete Column"), symbol: "trash", role: .destructive) {
                                             store.updateBlock(in: documentId, blockId: block.id) { $0.collectionData?.deleteColumn(id: col.id) }
                                         }
                                         .disabled(collection.columns.count <= 1)
@@ -3803,15 +3841,15 @@ private struct IOSBlockRowView: View, Equatable {
                                 }
                                 .overlay(alignment: .bottom) { Divider().opacity(0.2) }
                                 .contextMenu {
-                                    Button("Move Row Up", systemImage: "arrow.up") {
+                                    Button(roweTitle: Text("Move Row Up"), symbol: "arrow.up") {
                                         store.updateBlock(in: documentId, blockId: block.id) { $0.collectionData?.moveRow(id: row.id, delta: -1) }
                                     }
                                     .disabled(idx == 0)
-                                    Button("Move Row Down", systemImage: "arrow.down") {
+                                    Button(roweTitle: Text("Move Row Down"), symbol: "arrow.down") {
                                         store.updateBlock(in: documentId, blockId: block.id) { $0.collectionData?.moveRow(id: row.id, delta: 1) }
                                     }
                                     .disabled(idx >= collection.rows.count - 1)
-                                    Button("Delete Row", systemImage: "trash", role: .destructive) {
+                                    Button(roweTitle: Text("Delete Row"), symbol: "trash", role: .destructive) {
                                         store.updateBlock(in: documentId, blockId: block.id) { $0.collectionData?.deleteRow(id: row.id) }
                                     }
                                 }
@@ -3841,7 +3879,7 @@ private struct IOSBlockRowView: View, Equatable {
                             .padding(10)
                             .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(pageInkColor.opacity(0.06)))
                             .contextMenu {
-                                Button("Delete Item", systemImage: "trash", role: .destructive) {
+                                Button(roweTitle: Text("Delete Item"), symbol: "trash", role: .destructive) {
                                     store.updateBlock(in: documentId, blockId: block.id) { $0.collectionData?.deleteRow(id: row.id) }
                                 }
                             }
@@ -5015,18 +5053,18 @@ private struct IOSCachedDocumentImageView: View {
                             onPreview()
                         }
                         .contextMenu {
-                            Button("View Full Screen", systemImage: "arrow.up.left.and.arrow.down.right") {
+                            Button(roweTitle: Text("View Full Screen"), symbol: "arrow.up.left.and.arrow.down.right") {
                                 onPreview()
                             }
-                            Button("Copy Image", systemImage: "doc.on.doc") {
+                            Button(roweTitle: Text("Copy Image"), symbol: "doc.on.doc") {
                                 IOSHaptics.shared.tap()
                                 UIPasteboard.general.image = UIImage(cgImage: cg)
                             }
-                            Button("Save to Photos", systemImage: "square.and.arrow.down") {
+                            Button(roweTitle: Text("Save to Photos"), symbol: "square.and.arrow.down") {
                                 IOSHaptics.shared.tap()
                                 UIImageWriteToSavedPhotosAlbum(UIImage(cgImage: cg), nil, nil, nil)
                             }
-                            Button("Delete Image", systemImage: "trash", role: .destructive) {
+                            Button(roweTitle: Text("Delete Image"), symbol: "trash", role: .destructive) {
                                 IOSHaptics.shared.destructive()
                                 onDelete()
                             }
@@ -5042,6 +5080,7 @@ private struct IOSCachedDocumentImageView: View {
                             .background(Circle().fill(.black.opacity(0.48)))
                             .contentShape(Circle())
                     }
+                    .accessibilityLabel("Copy image")
                     .buttonStyle(RowePressScaleStyle())
                     .padding(8)
                 }
@@ -5193,6 +5232,7 @@ private struct IOSDocumentPhotoViewer: View {
                                 .frame(width: 40, height: 40)
                                 .contentShape(Circle())
                         }
+                        .accessibilityLabel("Close image preview")
                         .buttonStyle(RowePressScaleStyle())
                         .roweIOSGlass(in: Circle(), interactive: true)
                     }

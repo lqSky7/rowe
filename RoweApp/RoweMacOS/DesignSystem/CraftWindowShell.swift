@@ -399,6 +399,7 @@ struct CraftWindowShell: View {
         .tint(resolvedAccentColor)
         .environment(\.roweAccentColor, resolvedAccentColor)
         .environment(\.roweAppReduceMotion, store.settings.reduceAnimations)
+        .environment(\.roweReduceAnimations, store.settings.reduceAnimations)
         .environment(\.roweIconPack, store.settings.iconPack)
         .toggleStyle(SwitchToggleStyle(tint: Color(hex: store.settings.accentColor.toggleTintHex(isDark: isDarkAppearance))))
         .onChange(of: shellReducedMotion) { _, reduced in

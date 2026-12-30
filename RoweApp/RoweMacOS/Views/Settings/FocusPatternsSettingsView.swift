@@ -405,7 +405,7 @@ struct FocusPatternsSettingsView: View {
                         .disabled(!store.focusBehavior.isEnabled)
                         .opacity(store.focusBehavior.isEnabled ? 1.0 : 0.45)
 
-                        Label("Screen Time Active", systemImage: "checkmark.circle.fill")
+                        RoweMacIconLabel(Text("Screen Time Active"), icon: "checkmark.circle.fill", size: 11.5)
                             .font(.system(size: 11.5, weight: .semibold))
                             .foregroundStyle(.green)
                             .padding(.horizontal, 10)
@@ -756,6 +756,7 @@ private struct FlowChipStack: View {
                                 .frame(width: 18, height: 18)
                                 .contentShape(Circle())
                         }
+                        .accessibilityLabel(Text("Remove \(RoweAllowlistPreset.displayName(for: item))"))
                         .buttonStyle(.plain)
                     }
                     .padding(.horizontal, 10)

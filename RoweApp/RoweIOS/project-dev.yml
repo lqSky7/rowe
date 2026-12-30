@@ -30,6 +30,11 @@ targets:
       - path: Services
       - path: Views
       - path: ../RoweShared
+        excludes:
+          - "Icons/Assets/**"
+      - path: ../RoweShared/Icons/Assets/RoweIconSe.bundle
+        type: folder
+        buildPhase: resources
       - path: Resources/Shaders/GlassGlow.metal
       - path: Resources/Shaders/TaskBubbleLens.metal
       - path: Resources/Shaders/DownsyncWave.metal

@@ -97,7 +97,7 @@ struct IOSClassesView: View {
                     }
                     if isCrazyClass {
                         Divider()
-                        Button("Search", systemImage: "magnifyingglass") {
+                        Button(roweTitle: Text("Search"), symbol: "magnifyingglass") {
                             IOSHaptics.shared.tap()
                             IOSExpandableSearchCoordinator.shared.expand(store: store, reduceMotion: store.settings.reduceAnimations)
                         }
@@ -112,7 +112,7 @@ struct IOSClassesView: View {
                             }
                         }
                     )) {
-                        Label("Crazy Class View", systemImage: "sparkles.rectangle.stack")
+                        IOSPackLabel(title: Text("Crazy Class View"), symbol: "sparkles.rectangle.stack")
                     }
                 } label: {
                     if isCrazyClass {
@@ -129,6 +129,7 @@ struct IOSClassesView: View {
                 } label: {
                     RoweIcon("plus", size: 15)
                 }
+                .accessibilityLabel("Create class")
             }
         }
         .sheet(item: $customizingClassDoc) { doc in
@@ -214,26 +215,26 @@ struct IOSClassesView: View {
                             .modifier(IOSDocumentCardSource(id: doc.id, scope: cardScope))
                             .contextMenu {
                                 Section {
-                                    Button("Open Class", systemImage: "arrow.right.circle") {
+                                    Button(roweTitle: Text("Open Class"), symbol: "arrow.right.circle") {
                                         store.ensureDailyClassPageIfNeeded(docId: doc.id)
                                         onOpenDoc(doc.id)
                                     }
-                                    Button("Customize Card…", systemImage: "paintbrush") {
+                                    Button(roweTitle: Text("Customize Card…"), symbol: "paintbrush") {
                                         customizingClassDoc = doc
                                     }
-                                    Button("Rename…", systemImage: "pencil") {
+                                    Button(roweTitle: Text("Rename…"), symbol: "pencil") {
                                         renameDraft = doc.title
                                         renamingDocId = doc.id
                                     }
-                                    Button(doc.isStarred ? "Unstar" : "Star", systemImage: doc.isStarred ? "star.slash" : "star") {
+                                    Button(roweTitle: Text(doc.isStarred ? "Unstar" : "Star"), symbol: doc.isStarred ? "star.slash" : "star") {
                                         store.toggleStarDocument(docId: doc.id)
                                     }
-                                    Button(doc.isLocked ? "Unlock / Re-lock" : "Lock with PIN", systemImage: doc.isLocked ? "lock.open" : "lock") {
+                                    Button(roweTitle: Text(doc.isLocked ? "Unlock / Re-lock" : "Lock with PIN"), symbol: doc.isLocked ? "lock.open" : "lock") {
                                         store.requestToggleLock(for: doc.id)
                                     }
                                 }
                                 Section {
-                                    Button("Move to Trash", systemImage: "trash", role: .destructive) {
+                                    Button(roweTitle: Text("Move to Trash"), symbol: "trash", role: .destructive) {
                                         IOSHaptics.shared.destructive()
                                         store.moveDocumentToTrash(docId: doc.id)
                                     }

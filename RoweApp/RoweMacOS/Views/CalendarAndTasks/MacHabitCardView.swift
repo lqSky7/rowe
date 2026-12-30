@@ -274,7 +274,7 @@ struct MacHabitCardView: View {
                     }
                     onEdit()
                 } label: {
-                    Label("Edit", systemImage: "pencil")
+                    RoweMacIconLabel(Text("Edit"), icon: "pencil", size: 12.5)
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(.primary)
                         .padding(.horizontal, 11)
@@ -298,6 +298,7 @@ struct MacHabitCardView: View {
                         .frame(width: 34, height: 30)
                         .contentShape(Rectangle())
                 }
+                .accessibilityLabel(Text("Delete habit"))
                 .buttonStyle(.plain)
             }
         }
@@ -424,6 +425,7 @@ struct MacHabitEditorPopover: View {
                         .background(Circle().fill(Color.primary.opacity(0.07)))
                         .contentShape(Circle())
                 }
+                .accessibilityLabel(Text("Close habit editor"))
                 .buttonStyle(.plain)
             }
 
@@ -541,6 +543,7 @@ struct MacHabitEditorPopover: View {
                                                     .frame(width: 26, height: 24)
                                                     .contentShape(Rectangle())
                                             }
+                                            .accessibilityLabel(Text("Remove day \(idx + 1)"))
                                             .buttonStyle(.plain)
                                         }
                                     }
@@ -560,7 +563,7 @@ struct MacHabitEditorPopover: View {
                                 HapticsManager.shared.tap()
                                 cycleEntries.append("")
                             } label: {
-                                Label("Add Day \(cycleEntries.count + 1)", systemImage: "plus.circle")
+                                RoweMacIconLabel(Text("Add Day \(cycleEntries.count + 1)"), icon: "plus.circle", size: 12.5)
                                     .font(.system(size: 12.5, weight: .medium))
                                     .foregroundStyle(.primary)
                                     .padding(.horizontal, 10)

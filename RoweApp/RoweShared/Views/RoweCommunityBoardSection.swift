@@ -76,9 +76,9 @@ struct RoweCommunityBoardSection<PrivateShelf: View>: View {
                         Button {
                             if uncertainLeave { changeMembership(joining: false) } else { reload() }
                         } label: {
-                            Label(
-                                uncertainLeave ? "Retry leaving" : "Retry loading",
-                                systemImage: "arrow.clockwise"
+                            RoweFunctionalLabel(
+                                Text(uncertainLeave ? "Retry leaving" : "Retry loading"),
+                                symbol: "arrow.clockwise"
                             )
                         }
                         .buttonStyle(RoweAchievementGlassPillStyle(role: .secondary, compact: true))
@@ -113,7 +113,7 @@ struct RoweCommunityBoardSection<PrivateShelf: View>: View {
                     Button(role: .destructive) {
                         confirmingLeave = true
                     } label: {
-                        Label("Leave leaderboard", systemImage: "rectangle.portrait.and.arrow.right")
+                        RoweFunctionalLabel(Text("Leave leaderboard"), symbol: "rectangle.portrait.and.arrow.right")
                     }
                     .buttonStyle(RoweAchievementGlassPillStyle(role: .destructive, compact: true))
                     .disabled(busy)
@@ -157,7 +157,7 @@ struct RoweCommunityBoardSection<PrivateShelf: View>: View {
                                 Button {
                                     changeMembership(joining: true)
                                 } label: {
-                                    Label("Join and share", systemImage: "checkmark")
+                                    RoweFunctionalLabel(Text("Join and share"), symbol: "checkmark")
                                 }
                                 .buttonStyle(RoweAchievementGlassPillStyle(role: .primary))
                                 .disabled(!consent || !Self.validAlias(alias) || busy)
@@ -178,7 +178,7 @@ struct RoweCommunityBoardSection<PrivateShelf: View>: View {
                         Button {
                             editing = true
                         } label: {
-                            Label("Choose a leaderboard alias", systemImage: "person.badge.plus")
+                            RoweFunctionalLabel(Text("Choose a leaderboard alias"), symbol: "person.badge.plus")
                         }
                         .buttonStyle(RoweAchievementGlassPillStyle(role: .primary))
                     }
@@ -239,7 +239,7 @@ struct RoweCommunityBoardSection<PrivateShelf: View>: View {
                         offset = page.meOffset
                         self.page = nil
                     } label: {
-                        Label("Show my place on the podium", systemImage: "scope")
+                        RoweFunctionalLabel(Text("Show my place on the podium"), symbol: "scope")
                     }
                     .buttonStyle(RoweAchievementGlassPillStyle(role: .secondary, compact: true))
                 }
@@ -274,7 +274,7 @@ struct RoweCommunityBoardSection<PrivateShelf: View>: View {
                         offset = max(0, offset - RoweBoardPage.size)
                         self.page = nil
                     } label: {
-                        Label("Previous", systemImage: "chevron.left")
+                        RoweFunctionalLabel(Text("Previous"), symbol: "chevron.left")
                     }
                     .buttonStyle(RoweAchievementGlassPillStyle(role: .secondary, compact: true))
                     .disabled(offset == 0 || busy)
@@ -288,7 +288,7 @@ struct RoweCommunityBoardSection<PrivateShelf: View>: View {
                     } label: {
                         HStack(spacing: 5) {
                             Text("Next")
-                            Image(systemName: "chevron.right")
+                            RoweInlineGlyph("chevron.right")
                         }
                     }
                     .buttonStyle(RoweAchievementGlassPillStyle(role: .secondary, compact: true))

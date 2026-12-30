@@ -101,6 +101,53 @@ struct PerformanceGateTests {
         #expect(callbacks == 1 && visible == ["last"])
     }
 
+    @Test @MainActor func galleryTrailingDeadlineAndLatestCallbackAreIndependentPerStyle() async throws {
+        let visibility = DocumentVisibility()
+        let clock = ContinuousClock()
+        var events: [String] = []
+        var latestGridTime: ContinuousClock.Instant?
+        var gridDeadline: ContinuousClock.Instant?
+        visibility.update("a", style: "grid", visible: true) { _ in events.append("obsolete") }
+        visibility.update("listRow", style: "list", visible: true) {
+            #expect($0 == ["listRow"])
+            events.append("list")
+        }
+        // Keep both callbacks in the same actor turn: wall-clock scheduling on
+        // a slow CI host cannot accidentally let the obsolete closure settle.
+        gridDeadline = clock.now.advanced(by: .milliseconds(75))
+        visibility.update("b", style: "grid", visible: true) {
+            #expect($0 == ["a", "b"])
+            latestGridTime = clock.now
+            events.append("latest")
+            // Reentrant updates form a new burst. There must be no stale sleeper.
+            visibility.update("a", style: "grid", visible: false) {
+                #expect($0 == ["b"])
+                events.append("reentrant")
+            }
+        }
+        #expect(visibility["grid"] == ["a", "b"])
+        #expect(visibility["list"] == ["listRow"])
+        // No-op visibility updates must not replace the latest callback.
+        visibility.update("b", style: "grid", visible: true) { _ in events.append("duplicate") }
+        visibility.update("missing", style: "grid", visible: false) { _ in events.append("absent") }
+        for _ in 0..<200 where events.count < 3 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(events.count == 3 && Set(events) == ["list", "latest", "reentrant"])
+        let timestamp = try #require(latestGridTime)
+        #expect(timestamp >= gridDeadline!)
+        #expect(visibility["grid"] == ["b"])
+    }
+
+    @Test @MainActor func galleryPendingSleeperDoesNotRetainOwner() async throws {
+        var visibility: DocumentVisibility? = DocumentVisibility()
+        weak var released = visibility
+        var calls = 0
+        visibility?.update("a", style: "grid", visible: true) { _ in calls += 1 }
+        visibility = nil
+        #expect(released == nil)
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(calls == 0)
+    }
+
     @Test func base64ImageProbeAndCacheKeyBudget() throws {
         // Synthetic 2 MB base64 payload with valid PNG header (320x240)
         var pngHeader = Data([

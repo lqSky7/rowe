@@ -238,6 +238,7 @@ struct IOSStyleGallerySheet: View {
                         .frame(width: 30, height: 30)
                         .background(Circle().fill(Color.primary.opacity(0.08)))
                 }
+                .accessibilityLabel("Close document style")
                 .buttonStyle(RowePressScaleStyle())
             }
             .padding(.horizontal, 2)
@@ -642,7 +643,7 @@ struct IOSStyleGallerySheet: View {
                     let h = detentHeight(for: .backdrop)
                     preferredHeight = h
                 } label: {
-                    Label("Remove Wallpaper", systemImage: "trash")
+                    IOSPackLabel(title: Text("Remove Wallpaper"), symbol: "trash")
                         .font(.system(size: 14, weight: .semibold))
                         .frame(maxWidth: .infinity)
                         .frame(height: 40)
@@ -678,6 +679,7 @@ struct IOSStyleGallerySheet: View {
                         RoweIcon("xmark.circle.fill", size: 14)
                             .foregroundStyle(.secondary)
                     }
+                    .accessibilityLabel("Clear style search")
                 }
             }
             .padding(.horizontal, 12)
@@ -1012,6 +1014,7 @@ struct IOSStyleGallerySheet: View {
                     .frame(width: 30, height: 30)
                     .background(Circle().fill(Color.primary.opacity(0.08)))
             }
+            .accessibilityLabel("Back to styles")
             .buttonStyle(RowePressScaleStyle())
 
             Text(title)
@@ -1028,6 +1031,7 @@ struct IOSStyleGallerySheet: View {
                         .foregroundStyle(.secondary)
                         .frame(width: 30, height: 30)
                 }
+                .accessibilityLabel("Reset style")
                 .buttonStyle(RowePressScaleStyle())
             }
 
@@ -1040,6 +1044,7 @@ struct IOSStyleGallerySheet: View {
                     .frame(width: 30, height: 30)
                     .background(Circle().fill(Color.primary.opacity(0.08)))
             }
+            .accessibilityLabel("Close document style")
             .buttonStyle(RowePressScaleStyle())
         }
     }

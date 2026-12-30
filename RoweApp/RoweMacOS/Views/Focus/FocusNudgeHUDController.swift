@@ -52,7 +52,7 @@ public final class FocusNudgeHUDController {
             }
         )
 
-        let hosting = NSHostingView(rootView: hudView.environment(\.roweAppReduceMotion, store.settings.reduceAnimations))
+        let hosting = NSHostingView(rootView: FocusNudgePresentation(store: store, content: hudView))
         let size = NSSize(width: 364, height: 146)
         hosting.frame = NSRect(origin: .zero, size: size)
 
@@ -135,6 +135,20 @@ public final class FocusNudgeHUDController {
     }
 }
 
+/// A floating NSPanel is a separate scene. Observe preferences in the body so
+/// an open nudge also follows a settings change without waiting for the next one.
+private struct FocusNudgePresentation: View {
+    let store: WorkspaceStore
+    let content: FocusNudgeHUDView
+
+    var body: some View {
+        content
+            .environment(\.roweIconPack, store.settings.iconPack)
+            .environment(\.roweAppReduceMotion, store.settings.reduceAnimations)
+            .environment(\.roweReduceAnimations, store.settings.reduceAnimations)
+    }
+}
+
 private struct FocusNudgeHUDView: View {
     @RoweMacReducedMotion private var reducedMotion
     let suggestion: FocusSuggestion
@@ -170,6 +184,7 @@ private struct FocusNudgeHUDView: View {
                         .frame(width: 22, height: 22)
                         .background(Circle().fill(Color.primary.opacity(0.06)))
                 }
+                .accessibilityLabel(Text("Dismiss"))
                 .buttonStyle(.plain)
                 .help("Dismiss")
             }

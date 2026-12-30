@@ -15,6 +15,10 @@ struct RoweApp: App {
                 CraftWindowShell(store: store)
                     .modifier(RoweMascotActivityScope(store: store))
             }
+                // Apply to the full scene, including sheets presented above the shell.
+                .environment(\.roweIconPack, store.settings.iconPack)
+                .environment(\.roweAppReduceMotion, store.settings.reduceAnimations)
+                .environment(\.roweReduceAnimations, store.settings.reduceAnimations)
                 .onAppear { quitDelegate.store = store }
                 .roweWorkspaceWindowBounds()
         }

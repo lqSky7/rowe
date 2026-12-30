@@ -18,17 +18,12 @@ struct RoweMoreArtwork: View {
     var body: some View {
         let side = min(38, size)
         VStack(spacing: 0) {
-            HStack(spacing: side * 0.07) {
-                ForEach(0..<3, id: \.self) { index in
-                    Circle()
-                        .fill(.primary)
-                        .frame(width: side * 0.115, height: side * 0.115)
-                        .offset(y: hovering && !quiet ? -2 : 0)
-                        .animation(quiet ? nil : .spring(response: 0.24, dampingFraction: 0.6)
-                            .delay(Double(index) * 0.045), value: hovering)
-                }
-            }
-            .frame(height: side * 0.18)
+            // The ellipsis is a menu affordance; Bloub and the worn badge beneath it
+            // are Rowe artwork, independent of the user's chosen glyph pack.
+            RoweKineticIcon("ellipsis", size: side * 0.61, weight: .semibold,
+                            trigger: hovering ? 1 : 0, reduceMotion: quiet)
+                .foregroundStyle(.primary)
+                .frame(height: side * 0.18)
             Group {
                 if let id = store.wornAchievementID {
                     RoweAchievementArtwork(badgeID: id, size: side * 0.81, isUnlocked: true)

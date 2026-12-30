@@ -55,7 +55,7 @@ struct SharePopoverView: View {
     @ViewBuilder
     private var shareTabBody: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label("Invite to Collaborate", systemImage: "person.2")
+            RoweMacIconLabel(Text("Invite to Collaborate"), icon: "person.2", size: 13.5)
                 .font(.system(size: 13.5, weight: .semibold))
             Text("For easy collaboration with anyone once sync backend is connected.")
                 .font(.system(size: 11.5))
@@ -109,7 +109,7 @@ struct SharePopoverView: View {
     @ViewBuilder
     private var publishTabBody: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label("Publish to the Web", systemImage: "globe")
+            RoweMacIconLabel(Text("Publish to the Web"), icon: "globe", size: 13.5)
                 .font(.system(size: 13.5, weight: .semibold))
             Text("Publish your doc to the web with a secret link and control who sees it.")
                 .font(.system(size: 11.5))

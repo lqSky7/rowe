@@ -129,24 +129,95 @@ struct IOSGlassMorphContainer<Content: View>: View {
     }
 }
 
+// MARK: - Pack-aware native menu and toolbar labels
+
+/// Native controls need a real Image in their Label when bridged to UIKit.
+/// Use the genuine, template-tinted rest image; ephemeral menus don't own
+/// animation clocks. Keep the native role, label style and localized title.
+struct IOSPackLabel: View {
+    let title: Text
+    let symbol: String
+    @Environment(\.roweIconPack) private var pack
+    @ScaledMetric(relativeTo: .body) private var iconSize: CGFloat = 17
+
+    init(title: Text, symbol: String) {
+        self.title = title
+        self.symbol = symbol
+    }
+
+    var body: some View {
+        if symbol.isEmpty {
+            // An unselected menu item has a title but intentionally no checkmark.
+            title
+        } else if pack == .sfSymbols {
+            Label { title } icon: { Image(systemName: symbol) }
+        } else if let uiImage = RoweIconRenderer.uiImage(systemName: symbol, size: iconSize, pack: pack) {
+            Label { title } icon: { Image(uiImage: uiImage).renderingMode(.template) }
+        } else {
+            // Invalid synced/custom folder symbol: the action stays named and usable.
+            title
+        }
+    }
+}
+
+extension Button where Label == IOSPackLabel {
+    init(roweTitle: Text, symbol: String, role: ButtonRole? = nil, action: @escaping () -> Void) {
+        self.init(role: role, action: action) { IOSPackLabel(title: roweTitle, symbol: symbol) }
+    }
+}
+
+extension Menu where Label == IOSPackLabel {
+    init(roweTitle: Text, symbol: String, @ViewBuilder content: () -> Content) {
+        self.init(content: content) { IOSPackLabel(title: roweTitle, symbol: symbol) }
+    }
+}
+
+/// On media overlays the button, not the decorative icon, owns the action name.
+enum IOSMediaIconAction {
+    case back, close, camera, switchCamera, pasteImage, expandPhotos
+
+    var symbol: String {
+        switch self {
+        case .back: "chevron.left"
+        case .close: "xmark"
+        case .camera: "camera.fill"
+        case .switchCamera: "arrow.triangle.2.circlepath.camera"
+        case .pasteImage: "doc.on.clipboard"
+        case .expandPhotos: "arrow.up.left.and.arrow.down.right"
+        }
+    }
+
+    var title: LocalizedStringKey {
+        switch self {
+        case .back: "Back"
+        case .close: "Close photo picker"
+        case .camera: "Open camera"
+        case .switchCamera: "Switch camera"
+        case .pasteImage: "Paste image from clipboard"
+        case .expandPhotos: "Expand photo picker"
+        }
+    }
+}
+
 struct IOSGlassCircleButton: View {
     let systemImage: String
-    var size: CGFloat = 40
+    let title: LocalizedStringKey
+    var size: CGFloat = 44
     var iconSize: CGFloat = 16
     var tint: Color = .primary
     let action: () -> Void
 
     var body: some View {
-        Button {
+        RoweIconActionButton {
             IOSHaptics.shared.tap()
             action()
-        } label: {
-            RoweIcon(systemImage, size: 15)
-                .font(.system(size: iconSize, weight: .semibold))
+        } label: { activation in
+            RoweKineticIcon(systemImage, size: iconSize, weight: .semibold, trigger: activation, authoredOnly: true)
                 .foregroundStyle(tint)
                 .frame(width: size, height: size)
                 .contentShape(Circle())
         }
+        .accessibilityLabel(Text(title))
         .buttonStyle(RowePressScaleStyle())
         .roweIOSGlass(in: Circle(), interactive: true)
     }
@@ -159,13 +230,13 @@ struct IOSGlassPillButton: View {
     let action: () -> Void
 
     var body: some View {
-        Button {
+        RoweIconActionButton {
             IOSHaptics.shared.tap()
             action()
-        } label: {
+        } label: { activation in
             HStack(spacing: 6) {
                 if let systemImage {
-                    RoweIcon(systemImage, size: 13, weight: .semibold)
+                    RoweKineticIcon(systemImage, size: 13, weight: .semibold, trigger: activation, authoredOnly: true)
                 }
                 Text(title)
                     .font(.system(size: 14, weight: .semibold))

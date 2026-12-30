@@ -212,7 +212,7 @@ struct IOSExpandableSearchBar: View {
 
     private var searchBarHeader: some View {
         HStack(spacing: 12) {
-            RoweIcon("magnifyingglass", size: 17, weight: .semibold)
+            RoweKineticIcon("magnifyingglass", size: 17, weight: .semibold, isActive: isFocused, authoredOnly: true)
                 .foregroundStyle(.white.opacity(0.82))
 
             TextField(
@@ -237,7 +237,7 @@ struct IOSExpandableSearchBar: View {
                                 store.updateSettings { $0.searchMaxDepth = depth }
                                 store.performContextualSearch(query: searchText)
                             } label: {
-                                Label(depth.label, systemImage: store.settings.searchMaxDepth == depth ? "checkmark" : "")
+                                IOSPackLabel(title: Text(depth.label), symbol: store.settings.searchMaxDepth == depth ? "checkmark" : "")
                             }
                         }
                     }
@@ -248,10 +248,10 @@ struct IOSExpandableSearchBar: View {
                             store.performContextualSearch(query: searchText)
                         }
                     ))
-                    Button("Clear Query Cache", systemImage: "trash") {
+                    Button(roweTitle: Text("Clear Query Cache"), symbol: "trash") {
                         store.clearSearchCache()
                     }
-                    Button("Rebuild Index", systemImage: "arrow.clockwise") {
+                    Button(roweTitle: Text("Rebuild Index"), symbol: "arrow.clockwise") {
                         store.rebuildSearchIndex()
                     }
                 } label: {
@@ -260,8 +260,9 @@ struct IOSExpandableSearchBar: View {
                         .frame(width: 30, height: 30)
                         .background(Circle().fill(Color.white.opacity(0.12)))
                 }
+                .accessibilityLabel("Search options")
 
-                Button {
+                RoweIconActionButton {
                     IOSHaptics.shared.tap()
                     if !searchText.isEmpty {
                         searchText = ""
@@ -269,12 +270,13 @@ struct IOSExpandableSearchBar: View {
                         isFocused = false
                         onCollapse()
                     }
-                } label: {
-                    RoweIcon("xmark", size: 12, weight: .bold)
+                } label: { activation in
+                    RoweKineticIcon("xmark", size: 12, weight: .bold, trigger: activation, authoredOnly: true)
                         .foregroundStyle(.white.opacity(0.84))
                         .frame(width: 30, height: 30)
                         .background(Circle().fill(Color.white.opacity(0.14)))
                 }
+                .accessibilityLabel(searchText.isEmpty ? "Close search" : "Clear search")
                 .buttonStyle(RowePressScaleStyle())
             }
         }
@@ -284,7 +286,7 @@ struct IOSExpandableSearchBar: View {
 
     private var contextFooter: some View {
         HStack(spacing: 8) {
-            Label("Context: \(contextDisplayName)", systemImage: "scope")
+            IOSPackLabel(title: Text("Context: \(contextDisplayName)"), symbol: "scope")
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(.white.opacity(0.62))
                 .lineLimit(1)

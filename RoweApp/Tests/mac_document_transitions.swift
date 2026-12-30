@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import Observation
 import RoweCore
 
 /// Exercise the production shell with a real visible compositor surface in CI.
@@ -91,6 +92,19 @@ struct DocumentTransitionBenchmark {
         let store = WorkspaceStore(directoryURL: dir)
         for _ in 0..<500 where !store.hasLoadedFromDisk { await pump(0.01) }
         precondition(store.hasLoadedFromDisk)
+        // Test the real fresh-install default. Check resources before measuring
+        // without pre-rendering or warming any glyph used by the workload.
+        guard store.settings.iconPack == .iconSe,
+              let bundle = Bundle.main.url(forResource: "RoweIconSe", withExtension: "bundle"),
+              let entry = RoweIconSe.resolve("house.fill", size: 22), entry.frames == 85,
+              FileManager.default.isReadableFile(atPath: bundle.appendingPathComponent("rest/\(entry.id).pdf").path),
+              FileManager.default.isReadableFile(atPath: bundle.appendingPathComponent("motion/\(entry.id).rpdf").path)
+        else {
+            throw NSError(domain: "RoweTransitionTests", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: "Expected default iconSe pack and its bundled native home artwork; refusing to benchmark SF fallback."
+            ])
+        }
+        print("[QA] Default iconSe pack and bundled rest/motion assets are present.")
         store.updateSettings {
             $0.hasCompletedOnboarding = true
             $0.reduceAnimations = false
@@ -210,6 +224,47 @@ struct DocumentTransitionBenchmark {
         budget("All Docs close", close, 650)
         await interactionBudgets(store, host: host, window: window)
         window.orderOut(nil)
+        // No new rendering work before any original measured scenario.
+        AllDocsView(store: store).verifyCompactPreviewPixels()
+        verifyGalleryFocusObservation()
+    }
+
+    @MainActor final class FocusChanges { var ids: Set<String> = [] }
+
+    static func verifyGalleryFocusObservation() {
+        let anchor = MacGalleryAnchor()
+        let a = anchor.flag(for: "a")
+        let b = anchor.flag(for: "b")
+        let c = anchor.flag(for: "c")
+        precondition(anchor.flag(for: ["a", ""].joined()) === a)
+        anchor.set("a")
+        precondition(a.isFocused && !b.isFocused && !c.isFocused)
+        let changes = FocusChanges()
+        func track(_ id: String, _ flag: MacGalleryAnchorFlag) {
+            withObservationTracking {
+                _ = flag.isFocused
+            } onChange: {
+                MainActor.assumeIsolated { _ = changes.ids.insert(id) }
+            }
+        }
+        track("a", a)
+        track("b", b)
+        track("c", c)
+        anchor.set("b")
+        precondition(changes.ids == ["a", "b"] && !a.isFocused && b.isFocused && !c.isFocused,
+                     "Settling gallery focus invalidated untouched cards")
+        changes.ids.removeAll()
+        track("b", b)
+        anchor.set("b")
+        precondition(changes.ids.isEmpty, "An unchanged anchor published a new value")
+        anchor.set("detached")
+        var detached: MacGalleryAnchorFlag? = anchor.flag(for: "detached")
+        weak var released = detached
+        precondition(detached?.isFocused == true)
+        detached = nil
+        precondition(released == nil, "A recycled card's focus flag was retained")
+        precondition(anchor.flag(for: "detached").isFocused, "Recycled focused card lost matched source")
+        print("PASS: gallery focus invalidates only outgoing/incoming flags and releases recycled flags")
     }
 
     // Drive real AppKit clip views and allow deferred SwiftUI work to run.
@@ -256,9 +311,39 @@ struct DocumentTransitionBenchmark {
         var idle: [Double] = []
         for _ in 0..<3 { idle.append(await measure {}) }
         budget("Idle long editor", idle, 60)
+        let sourceTab = store.activeTabId
+        func backRoute() -> WorkspaceDestination? {
+            guard store.activeTabId == sourceTab else { return nil }
+            return store.tabs.first { $0.id == sourceTab }?.destination
+        }
+        let began = ProcessInfo.processInfo.systemUptime
+        func reportBack(_ phase: String) {
+            let mounted = findEditor(host)
+            let center = NSPoint(x: host.bounds.midX, y: host.bounds.midY)
+            let hit = host.superview.flatMap { host.hitTest($0.convert(center, from: host)) }
+            let ownsHit = hit.map { $0 === editor || $0.isDescendant(of: editor) } ?? false
+            let millis = Int((ProcessInfo.processInfo.systemUptime - began) * 1_000)
+            let info = "[PERF] Long editor Back \(phase), \(millis) ms; sameTab=\(store.activeTabId == sourceTab) route=\(String(describing: backRoute())) editorMounted=\(mounted != nil) originalMounted=\(mounted === editor) originalInWindow=\(editor.window === window) originalHidden=\(editor.isHiddenOrHasHiddenAncestor) originalVisibleRect=\(editor.visibleRect) centerHit=\(hit.map { String(describing: type(of: $0)) } ?? "nil") centerInOriginal=\(ownsHit)"
+            FileHandle.standardError.write(Data((info + "\n").utf8))
+            fflush(nil) // Retain previous measurements if the precondition traps in a pipe.
+        }
+        precondition(backRoute() == .document(id), "Long-editor fixture lost its active document before Back")
         store.goBack()
-        await pump(0.5)
-        precondition(store.currentDestination == .allDocs && findEditor(host) == nil)
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.5
+        guard backRoute() == .allDocs else {
+            reportBack("wrong synchronous route")
+            preconditionFailure("Back did not synchronously restore the original tab to All Docs")
+        }
+        await pump(max(0, deadline - ProcessInfo.processInfo.systemUptime))
+        guard backRoute() == .allDocs, findEditor(host) == nil else {
+            reportBack("FAILED original 500 ms gate")
+            // Postmortem only: even if native teardown finishes later, the run must fail.
+            let stop = ProcessInfo.processInfo.systemUptime + 1.0
+            while ProcessInfo.processInfo.systemUptime < stop,
+                  backRoute() != .allDocs || findEditor(host) != nil { await pump(0.01) }
+            reportBack("postmortem")
+            preconditionFailure("All Docs route or native editor teardown missed the original 500 ms gate")
+        }
     }
 
     static func scrollBudget(_ name: String, _ scroll: NSScrollView) async {
@@ -269,15 +354,28 @@ struct DocumentTransitionBenchmark {
         let distance = body.bounds.height - clip.bounds.height
         precondition(distance > 900, "Fixture too small to exercise scrolling")
         let step = min(200, distance / 13)
+        func trace(_ message: String) {
+            FileHandle.standardError.write(Data(("[SCROLL] " + message + "\n").utf8))
+        }
+        // stdout goes through tee on CI and may never flush if a precondition
+        // traps. Emit the phase now, and each sample AFTER both timing endpoints.
+        fflush(nil)
+        trace("\(name) begin 24 movements; viewport=\(clip.bounds.size) content=\(body.bounds.size) step=\(step)")
         for i in Array(1...12) + Array((0..<12).reversed()) {
             let previous = clip.bounds.minY
+            let rasterStart = RoweIconSe.transitionRasterWork
             let began = ProcessInfo.processInfo.systemUptime
             let start = clock()
             clip.scroll(to: CGPoint(x: clip.bounds.minX, y: CGFloat(i) * step))
             scroll.reflectScrolledClipView(clip)
+            let reflected = ProcessInfo.processInfo.systemUptime
             await pump(0.032)
             samples.append(Double(clock() - start) * 1000 / Double(CLOCKS_PER_SEC))
             elapsed.append((ProcessInfo.processInfo.systemUptime - began) * 1000)
+            let rasterEnd = RoweIconSe.transitionRasterWork
+            let rasterMS = (rasterEnd.missSeconds - rasterStart.missSeconds) * 1000
+            let direction = clip.bounds.minY > previous ? "forward" : "reverse"
+            trace("\(name) #\(samples.count) \(direction) y=\(Int(previous))->\(Int(clip.bounds.minY)) cpuMS=\(samples.last!) wallMS=\(elapsed.last!) scrollAndReflectMS=\((reflected - began) * 1000) iconRequests=\(rasterEnd.requests - rasterStart.requests) iconRasterMisses=\(rasterEnd.misses - rasterStart.misses) motionMisses=\(rasterEnd.motionMisses - rasterStart.motionMisses) rasterMS=\(rasterMS)")
             precondition(abs(clip.bounds.minY - previous) > 1, "Scroll did not move")
         }
         let p95 = samples.sorted()[Int(ceil(Double(samples.count) * 0.95)) - 1]
@@ -286,6 +384,8 @@ struct DocumentTransitionBenchmark {
         // main-thread work as well as CPU consumed by the process.
         let wallP95 = elapsed.sorted()[Int(ceil(Double(elapsed.count) * 0.95)) - 1]
         print("[PERF] \(name) scroll wall p95 \(Int(wallP95)) ms including 32 ms pump")
+        fflush(nil)
+        trace("\(name) end wallP95MS=\(wallP95) cpuMedianMS=\(samples.sorted()[samples.count / 2]) cpuP95MS=\(p95) cpuMaxMS=\(samples.max()!)")
         precondition(wallP95 < 110, "Scroll event loop stalled")
         budget("\(name) scrolling", samples, 28)
         precondition(p95 < 100 && samples.max()! < 200, "Scroll CPU spike")

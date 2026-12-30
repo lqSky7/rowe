@@ -112,7 +112,7 @@ public struct RoweClassCardView: View {
                 }
 
                 HStack(spacing: 8) {
-                    Label("\(pageCount) \(pageCount == 1 ? "day" : "days")", systemImage: "doc.plaintext")
+                    RoweFunctionalLabel(Text("\(pageCount) \(pageCount == 1 ? "day" : "days")"), symbol: "doc.plaintext")
                         .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                         .foregroundStyle(inkColor.opacity(0.58))
 

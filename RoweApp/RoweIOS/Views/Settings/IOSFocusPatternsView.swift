@@ -151,9 +151,9 @@ struct IOSFocusPatternsView: View {
                     .foregroundStyle(.secondary)
             } else if focusManager.isScreenTimeAuthorized {
                 HStack {
-                    Label("Screen Time", systemImage: "hourglass")
+                    IOSPackLabel(title: Text("Screen Time"), symbol: "hourglass")
                     Spacer()
-                    Label("Connected", systemImage: "checkmark.circle.fill")
+                    IOSPackLabel(title: Text("Connected"), symbol: "checkmark.circle.fill")
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(.green)
                 }
@@ -163,7 +163,7 @@ struct IOSFocusPatternsView: View {
                     showActivityPicker = true
                 } label: {
                     HStack {
-                        Label("Choose Apps & Websites", systemImage: "apps.iphone")
+                        IOSPackLabel(title: Text("Choose Apps & Websites"), symbol: "apps.iphone")
                             .foregroundStyle(.primary)
                         Spacer()
                         Text(focusManager.selectedItemsCount > 0 ? "\(focusManager.selectedItemsCount) selected" : "All Activity")
@@ -176,7 +176,7 @@ struct IOSFocusPatternsView: View {
                     IOSHaptics.shared.tap()
                     Task { _ = await focusManager.requestScreenTimeAuthorization() }
                 } label: {
-                    Label("Allow Apple Screen Time", systemImage: "hourglass.badge.plus")
+                    IOSPackLabel(title: Text("Allow Apple Screen Time"), symbol: "hourglass.badge.plus")
                         .fontWeight(.semibold)
                 }
 
@@ -211,7 +211,7 @@ struct IOSFocusPatternsView: View {
                 }
             } label: {
                 HStack {
-                    Label("Test Banner Nudge", systemImage: "bell.badge")
+                    IOSPackLabel(title: Text("Test Banner Nudge"), symbol: "bell.badge")
                     Spacer()
                     if bannerSent {
                         Text("Sent")
@@ -252,7 +252,7 @@ struct IOSFocusPatternsView: View {
             } else {
                 ForEach(silencedSlots, id: \.key) { item in
                     HStack {
-                        Label(item.label, systemImage: "bell.slash")
+                        IOSPackLabel(title: Text(item.label), symbol: "bell.slash")
                             .lineLimit(1)
                         Spacer()
                         Button("Unmute") {
@@ -286,7 +286,7 @@ struct IOSFocusPatternsView: View {
                 IOSHaptics.shared.tap()
                 showSiteSelector = true
             } label: {
-                Label("Select Work & Study Sites", systemImage: "plus.circle")
+                IOSPackLabel(title: Text("Select Work & Study Sites"), symbol: "plus.circle")
             }
 
             ForEach(store.focusBehavior.allowlistedDomains, id: \.self) { domain in
@@ -308,6 +308,7 @@ struct IOSFocusPatternsView: View {
                         RoweIcon("xmark.circle.fill", size: 15)
                             .foregroundStyle(.tertiary)
                     }
+                    .accessibilityLabel("Remove \(domain) from allowlist")
                     .buttonStyle(.plain)
                 }
             }
@@ -334,6 +335,7 @@ struct IOSFocusPatternsView: View {
                     .foregroundStyle(.secondary)
                     .textCase(nil)
             }
+            .accessibilityLabel("About \(title)")
             .buttonStyle(.plain)
         }
     }

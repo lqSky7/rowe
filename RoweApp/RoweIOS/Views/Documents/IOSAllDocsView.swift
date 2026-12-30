@@ -497,7 +497,7 @@ struct IOSAllDocsView: View {
     private func optionsMenu(docs: [RoweDocument], allIds: Set<String>) -> some View {
         Menu {
             if !isTrashMode {
-                Button("New Document", systemImage: "doc.badge.plus") {
+                Button(roweTitle: Text("New Document"), symbol: "doc.badge.plus") {
                     IOSHaptics.shared.tap()
                     let doc = store.createDocument(folderId: folderId, openImmediately: false)
                     onOpenDoc(doc.id)
@@ -510,14 +510,13 @@ struct IOSAllDocsView: View {
                     Button {
                         store.updateSettings { $0.allDocsSortOrderRaw = order.rawValue }
                     } label: {
-                        Label(
-                            order == .manual ? "Custom (Drag Order)" : order.rawValue,
-                            systemImage: sortOrder == order ? "checkmark" : ""
+                        IOSPackLabel(
+                            title: Text(order == .manual ? "Custom (Drag Order)" : order.rawValue), symbol: sortOrder == order ? "checkmark" : ""
                         )
                     }
                 }
             } label: {
-                Label("Sort By · \(sortOrder.rawValue)", systemImage: "arrow.up.arrow.down")
+                IOSPackLabel(title: Text("Sort By · \(sortOrder.rawValue)"), symbol: "arrow.up.arrow.down")
             }
 
             Menu {
@@ -538,7 +537,7 @@ struct IOSAllDocsView: View {
                             }
                         }
                     } label: {
-                        Label(style.rawValue, systemImage: (!store.settings.crazyAllDocsView && displayStyle == style) ? "checkmark" : style.icon)
+                        IOSPackLabel(title: Text(style.rawValue), symbol: (!store.settings.crazyAllDocsView && displayStyle == style) ? "checkmark" : style.icon)
                     }
                 }
                 Divider()
@@ -551,30 +550,30 @@ struct IOSAllDocsView: View {
                         }
                     }
                 )) {
-                    Label("Crazy Stack", systemImage: "sparkles.rectangle.stack")
+                    IOSPackLabel(title: Text("Crazy Stack"), symbol: "sparkles.rectangle.stack")
                 }
             } label: {
-                Label("Display Style · \(store.settings.crazyAllDocsView ? "Crazy Stack" : displayStyle.rawValue)", systemImage: store.settings.crazyAllDocsView ? "sparkles.rectangle.stack" : "square.grid.2x2")
+                IOSPackLabel(title: Text("Display Style · \(store.settings.crazyAllDocsView ? "Crazy Stack" : displayStyle.rawValue)"), symbol: store.settings.crazyAllDocsView ? "sparkles.rectangle.stack" : "square.grid.2x2")
             }
 
             if let folderId, let folder = store.folders.first(where: { $0.id == folderId }) {
                 Divider()
-                Button("Rename Folder…", systemImage: "pencil") {
+                Button(roweTitle: Text("Rename Folder…"), symbol: "pencil") {
                     renameFolderDraft = folder.name
                     isRenamingFolder = true
                 }
-                Button("Delete Folder…", systemImage: "trash", role: .destructive) {
+                Button(roweTitle: Text("Delete Folder…"), symbol: "trash", role: .destructive) {
                     showDeleteFolderDialog = true
                 }
             }
 
             if isTrashMode && !docs.isEmpty {
                 Divider()
-                Button("Restore All", systemImage: "arrow.uturn.backward") {
+                Button(roweTitle: Text("Restore All"), symbol: "arrow.uturn.backward") {
                     IOSHaptics.shared.tap()
                     store.restoreDocuments(docIds: allIds)
                 }
-                Button("Empty Trash…", systemImage: "trash", role: .destructive) {
+                Button(roweTitle: Text("Empty Trash…"), symbol: "trash", role: .destructive) {
                     showEmptyTrashDialog = true
                 }
             }
@@ -606,7 +605,7 @@ struct IOSAllDocsView: View {
                         isSelecting = false
                     }
                 } label: {
-                    Label("Restore", systemImage: "arrow.uturn.backward")
+                    IOSPackLabel(title: Text("Restore"), symbol: "arrow.uturn.backward")
                         .font(.system(size: 13.5, weight: .semibold))
                 }
                 .disabled(!hasSelection)
@@ -616,7 +615,7 @@ struct IOSAllDocsView: View {
                 Button(role: .destructive) {
                     showDeleteSelectedForeverDialog = true
                 } label: {
-                    Label("Delete Forever", systemImage: "trash")
+                    IOSPackLabel(title: Text("Delete Forever"), symbol: "trash")
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(hasSelection ? .red : .secondary)
                 }
@@ -633,6 +632,7 @@ struct IOSAllDocsView: View {
                         RoweIcon(displayStyle == .grid ? "arrow.left" : "arrow.up", size: 15, weight: .semibold)
                             .frame(width: 30, height: 32)
                     }
+                    .accessibilityLabel("Move document earlier")
                     .disabled(idx == 0)
 
                     Button {
@@ -644,20 +644,21 @@ struct IOSAllDocsView: View {
                         RoweIcon(displayStyle == .grid ? "arrow.right" : "arrow.down", size: 15, weight: .semibold)
                             .frame(width: 30, height: 32)
                     }
+                    .accessibilityLabel("Move document later")
                     .disabled(idx >= docs.count - 1)
                 }
 
                 Spacer(minLength: 4)
 
                 Menu {
-                    Button("All Docs (Unfiled)", systemImage: "tray") {
+                    Button(roweTitle: Text("All Docs (Unfiled)"), symbol: "tray") {
                         IOSHaptics.shared.tap()
                         store.moveDocuments(docIds: selectedIds, toFolderId: nil)
                         selectedIds.removeAll()
                         isSelecting = false
                     }
                     ForEach(store.sortedFolders) { folder in
-                        Button(folder.name, systemImage: folder.iconName) {
+                        Button(roweTitle: Text(folder.name), symbol: folder.iconName) {
                             IOSHaptics.shared.tap()
                             store.moveDocuments(docIds: selectedIds, toFolderId: folder.id)
                             selectedIds.removeAll()
@@ -668,6 +669,7 @@ struct IOSAllDocsView: View {
                     RoweIcon("folder", size: 16, weight: .medium)
                         .frame(width: 34, height: 34)
                 }
+                .accessibilityLabel("Move selected documents to folder")
                 .disabled(!hasSelection)
 
                 Button {
@@ -677,6 +679,7 @@ struct IOSAllDocsView: View {
                     RoweIcon(allStarred ? "star.slash" : "star", size: 16, weight: .medium)
                         .frame(width: 34, height: 34)
                 }
+                .accessibilityLabel(allStarred ? "Unstar selected documents" : "Star selected documents")
                 .disabled(!hasSelection)
 
                 Button {
@@ -691,6 +694,7 @@ struct IOSAllDocsView: View {
                     RoweIcon("plus.square.on.square", size: 16, weight: .medium)
                         .frame(width: 34, height: 34)
                 }
+                .accessibilityLabel("Duplicate selected documents")
                 .disabled(!hasSelection)
 
                 Button(role: .destructive) {
@@ -705,6 +709,7 @@ struct IOSAllDocsView: View {
                         .foregroundStyle(hasSelection ? .red : .secondary)
                         .frame(width: 34, height: 34)
                 }
+                .accessibilityLabel("Move selected documents to trash")
                 .disabled(!hasSelection)
             }
         }
@@ -816,7 +821,7 @@ struct IOSAllDocsView: View {
                         }
                         if doc.isLocked {
                             Spacer()
-                            Label("End-to-End Encrypted", systemImage: "lock.shield.fill")
+                            IOSPackLabel(title: Text("End-to-End Encrypted"), symbol: "lock.shield.fill")
                                 .font(.system(size: 12, weight: .medium))
                                 .foregroundStyle(.orange)
                             Spacer()
@@ -885,18 +890,18 @@ struct IOSAllDocsView: View {
     @ViewBuilder
     private func documentContextMenu(_ doc: RoweDocument, in docs: [RoweDocument]) -> some View {
         if store.offlineLockStatus(for: doc.id) != nil {
-            Button("Open", systemImage: "doc") { onOpenDoc(doc.id) }
-            Button(store.unlockedDocumentIds.contains(doc.id) ? "Re-lock" : "Unlock", systemImage: "lock") { store.requestToggleLock(for: doc.id) }
+            Button(roweTitle: Text("Open"), symbol: "doc") { onOpenDoc(doc.id) }
+            Button(roweTitle: Text(store.unlockedDocumentIds.contains(doc.id) ? "Re-lock" : "Unlock"), symbol: "lock") { store.requestToggleLock(for: doc.id) }
             RoweOfflineLockMenuItem(store: store, id: doc.id)
         } else if isTrashMode {
             Section {
-                Button("Restore", systemImage: "arrow.uturn.backward") {
+                Button(roweTitle: Text("Restore"), symbol: "arrow.uturn.backward") {
                     IOSHaptics.shared.tap()
                     withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
                         store.restoreDocument(docId: doc.id)
                     }
                 }
-                Button("Select Multiple", systemImage: "checkmark.circle") {
+                Button(roweTitle: Text("Select Multiple"), symbol: "checkmark.circle") {
                     IOSHaptics.shared.tap()
                     withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
                         isSelecting = true
@@ -905,41 +910,41 @@ struct IOSAllDocsView: View {
                 }
             }
             Section {
-                Button("Delete Permanently…", systemImage: "trash", role: .destructive) {
+                Button(roweTitle: Text("Delete Permanently…"), symbol: "trash", role: .destructive) {
                     docPendingPermanentDelete = doc
                 }
             }
         } else {
             Section {
-                Button("Open", systemImage: "arrow.right.circle.fill") {
+                Button(roweTitle: Text("Open"), symbol: "arrow.right.circle.fill") {
                     IOSHaptics.shared.tap()
                     onOpenDoc(doc.id)
                 }
-                Button("Rename…", systemImage: "pencil") {
+                Button(roweTitle: Text("Rename…"), symbol: "pencil") {
                     renameDraft = doc.title
                     renamingDocId = doc.id
                 }
-                Button(doc.isStarred ? "Unstar" : "Star", systemImage: doc.isStarred ? "star.slash" : "star") {
+                Button(roweTitle: Text(doc.isStarred ? "Unstar" : "Star"), symbol: doc.isStarred ? "star.slash" : "star") {
                     IOSHaptics.shared.toggle()
                     withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
                         store.toggleStarDocument(docId: doc.id)
                     }
                 }
                 RoweOfflineLockMenuItem(store: store, id: doc.id)
-                Button(doc.isLocked ? "Unlock / Re-lock" : "Lock with PIN", systemImage: doc.isLocked ? "lock.open" : "lock") {
+                Button(roweTitle: Text(doc.isLocked ? "Unlock / Re-lock" : "Lock with PIN"), symbol: doc.isLocked ? "lock.open" : "lock") {
                     IOSHaptics.shared.tap()
                     store.requestToggleLock(for: doc.id)
                 }
             }
             Section {
-                Menu("Move to Folder", systemImage: "folder") {
-                    Button("All Docs (None)", systemImage: doc.folderId == nil ? "checkmark" : "tray") {
+                Menu(roweTitle: Text("Move to Folder"), symbol: "folder") {
+                    Button(roweTitle: Text("All Docs (None)"), symbol: doc.folderId == nil ? "checkmark" : "tray") {
                         withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
                             store.moveDocument(docId: doc.id, toFolderId: nil)
                         }
                     }
                     ForEach(store.sortedFolders) { folder in
-                        Button(folder.name, systemImage: doc.folderId == folder.id ? "checkmark" : folder.iconName) {
+                        Button(roweTitle: Text(folder.name), symbol: doc.folderId == folder.id ? "checkmark" : folder.iconName) {
                             withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
                                 store.moveDocument(docId: doc.id, toFolderId: folder.id)
                             }
@@ -948,15 +953,15 @@ struct IOSAllDocsView: View {
                 }
 
                 if let idx = docs.firstIndex(where: { $0.id == doc.id }), docs.count > 1 {
-                    Menu("Arrange Order", systemImage: "arrow.up.arrow.down") {
-                        Button("Move Earlier", systemImage: "arrow.up") {
+                    Menu(roweTitle: Text("Arrange Order"), symbol: "arrow.up.arrow.down") {
+                        Button(roweTitle: Text("Move Earlier"), symbol: "arrow.up") {
                             withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
                                 store.moveDocumentByOffset(docId: doc.id, delta: -1, in: docs)
                             }
                         }
                         .disabled(idx == 0)
 
-                        Button("Move Later", systemImage: "arrow.down") {
+                        Button(roweTitle: Text("Move Later"), symbol: "arrow.down") {
                             withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
                                 store.moveDocumentByOffset(docId: doc.id, delta: 1, in: docs)
                             }
@@ -965,26 +970,26 @@ struct IOSAllDocsView: View {
                     }
                 }
 
-                Button("Duplicate", systemImage: "plus.square.on.square") {
+                Button(roweTitle: Text("Duplicate"), symbol: "plus.square.on.square") {
                     IOSHaptics.shared.tap()
                     withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
                         store.duplicateDocument(docId: doc.id)
                     }
                 }
-                Button("Select Multiple", systemImage: "checkmark.circle") {
+                Button(roweTitle: Text("Select Multiple"), symbol: "checkmark.circle") {
                     IOSHaptics.shared.tap()
                     withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
                         isSelecting = true
                         selectedIds.insert(doc.id)
                     }
                 }
-                Button("Copy Title", systemImage: "doc.on.doc") {
+                Button(roweTitle: Text("Copy Title"), symbol: "doc.on.doc") {
                     IOSHaptics.shared.tap()
                     UIPasteboard.general.string = doc.displayTitle
                 }
             }
             Section {
-                Button("Move to Trash", systemImage: "trash", role: .destructive) {
+                Button(roweTitle: Text("Move to Trash"), symbol: "trash", role: .destructive) {
                     IOSHaptics.shared.destructive()
                     withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
                         store.moveDocumentToTrash(docId: doc.id)

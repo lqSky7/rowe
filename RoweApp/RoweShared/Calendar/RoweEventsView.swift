@@ -143,11 +143,13 @@ struct RoweEventsView: View {
                 descriptorForItem: { .symbol($0.symbol, accessibilityLabel: $0.title) },
                 labelBuilder: { mode, isSelected in
                     AnyView(
-                        Image(systemName: mode.symbol)
-                            .font(.headline)
+                        RoweInlineGlyph(mode.symbol, size: 16, relativeTo: .headline, weight: .semibold)
                             .foregroundStyle(isSelected ? .primary : .secondary)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .accessibilityElement(children: .ignore)
                             .accessibilityLabel(mode.title)
+                            .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+                            .accessibilityAction { show(mode) }
                     )
                 }
             )
@@ -170,7 +172,7 @@ struct RoweEventsView: View {
     }
 
     private func icon(_ name: String) -> some View {
-        Image(systemName: name).font(.headline).frame(width: 44, height: 44).contentShape(Rectangle())
+        RoweInlineGlyph(name, size: 16, relativeTo: .headline, weight: .semibold).frame(width: 44, height: 44).contentShape(Rectangle())
     }
 
     private var connect: some View {
@@ -186,7 +188,7 @@ struct RoweEventsView: View {
                 Task { await manager.requestAccess() }
             }
         } label: {
-            Label(denied ? "Calendar access off · Open Settings" : "Connect Apple Calendar", systemImage: "calendar.badge.plus")
+            RoweFunctionalLabel(Text(denied ? "Calendar access off · Open Settings" : "Connect Apple Calendar"), symbol: "calendar.badge.plus")
                 .font(.callout.bold()).padding(.horizontal, 14).frame(minHeight: 44).contentShape(Capsule())
                 .calendarGlass()
         }
@@ -232,7 +234,7 @@ struct RoweEventsView: View {
                     }
                 }
                 .rotationEffect(.degrees(angle))
-                Image(systemName: "arrowtriangle.down.fill").offset(y: -side * 0.52)
+                RoweInlineGlyph("arrowtriangle.down.fill").offset(y: -side * 0.52)
                 ForEach(0..<12, id: \.self) { slot in
                     let index = ((slot + month - turns) % 12 + 12) % 12
                     let degrees = Double(slot * 30) + angle
@@ -470,7 +472,7 @@ struct RoweEventsView: View {
         return VStack(spacing: 12) {
             Button { show(.month) } label: {
                 HStack {
-                    Image(systemName: "chevron.left")
+                    RoweInlineGlyph("chevron.left")
                     Text(date.formatted(.dateTime.month(.wide))).font(.title2.bold())
                     Spacer()
                 }.frame(minHeight: 44).contentShape(Rectangle())
@@ -538,9 +540,9 @@ struct RoweEventsView: View {
                         mascot(side * 0.43, active: true).offset(x: side * 0.31, y: side * 0.2)
                     }.frame(maxWidth: .infinity)
                     VStack(alignment: .leading, spacing: 12) {
-                        Label(event.calendarTitle, systemImage: "calendar")
+                        RoweFunctionalLabel(Text(event.calendarTitle), symbol: "calendar")
                         if let location = event.location, !location.isEmpty {
-                            Label(location, systemImage: "mappin.and.ellipse")
+                            RoweFunctionalLabel(Text(location), symbol: "mappin.and.ellipse")
                         }
                         Divider()
                         Text(event.startDate.formatted(.dateTime.weekday(.wide).month(.wide).day().year()))

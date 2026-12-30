@@ -165,12 +165,12 @@ struct RoweAchievementGlassCircleButton: View {
     private var reduceMotion: Bool { systemReduceMotion || appReduceMotion }
 
     var body: some View {
-        Button {
+        RoweIconActionButton(action: {
             RoweMicroFeedback.tap(enabled: !reduceMotion)
             action()
-        } label: {
-            Image(systemName: systemImage)
-                .font(.system(size: iconSize, weight: .semibold))
+        }) { activation in
+            RoweKineticIcon(systemImage, size: iconSize, weight: .semibold,
+                            trigger: activation, reduceMotion: reduceMotion, authoredOnly: true)
                 .foregroundStyle(tint)
                 .frame(width: size, height: size)
                 .contentShape(Circle())
@@ -247,7 +247,7 @@ struct RoweAchievementsView: View {
                         .tint(scheme == .dark ? finish.light : finish.ink)
                         .padding(.top, 4)
                 }
-                Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
+                RoweInlineGlyph("chevron.right", size: 12, relativeTo: .caption, weight: .bold).foregroundStyle(.secondary)
             }
             .padding(16)
             .frame(maxWidth: .infinity)
@@ -544,8 +544,7 @@ private struct RoweBadgeCabinetPanel: View {
                     Text("\(earned) of \(achievements.count)")
                         .font(.subheadline.monospacedDigit())
                         .foregroundStyle(.secondary)
-                    Image(systemName: "chevron.up")
-                        .font(.caption.bold())
+                    RoweInlineGlyph("chevron.up", size: 12, relativeTo: .caption, weight: .bold)
                         .foregroundStyle(.secondary)
                 }
                 .padding(.horizontal, 17)
@@ -638,11 +637,12 @@ private struct CabinetReveal: ViewModifier, Animatable {
 }
 
 private struct RoweCabinetWearMark: View {
+    var size: CGFloat = 12
+
     var body: some View {
-        Image(systemName: "checkmark.circle.fill")
-            .font(.caption)
-            .symbolRenderingMode(.palette)
-            .foregroundStyle(.white, .black)
+        RoweInlineGlyph("checkmark.circle.fill", size: size, relativeTo: .caption, weight: .semibold)
+            .foregroundStyle(.white)
+            .background(.black, in: Circle())
             .accessibilityHidden(true)
     }
 }
@@ -712,6 +712,7 @@ private struct RoweCabinetHeroSticker: View {
 // MARK: - Expanded Badge Studio
 
 private struct RoweBadgeStudio: View {
+    @Environment(\.roweIconPack) private var iconPack
     let badges: [RoweAchievementProgress]
     let selected: RoweAchievementProgress
     let equippedBadgeID: String?
@@ -867,7 +868,7 @@ private struct RoweBadgeStudio: View {
 
                             if showHow {
                                 let remaining = max(0, selected.target - selected.current)
-                                Label("\(remaining) more to earn this badge", systemImage: "flag.checkered")
+                                RoweFunctionalLabel(Text("\(remaining) more to earn this badge"), symbol: "flag.checkered")
                                     .font(.subheadline.weight(.medium))
                                     .multilineTextAlignment(.center)
                                     .padding(.horizontal, 16)
@@ -929,11 +930,14 @@ private struct RoweBadgeStudio: View {
                     withAnimation(spring) { equip(wearing ? nil : selected.id) }
                 } label: {
                     HStack(spacing: 8) {
-                        let icon = Image(systemName: wearing ? "checkmark.seal.fill" : "medal.fill")
-                        if reduceMotion {
-                            icon
+                        let symbol = wearing ? "checkmark.seal.fill" : "medal.fill"
+                        if iconPack == .sfSymbols && !reduceMotion {
+                            Image(systemName: symbol)
+                                .contentTransition(.symbolEffect(.replace))
+                                .symbolEffect(.bounce, value: wearing)
                         } else {
-                            icon.contentTransition(.symbolEffect(.replace)).symbolEffect(.bounce, value: wearing)
+                            RoweKineticIcon(symbol, size: 16, weight: .semibold,
+                                            trigger: wearing ? 1 : 0, reduceMotion: reduceMotion)
                         }
                         Text(wearing ? "Take it off" : "Wear it").contentTransition(.opacity)
                     }
@@ -943,9 +947,11 @@ private struct RoweBadgeStudio: View {
 
                 ShareLink(
                     item: EarnedBadgeShare(id: selected.id, title: selected.title, detail: selected.detail),
-                    preview: SharePreview(selected.title, image: Image(systemName: "medal.fill"))
+                    preview: SharePreview(selected.title, image:
+                        RoweIconRenderer.swiftUIImage(systemName: "medal.fill", size: 32, pack: iconPack)
+                            ?? Image(systemName: "medal.fill"))
                 ) {
-                    Label("Show a friend", systemImage: "square.and.arrow.up")
+                    RoweFunctionalLabel(Text("Show a friend"), symbol: "square.and.arrow.up")
                 }
                 .buttonStyle(RoweAchievementGlassPillStyle(role: .secondary, fullWidth: true))
             } else {
@@ -953,7 +959,7 @@ private struct RoweBadgeStudio: View {
                     RoweMicroFeedback.tap(enabled: !reduceMotion)
                     withAnimation(spring) { showHow.toggle() }
                 } label: {
-                    Label(showHow ? "Hide progress" : "How far?", systemImage: "flag.checkered")
+                    RoweFunctionalLabel(Text(showHow ? "Hide progress" : "How far?"), symbol: "flag.checkered")
                 }
                 .buttonStyle(RoweAchievementGlassPillStyle(role: .primary, fullWidth: true))
 
@@ -1002,9 +1008,7 @@ private struct RoweBadgeStudio: View {
                             .rotationEffect(.degrees(reduceMotion ? 0 : StickerBookLayout.tilt(index)))
                             .overlay(alignment: .bottomTrailing) {
                                 if equippedBadgeID == badge.id {
-                                    Image(systemName: "checkmark.circle.fill")
-                                        .symbolRenderingMode(.palette)
-                                        .foregroundStyle(.white, .black)
+                                    RoweCabinetWearMark(size: 16)
                                 }
                             }
                             .contentShape(Rectangle())
@@ -1171,7 +1175,7 @@ private struct RoweActivityShelf: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
-            Label("Badge podium", systemImage: "chart.bar.fill")
+            RoweFunctionalLabel(Text("Badge podium"), symbol: "chart.bar.fill")
                 .font(.system(.title3, design: .rounded, weight: .bold))
             Text("Your top categories · Only visible to you")
                 .font(.subheadline)

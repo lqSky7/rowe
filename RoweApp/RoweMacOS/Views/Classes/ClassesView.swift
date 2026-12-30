@@ -141,6 +141,7 @@ struct ClassesView: View {
                                 RoweIcon("xmark.circle.fill", size: 12)
                                     .foregroundStyle(.secondary)
                             }
+                            .accessibilityLabel(Text("Clear class filter"))
                             .buttonStyle(.plain)
                         }
                     }
