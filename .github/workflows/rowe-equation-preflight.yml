@@ -11,16 +11,16 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 05f8c6fa31f18863cf80c4467f3e17ccda24b4e8
+          ref: a249b998baf3abc5061602b4d4a96cba6bd6f01c
           persist-credentials: false
       - name: Confirm reviewed source
         run: |
-          test "$(git rev-parse HEAD)" = 05f8c6fa31f18863cf80c4467f3e17ccda24b4e8
-          test "$(git rev-parse HEAD^{tree})" = 7979abcd55b0932a4f3d9baebee6f88fb4c3f612
+          test "$(git rev-parse HEAD)" = a249b998baf3abc5061602b4d4a96cba6bd6f01c
+          test "$(git rev-parse HEAD^{tree})" = bd65c566c861496f7f41558bcafa1400148b3111
           xcodebuild -version
       - name: Shared regressions including equations
         working-directory: RoweApp/RoweCore
-        run: swift test
+        run: swift test --no-parallel
       - name: Production app and full transition and performance gates
         run: |
           bash RoweApp/install.sh --build-only
@@ -33,12 +33,12 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 05f8c6fa31f18863cf80c4467f3e17ccda24b4e8
+          ref: a249b998baf3abc5061602b4d4a96cba6bd6f01c
           persist-credentials: false
       - name: Confirm reviewed source and native SDK
         run: |
-          test "$(git rev-parse HEAD)" = 05f8c6fa31f18863cf80c4467f3e17ccda24b4e8
-          test "$(git rev-parse HEAD^{tree})" = 7979abcd55b0932a4f3d9baebee6f88fb4c3f612
+          test "$(git rev-parse HEAD)" = a249b998baf3abc5061602b4d4a96cba6bd6f01c
+          test "$(git rev-parse HEAD^{tree})" = bd65c566c861496f7f41558bcafa1400148b3111
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
       - name: Syntax, device-target Release build and archive integrity
@@ -54,13 +54,13 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 05f8c6fa31f18863cf80c4467f3e17ccda24b4e8
+          ref: a249b998baf3abc5061602b4d4a96cba6bd6f01c
           persist-credentials: false
       - name: Verify exact merged source in disposable hosted runner
         run: |
           test "$RUNNER_ENVIRONMENT" = github-hosted
-          test "$(git rev-parse HEAD)" = 05f8c6fa31f18863cf80c4467f3e17ccda24b4e8
-          test "$(git rev-parse HEAD^{tree})" = 7979abcd55b0932a4f3d9baebee6f88fb4c3f612
+          test "$(git rev-parse HEAD)" = a249b998baf3abc5061602b4d4a96cba6bd6f01c
+          test "$(git rev-parse HEAD^{tree})" = bd65c566c861496f7f41558bcafa1400148b3111
           xcodebuild -version
       - name: Compile actual optimized RoweCore for standalone native UI tests
         shell: bash
