@@ -15,9 +15,15 @@ final class TabActivationTests: XCTestCase {
             .first { $0.activationState == .foregroundActive }, "No foreground native app scene")
         let oldWindow = scene.windows.first { $0.isKeyWindow }
         let window = UIWindow(windowScene: scene)
+        // A new test window is not guaranteed to adopt the hosting scene's
+        // full frame before its first layout. Give UIKit the actual scene.
+        window.frame = scene.coordinateSpace.bounds
         let host = UITabBarController()
         host.overrideUserInterfaceStyle = .light
-        host.tabBar.tintColor = UIColor(red: 0.86, green: 0.08, blue: 0.80, alpha: 1)
+        let selectedTint = UIColor(red: 0.86, green: 0.08, blue: 0.80, alpha: 1)
+        window.tintColor = selectedTint
+        host.view.tintColor = selectedTint
+        host.tabBar.tintColor = selectedTint
         host.tabBar.unselectedItemTintColor = .gray
         host.viewControllers = names.enumerated().map { idx, name in
             let child = UIViewController()
@@ -31,30 +37,58 @@ final class TabActivationTests: XCTestCase {
         }
         window.rootViewController = host
         window.makeKeyAndVisible()
+        host.view.frame = window.bounds
+        window.setNeedsLayout()
         window.layoutIfNeeded()
         host.view.layoutIfNeeded()
+        XCTAssertGreaterThan(window.bounds.width, 250, "Test window must occupy an iPhone scene")
+        XCTAssertGreaterThan(window.bounds.height, 400, "Test window must occupy an iPhone scene")
+        XCTAssertEqual(host.view.bounds.size, window.bounds.size)
+        XCTAssertTrue(host.view.window === window)
         return (window, host, oldWindow)
     }
 
-    private func barSnapshot(_ bar: UITabBar) throws -> UIImage {
-        XCTAssertGreaterThan(bar.bounds.width, 100)
-        XCTAssertGreaterThan(bar.bounds.height, 20)
-        bar.setNeedsLayout()
-        bar.layoutIfNeeded()
+    private func windowSnapshot(_ window: UIWindow, host: UITabBarController) throws -> UIImage {
+        // Xcode 27.1 reported a 69pt-wide UITabBar in this fixture, and
+        // drawHierarchy on that single proxy view omitted the selected ink
+        // for all 5 items. Read the actual full scene window instead. Do not
+        // look up private UIKit classes or assume where its glass pill lives.
+        window.setNeedsLayout()
+        window.layoutIfNeeded()
+        host.view.layoutIfNeeded()
         CATransaction.flush()
+        XCTAssertTrue(window.isKeyWindow)
+        XCTAssertEqual(host.view.bounds.size, window.bounds.size)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 2
         var painted = false
-        let shot = UIGraphicsImageRenderer(bounds: bar.bounds, format: format).image { _ in
-            painted = bar.drawHierarchy(in: bar.bounds, afterScreenUpdates: true)
+        let shot = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
+            painted = window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
         }
-        XCTAssertTrue(painted, "Live native bar failed to draw")
+        XCTAssertTrue(painted, "Visible UIKit window failed to draw")
+        XCTAssertEqual(shot.size, window.bounds.size)
         return shot
     }
 
-    /// Only count strongly tinted selected ink, not glass/glare animation or
-    /// UIKit's selection background. Prevents blank captures from passing.
-    private func selectedInk(_ shot: UIImage) throws -> [Bool] {
+    private struct InkMask {
+        let pixels: Set<Int>
+        let width: Int
+        let height: Int
+
+        var bounds: CGRect? {
+            guard !pixels.isEmpty else { return nil }
+            let x = pixels.map { $0 % width }
+            let y = pixels.map { $0 / width }
+            return CGRect(x: CGFloat(x.min()!), y: CGFloat(y.min()!),
+                          width: CGFloat(x.max()! - x.min()! + 1),
+                          height: CGFloat(y.max()! - y.min()! + 1))
+        }
+    }
+
+    /// Retain exactly the original RGB and coverage thresholds. A sparse
+    /// selected-tint mask identifies the glyph across the full visible window
+    /// rather than letting changing glass/gray backgrounds satisfy the test.
+    private func selectedInk(_ shot: UIImage) throws -> InkMask {
         let cg = try XCTUnwrap(shot.cgImage)
         let w = cg.width, h = cg.height
         let cs = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
@@ -65,10 +99,19 @@ final class TabActivationTests: XCTestCase {
                 bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue))
             context.draw(cg, in: CGRect(x: 0, y: 0, width: CGFloat(w), height: CGFloat(h)))
         }
-        return stride(from: 0, to: bytes.count, by: 4).map { k in
+        var pixels = Set<Int>()
+        for k in stride(from: 0, to: bytes.count, by: 4) {
             let r = Int(bytes[k]), g = Int(bytes[k+1]), b = Int(bytes[k+2])
-            return r-g > 60 && b-g > 60 && bytes[k+3] > 160
+            if r-g > 60 && b-g > 60 && bytes[k+3] > 160 { pixels.insert(k / 4) }
         }
+        return InkMask(pixels: pixels, width: w, height: h)
+    }
+
+    private func attach(_ shot: UIImage, name: String) {
+        let attachment = XCTAttachment(image: shot)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 
     private func png(_ item: UITabBarItem) throws -> Data {
@@ -110,31 +153,54 @@ final class TabActivationTests: XCTestCase {
         }
     }
 
-    func testEveryNativeSelectedItemPaintsMotionWithoutChangingGeometryOrOtherItems() throws {
+    /// Presentation is sampled independently of clock timing. A simulator's
+    /// drawHierarchy(afterScreenUpdates:) can pump the display link beyond
+    /// 1.4 s while a capture is being prepared; that is not a missing pose.
+    /// The following test exercises the same renderer and native selectedImage
+    /// property as the player, while the next test proves actual clock playback.
+    func testEveryNativeSelectedItemPaintsMotionWithoutChangingGeometryOrOtherItems() async throws {
         let (window, host, oldWindow) = try fixture()
-        let playback = IOSTabIconPlayback()
-        defer { playback.stop(); window.isHidden = true; oldWindow?.makeKey() }
+        defer { window.isHidden = true; oldWindow?.makeKey() }
         let items = try XCTUnwrap(host.tabBar.items)
         let rest = try items.map(png)
         for i in items.indices {
             UIView.performWithoutAnimation { host.selectedIndex = i; host.view.layoutIfNeeded() }
+            try await Task.sleep(for: .milliseconds(150))
             let selected = items[i]
-            let start = try barSnapshot(host.tabBar)
+            let original = try XCTUnwrap(selected.selectedImage)
+            defer { UIView.performWithoutAnimation { selected.selectedImage = original } }
+            let start = try windowSnapshot(window, host: host)
+            attach(start, name: "native-tab-" + labels[i] + "-rest-window")
             let baseline = try selectedInk(start)
-            XCTAssertGreaterThan(baseline.filter { $0 }.count, 12, "Missing selected ink: " + names[i])
-            let size = try XCTUnwrap(selected.selectedImage).size
+            XCTAssertGreaterThan(baseline.pixels.count, 12, "Missing selected ink: " + names[i])
+            // A 2× 29.7pt canvas is ~60 pixels. Reject broad background tint
+            // and test motion only in a fixed neighborhood of its resting ink.
+            let local = baseline.bounds?.insetBy(dx: -32, dy: -32)
+            if let bounds = baseline.bounds {
+                XCTAssertLessThanOrEqual(bounds.width, 90, "Rest tint is not a localized glyph")
+                XCTAssertLessThanOrEqual(bounds.height, 90, "Rest tint is not a localized glyph")
+            }
+            print("TAB WINDOW \(labels[i]) window=\(window.bounds) host=\(host.view.bounds) bar=\(host.tabBar.frame) restInk=\(baseline.pixels.count) inkBounds=\(String(describing: baseline.bounds))")
+            let size = original.size
             let bounds = host.tabBar.bounds, frame = host.tabBar.frame
-            playback.play(names[i], in: host, allowed: true)
-            XCTAssertTrue(playback.isPlaying)
-            var strongest = 0
+            var strongest = -1
             var changed: UIImage?
-            for t in [0.15, 0.35, 0.55, 0.82, 1.05] {
-                playback.sample(elapsed: t)
-                let shot = try barSnapshot(host.tabBar)
+            for pose in [9, 21, 33, 49, 63] {
+                let image = try XCTUnwrap(RoweIconRenderer.tabBarSelectedFrame(
+                    systemName: names[i], displayScale: host.tabBar.traitCollection.displayScale, frame: pose))
+                UIView.performWithoutAnimation { selected.selectedImage = image }
+                try await Task.sleep(for: .milliseconds(70))
+                let shot = try windowSnapshot(window, host: host)
                 let ink = try selectedInk(shot)
-                XCTAssertEqual(ink.count, baseline.count)
-                let delta = zip(ink, baseline).filter { $0.0 != $0.1 }.count
+                XCTAssertEqual(ink.width, baseline.width)
+                XCTAssertEqual(ink.height, baseline.height)
+                let diff = ink.pixels.symmetricDifference(baseline.pixels)
+                let localized = diff.filter { k in
+                    local?.contains(CGPoint(x: CGFloat(k % ink.width), y: CGFloat(k / ink.width))) ?? false
+                }
+                let delta = localized.count
                 if delta > strongest { strongest = delta; changed = shot }
+                print("TAB POSE \(labels[i]) frame=\(pose) ink=\(ink.pixels.count) changedLocal=\(delta) changedOutside=\(diff.count-delta)")
                 XCTAssertEqual(selected.selectedImage?.size, size)
                 XCTAssertEqual(selected.selectedImage?.renderingMode, .alwaysTemplate)
                 XCTAssertEqual(host.tabBar.bounds, bounds)
@@ -142,17 +208,11 @@ final class TabActivationTests: XCTestCase {
                 XCTAssertEqual(host.selectedIndex, i)
                 for j in items.indices where j != i { XCTAssertEqual(try png(items[j]), rest[j]) }
             }
+            // Save even a zero-delta failed capture. The previous failure
+            // produced no tab PNG because 'changed' was never assigned.
+            if let changed { attach(changed, name: "native-tab-" + labels[i] + "-active-window") }
             XCTAssertGreaterThan(strongest, 5, "No authored ink moved on actual UITabBar: " + names[i])
-            if let changed {
-                for (suffix, shot) in [("rest", start), ("active", changed)] {
-                    let attachment = XCTAttachment(image: shot)
-                    attachment.name = "native-tab-" + labels[i] + "-" + suffix
-                    attachment.lifetime = .keepAlways
-                    add(attachment)
-                }
-            }
-            playback.sample(elapsed: 1.4)
-            XCTAssertFalse(playback.isPlaying)
+            UIView.performWithoutAnimation { selected.selectedImage = original }
             XCTAssertEqual(try png(selected), rest[i], "Final pose must be the original selected image")
             XCTAssertEqual(selected.accessibilityLabel, labels[i])
         }
