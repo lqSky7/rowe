@@ -29,7 +29,7 @@ struct RoweAchievementsDestination: View {
                 .safeAreaInset(edge: .top, spacing: 0) {
                     if store.isSignedIn, let message = store.achievementSyncError {
                         HStack(spacing: 10) {
-                            Image(systemName: "icloud.slash").accessibilityHidden(true)
+                            RoweInlineGlyph("icloud.slash").accessibilityHidden(true)
                             Text(message).font(.footnote).frame(maxWidth: .infinity, alignment: .leading)
                             Button("Retry") { Task { await refresh() } }
                                 .buttonStyle(RoweAchievementGlassPillStyle(role: .secondary, compact: true))
@@ -120,8 +120,7 @@ struct RoweAchievementUnlockNotice: ViewModifier {
                             onOpen()
                         } label: {
                             HStack(spacing: 10) {
-                                Image(systemName: "rosette")
-                                    .font(.title3.weight(.semibold)).accessibilityHidden(true)
+                                RoweInlineGlyph("rosette", size: 20, relativeTo: .title3, weight: .semibold)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("Achievement unlocked")
                                         .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
@@ -140,8 +139,7 @@ struct RoweAchievementUnlockNotice: ViewModifier {
                         Button {
                             withAnimation(motion) { self.notice = nil }
                         } label: {
-                            Image(systemName: "xmark")
-                                .font(.caption.weight(.bold))
+                            RoweInlineGlyph("xmark", size: 12, relativeTo: .caption, weight: .bold)
                                 .frame(width: 44, height: 44)
                                 .contentShape(Rectangle())
                         }

@@ -119,7 +119,9 @@ public struct DailyTaskSummaryHeader: View {
                         .font(.system(size: fontSize, weight: .regular))
                         .foregroundStyle(.secondary)
 
-                    CalendarCompletedIcon(color: warmAmber)
+                    RoweIcon("calendar.badge.checkmark", size: iconSize)
+                        .foregroundStyle(warmAmber)
+                        .accessibilityHidden(true)
                         .frame(width: iconSize, height: iconSize)
 
                     Text("\(completedCount) completed")
@@ -135,7 +137,9 @@ public struct DailyTaskSummaryHeader: View {
                         .font(.system(size: fontSize, weight: .regular))
                         .foregroundStyle(.secondary)
 
-                    ChecklistRemainingIcon(color: skyCyan)
+                    RoweIcon("checklist", size: iconSize)
+                        .foregroundStyle(skyCyan)
+                        .accessibilityHidden(true)
                         .frame(width: iconSize, height: iconSize)
 
                     Text("\(remainingCount) \(remainingWord)")
@@ -285,84 +289,3 @@ extension View {
     }
 }
 #endif
-
-private struct CalendarCompletedIcon: View {
-    let color: Color
-
-    var body: some View {
-        Canvas { ctx, size in
-            let w = size.width
-            let h = size.height
-            let line = max(1.5, w * 0.088)
-            let style = StrokeStyle(lineWidth: line, lineCap: .round, lineJoin: .round)
-
-            let bodyRect = CGRect(x: w * 0.10, y: h * 0.20, width: w * 0.78, height: h * 0.68)
-            ctx.stroke(
-                Path(roundedRect: bodyRect, cornerRadius: w * 0.16),
-                with: .color(color),
-                style: style
-            )
-
-            // Top binding pegs
-            var pegs = Path()
-            pegs.move(to: CGPoint(x: w * 0.32, y: h * 0.10))
-            pegs.addLine(to: CGPoint(x: w * 0.32, y: h * 0.26))
-            pegs.move(to: CGPoint(x: w * 0.66, y: h * 0.10))
-            pegs.addLine(to: CGPoint(x: w * 0.66, y: h * 0.26))
-            ctx.stroke(pegs, with: .color(color), style: style)
-
-            // Header divider line
-            var header = Path()
-            header.move(to: CGPoint(x: w * 0.10, y: h * 0.40))
-            header.addLine(to: CGPoint(x: w * 0.88, y: h * 0.40))
-            ctx.stroke(header, with: .color(color), style: style)
-
-            // Crisp checkmark inside body
-            var check = Path()
-            check.move(to: CGPoint(x: w * 0.32, y: h * 0.63))
-            check.addLine(to: CGPoint(x: w * 0.45, y: h * 0.75))
-            check.addLine(to: CGPoint(x: w * 0.68, y: h * 0.53))
-            ctx.stroke(check, with: .color(color), style: style)
-        }
-        .accessibilityHidden(true)
-    }
-}
-
-private struct ChecklistRemainingIcon: View {
-    let color: Color
-
-    var body: some View {
-        Canvas { ctx, size in
-            let w = size.width
-            let h = size.height
-            let line = max(1.5, w * 0.088)
-            let style = StrokeStyle(lineWidth: line, lineCap: .round, lineJoin: .round)
-
-            let box = CGRect(x: w * 0.10, y: h * 0.12, width: w * 0.80, height: h * 0.76)
-            ctx.stroke(
-                Path(roundedRect: box, cornerRadius: w * 0.20),
-                with: .color(color),
-                style: style
-            )
-
-            // Row 1 check + line
-            var r1 = Path()
-            r1.move(to: CGPoint(x: w * 0.26, y: h * 0.39))
-            r1.addLine(to: CGPoint(x: w * 0.34, y: h * 0.46))
-            r1.addLine(to: CGPoint(x: w * 0.45, y: h * 0.33))
-            r1.move(to: CGPoint(x: w * 0.55, y: h * 0.40))
-            r1.addLine(to: CGPoint(x: w * 0.74, y: h * 0.40))
-            ctx.stroke(r1, with: .color(color), style: style)
-
-            // Row 2 check + line
-            var r2 = Path()
-            r2.move(to: CGPoint(x: w * 0.26, y: h * 0.63))
-            r2.addLine(to: CGPoint(x: w * 0.34, y: h * 0.70))
-            r2.addLine(to: CGPoint(x: w * 0.45, y: h * 0.57))
-            r2.move(to: CGPoint(x: w * 0.55, y: h * 0.64))
-            r2.addLine(to: CGPoint(x: w * 0.74, y: h * 0.64))
-            ctx.stroke(r2, with: .color(color), style: style)
-        }
-        .accessibilityHidden(true)
-    }
-}

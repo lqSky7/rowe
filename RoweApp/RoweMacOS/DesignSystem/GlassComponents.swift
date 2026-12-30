@@ -347,12 +347,26 @@ struct LiquidGlassSegmentedControl<Item: Hashable>: View {
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .symbol(let name, let accLabel):
-            RoweKineticIcon(name, size: 15, isActive: isSelected)
+            RoweMacLensGlyph(name: name, visualSelection: isSelected)
                 .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
                 .foregroundStyle(isSelected ? .primary : .secondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityLabel(accLabel ?? name)
         }
+    }
+}
+
+/// NSHostingView's visual selection changes during a drag. The authored glyph
+/// instead listens to the committed selection; legacy packs keep their previous feel.
+struct RoweMacLensGlyph: View {
+    @Environment(\.roweMacLensIconInput) private var input
+    @Environment(\.roweIconPack) private var pack
+    let name: String
+    let visualSelection: Bool
+
+    var body: some View {
+        RoweKineticIcon(name, size: 15, trigger: pack == .iconSe ? input.epoch : 0,
+                        isActive: pack == .iconSe ? input.selected : visualSelection)
     }
 }
 
@@ -365,7 +379,7 @@ struct GlassCircleButton: View {
 
     init(
         systemImage: String,
-        helpText: String = "",
+        helpText: String,
         size: CGFloat = 32,
         iconSize: CGFloat? = nil,
         action: @escaping () -> Void
@@ -378,11 +392,11 @@ struct GlassCircleButton: View {
     }
 
     var body: some View {
-        Button {
+        RoweMacInteractionButton(previews: .iconSe) {
             HapticsManager.shared.tap()
             action()
-        } label: {
-            RoweIcon(systemImage, size: 15)
+        } label: { glyph in
+            glyph(systemImage, size: iconSize, legacySize: 15)
                 .font(.system(size: iconSize, weight: .medium))
                 .foregroundStyle(.primary)
                 .frame(width: size, height: size)
@@ -392,6 +406,7 @@ struct GlassCircleButton: View {
         .frame(width: size, height: size)
         .roweGlass(in: Circle(), interactive: true)
         .help(helpText)
+        .accessibilityLabel(Text(helpText))
     }
 }
 
@@ -409,13 +424,13 @@ struct GlassPillButton: View {
     }
 
     var body: some View {
-        Button {
+        RoweMacInteractionButton(previews: systemImage == nil ? .none : .iconSe, hasIcon: systemImage != nil) {
             HapticsManager.shared.tap()
             action()
-        } label: {
+        } label: { glyph in
             HStack(spacing: 6) {
                 if let systemImage {
-                    RoweIcon(systemImage, size: 12, weight: .medium)
+                    glyph(systemImage, size: 12)
                 }
                 Text(title)
                     .font(.system(size: 12.5, weight: .medium))
@@ -785,16 +800,18 @@ struct RoweGlassStepper: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            Button {
+            RoweIconActionButton {
                 guard value > range.lowerBound else { return }
                 HapticsManager.shared.tap()
                 value -= 1
-            } label: {
-                RoweIcon("minus", size: 10.5, weight: .semibold)
+            } label: { epoch in
+                RoweKineticIcon("minus", size: 10.5, weight: .semibold, trigger: epoch, authoredOnly: true)
                     .foregroundStyle(value > range.lowerBound ? .primary : .tertiary)
                     .frame(width: 24, height: 24)
                     .contentShape(Circle())
             }
+            .disabled(value <= range.lowerBound)
+            .accessibilityLabel(Text("Decrease value"))
             .buttonStyle(RowePressScaleButtonStyle())
 
             Text(displayValue)
@@ -802,16 +819,18 @@ struct RoweGlassStepper: View {
                 .monospacedDigit()
                 .frame(minWidth: 44)
 
-            Button {
+            RoweIconActionButton {
                 guard value < range.upperBound else { return }
                 HapticsManager.shared.tap()
                 value += 1
-            } label: {
-                RoweIcon("plus", size: 10.5, weight: .semibold)
+            } label: { epoch in
+                RoweKineticIcon("plus", size: 10.5, weight: .semibold, trigger: epoch, authoredOnly: true)
                     .foregroundStyle(value < range.upperBound ? .primary : .tertiary)
                     .frame(width: 24, height: 24)
                     .contentShape(Circle())
             }
+            .disabled(value >= range.upperBound)
+            .accessibilityLabel(Text("Increase value"))
             .buttonStyle(RowePressScaleButtonStyle())
         }
         .padding(.horizontal, 4)
@@ -862,6 +881,7 @@ struct TaskImageChip: View {
                     RoweIcon("xmark", size: 8.5, weight: .bold)
                         .foregroundStyle(.secondary)
                 }
+                .accessibilityLabel(Text("Remove image \(index)"))
                 .buttonStyle(.plain)
             }
         }

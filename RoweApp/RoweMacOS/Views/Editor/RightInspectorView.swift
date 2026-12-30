@@ -125,10 +125,10 @@ struct RightInspectorView: View {
     }
 
     private func insertTile(_ label: String, icon: String, action: @escaping () -> Void) -> some View {
-        Button {
+        RoweIconActionButton {
             HapticsManager.shared.tap()
             action()
-        } label: {
+        } label: { epoch in
             VStack(spacing: 5) {
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
                     .fill(Color.primary.opacity(0.075))
@@ -138,7 +138,7 @@ struct RightInspectorView: View {
                             .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75)
                     )
                     .overlay(
-                        RoweIcon(icon, size: 16, weight: .medium)
+                        RoweKineticIcon(icon, size: 16, weight: .medium, trigger: epoch, authoredOnly: true)
                             .foregroundStyle(.primary)
                     )
                 Text(label)
@@ -203,19 +203,19 @@ struct RightInspectorView: View {
 
         // List styles
         HStack(spacing: 4) {
-            iconSegment("checkmark.square", active: activeBlock?.listStyle == .todo) {
+            iconSegment("checkmark.square", "Checklist", active: activeBlock?.listStyle == .todo) {
                 updateActive {
                     $0.listStyle = ($0.listStyle == .todo) ? .none : .todo
                     if $0.listStyle == .todo && $0.task == nil { $0.task = TaskMetadata() }
                 }
             }
-            iconSegment("arrowtriangle.right.fill", active: activeBlock?.listStyle == .toggle) {
+            iconSegment("arrowtriangle.right.fill", "Toggle list", active: activeBlock?.listStyle == .toggle) {
                 updateActive { $0.listStyle = ($0.listStyle == .toggle) ? .none : .toggle }
             }
-            iconSegment("list.bullet", active: activeBlock?.listStyle == .bullet) {
+            iconSegment("list.bullet", "Bulleted list", active: activeBlock?.listStyle == .bullet) {
                 updateActive { $0.listStyle = ($0.listStyle == .bullet) ? .none : .bullet }
             }
-            iconSegment("list.number", active: activeBlock?.listStyle == .numbered) {
+            iconSegment("list.number", "Numbered list", active: activeBlock?.listStyle == .numbered) {
                 updateActive { $0.listStyle = ($0.listStyle == .numbered) ? .none : .numbered }
             }
         }
@@ -225,17 +225,17 @@ struct RightInspectorView: View {
         // Indent & alignment
         HStack(spacing: 6) {
             HStack(spacing: 2) {
-                iconSegment("decrease.indent", active: false) { updateActive { $0.indentLevel = max(0, $0.indentLevel - 1) } }
-                iconSegment("increase.indent", active: false) { updateActive { $0.indentLevel = min(8, $0.indentLevel + 1) } }
+                iconSegment("decrease.indent", "Decrease indent", active: false) { updateActive { $0.indentLevel = max(0, $0.indentLevel - 1) } }
+                iconSegment("increase.indent", "Increase indent", active: false) { updateActive { $0.indentLevel = min(8, $0.indentLevel + 1) } }
             }
             .padding(3)
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
 
             HStack(spacing: 2) {
-                iconSegment("text.alignleft", active: activeBlock?.alignment == .leading) { updateActive { $0.alignment = .leading } }
-                iconSegment("text.aligncenter", active: activeBlock?.alignment == .center) { updateActive { $0.alignment = .center } }
-                iconSegment("text.alignright", active: activeBlock?.alignment == .trailing) { updateActive { $0.alignment = .trailing } }
-                iconSegment("text.justify", active: activeBlock?.alignment == .justified) { updateActive { $0.alignment = .justified } }
+                iconSegment("text.alignleft", "Align left", active: activeBlock?.alignment == .leading) { updateActive { $0.alignment = .leading } }
+                iconSegment("text.aligncenter", "Align center", active: activeBlock?.alignment == .center) { updateActive { $0.alignment = .center } }
+                iconSegment("text.alignright", "Align right", active: activeBlock?.alignment == .trailing) { updateActive { $0.alignment = .trailing } }
+                iconSegment("text.justify", "Justify text", active: activeBlock?.alignment == .justified) { updateActive { $0.alignment = .justified } }
             }
             .padding(3)
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
@@ -596,9 +596,9 @@ struct RightInspectorView: View {
     }
 
     private func formatIconPill(_ title: String, icon: String, active: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        RoweIconActionButton(action: action) { epoch in
             HStack(spacing: 6) {
-                RoweIcon(icon, size: 12)
+                RoweKineticIcon(icon, size: 12, trigger: epoch, authoredOnly: true)
                 Text(title).font(.system(size: 12.5, weight: active ? .semibold : .regular))
             }
             .frame(maxWidth: .infinity)
@@ -619,13 +619,14 @@ struct RightInspectorView: View {
         .buttonStyle(.plain)
     }
 
-    private func iconSegment(_ icon: String, active: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            RoweIcon(icon, size: 12)
+    private func iconSegment(_ icon: String, _ actionLabel: String, active: Bool, action: @escaping () -> Void) -> some View {
+        RoweIconActionButton(action: action) { epoch in
+            RoweKineticIcon(icon, size: 12, trigger: epoch, authoredOnly: true)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 5)
                 .background(RoundedRectangle(cornerRadius: 6).fill(active ? Color.primary.opacity(0.14) : Color.clear))
         }
+        .accessibilityLabel(Text(actionLabel))
         .buttonStyle(.plain)
     }
 
@@ -639,12 +640,12 @@ struct RightInspectorView: View {
     }
 
     private func infoActionButton(_ title: String, icon: String, isDestructive: Bool = false, action: @escaping () -> Void) -> some View {
-        Button {
+        RoweIconActionButton {
             HapticsManager.shared.tap()
             action()
-        } label: {
+        } label: { epoch in
             HStack(spacing: 8) {
-                RoweIcon(icon, size: 12)
+                RoweKineticIcon(icon, size: 12, trigger: epoch, authoredOnly: true)
                 Text(title).font(.system(size: 12.5, weight: .medium))
                 Spacer()
             }
@@ -657,12 +658,12 @@ struct RightInspectorView: View {
     }
 
     private func shortcutActionRow(_ title: String, icon: String, shortcut: String, action: @escaping () -> Void) -> some View {
-        Button {
+        RoweIconActionButton {
             HapticsManager.shared.tap()
             action()
-        } label: {
+        } label: { epoch in
             HStack(spacing: 8) {
-                RoweIcon(icon, size: 12).foregroundStyle(.secondary).frame(width: 18)
+                RoweKineticIcon(icon, size: 12, trigger: epoch, authoredOnly: true).foregroundStyle(.secondary).frame(width: 18)
                 Text(title).font(.system(size: 12.5))
                 Spacer()
                 if !shortcut.isEmpty {

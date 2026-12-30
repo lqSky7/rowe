@@ -1,6 +1,49 @@
 import SwiftUI
 import RoweCore
 
+
+/// Text-adjacent glyphs retain Dynamic Type. A RoweIcon remains decorative: the parent control
+/// supplies its meaning, not a file name or a second VoiceOver announcement.
+struct RoweInlineGlyph: View {
+    let systemName: String
+    let weight: Font.Weight
+    @ScaledMetric private var pointSize: CGFloat
+
+    init(_ systemName: String, size: CGFloat = 16, relativeTo style: Font.TextStyle = .body,
+         weight: Font.Weight = .regular) {
+        self.systemName = systemName
+        self.weight = weight
+        _pointSize = ScaledMetric(wrappedValue: size, relativeTo: style)
+    }
+
+    var body: some View {
+        RoweIcon(systemName, size: pointSize, weight: weight)
+            .accessibilityHidden(true)
+    }
+}
+
+/// Preserve Label<Text, Image> so native menus can extract the image without hosting a
+/// custom view. The synchronous renderer provides an offline, correctly templated rest frame.
+struct RoweFunctionalLabel: View {
+    let title: Text
+    let symbol: String
+    @Environment(\.roweIconPack) private var iconPack
+    @ScaledMetric private var pointSize: CGFloat
+
+    init(_ title: Text, symbol: String, size: CGFloat = 16, relativeTo style: Font.TextStyle = .body) {
+        self.title = title
+        self.symbol = symbol
+        _pointSize = ScaledMetric(wrappedValue: size, relativeTo: style)
+    }
+
+    var body: Label<Text, Image> {
+        Label { title } icon: {
+            RoweIconRenderer.swiftUIImage(systemName: symbol, size: pointSize, pack: iconPack)
+                ?? Image(systemName: symbol)
+        }
+    }
+}
+
 // MARK: - 1. Liquid Ink-Droplet Accent Picker
 
 /// Glossy 3D ink-droplet accent color picker with gliding selection halo,
@@ -97,8 +140,7 @@ public struct RoweInkDropletAccentPicker: View {
                     )
                     .overlay {
                         if isSelected {
-                            Image(systemName: "checkmark")
-                                .font(.system(size: size * 0.38, weight: .bold))
+                            RoweIcon("checkmark", size: size * 0.38, weight: .bold)
                                 .foregroundStyle(checkInk)
                                 .transition(.scale(scale: 0.4).combined(with: .opacity))
                         }
@@ -394,8 +436,7 @@ public struct RoweAnimatedThemePicker: View {
                     endPoint: .bottomTrailing
                 )
                 miniDevicePreview(isDark: false)
-                Image(systemName: "sun.max.fill")
-                    .font(.system(size: 12, weight: .semibold))
+                RoweIcon("sun.max.fill", size: 12, weight: .semibold)
                     .foregroundStyle(Color(roweMicroHex: "#D97706"))
                     .rotationEffect(.degrees(isSelected && !reduceMotion ? 30 : 0))
                     .scaleEffect(isSelected ? 1.12 : 0.94)
@@ -411,8 +452,7 @@ public struct RoweAnimatedThemePicker: View {
                     endPoint: .bottomTrailing
                 )
                 miniDevicePreview(isDark: true)
-                Image(systemName: "moon.stars.fill")
-                    .font(.system(size: 11.5, weight: .semibold))
+                RoweIcon("moon.stars.fill", size: 11.5, weight: .semibold)
                     .foregroundStyle(Color(roweMicroHex: "#E2E8F0"))
                     .offset(y: isSelected ? -1 : 1)
                     .scaleEffect(isSelected ? 1.12 : 0.94)

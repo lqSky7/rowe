@@ -2,6 +2,7 @@
 import AppKit
 import ObjectiveC
 import QuartzCore
+import RoweCore
 import SwiftUI
 
 // MARK: - 1. Private macOS 26 Core Animation Liquid Glass Runtime Bridge
@@ -1066,6 +1067,23 @@ enum RoweLensSegmentDescriptor: Equatable {
     case symbol(String, accessibilityLabel: String?)
 }
 
+/// Drag-over changes the lens highlight but isn't an icon activation. Only
+/// committed input (including a repeat click) changes this per-segment epoch.
+struct RoweMacLensIconInput: Equatable, Sendable {
+    var epoch: Int = 0
+    var selected: Bool = false
+}
+
+private struct RoweMacLensIconInputKey: EnvironmentKey {
+    static let defaultValue = RoweMacLensIconInput()
+}
+extension EnvironmentValues {
+    var roweMacLensIconInput: RoweMacLensIconInput {
+        get { self[RoweMacLensIconInputKey.self] }
+        set { self[RoweMacLensIconInputKey.self] = newValue }
+    }
+}
+
 @MainActor
 final class RoweLiquidGlassSegmentedNSView: NSView {
     private let selectionInset: CGFloat = 3
@@ -1082,6 +1100,11 @@ final class RoweLiquidGlassSegmentedNSView: NSView {
     private var controlHeight: CGFloat = 32
     private var itemRenderBuilder: ((Int, Bool) -> AnyView)?
     private var reduceMotionFlag: Bool = false
+    private var renderedIconPack: IconPackChoice?
+    private var iconEpochs: [Int] = []
+    private var forwardedPhase: ScenePhase = .inactive
+    private var artworkSuspended = false
+    private var inputEnabled = true
     private var isDarkAppearance: Bool = false
     private var lastHoverHapticIndex: Int = -1
 
@@ -1140,13 +1163,23 @@ final class RoweLiquidGlassSegmentedNSView: NSView {
         selectedIndex: Int,
         height: CGFloat,
         reduceMotion: Bool,
+        iconPack: IconPackChoice,
         isDark: Bool,
+        scenePhase: ScenePhase,
+        artworkSuspended: Bool,
+        isEnabled: Bool,
         renderItem: @escaping (Int, Bool) -> AnyView
     ) {
         let countChanged = self.descriptors.count != descriptors.count
         let selectionChanged = self.selectedIndex != selectedIndex
         let descriptorsChanged = self.descriptors != descriptors
         let appearanceChanged = self.isDarkAppearance != isDark
+        let iconEnvironmentChanged = renderedIconPack != iconPack || reduceMotionFlag != reduceMotion
+        let lifecycleChanged = forwardedPhase != scenePhase || self.artworkSuspended != artworkSuspended || inputEnabled != isEnabled
+        renderedIconPack = iconPack
+        forwardedPhase = scenePhase
+        self.artworkSuspended = artworkSuspended
+        inputEnabled = isEnabled
 
         self.descriptors = descriptors
         self.controlHeight = height
@@ -1162,11 +1195,12 @@ final class RoweLiquidGlassSegmentedNSView: NSView {
         }
 
         if countChanged {
+            iconEpochs = Array(repeating: 0, count: descriptors.count)
             for host in itemHosts { host.removeFromSuperview() }
             itemHosts.removeAll()
             let container = lens.contentView ?? self
             for idx in 0..<descriptors.count {
-                let host = NSHostingView(rootView: wrappedItemView(renderItem(idx, idx == self.selectedIndex)))
+                let host = NSHostingView(rootView: wrappedItemView(renderItem(idx, idx == self.selectedIndex), index: idx))
                 host.safeAreaRegions = []
                 host.sizingOptions = []
                 host.wantsLayer = true
@@ -1175,7 +1209,12 @@ final class RoweLiquidGlassSegmentedNSView: NSView {
                 container.addSubview(host)
                 itemHosts.append(host)
             }
-        } else if descriptorsChanged || selectionChanged || appearanceChanged {
+        } else if descriptorsChanged || selectionChanged || appearanceChanged || iconEnvironmentChanged || lifecycleChanged {
+            // Mouse-up already sets selectedIndex before writing the binding. This
+            // branch therefore covers a different (external/keyboard) selection only.
+            if selectionChanged && !descriptorsChanged && !iconEnvironmentChanged && !lifecycleChanged {
+                recordIconCommit(at: self.selectedIndex)
+            }
             refreshItemViews(activeIndex: isLifted ? Int(selectionPosition.rounded()) : self.selectedIndex)
         }
 
@@ -1191,9 +1230,23 @@ final class RoweLiquidGlassSegmentedNSView: NSView {
         updateVisualLayout(animation: animate ? .spring(duration: 0.36) : .immediate)
     }
 
-    private func wrappedItemView(_ content: AnyView) -> AnyView {
+    func iconInput(at index: Int) -> RoweMacLensIconInput {
+        guard iconEpochs.indices.contains(index) else { return RoweMacLensIconInput() }
+        return RoweMacLensIconInput(epoch: iconEpochs[index], selected: index == selectedIndex)
+    }
+
+    private func recordIconCommit(at index: Int) {
+        // configure already resolved the system and app Reduce Motion settings.
+        guard iconEpochs.indices.contains(index), case .symbol = descriptors[index],
+              renderedIconPack == .iconSe, forwardedPhase == .active,
+              inputEnabled, !artworkSuspended, !reduceMotionFlag else { return }
+        iconEpochs[index] &+= 1
+    }
+
+    private func wrappedItemView(_ content: AnyView, index: Int) -> AnyView {
         AnyView(
             content
+                .environment(\.roweMacLensIconInput, iconInput(at: index))
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
                 .ignoresSafeArea()
         )
@@ -1202,7 +1255,7 @@ final class RoweLiquidGlassSegmentedNSView: NSView {
     private func refreshItemViews(activeIndex: Int) {
         guard let itemRenderBuilder else { return }
         for idx in 0..<itemHosts.count {
-            itemHosts[idx].rootView = wrappedItemView(itemRenderBuilder(idx, idx == activeIndex))
+            itemHosts[idx].rootView = wrappedItemView(itemRenderBuilder(idx, idx == activeIndex), index: idx)
         }
     }
 
@@ -1255,9 +1308,17 @@ final class RoweLiquidGlassSegmentedNSView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        guard let window else { return }
+        trackSelection(from: convert(event.locationInWindow, from: nil)) {
+            window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp])
+        }
+    }
+
+    // The system supplies the next native event. The regression test supplies the
+    // same event types synchronously, without bringing a test window to the front.
+    func trackSelection(from start: NSPoint, nextEvent: () -> NSEvent?) {
         let frames = slotFrames(for: bounds.size)
-        let start = convert(event.locationInWindow, from: nil)
-        guard let window, let pressedIndex = index(at: start.x, frames: frames) else { return }
+        guard inputEnabled, let pressedIndex = index(at: start.x, frames: frames) else { return }
 
         var position = CGFloat(pressedIndex)
         var moved = false
@@ -1271,19 +1332,21 @@ final class RoweLiquidGlassSegmentedNSView: NSView {
         let canAnimate = !reduceMotionFlag && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         updateVisualLayout(animation: canAnimate ? .spring(duration: 0.34) : .immediate)
 
-        while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+        while let next = nextEvent() {
+            guard inputEnabled else { break }
             if next.type == .leftMouseUp {
                 let targetIndex = min(max(0, Int(position.rounded())), max(0, frames.count - 1))
                 isLifted = false
                 selectedIndex = targetIndex
+                recordIconCommit(at: targetIndex)
                 selectionPosition = CGFloat(targetIndex)
                 refreshItemViews(activeIndex: targetIndex)
                 updateVisualLayout(animation: canAnimate ? .spring(duration: 0.38) : .immediate)
-                if !moved || targetIndex != selectedIndex {
+                if !moved {
                     NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
                 }
                 onSelectIndex?(targetIndex)
-                break
+                return
             }
 
             let point = convert(next.locationInWindow, from: nil)
@@ -1301,6 +1364,12 @@ final class RoweLiquidGlassSegmentedNSView: NSView {
                 updateVisualLayout(animation: .immediate)
             }
         }
+        // Event tracking was interrupted: restore the committed lens position,
+        // without selecting a tab, playing an icon or sending the action.
+        isLifted = false
+        selectionPosition = CGFloat(selectedIndex)
+        refreshItemViews(activeIndex: selectedIndex)
+        updateVisualLayout(animation: .immediate)
     }
 
     private func updateVisualLayout(animation: RoweLensAnimation) {
@@ -1362,6 +1431,12 @@ struct RoweLiquidGlassLensSegmentedBar<Item: Hashable>: NSViewRepresentable {
     let labelBuilder: (Item, Bool) -> AnyView
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.roweIconPack) private var iconPack
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.roweArtworkSuspended) private var artworkSuspended
+    @Environment(\.roweReduceAnimations) private var appReduceAnimations
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
 
     func makeNSView(context: Context) -> RoweLiquidGlassSegmentedNSView {
         let view = RoweLiquidGlassSegmentedNSView(frame: .zero)
@@ -1386,15 +1461,28 @@ struct RoweLiquidGlassLensSegmentedBar<Item: Hashable>: NSViewRepresentable {
         }
         let selectedIdx = currentItems.firstIndex(of: selection) ?? 0
         let descriptors = currentItems.map(descriptorForItem)
+        let quiet = reduceMotion || appReduceAnimations || systemReduceMotion
         nsView.configure(
             descriptors: descriptors,
             selectedIndex: selectedIdx,
             height: height,
-            reduceMotion: reduceMotion,
+            reduceMotion: quiet,
+            iconPack: iconPack,
             isDark: colorScheme == .dark,
+            scenePhase: scenePhase,
+            artworkSuspended: artworkSuspended,
+            isEnabled: isEnabled,
             renderItem: { idx, isSelected in
                 guard currentItems.indices.contains(idx) else { return AnyView(EmptyView()) }
-                return labelBuilder(currentItems[idx], isSelected)
+                // NSHostingView creates a separate SwiftUI root. Forward the app's
+                // settings on first render and whenever the user changes packs.
+                return AnyView(labelBuilder(currentItems[idx], isSelected)
+                    .environment(\.roweIconPack, iconPack)
+                    .environment(\.roweReduceAnimations, quiet)
+                    .environment(\.isEnabled, isEnabled)
+                    .environment(\.scenePhase, scenePhase)
+                    .environment(\.roweArtworkSuspended, artworkSuspended)
+                    .environment(\.colorScheme, colorScheme))
             }
         )
     }

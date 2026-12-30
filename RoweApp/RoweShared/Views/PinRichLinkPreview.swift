@@ -610,13 +610,14 @@ public struct PinRichLinkDetailCard: View {
 
                     Spacer(minLength: 8)
 
-                    Button(action: onRefresh) {
+                    RoweIconActionButton(action: onRefresh) { activation in
                         Group {
                             if isRefreshing {
                                 ProgressView()
                                     .controlSize(.small)
                             } else {
-                                RoweIcon("arrow.clockwise", size: 12.5, weight: .semibold)
+                                RoweKineticIcon("arrow.clockwise", size: 12.5, weight: .semibold,
+                                                trigger: activation, authoredOnly: true)
                             }
                         }
                         .foregroundStyle(.secondary)
@@ -629,10 +630,12 @@ public struct PinRichLinkDetailCard: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(isRefreshing)
+                    .accessibilityLabel("Refresh link preview")
                     .help("Refresh link preview")
 
-                    Button(action: onOpen) {
-                        RoweIcon("arrow.up.right", size: 12.5, weight: .bold)
+                    RoweIconActionButton(action: onOpen) { activation in
+                        RoweKineticIcon("arrow.up.right", size: 12.5, weight: .bold,
+                                        trigger: activation, authoredOnly: true)
                             .foregroundStyle(.primary)
                             .frame(width: 34, height: 32)
                             .background(Circle().fill(Color.primary.opacity(isDark ? 0.14 : 0.08)))
@@ -642,6 +645,7 @@ public struct PinRichLinkDetailCard: View {
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Open link in browser")
                     .help("Open link in browser")
                 }
                 .padding(.top, 2)

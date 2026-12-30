@@ -300,6 +300,7 @@ struct TaskEditorPopover: View {
                         .background(Circle().fill(Color.primary.opacity(0.08)))
                         .contentShape(Circle())
                 }
+                .accessibilityLabel(Text("Close"))
                 .buttonStyle(.plain)
                 .help("Close (Esc)")
                 .keyboardShortcut(.escape, modifiers: [])

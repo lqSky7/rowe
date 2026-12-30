@@ -110,6 +110,7 @@ struct IOSTaskEditorSheet: View {
                             .frame(width: 28, height: 28)
                             .background(Circle().fill(Color.primary.opacity(0.10)))
                     }
+                    .accessibilityLabel("Save and close task")
                     .buttonStyle(RowePressScaleStyle())
                 }
 
@@ -140,6 +141,7 @@ struct IOSTaskEditorSheet: View {
                         }
                         .frame(width: 22, height: 22)
                     }
+                    .accessibilityLabel(taskState == .pending ? "Mark task complete" : "Mark task pending")
                     .buttonStyle(.plain)
                     .padding(.top, 3)
 
@@ -202,6 +204,7 @@ struct IOSTaskEditorSheet: View {
                                         RoweIcon("xmark.circle.fill", size: 18)
                                             .foregroundStyle(.white, .black.opacity(0.65))
                                     }
+                                    .accessibilityLabel("Remove attachment")
                                     .offset(x: 4, y: -4)
                                 }
                             }
@@ -213,14 +216,14 @@ struct IOSTaskEditorSheet: View {
                 // Action pills row with Liquid Morphing Expandable Glass Menu for Schedule & Deadline
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 10) {
-                        Button {
+                        RoweIconActionButton {
                             IOSHaptics.shared.tap()
                             withAnimation(pickerSettle) {
                                 expandedPicker = (expandedPicker == .schedule) ? nil : .schedule
                             }
-                        } label: {
+                        } label: { activation in
                             HStack(spacing: 6) {
-                                RoweIcon(repeatRule != nil ? "repeat" : "calendar", size: 13)
+                                RoweKineticIcon(repeatRule != nil ? "repeat" : "calendar", size: 13, trigger: activation, authoredOnly: true)
                                 Text(scheduleDate.map(shortDateLabel) ?? "Schedule")
                                     .font(.system(size: 14, weight: .medium))
                             }
@@ -257,19 +260,20 @@ struct IOSTaskEditorSheet: View {
                         }
                         .roweIOSGlass(in: Circle(), interactive: false)
 
-                        Button {
+                        RoweIconActionButton {
                             IOSHaptics.shared.tap()
                             didManuallyTogglePin = true
                             withAnimation(IOSTheme.microSpring(reduceMotion: store.settings.reduceAnimations)) {
                                 isPinned.toggle()
                             }
                             persistChanges()
-                        } label: {
-                            RoweIcon(isPinned ? "pin.fill" : "pin", size: 14, weight: .semibold)
+                        } label: { activation in
+                            RoweKineticIcon(isPinned ? "pin.fill" : "pin", size: 14, weight: .semibold, trigger: activation, authoredOnly: true)
                                 .foregroundStyle(isPinned ? pinAccent : .secondary)
                                 .frame(width: 36, height: 36)
                                 .background(Circle().fill(isPinned ? pinAccent.opacity(colorScheme == .dark ? 0.22 : 0.14) : Color.clear))
                         }
+                        .accessibilityLabel(isPinned ? "Unpin task" : "Pin task")
                         .roweIOSGlass(in: Circle(), interactive: false)
                         .buttonStyle(RowePressScaleStyle())
 
@@ -298,7 +302,7 @@ struct IOSTaskEditorSheet: View {
                         store.deleteBlock(in: item.documentId, blockId: item.block.id)
                         onClose()
                     } label: {
-                        Label("Delete Task", systemImage: "trash")
+                        IOSPackLabel(title: Text("Delete Task"), symbol: "trash")
                             .font(.system(size: 14, weight: .medium))
                             .foregroundStyle(.red)
                     }
@@ -420,6 +424,7 @@ struct IOSTaskEditorSheet: View {
                         RoweIcon("xmark.circle.fill", size: 15)
                             .foregroundStyle(.secondary)
                     }
+                    .accessibilityLabel("Remove reminder")
                     .buttonStyle(.plain)
                 } else {
                     Text("Remind Me…")
@@ -436,6 +441,7 @@ struct IOSTaskEditorSheet: View {
                             .foregroundStyle(.secondary)
                             .padding(6)
                     }
+                    .accessibilityLabel("Add reminder")
                     .buttonStyle(.plain)
                 }
             }
@@ -456,7 +462,7 @@ struct IOSTaskEditorSheet: View {
                         repeatRule = nil
                         persistChanges()
                     } label: {
-                        Label("None", systemImage: repeatRule == nil ? "checkmark" : "")
+                        IOSPackLabel(title: Text("None"), symbol: repeatRule == nil ? "checkmark" : "")
                     }
                     ForEach(RepeatFrequency.allCases, id: \.self) { freq in
                         Button {
@@ -471,7 +477,7 @@ struct IOSTaskEditorSheet: View {
                             if scheduleDate == nil { scheduleDate = start }
                             persistChanges()
                         } label: {
-                            Label(freq.rawValue, systemImage: repeatRule?.frequency == freq ? "checkmark" : "")
+                            IOSPackLabel(title: Text(freq.rawValue), symbol: repeatRule?.frequency == freq ? "checkmark" : "")
                         }
                     }
                 } label: {

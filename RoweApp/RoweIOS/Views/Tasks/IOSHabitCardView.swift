@@ -150,14 +150,14 @@ struct IOSHabitCardView: View {
         }
         .padding(.horizontal, 16)
         .contextMenu {
-            Button("Edit Habit", systemImage: "pencil") {
+            Button(roweTitle: Text("Edit Habit"), symbol: "pencil") {
                 onEdit()
             }
-            Button(isCompleted ? "Mark as Incomplete" : "Mark as Completed", systemImage: "checkmark.circle") {
+            Button(roweTitle: Text(isCompleted ? "Mark as Incomplete" : "Mark as Completed"), symbol: "checkmark.circle") {
                 triggerTapComplete()
             }
             Divider()
-            Button("Delete Habit", systemImage: "trash", role: .destructive) {
+            Button(roweTitle: Text("Delete Habit"), symbol: "trash", role: .destructive) {
                 IOSHaptics.shared.errorBuzz()
                 onDelete()
             }
@@ -274,7 +274,7 @@ struct IOSHabitCardView: View {
                     }
                     onEdit()
                 } label: {
-                    Label("Edit", systemImage: "pencil")
+                    IOSPackLabel(title: Text("Edit"), symbol: "pencil")
                         .font(.system(size: 13.5, weight: .medium))
                         .foregroundStyle(.primary)
                         .padding(.horizontal, 12)
@@ -297,6 +297,7 @@ struct IOSHabitCardView: View {
                         .frame(width: 34, height: 34)
                         .contentShape(Rectangle())
                 }
+                .accessibilityLabel("Delete habit")
                 .buttonStyle(.plain)
             }
         }
@@ -478,6 +479,7 @@ struct IOSHabitEditorSheet: View {
                                             RoweIcon("minus.circle", size: 14)
                                                 .foregroundStyle(.secondary)
                                         }
+                                        .accessibilityLabel("Remove day from cycle")
                                         .buttonStyle(.plain)
                                     }
                                 }
@@ -491,7 +493,7 @@ struct IOSHabitEditorSheet: View {
                             IOSHaptics.shared.tap()
                             cycleEntries.append("")
                         } label: {
-                            Label("Add Day \(cycleEntries.count + 1)", systemImage: "plus.circle")
+                            IOSPackLabel(title: Text("Add Day \(cycleEntries.count + 1)"), symbol: "plus.circle")
                         }
                     }
                 }

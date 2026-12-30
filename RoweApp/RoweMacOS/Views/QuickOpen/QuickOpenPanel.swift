@@ -86,7 +86,7 @@ struct QuickOpenPanel: View {
 
             // Context & search depth status strip
             HStack(spacing: 8) {
-                Label("Context: \(contextDisplayName)", systemImage: "scope")
+                RoweMacIconLabel(Text("Context: \(contextDisplayName)"), icon: "scope", size: 11)
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.secondary)
 

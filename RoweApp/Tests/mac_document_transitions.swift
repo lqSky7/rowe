@@ -256,9 +256,39 @@ struct DocumentTransitionBenchmark {
         var idle: [Double] = []
         for _ in 0..<3 { idle.append(await measure {}) }
         budget("Idle long editor", idle, 60)
+        let sourceTab = store.activeTabId
+        func backRoute() -> WorkspaceDestination? {
+            guard store.activeTabId == sourceTab else { return nil }
+            return store.tabs.first { $0.id == sourceTab }?.destination
+        }
+        let began = ProcessInfo.processInfo.systemUptime
+        func reportBack(_ phase: String) {
+            let mounted = findEditor(host)
+            let center = NSPoint(x: host.bounds.midX, y: host.bounds.midY)
+            let hit = host.superview.flatMap { host.hitTest($0.convert(center, from: host)) }
+            let ownsHit = hit.map { $0 === editor || $0.isDescendant(of: editor) } ?? false
+            let millis = Int((ProcessInfo.processInfo.systemUptime - began) * 1_000)
+            let info = "[PERF] Long editor Back \(phase), \(millis) ms; sameTab=\(store.activeTabId == sourceTab) route=\(String(describing: backRoute())) editorMounted=\(mounted != nil) originalMounted=\(mounted === editor) originalInWindow=\(editor.window === window) originalHidden=\(editor.isHiddenOrHasHiddenAncestor) originalVisibleRect=\(editor.visibleRect) centerHit=\(hit.map { String(describing: type(of: $0)) } ?? "nil") centerInOriginal=\(ownsHit)"
+            FileHandle.standardError.write(Data((info + "\n").utf8))
+            fflush(nil) // Retain previous measurements if the precondition traps in a pipe.
+        }
+        precondition(backRoute() == .document(id), "Long-editor fixture lost its active document before Back")
         store.goBack()
-        await pump(0.5)
-        precondition(store.currentDestination == .allDocs && findEditor(host) == nil)
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.5
+        guard backRoute() == .allDocs else {
+            reportBack("wrong synchronous route")
+            preconditionFailure("Back did not synchronously restore the original tab to All Docs")
+        }
+        await pump(max(0, deadline - ProcessInfo.processInfo.systemUptime))
+        guard backRoute() == .allDocs, findEditor(host) == nil else {
+            reportBack("FAILED original 500 ms gate")
+            // Postmortem only: even if native teardown finishes later, the run must fail.
+            let stop = ProcessInfo.processInfo.systemUptime + 1.0
+            while ProcessInfo.processInfo.systemUptime < stop,
+                  backRoute() != .allDocs || findEditor(host) != nil { await pump(0.01) }
+            reportBack("postmortem")
+            preconditionFailure("All Docs route or native editor teardown missed the original 500 ms gate")
+        }
     }
 
     static func scrollBudget(_ name: String, _ scroll: NSScrollView) async {

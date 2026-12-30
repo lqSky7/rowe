@@ -265,7 +265,7 @@ public struct RoweOnboardingView: View {
                     Button {
                         searchAttempts += 1
                     } label: {
-                        Label(searchAttempts == 0 ? "Replay gesture" : "Try again", systemImage: "arrow.clockwise")
+                        RoweFunctionalLabel(Text(searchAttempts == 0 ? "Replay gesture" : "Try again"), symbol: "arrow.clockwise")
                             .frame(minWidth: 144, minHeight: 44)
                             .contentShape(Rectangle())
                     }
@@ -367,7 +367,7 @@ public struct RoweOnboardingView: View {
             VStack(spacing: 0) {
                 HStack(spacing: 4) {
                     Button { goToStep(step - 1) } label: {
-                        Label("Back", systemImage: "chevron.left")
+                        RoweFunctionalLabel(Text("Back"), symbol: "chevron.left")
                             .frame(minWidth: 72, minHeight: 44)
                             .contentShape(Rectangle())
                     }
@@ -1087,7 +1087,7 @@ struct SyncServerChoice: View {
             GlassPillButton(label, systemImage: "server.rack") { editing = true }
             #else
             Button { editing = true } label: {
-                Label(label, systemImage: "server.rack")
+                RoweFunctionalLabel(Text(label), symbol: "server.rack")
                     .font(.subheadline.weight(.medium)).lineLimit(1)
                     .frame(minHeight: 44).contentShape(Rectangle())
             }
@@ -1121,7 +1121,7 @@ private struct SyncServerEditor: View {
 
     private var fields: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Label("Sync server", systemImage: "server.rack").font(.title2.bold())
+            RoweFunctionalLabel(Text("Sync server"), symbol: "server.rack").font(.title2.bold())
             Text("Enter the HTTPS address of your Rowe deployment. Use the same address on each device.")
                 .font(.subheadline).foregroundStyle(.secondary)
             Link("Deployment guide", destination: URL(string: "https://github.com/lqSky7/rowe/tree/main/RoweServer#self-hosting")!)

@@ -156,61 +156,39 @@ public enum SearchMaxDepth: Int, Codable, CaseIterable, Comparable, Sendable {
 }
 
 public enum IconPackChoice: String, Codable, CaseIterable, Hashable, Sendable, Identifiable {
+    case iconSe = "iconse"
     case sfSymbols = "sf_symbols"
-    case mingcuteLine = "mingcute_line"
-    case mingcuteDuotone = "mingcute_duotone"
     case mingcuteFill = "mingcute_fill"
-    case pastel = "pastel"
 
     public init(from decoder: Decoder) throws {
         let raw = try decoder.singleValueContainer().decode(String.self)
-        if let direct = IconPackChoice(rawValue: raw) {
-            self = direct
-            return
-        }
+        if let supported = Self(rawValue: raw) { self = supported; return }
+        // Read old preferences and sync snapshots without rewriting any other setting.
         switch raw {
-        case "rune_outline", "rune_pixelated": self = .mingcuteLine
-        case "rune_duotone": self = .mingcuteDuotone
+        case "mingcute_line", "mingcute_duotone", "pastel",
+             "rune_outline", "rune_pixelated", "rune_duotone": self = .iconSe
         case "rune_fill": self = .mingcuteFill
         default: self = .sfSymbols
         }
     }
 
     public var id: String { rawValue }
-
     public var label: String {
         switch self {
+        case .iconSe: return "iconSe"
         case .sfSymbols: return "SF Symbols"
-        case .mingcuteLine: return "MingCute Line"
-        case .mingcuteDuotone: return "MingCute Duotone"
         case .mingcuteFill: return "MingCute Fill"
-        case .pastel: return "Pastel"
         }
     }
-
     public var subtitle: String {
         switch self {
+        case .iconSe: return "Animated icons from iconSe"
         case .sfSymbols: return "Apple native"
-        case .mingcuteLine: return "Soft rounded outline"
-        case .mingcuteDuotone: return "Two-tone layered"
         case .mingcuteFill: return "Soft solid fill"
-        case .pastel: return "Flat pastel color"
         }
     }
-
-    public var isColored: Bool {
-        self == .pastel
-    }
-
-    public var runeStyleKey: String? {
-        switch self {
-        case .sfSymbols: return nil
-        case .mingcuteLine: return "mingcute_line"
-        case .mingcuteDuotone: return "mingcute_duotone"
-        case .mingcuteFill: return "mingcute_fill"
-        case .pastel: return "pastel"
-        }
-    }
+    /// Only the retained filled pack uses the legacy SVG-path catalog.
+    public var runeStyleKey: String? { self == .mingcuteFill ? "mingcute_fill" : nil }
 }
 
 public struct AppSettings: Codable, Hashable, Sendable {
@@ -266,7 +244,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
     public init(
         appearanceMode: AppearanceMode = .system,
         accentColor: AccentColorChoice = .graphite,
-        iconPack: IconPackChoice = .sfSymbols,
+        iconPack: IconPackChoice = .iconSe,
         macOSUIScale: Double = 1.0,
         enableSound: Bool = false,
         enableHaptics: Bool = true,
@@ -357,7 +335,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         appearanceMode = try c.decodeIfPresent(AppearanceMode.self, forKey: .appearanceMode) ?? .system
         accentColor = try c.decodeIfPresent(AccentColorChoice.self, forKey: .accentColor) ?? .graphite
-        iconPack = try c.decodeIfPresent(IconPackChoice.self, forKey: .iconPack) ?? .sfSymbols
+        iconPack = try c.decodeIfPresent(IconPackChoice.self, forKey: .iconPack) ?? .iconSe
         macOSUIScale = try c.decodeIfPresent(Double.self, forKey: .macOSUIScale) ?? 1.0
         enableSound = try c.decodeIfPresent(Bool.self, forKey: .enableSound) ?? false
         enableHaptics = try c.decodeIfPresent(Bool.self, forKey: .enableHaptics) ?? true

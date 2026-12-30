@@ -75,10 +75,10 @@ struct PinLockSheet: View {
                     .frame(width: 58, height: 58)
                     .scaleEffect(isUnlockedSuccess && !macMotionReduced ? 1.08 : 1.0)
 
-                Image(systemName: isUnlockedSuccess ? "lock.open.fill" : "lock.fill")
-                    .font(.system(size: 24, weight: .semibold))
+                RoweMacLockIndicator(name: isUnlockedSuccess ? "lock.open.fill" : "lock.fill",
+                                     size: 24, reduceMotion: macMotionReduced)
                     .foregroundStyle(showErrorFlash ? .red : (isUnlockedSuccess ? .green : .primary))
-                    .contentTransition(.symbolEffect(.replace))
+                    .accessibilityHidden(true)
             }
             .animation(macMotionReduced ? nil : .spring(response: 0.34, dampingFraction: 0.72), value: isUnlockedSuccess)
             .animation(.easeOut(duration: 0.18), value: showErrorFlash)
@@ -162,6 +162,7 @@ struct PinLockSheet: View {
                             .frame(width: 56, height: 42)
                             .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
+                    .accessibilityLabel(Text("Delete last digit"))
                     .buttonStyle(RowePressScaleButtonStyle())
                     .disabled(enteredPin.isEmpty || isProcessing)
                 }

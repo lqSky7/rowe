@@ -751,7 +751,7 @@ struct CalendarTasksView: View {
                 }
                 RoweMascotReactionBus.shared.reactTaskPinned(isPinned: nextPinned)
             } label: {
-                Label(isEffectivelyPinned ? "Unpin Task" : "Pin Task", systemImage: isEffectivelyPinned ? "pin.slash" : "pin")
+                RoweMacIconLabel(Text(isEffectivelyPinned ? "Unpin Task" : "Pin Task"), icon: isEffectivelyPinned ? "pin.slash" : "pin")
             }
 
             Button {
@@ -760,14 +760,14 @@ struct CalendarTasksView: View {
                     store.activeTaskEditor = .edit(item)
                 }
             } label: {
-                Label("Edit Task…", systemImage: "pencil")
+                RoweMacIconLabel(Text("Edit Task…"), icon: "pencil")
             }
 
             if let urlStr = item.block.task?.externalURL, let url = URL(string: urlStr) {
                 Button {
                     NSWorkspace.shared.open(url)
                 } label: {
-                    Label("Open in Teams", systemImage: "arrow.up.right.square")
+                    RoweMacIconLabel(Text("Open in Teams"), icon: "arrow.up.right.square")
                 }
             }
 
@@ -780,7 +780,7 @@ struct CalendarTasksView: View {
                 }
                 RoweMascotReactionBus.shared.reactTaskDeleted()
             } label: {
-                Label("Delete Task", systemImage: "trash")
+                RoweMacIconLabel(Text("Delete Task"), icon: "trash")
             }
         }
         .overlay(alignment: .top) {

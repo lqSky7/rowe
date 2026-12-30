@@ -342,19 +342,19 @@ struct AllTasksView: View {
                                                         store.setTaskPinned(docId: item.documentId, blockId: item.block.id, isPinned: !isEffectivelyPinned)
                                                     }
                                                 } label: {
-                                                    Label(isEffectivelyPinned ? "Unpin Task" : "Pin Task", systemImage: isEffectivelyPinned ? "pin.slash" : "pin")
+                                                    RoweMacIconLabel(Text(isEffectivelyPinned ? "Unpin Task" : "Pin Task"), icon: isEffectivelyPinned ? "pin.slash" : "pin")
                                                 }
                                                 Button {
                                                     HapticsManager.shared.tap()
                                                     store.activeTaskEditor = .edit(item)
                                                 } label: {
-                                                    Label("Edit Task…", systemImage: "pencil")
+                                                    RoweMacIconLabel(Text("Edit Task…"), icon: "pencil")
                                                 }
                                                 if let urlStr = item.block.task?.externalURL, let url = URL(string: urlStr) {
                                                     Button {
                                                         NSWorkspace.shared.open(url)
                                                     } label: {
-                                                        Label("Open in Teams", systemImage: "arrow.up.right.square")
+                                                        RoweMacIconLabel(Text("Open in Teams"), icon: "arrow.up.right.square")
                                                     }
                                                 }
                                                 Divider()
@@ -362,7 +362,7 @@ struct AllTasksView: View {
                                                     HapticsManager.shared.taskCrossOutBuzz()
                                                     store.deleteBlock(in: item.documentId, blockId: item.block.id)
                                                 } label: {
-                                                    Label("Delete Task", systemImage: "trash")
+                                                    RoweMacIconLabel(Text("Delete Task"), icon: "trash")
                                                 }
                                             }
                                         }

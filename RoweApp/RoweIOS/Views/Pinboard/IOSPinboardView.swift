@@ -301,11 +301,11 @@ struct IOSPinboardView: View {
 
                 if !isSelectingPins {
                     Menu {
-                        Button("New Pin", systemImage: "pin") {
+                        Button(roweTitle: Text("New Pin"), symbol: "pin") {
                             onOpenComposer()
                         }
                         if !pins.isEmpty {
-                            Button("Select Pins", systemImage: "checkmark.circle") {
+                            Button(roweTitle: Text("Select Pins"), symbol: "checkmark.circle") {
                                 IOSHaptics.shared.tap()
                                 withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
                                     isSelectingPins = true
@@ -313,13 +313,13 @@ struct IOSPinboardView: View {
                             }
                         }
                         Divider()
-                        Button("Export Markdown", systemImage: "doc.plaintext") {
+                        Button(roweTitle: Text("Export Markdown"), symbol: "doc.plaintext") {
                             Task {
                                 let md = await store.exportPinboardMarkdown()
                                 exportShareText = md
                             }
                         }
-                        Button("Export HTML Gallery", systemImage: "globe") {
+                        Button(roweTitle: Text("Export HTML Gallery"), symbol: "globe") {
                             Task {
                                 let html = await store.exportPinboardHTML()
                                 exportShareText = html
@@ -411,6 +411,7 @@ struct IOSPinboardView: View {
                             .frame(width: 30, height: 30)
                             .background(Circle().fill(Color.primary.opacity(0.08)))
                     }
+                    .accessibilityLabel("Close tag entry")
                     .buttonStyle(.plain)
 
                     RoweIcon("number", size: 13, weight: .semibold)
@@ -459,6 +460,7 @@ struct IOSPinboardView: View {
                             .frame(width: 38, height: 36)
                             .contentShape(Circle())
                     }
+                    .accessibilityLabel(showBatchTagField ? "Close tag entry" : "Add tag to selected pins")
                     .disabled(!hasSelection)
 
                     Button {
@@ -473,6 +475,7 @@ struct IOSPinboardView: View {
                             .frame(width: 38, height: 36)
                             .contentShape(Circle())
                     }
+                    .accessibilityLabel("Create document from selected pins")
                     .disabled(!hasSelection)
 
                     Button {
@@ -484,6 +487,7 @@ struct IOSPinboardView: View {
                             .frame(width: 38, height: 36)
                             .contentShape(Circle())
                     }
+                    .accessibilityLabel("Copy selected pins")
                     .disabled(!hasSelection)
 
                     Button(role: .destructive) {
@@ -498,6 +502,7 @@ struct IOSPinboardView: View {
                             .frame(width: 38, height: 36)
                             .contentShape(Circle())
                     }
+                    .accessibilityLabel("Delete selected pins")
                     .disabled(!hasSelection)
                 }
                 .foregroundStyle(.primary)
@@ -617,7 +622,7 @@ struct IOSPinboardView: View {
                                                 isTagLiftPresented = false
                                             }
                                         } label: {
-                                            Label("All Tags", systemImage: "xmark.circle")
+                                            IOSPackLabel(title: Text("All Tags"), symbol: "xmark.circle")
                                                 .font(.system(size: 12.5, weight: .semibold))
                                                 .foregroundStyle(.secondary)
                                                 .padding(.horizontal, 10)
@@ -1005,7 +1010,7 @@ struct IOSPinMasonryCard: View, Equatable {
         }
         .modifier(ConditionalPinContextMenuModifier(enabled: !isSelecting) {
             if let first = pin.attachments.first {
-                Button("Copy Image", systemImage: "photo.on.rectangle") {
+                Button(roweTitle: Text("Copy Image"), symbol: "photo.on.rectangle") {
                     if let data = Data(base64Encoded: first.imageBase64), let img = UIImage(data: data) {
                         UIPasteboard.general.image = img
                     }
@@ -1013,25 +1018,25 @@ struct IOSPinMasonryCard: View, Equatable {
             }
             if let urlStr = pin.link?.urlString, let url = URL(string: urlStr) {
                 Link(destination: url) {
-                    Label("Open Link", systemImage: "safari")
+                    IOSPackLabel(title: Text("Open Link"), symbol: "safari")
                 }
-                Button("Refresh Preview", systemImage: "arrow.clockwise") {
+                Button(roweTitle: Text("Refresh Preview"), symbol: "arrow.clockwise") {
                     onRefreshPreview()
                 }
             }
-            Button("Convert to Document", systemImage: "doc.text") {
+            Button(roweTitle: Text("Convert to Document"), symbol: "doc.text") {
                 onConvertToDoc()
             }
             if !pin.text.isEmpty {
-                Button("Copy Text", systemImage: "doc.on.doc") {
+                Button(roweTitle: Text("Copy Text"), symbol: "doc.on.doc") {
                     UIPasteboard.general.string = pin.text
                 }
             }
-            Button("Select Multiple", systemImage: "checkmark.circle") {
+            Button(roweTitle: Text("Select Multiple"), symbol: "checkmark.circle") {
                 onSelectMultiple()
             }
             Divider()
-            Button("Delete Pin", systemImage: "trash", role: .destructive) {
+            Button(roweTitle: Text("Delete Pin"), symbol: "trash", role: .destructive) {
                 onDelete()
             }
         })
@@ -1219,6 +1224,7 @@ private struct IOSPinDetailSheet: View {
                                 .frame(width: 36, height: 36)
                                 .contentShape(Circle())
                         }
+                        .accessibilityLabel("Close pin")
                         .buttonStyle(RowePressScaleStyle())
                         .roweIOSGlass(in: Circle(), interactive: true)
                     }
@@ -1286,10 +1292,10 @@ private struct IOSPinDetailSheet: View {
                     )
                     .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
                     .contextMenu {
-                        Button("Copy Image", systemImage: "photo.on.rectangle") {
+                        Button(roweTitle: Text("Copy Image"), symbol: "photo.on.rectangle") {
                             copyImageAttachment(att)
                         }
-                        Button("Copy Image Text", systemImage: "text.viewfinder") {
+                        Button(roweTitle: Text("Copy Image Text"), symbol: "text.viewfinder") {
                             if let pin = livePin {
                                 runOnDemandOCRAndCopy(pin: pin)
                             }
@@ -1349,6 +1355,7 @@ private struct IOSPinDetailSheet: View {
                             RoweIcon("xmark", size: 8.5, weight: .bold)
                                 .foregroundStyle(.secondary)
                         }
+                        .accessibilityLabel("Remove tag \(tag)")
                     }
                     .foregroundStyle(.primary.opacity(0.9))
                     .padding(.horizontal, 11)
@@ -1385,6 +1392,7 @@ private struct IOSPinDetailSheet: View {
                             RoweIcon(newTagDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "xmark" : "checkmark", size: 10, weight: .bold)
                                 .foregroundStyle(.primary)
                         }
+                        .accessibilityLabel(newTagDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Cancel tag" : "Add tag")
                     }
                     .padding(.horizontal, 11)
                     .padding(.vertical, 6)

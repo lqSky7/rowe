@@ -508,7 +508,7 @@ struct AllDocsView: View {
                     store.restoreDocuments(docIds: Set(docs.map(\.id)))
                     clearSelection()
                 } label: {
-                    Label("Restore All", systemImage: "arrow.uturn.backward")
+                    RoweMacIconLabel(Text("Restore All"), icon: "arrow.uturn.backward", size: 12)
                         .font(.system(size: 12, weight: .medium))
                         .padding(.horizontal, 11)
                         .padding(.vertical, 6)
@@ -519,7 +519,7 @@ struct AllDocsView: View {
                 Button {
                     showEmptyTrashAlert = true
                 } label: {
-                    Label("Empty Trash", systemImage: "trash")
+                    RoweMacIconLabel(Text("Empty Trash"), icon: "trash", size: 12)
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.red)
                         .padding(.horizontal, 11)
@@ -544,6 +544,7 @@ struct AllDocsView: View {
                             RoweIcon("xmark.circle.fill", size: 12)
                                 .foregroundStyle(.secondary)
                         }
+                        .accessibilityLabel(Text("Clear document filter"))
                         .buttonStyle(.plain)
                     }
                 }
@@ -668,6 +669,7 @@ struct AllDocsView: View {
                     .frame(width: 20, height: 20)
                     .contentShape(Rectangle())
             }
+            .accessibilityLabel(Text(isSelected ? "Deselect document" : "Select document"))
             .buttonStyle(.plain)
             .opacity(showCheckbox ? 1.0 : 0.0)
 
@@ -886,6 +888,7 @@ struct AllDocsView: View {
                             }
                             .shadow(color: .black.opacity(0.16), radius: 3, y: 1)
                         }
+                        .accessibilityLabel(Text(isSelected ? "Deselect Document" : "Select Document"))
                         .buttonStyle(.plain)
                         .help(isSelected ? "Deselect Document" : "Select Document")
                     }
@@ -1071,8 +1074,16 @@ struct AllDocsView: View {
         let isBatch = targetIds.count > 1
 
         if store.offlineLockStatus(for: doc.id) != nil {
-            Button("Open", systemImage: "doc") { store.navigate(to: .document(doc.id)) }
-            Button(store.unlockedDocumentIds.contains(doc.id) ? "Re-lock" : "Unlock", systemImage: "lock") { store.requestToggleLock(for: doc.id) }
+            Button {
+                store.navigate(to: .document(doc.id))
+            } label: {
+                RoweMacIconLabel(Text("Open"), icon: "doc")
+            }
+            Button {
+                store.requestToggleLock(for: doc.id)
+            } label: {
+                RoweMacIconLabel(Text(store.unlockedDocumentIds.contains(doc.id) ? "Re-lock" : "Unlock"), icon: "lock")
+            }
             RoweOfflineLockMenuItem(store: store, id: doc.id)
         } else if isTrashMode {
             Button(isBatch ? "Restore \(targetIds.count) Documents" : "Restore Document") {
@@ -1252,6 +1263,7 @@ struct AllDocsView: View {
                                     .frame(width: 28, height: 28)
                                     .contentShape(Circle())
                             }
+                            .accessibilityLabel(Text("Move Earlier"))
                             .buttonStyle(.plain)
                             .disabled(idx == 0)
                             .help("Move Earlier (⌥⌘←)")
@@ -1266,6 +1278,7 @@ struct AllDocsView: View {
                                     .frame(width: 28, height: 28)
                                     .contentShape(Circle())
                             }
+                            .accessibilityLabel(Text("Move Later"))
                             .buttonStyle(.plain)
                             .disabled(idx >= docs.count - 1)
                             .help("Move Later (⌥⌘→)")
@@ -1289,7 +1302,7 @@ struct AllDocsView: View {
                         minWidth: 185,
                         helpText: "Move to Folder"
                     ) {
-                        Label("Move", systemImage: "folder")
+                        RoweMacIconLabel(Text("Move"), icon: "folder", size: 12.5)
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(.primary)
                             .padding(.horizontal, 10)
@@ -1332,6 +1345,7 @@ struct AllDocsView: View {
                     .background(Circle().fill(Color.primary.opacity(0.08)))
                     .contentShape(Circle())
             }
+            .accessibilityLabel(Text("Done"))
             .buttonStyle(.plain)
             .help("Done (Esc)")
         }

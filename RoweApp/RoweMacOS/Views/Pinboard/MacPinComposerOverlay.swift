@@ -288,6 +288,7 @@ struct MacPinComposerPopover: View {
                         .background(Circle().fill(Color.primary.opacity(0.08)))
                         .contentShape(Circle())
                 }
+                .accessibilityLabel(Text("Close"))
                 .buttonStyle(.plain)
                 .help("Close (Esc)")
                 .keyboardShortcut(.escape, modifiers: [])
@@ -340,6 +341,7 @@ struct MacPinComposerPopover: View {
                                         .frame(width: 18, height: 18)
                                         .background(Circle().fill(Color.black.opacity(0.72)))
                                 }
+                                .accessibilityLabel(Text("Remove attachment"))
                                 .buttonStyle(.plain)
                                 .padding(4)
                             }

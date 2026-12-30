@@ -44,7 +44,6 @@ struct SettingsView: View {
     @State private var copiedVersionToast = false
     @Namespace private var settingsNavNS
     @State private var hoveredCategory: SettingsCategory? = nil
-    @State private var navHoverTriggers: [SettingsCategory: Int] = [:]
 
     var body: some View {
         HStack(spacing: 0) {
@@ -166,22 +165,21 @@ struct SettingsView: View {
     private func settingsNavRow(_ cat: SettingsCategory) -> some View {
         let selected = selectedCategory == cat
         let isHovered = hoveredCategory == cat
-        return Button {
+        return RoweMacInteractionButton(selection: selected, previews: .allPacks, hoverChanged: { inside in
+            withAnimation(RoweMotion.pillGlide(reduceMotion: macMotionReduced)) {
+                hoveredCategory = inside ? cat : (hoveredCategory == cat ? nil : hoveredCategory)
+            }
+        }) {
             HapticsManager.shared.tap()
             withAnimation(RoweMotion.pillGlide(reduceMotion: macMotionReduced)) {
                 store.selectedSettingsSectionId = cat.rawValue
             }
             RoweMascotReactionBus.shared.reactSettingCategorySelected(cat.rawValue)
-        } label: {
+        } label: { glyph in
             HStack(spacing: 9) {
-                RoweKineticIcon(
-                    cat.icon,
-                    size: 13,
-                    trigger: navHoverTriggers[cat, default: 0],
-                    reduceMotion: macMotionReduced
-                )
-                .foregroundStyle(selected ? .primary : .secondary)
-                .frame(width: 18)
+                glyph(cat.icon, size: 13)
+                    .foregroundStyle(selected ? .primary : .secondary)
+                    .frame(width: 18)
                 Text(cat.rawValue)
                     .font(.system(size: 13, weight: selected ? .medium : .regular))
                 if cat == .focusPatterns {
@@ -215,14 +213,6 @@ struct SettingsView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { hovering in
-            withAnimation(RoweMotion.pillGlide(reduceMotion: macMotionReduced)) {
-                hoveredCategory = hovering ? cat : (hoveredCategory == cat ? nil : hoveredCategory)
-            }
-            if hovering {
-                navHoverTriggers[cat, default: 0] += 1
-            }
-        }
     }
 
     // MARK: - Space Settings (with Local Avatar Picker)
@@ -430,7 +420,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Icon Pack")
                 .font(.system(size: 13, weight: .semibold))
-            Text("Choose between SF Symbols, MingCute (Line, Duotone, Fill), and flat Pastel icons. Syncs across Mac & iOS.")
+            Text("Choose iconSe, MingCute Fill, or SF Symbols. Your choice syncs across Mac and iOS.")
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
             RoweIconPackPickerView(
@@ -958,7 +948,7 @@ struct SettingsView: View {
                 RoweMascotReactionBus.shared.reactSettingAction("Syncing now")
                 store.triggerSyncNow()
             } label: {
-                Label("Sync Now", systemImage: "arrow.triangle.2.circlepath")
+                RoweMacIconLabel(Text("Sync Now"), icon: "arrow.triangle.2.circlepath")
                     .font(.system(size: 13, weight: .medium))
             }
             .buttonStyle(.plain)

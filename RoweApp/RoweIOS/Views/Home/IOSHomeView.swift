@@ -165,11 +165,11 @@ struct IOSHomeView: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    Button("Achievements", systemImage: "rosette") {
+                    Button(roweTitle: Text("Achievements"), symbol: "rosette") {
                         onOpenAchievements()
                     }
                     Divider()
-                    Button("New Document", systemImage: "doc.badge.plus") {
+                    Button(roweTitle: Text("New Document"), symbol: "doc.badge.plus") {
                         let folderId: String? = {
                             if case .folder(let fid) = crazyScope, isCrazyHome { return fid }
                             return nil
@@ -177,22 +177,22 @@ struct IOSHomeView: View {
                         let d = store.createDocument(folderId: folderId, openImmediately: false)
                         onOpenDoc(d.id)
                     }
-                    Button("New Folder…", systemImage: "folder.badge.plus") {
+                    Button(roweTitle: Text("New Folder…"), symbol: "folder.badge.plus") {
                         newFolderName = ""
                         isCreatingFolder = true
                     }
                     if isCrazyHome {
-                        Button("Search", systemImage: "magnifyingglass") {
+                        Button(roweTitle: Text("Search"), symbol: "magnifyingglass") {
                             IOSHaptics.shared.tap()
                             IOSExpandableSearchCoordinator.shared.expand(store: store, reduceMotion: store.settings.reduceAnimations)
                         }
                         if crazyScope == .allDocs && allActive.contains(where: \.isStarred) {
                             Toggle(isOn: $showStarredOnly) {
-                                Label("Starred Only", systemImage: showStarredOnly ? "star.fill" : "star")
+                                IOSPackLabel(title: Text("Starred Only"), symbol: showStarredOnly ? "star.fill" : "star")
                             }
                         }
                         Divider()
-                        Button(crazyZoomLevel == .overview ? "Back to Documents" : "Home Sections", systemImage: "square.stack.3d.up") {
+                        Button(roweTitle: Text(crazyZoomLevel == .overview ? "Back to Documents" : "Home Sections"), symbol: "square.stack.3d.up") {
                             IOSHaptics.shared.tap()
                             withAnimation(.spring(response: 0.40, dampingFraction: 0.84)) {
                                 pinchToOverviewProgress = 0
@@ -211,15 +211,15 @@ struct IOSHomeView: View {
                             }
                         }
                     )) {
-                        Label("Crazy Home View", systemImage: "sparkles.rectangle.stack")
+                        IOSPackLabel(title: Text("Crazy Home View"), symbol: "sparkles.rectangle.stack")
                     }
                     if store.hasVaultPin && !store.unlockedDocumentIds.isEmpty {
-                        Button("Lock All Open Notes", systemImage: "lock.fill") {
+                        Button(roweTitle: Text("Lock All Open Notes"), symbol: "lock.fill") {
                             store.relockAllDocuments()
                         }
                     }
                     Divider()
-                    Button(store.isSignedIn ? "Sync Now" : "Sign In to Sync", systemImage: "arrow.triangle.2.circlepath") {
+                    Button(roweTitle: Text(store.isSignedIn ? "Sync Now" : "Sign In to Sync"), symbol: "arrow.triangle.2.circlepath") {
                         if store.isSignedIn {
                             store.triggerManualSync()
                         } else {
@@ -654,7 +654,7 @@ struct IOSHomeView: View {
                                 newFolderName = ""
                                 isCreatingFolder = true
                             } label: {
-                                Label("New Folder", systemImage: "plus")
+                                IOSPackLabel(title: Text("New Folder"), symbol: "plus")
                                     .font(.system(size: 12.5, weight: .semibold))
                                     .foregroundStyle(accentColor)
                             }
@@ -740,59 +740,59 @@ struct IOSHomeView: View {
     @ViewBuilder
     private func documentContextMenu(_ doc: RoweDocument) -> some View {
         if store.offlineLockStatus(for: doc.id) != nil {
-            Button("Open", systemImage: "doc") { onOpenDoc(doc.id) }
-            Button(store.unlockedDocumentIds.contains(doc.id) ? "Re-lock" : "Unlock", systemImage: "lock") { store.requestToggleLock(for: doc.id) }
+            Button(roweTitle: Text("Open"), symbol: "doc") { onOpenDoc(doc.id) }
+            Button(roweTitle: Text(store.unlockedDocumentIds.contains(doc.id) ? "Re-lock" : "Unlock"), symbol: "lock") { store.requestToggleLock(for: doc.id) }
             RoweOfflineLockMenuItem(store: store, id: doc.id)
         } else {
         Section {
-            Button("Open", systemImage: "arrow.right.circle.fill") {
+            Button(roweTitle: Text("Open"), symbol: "arrow.right.circle.fill") {
                 IOSHaptics.shared.tap()
                 onOpenDoc(doc.id)
             }
-            Button("Rename…", systemImage: "pencil") {
+            Button(roweTitle: Text("Rename…"), symbol: "pencil") {
                 renameDocDraft = doc.title
                 renamingDocId = doc.id
             }
-            Button(doc.isStarred ? "Unstar" : "Star", systemImage: doc.isStarred ? "star.slash" : "star") {
+            Button(roweTitle: Text(doc.isStarred ? "Unstar" : "Star"), symbol: doc.isStarred ? "star.slash" : "star") {
                 IOSHaptics.shared.toggle()
                 withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
                     store.toggleStarDocument(docId: doc.id)
                 }
             }
             RoweOfflineLockMenuItem(store: store, id: doc.id)
-            Button(doc.isLocked ? "Unlock / Re-lock" : "Lock with PIN", systemImage: doc.isLocked ? "lock.open" : "lock") {
+            Button(roweTitle: Text(doc.isLocked ? "Unlock / Re-lock" : "Lock with PIN"), symbol: doc.isLocked ? "lock.open" : "lock") {
                 IOSHaptics.shared.tap()
                 store.requestToggleLock(for: doc.id)
             }
         }
         Section {
-            Menu("Move to Folder", systemImage: "folder") {
-                Button("All Docs (None)", systemImage: doc.folderId == nil ? "checkmark" : "tray") {
+            Menu(roweTitle: Text("Move to Folder"), symbol: "folder") {
+                Button(roweTitle: Text("All Docs (None)"), symbol: doc.folderId == nil ? "checkmark" : "tray") {
                     withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
                         store.moveDocument(docId: doc.id, toFolderId: nil)
                     }
                 }
                 ForEach(store.sortedFolders) { folder in
-                    Button(folder.name, systemImage: doc.folderId == folder.id ? "checkmark" : folder.iconName) {
+                    Button(roweTitle: Text(folder.name), symbol: doc.folderId == folder.id ? "checkmark" : folder.iconName) {
                         withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
                             store.moveDocument(docId: doc.id, toFolderId: folder.id)
                         }
                     }
                 }
             }
-            Button("Duplicate", systemImage: "plus.square.on.square") {
+            Button(roweTitle: Text("Duplicate"), symbol: "plus.square.on.square") {
                 IOSHaptics.shared.tap()
                 withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
                     store.duplicateDocument(docId: doc.id)
                 }
             }
-            Button("Copy Title", systemImage: "doc.on.doc") {
+            Button(roweTitle: Text("Copy Title"), symbol: "doc.on.doc") {
                 IOSHaptics.shared.tap()
                 UIPasteboard.general.string = doc.displayTitle
             }
         }
         Section {
-            Button("Move to Trash", systemImage: "trash", role: .destructive) {
+            Button(roweTitle: Text("Move to Trash"), symbol: "trash", role: .destructive) {
                 IOSHaptics.shared.destructive()
                 withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
                     store.moveDocumentToTrash(docId: doc.id)
@@ -822,28 +822,28 @@ struct IOSHomeView: View {
             dropTargetFolderId = targeted ? folder.id : (dropTargetFolderId == folder.id ? nil : dropTargetFolderId)
         }
         .contextMenu {
-            Button("New Document in Folder", systemImage: "doc.badge.plus") {
+            Button(roweTitle: Text("New Document in Folder"), symbol: "doc.badge.plus") {
                 let doc = store.createDocument(folderId: folder.id, openImmediately: false)
                 onOpenDoc(doc.id)
             }
-            Button("Rename Folder…", systemImage: "pencil") {
+            Button(roweTitle: Text("Rename Folder…"), symbol: "pencil") {
                 renameFolderDraft = folder.name
                 renamingFolderId = folder.id
             }
             if orderedFolders.count > 1 {
                 if idx > 0 {
-                    Button("Move Up", systemImage: "arrow.up") {
+                    Button(roweTitle: Text("Move Up"), symbol: "arrow.up") {
                         store.reorderFolder(sourceId: folder.id, targetId: orderedFolders[idx - 1].id)
                     }
                 }
                 if idx + 1 < orderedFolders.count {
-                    Button("Move Down", systemImage: "arrow.down") {
+                    Button(roweTitle: Text("Move Down"), symbol: "arrow.down") {
                         store.reorderFolder(sourceId: folder.id, targetId: orderedFolders[idx + 1].id)
                     }
                 }
             }
             Divider()
-            Button("Delete Folder", systemImage: "trash", role: .destructive) {
+            Button(roweTitle: Text("Delete Folder"), symbol: "trash", role: .destructive) {
                 folderPendingDelete = folder
             }
         }

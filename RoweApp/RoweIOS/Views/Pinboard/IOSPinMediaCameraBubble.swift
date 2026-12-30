@@ -414,7 +414,7 @@ struct IOSPinMediaCameraBubble: View {
             }
         }
         .overlay(alignment: .topLeading) {
-            floatingIconButton(systemImage: "chevron.left") {
+            floatingIconButton(.back) {
                 IOSHaptics.shared.tap()
                 pickedItems = []
                 onDone()
@@ -424,7 +424,7 @@ struct IOSPinMediaCameraBubble: View {
         .overlay(alignment: .topTrailing) {
             HStack(spacing: 8) {
                 if hasClipboardImage {
-                    floatingIconButton(systemImage: "doc.on.clipboard") {
+                    floatingIconButton(.pasteImage) {
                         if let img = UIPasteboard.general.image,
                            let att = PinImageEncoder.makeAttachment(from: img) {
                             attachments.append(att)
@@ -435,7 +435,7 @@ struct IOSPinMediaCameraBubble: View {
                 }
 
                 if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                    floatingIconButton(systemImage: "camera.fill") {
+                    floatingIconButton(.camera) {
                         IOSHaptics.shared.tap()
                         Task { @MainActor in
                             let granted = await permissions.requestCameraIfNeeded()
@@ -521,13 +521,14 @@ struct IOSPinMediaCameraBubble: View {
     }
 
     @ViewBuilder
-    private func floatingIconButton(systemImage: String, action: @escaping () -> Void) -> some View {
+    private func floatingIconButton(_ item: IOSMediaIconAction, action: @escaping () -> Void) -> some View {
         let btn = Button(action: action) {
-            RoweIcon(systemImage, size: 13.5, weight: .semibold)
+            RoweIcon(item.symbol, size: 13.5, weight: .semibold)
                 .foregroundStyle(.primary)
-                .frame(width: 34, height: 34)
+                .frame(width: 44, height: 44)
                 .contentShape(Circle())
         }
+        .accessibilityLabel(Text(item.title))
         if #available(iOS 26.0, *) {
             btn.buttonStyle(.glass)
         } else {

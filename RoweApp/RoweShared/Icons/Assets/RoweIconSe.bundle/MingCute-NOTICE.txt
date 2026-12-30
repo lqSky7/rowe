@@ -1,0 +1,5 @@
+MingCute Fill artwork
+Project: MingCute Icons, https://github.com/mingcute-design/mingcute-icons
+License: Apache License, Version 2.0; see MingCute-LICENSE.txt.
+Source: Rowe's existing MingCute v1.2.10 catalog. This integration retains its 197 filled paths and fill rules without modification. It does not redistribute the retired line, duotone or pastel designs. The MingCute artwork is a separate pack, not authored by iconSe.
+Official upstream LICENSE Git blob: d645695673349e3947e8e5ae42332d0ac3164cd7

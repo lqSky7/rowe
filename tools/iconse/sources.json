@@ -1,0 +1,3975 @@
+{
+  "upstream": "lqSky7/iconSe",
+  "galleryCommit": "fd524a73b504240978382ebd218ea727467dd03c",
+  "mainCommit": "a4ed29200b2475d72eaded2e5bde13d5c01b26ad",
+  "distTree": "d4c8cf166d42f9279af00892a5e696dd8cd0fae7",
+  "blobIDs": {
+    "iconse.js": "83875dbce23edc043dcebc610eb42163135bbcdf",
+    "catalog.json": "3e86851e04fae2f3d053cf0a0d29bddbb92fa6ee",
+    "THIRD-PARTY.txt": "643df3e261c9f2b2b4cc2b9aa6581da0c3d9191f"
+  },
+  "sourceNames": [
+    "add",
+    "alarm",
+    "alert-circle",
+    "app-dashed",
+    "apple-calendar",
+    "apps-iphone",
+    "archive",
+    "arrow-circle-down",
+    "arrow-counterclockwise",
+    "arrow-down",
+    "arrow-left",
+    "arrow-left-to-line",
+    "arrow-right",
+    "arrow-right-circle",
+    "arrow-right-to-line",
+    "arrow-triangle-2-circlepath-camera",
+    "arrow-up",
+    "arrow-up-arrow-down",
+    "arrow-up-left-and-arrow-down-right",
+    "arrow-up-right",
+    "arrow-up-to-line",
+    "arrowtriangle-down",
+    "arrowtriangle-right",
+    "at",
+    "bar-chart",
+    "bell-badge",
+    "bolt",
+    "bolt-horizontal",
+    "book",
+    "book-closed",
+    "bookmark",
+    "books",
+    "brain-head-profile",
+    "bubble-left-and-bubble-right",
+    "bug-report",
+    "building-columns",
+    "calendar-check",
+    "calendar-plus",
+    "camera",
+    "camera-aperture",
+    "character-cursor-ibeam",
+    "check",
+    "check-circle",
+    "checklist",
+    "checkmark-seal",
+    "checkmark-square",
+    "chevron-down",
+    "chevron-left",
+    "chevron-right",
+    "chevron-right-square",
+    "chevron-up",
+    "chevron-up-chevron-down",
+    "circle",
+    "circle-slash",
+    "clipboard-paste",
+    "clock",
+    "close",
+    "cloud",
+    "cloud-sync",
+    "code",
+    "copy",
+    "crown",
+    "curlybraces",
+    "decrease-indent",
+    "delete",
+    "delete-left",
+    "diamond",
+    "doc-badge-plus",
+    "doc-plaintext",
+    "doc-richtext",
+    "doc-text-magnifyingglass",
+    "document",
+    "ellipsis-circle",
+    "email",
+    "external-link",
+    "eyedropper",
+    "film",
+    "flag",
+    "flag-checkered",
+    "flame",
+    "folder",
+    "folder-badge-plus",
+    "function",
+    "gauge-medium",
+    "globe",
+    "grid",
+    "hammer",
+    "heart",
+    "history",
+    "home",
+    "hourglass-badge-plus",
+    "hourglass-empty",
+    "icloud-slash",
+    "inbox",
+    "increase-indent",
+    "info",
+    "internaldrive",
+    "key",
+    "key-command",
+    "keyboard-chevron-compact-down",
+    "label",
+    "leaf",
+    "lightbulb",
+    "line-3-horizontal",
+    "line-3-horizontal-decrease-circle",
+    "line-diagonal",
+    "link",
+    "link-circle",
+    "list",
+    "list-bullet-indent",
+    "list-number",
+    "lock",
+    "lock-badge-plus",
+    "lock-open",
+    "lock-shield",
+    "lock-slash",
+    "log-out",
+    "mappin-and-ellipse",
+    "medal",
+    "memorychip",
+    "mic",
+    "mic-slash",
+    "minus",
+    "minus-circle",
+    "minus-rectangle",
+    "monitor",
+    "moon-stars",
+    "more",
+    "multiple-pages",
+    "music-note",
+    "network",
+    "nosign",
+    "note-text",
+    "notification",
+    "notification-off",
+    "number",
+    "paintbrush",
+    "paintbrush-pointed",
+    "paperclip",
+    "pause",
+    "pawprint",
+    "pencil-and-outline",
+    "pencil-tip",
+    "person-2-wave-2",
+    "person-badge-key",
+    "person-crop-circle",
+    "person-crop-circle-badge-exclamationmark",
+    "photo",
+    "photo-badge-plus",
+    "photo-on-rectangle",
+    "photo-on-rectangle-angled",
+    "pie-chart",
+    "pin",
+    "pin-slash",
+    "play",
+    "play-rectangle",
+    "play-rectangle-on-rectangle",
+    "play-square-stack",
+    "plus-circle",
+    "plus-square-on-square",
+    "record-circle",
+    "rectangle",
+    "rectangle-3-group",
+    "rectangle-inset-filled",
+    "rectangle-split-1x2",
+    "rectangle-split-3x1",
+    "redo",
+    "refresh",
+    "repeat",
+    "repeat-circle",
+    "rosette",
+    "safari",
+    "school",
+    "scope",
+    "scribble",
+    "search",
+    "server",
+    "settings",
+    "share",
+    "shield",
+    "shield-check",
+    "sidebar-left",
+    "sidebar-right",
+    "sliders",
+    "sparkles",
+    "sparkles-rectangle-stack",
+    "speaker-slash",
+    "speaker-wave-2",
+    "square",
+    "square-and-arrow-down",
+    "square-and-arrow-down-on-square",
+    "square-and-pencil",
+    "square-grid-3x3",
+    "square-stack",
+    "square-stack-3d-up",
+    "star",
+    "star-slash",
+    "stop",
+    "sun",
+    "sunrise",
+    "swift",
+    "tablecells",
+    "tablecells-badge-ellipsis",
+    "terminal",
+    "text-aligncenter",
+    "text-alignleft",
+    "text-alignright",
+    "text-book-closed",
+    "text-justify",
+    "text-magnifyingglass",
+    "text-quote",
+    "text-viewfinder",
+    "textformat",
+    "textformat-alt",
+    "textformat-size",
+    "textformat-size-larger",
+    "ticket",
+    "trash-circle",
+    "tray-full",
+    "trophy",
+    "undo",
+    "user",
+    "user-circle",
+    "user-plus",
+    "users",
+    "visibility",
+    "visibility-off",
+    "warning",
+    "waveform-and-magnifyingglass",
+    "waveform-path",
+    "waveform-path-ecg",
+    "wrench-and-screwdriver",
+    "x-squareroot",
+    "xcircle",
+    "xmark-square"
+  ],
+  "motion": [
+    "add",
+    "apple-calendar",
+    "arrow-circle-down",
+    "arrow-down",
+    "arrow-left",
+    "arrow-right",
+    "arrow-up",
+    "arrow-up-arrow-down",
+    "arrow-up-right",
+    "books",
+    "check",
+    "check-circle",
+    "checklist",
+    "checkmark-seal",
+    "checkmark-square",
+    "chevron-down",
+    "chevron-left",
+    "chevron-right",
+    "chevron-up",
+    "circle",
+    "close",
+    "cloud",
+    "cloud-sync",
+    "copy",
+    "delete",
+    "doc-badge-plus",
+    "doc-plaintext",
+    "doc-richtext",
+    "doc-text-magnifyingglass",
+    "ellipsis-circle",
+    "external-link",
+    "folder",
+    "folder-badge-plus",
+    "grid",
+    "history",
+    "home",
+    "info",
+    "key-command",
+    "line-3-horizontal",
+    "list",
+    "lock",
+    "lock-badge-plus",
+    "lock-open",
+    "lock-shield",
+    "lock-slash",
+    "log-out",
+    "more",
+    "multiple-pages",
+    "note-text",
+    "notification",
+    "number",
+    "paperclip",
+    "person-2-wave-2",
+    "person-badge-key",
+    "photo",
+    "photo-badge-plus",
+    "photo-on-rectangle",
+    "pie-chart",
+    "pin",
+    "pin-slash",
+    "plus-circle",
+    "rectangle-split-3x1",
+    "refresh",
+    "repeat",
+    "repeat-circle",
+    "rosette",
+    "school",
+    "search",
+    "server",
+    "settings",
+    "share",
+    "shield-check",
+    "sidebar-left",
+    "sliders",
+    "sparkles",
+    "square-and-pencil",
+    "square-stack",
+    "star",
+    "stop",
+    "sun",
+    "tablecells",
+    "terminal",
+    "text-alignleft",
+    "text-magnifyingglass",
+    "textformat",
+    "ticket",
+    "trash-circle",
+    "user",
+    "user-circle",
+    "user-plus",
+    "users",
+    "visibility",
+    "warning",
+    "waveform-and-magnifyingglass",
+    "waveform-path-ecg",
+    "xcircle"
+  ],
+  "aliases": {
+    "alarm": [
+      "alarm",
+      0
+    ],
+    "app.dashed": [
+      "app-dashed",
+      0
+    ],
+    "apps.iphone": [
+      "apps-iphone",
+      0
+    ],
+    "archivebox": [
+      "archive",
+      0
+    ],
+    "arrow.clockwise": [
+      "refresh",
+      0
+    ],
+    "arrow.counterclockwise": [
+      "arrow-counterclockwise",
+      0
+    ],
+    "arrow.down": [
+      "arrow-down",
+      0
+    ],
+    "arrow.down.circle": [
+      "arrow-circle-down",
+      0
+    ],
+    "arrow.down.to.line": [
+      "arrow-up-to-line",
+      180
+    ],
+    "arrow.left": [
+      "arrow-left",
+      0
+    ],
+    "arrow.left.to.line": [
+      "arrow-left-to-line",
+      0
+    ],
+    "arrow.right": [
+      "arrow-right",
+      0
+    ],
+    "arrow.right.circle": [
+      "arrow-right-circle",
+      0
+    ],
+    "arrow.right.to.line": [
+      "arrow-right-to-line",
+      0
+    ],
+    "arrow.triangle.2.circlepath": [
+      "cloud-sync",
+      0
+    ],
+    "arrow.triangle.2.circlepath.camera": [
+      "arrow-triangle-2-circlepath-camera",
+      0
+    ],
+    "arrow.up": [
+      "arrow-up",
+      0
+    ],
+    "arrow.up.arrow.down": [
+      "arrow-up-arrow-down",
+      0
+    ],
+    "arrow.up.left.and.arrow.down.right": [
+      "arrow-up-left-and-arrow-down-right",
+      0
+    ],
+    "arrow.up.right": [
+      "arrow-up-right",
+      0
+    ],
+    "arrow.up.right.square": [
+      "external-link",
+      0
+    ],
+    "arrow.up.to.line": [
+      "arrow-up-to-line",
+      0
+    ],
+    "arrow.uturn.backward": [
+      "undo",
+      0
+    ],
+    "arrow.uturn.forward": [
+      "redo",
+      0
+    ],
+    "arrowtriangle.down": [
+      "arrowtriangle-down",
+      0
+    ],
+    "arrowtriangle.right": [
+      "arrowtriangle-right",
+      0
+    ],
+    "at": [
+      "at",
+      0
+    ],
+    "bell": [
+      "notification",
+      0
+    ],
+    "bell.badge": [
+      "bell-badge",
+      0
+    ],
+    "bell.slash": [
+      "notification-off",
+      0
+    ],
+    "bolt": [
+      "bolt",
+      0
+    ],
+    "bolt.horizontal": [
+      "bolt-horizontal",
+      0
+    ],
+    "book": [
+      "book",
+      0
+    ],
+    "book.closed": [
+      "book-closed",
+      0
+    ],
+    "bookmark": [
+      "bookmark",
+      0
+    ],
+    "books.vertical": [
+      "books",
+      0
+    ],
+    "brain.head.profile": [
+      "brain-head-profile",
+      0
+    ],
+    "bubble.left.and.bubble.right": [
+      "bubble-left-and-bubble-right",
+      0
+    ],
+    "building.columns": [
+      "building-columns",
+      0
+    ],
+    "calendar": [
+      "apple-calendar",
+      0
+    ],
+    "calendar.badge.checkmark": [
+      "calendar-check",
+      0
+    ],
+    "calendar.badge.plus": [
+      "calendar-plus",
+      0
+    ],
+    "camera": [
+      "camera",
+      0
+    ],
+    "camera.aperture": [
+      "camera-aperture",
+      0
+    ],
+    "character.cursor.ibeam": [
+      "character-cursor-ibeam",
+      0
+    ],
+    "chart.bar": [
+      "bar-chart",
+      0
+    ],
+    "chart.pie": [
+      "pie-chart",
+      0
+    ],
+    "checklist": [
+      "checklist",
+      0
+    ],
+    "checkmark": [
+      "check",
+      0
+    ],
+    "checkmark.circle": [
+      "check-circle",
+      0
+    ],
+    "checkmark.seal": [
+      "checkmark-seal",
+      0
+    ],
+    "checkmark.shield": [
+      "shield-check",
+      0
+    ],
+    "checkmark.square": [
+      "checkmark-square",
+      0
+    ],
+    "chevron.down": [
+      "chevron-down",
+      0
+    ],
+    "chevron.left": [
+      "chevron-left",
+      0
+    ],
+    "chevron.left.forwardslash.chevron.right": [
+      "code",
+      0
+    ],
+    "chevron.right": [
+      "chevron-right",
+      0
+    ],
+    "chevron.right.square": [
+      "chevron-right-square",
+      0
+    ],
+    "chevron.up": [
+      "chevron-up",
+      0
+    ],
+    "chevron.up.chevron.down": [
+      "chevron-up-chevron-down",
+      0
+    ],
+    "circle": [
+      "circle",
+      0
+    ],
+    "circle.slash": [
+      "circle-slash",
+      0
+    ],
+    "clock": [
+      "clock",
+      0
+    ],
+    "clock.arrow.circlepath": [
+      "history",
+      0
+    ],
+    "cloud": [
+      "cloud",
+      0
+    ],
+    "command": [
+      "key-command",
+      0
+    ],
+    "cpu": [
+      "memorychip",
+      0
+    ],
+    "crown": [
+      "crown",
+      0
+    ],
+    "curlybraces": [
+      "curlybraces",
+      0
+    ],
+    "decrease.indent": [
+      "decrease-indent",
+      0
+    ],
+    "delete.left": [
+      "delete-left",
+      0
+    ],
+    "dial.medium": [
+      "gauge-medium",
+      0
+    ],
+    "diamond": [
+      "diamond",
+      0
+    ],
+    "doc": [
+      "document",
+      0
+    ],
+    "doc.badge.plus": [
+      "doc-badge-plus",
+      0
+    ],
+    "doc.on.clipboard": [
+      "clipboard-paste",
+      0
+    ],
+    "doc.on.doc": [
+      "copy",
+      0
+    ],
+    "doc.plaintext": [
+      "doc-plaintext",
+      0
+    ],
+    "doc.richtext": [
+      "doc-richtext",
+      0
+    ],
+    "doc.text": [
+      "note-text",
+      0
+    ],
+    "doc.text.magnifyingglass": [
+      "doc-text-magnifyingglass",
+      0
+    ],
+    "ellipsis": [
+      "more",
+      0
+    ],
+    "ellipsis.circle": [
+      "ellipsis-circle",
+      0
+    ],
+    "envelope": [
+      "email",
+      0
+    ],
+    "exclamationmark.circle": [
+      "alert-circle",
+      0
+    ],
+    "exclamationmark.triangle": [
+      "warning",
+      0
+    ],
+    "eye": [
+      "visibility",
+      0
+    ],
+    "eye.slash": [
+      "visibility-off",
+      0
+    ],
+    "eyedropper": [
+      "eyedropper",
+      0
+    ],
+    "film": [
+      "film",
+      0
+    ],
+    "flag": [
+      "flag",
+      0
+    ],
+    "flag.checkered": [
+      "flag-checkered",
+      0
+    ],
+    "flame": [
+      "flame",
+      0
+    ],
+    "folder": [
+      "folder",
+      0
+    ],
+    "folder.badge.plus": [
+      "folder-badge-plus",
+      0
+    ],
+    "function": [
+      "function",
+      0
+    ],
+    "gearshape": [
+      "settings",
+      0
+    ],
+    "globe": [
+      "globe",
+      0
+    ],
+    "graduationcap": [
+      "school",
+      0
+    ],
+    "hammer": [
+      "hammer",
+      0
+    ],
+    "heart": [
+      "heart",
+      0
+    ],
+    "hourglass": [
+      "hourglass-empty",
+      0
+    ],
+    "hourglass.badge.plus": [
+      "hourglass-badge-plus",
+      0
+    ],
+    "house": [
+      "home",
+      0
+    ],
+    "icloud.slash": [
+      "icloud-slash",
+      0
+    ],
+    "increase.indent": [
+      "increase-indent",
+      0
+    ],
+    "info.circle": [
+      "info",
+      0
+    ],
+    "internaldrive": [
+      "internaldrive",
+      0
+    ],
+    "key": [
+      "key",
+      0
+    ],
+    "keyboard.chevron.compact.down": [
+      "keyboard-chevron-compact-down",
+      0
+    ],
+    "ladybug": [
+      "bug-report",
+      0
+    ],
+    "leaf": [
+      "leaf",
+      0
+    ],
+    "lightbulb": [
+      "lightbulb",
+      0
+    ],
+    "line.3.horizontal": [
+      "line-3-horizontal",
+      0
+    ],
+    "line.3.horizontal.decrease": [
+      "line-3-horizontal-decrease-circle",
+      0
+    ],
+    "line.3.horizontal.decrease.circle": [
+      "line-3-horizontal-decrease-circle",
+      0
+    ],
+    "line.diagonal": [
+      "line-diagonal",
+      0
+    ],
+    "link": [
+      "link",
+      0
+    ],
+    "link.circle": [
+      "link-circle",
+      0
+    ],
+    "list.bullet": [
+      "list",
+      0
+    ],
+    "list.bullet.clipboard": [
+      "checklist",
+      0
+    ],
+    "list.bullet.indent": [
+      "list-bullet-indent",
+      0
+    ],
+    "list.number": [
+      "list-number",
+      0
+    ],
+    "lock": [
+      "lock",
+      0
+    ],
+    "lock.badge.plus": [
+      "lock-badge-plus",
+      0
+    ],
+    "lock.open": [
+      "lock-open",
+      0
+    ],
+    "lock.shield": [
+      "lock-shield",
+      0
+    ],
+    "lock.slash": [
+      "lock-slash",
+      0
+    ],
+    "magnifyingglass": [
+      "search",
+      0
+    ],
+    "mappin.and.ellipse": [
+      "mappin-and-ellipse",
+      0
+    ],
+    "medal": [
+      "medal",
+      0
+    ],
+    "mic": [
+      "mic",
+      0
+    ],
+    "mic.slash": [
+      "mic-slash",
+      0
+    ],
+    "minus": [
+      "minus",
+      0
+    ],
+    "minus.circle": [
+      "minus-circle",
+      0
+    ],
+    "minus.rectangle": [
+      "minus-rectangle",
+      0
+    ],
+    "moon": [
+      "moon-stars",
+      0
+    ],
+    "moon.stars": [
+      "moon-stars",
+      0
+    ],
+    "music.note": [
+      "music-note",
+      0
+    ],
+    "network": [
+      "network",
+      0
+    ],
+    "nosign": [
+      "nosign",
+      0
+    ],
+    "number": [
+      "number",
+      0
+    ],
+    "paintbrush": [
+      "paintbrush",
+      0
+    ],
+    "paintbrush.pointed": [
+      "paintbrush-pointed",
+      0
+    ],
+    "paperclip": [
+      "paperclip",
+      0
+    ],
+    "pause": [
+      "pause",
+      0
+    ],
+    "pawprint": [
+      "pawprint",
+      0
+    ],
+    "pencil": [
+      "pencil-tip",
+      0
+    ],
+    "pencil.and.outline": [
+      "pencil-and-outline",
+      0
+    ],
+    "pencil.tip": [
+      "pencil-tip",
+      0
+    ],
+    "person": [
+      "user",
+      0
+    ],
+    "person.2": [
+      "users",
+      0
+    ],
+    "person.2.wave.2": [
+      "person-2-wave-2",
+      0
+    ],
+    "person.badge.key": [
+      "person-badge-key",
+      0
+    ],
+    "person.badge.plus": [
+      "user-plus",
+      0
+    ],
+    "person.circle": [
+      "user-circle",
+      0
+    ],
+    "person.crop.circle": [
+      "person-crop-circle",
+      0
+    ],
+    "person.crop.circle.badge.exclamationmark": [
+      "person-crop-circle-badge-exclamationmark",
+      0
+    ],
+    "photo": [
+      "photo",
+      0
+    ],
+    "photo.badge.plus": [
+      "photo-badge-plus",
+      0
+    ],
+    "photo.on.rectangle": [
+      "photo-on-rectangle",
+      0
+    ],
+    "photo.on.rectangle.angled": [
+      "photo-on-rectangle-angled",
+      0
+    ],
+    "pin": [
+      "pin",
+      0
+    ],
+    "pin.slash": [
+      "pin-slash",
+      0
+    ],
+    "play": [
+      "play",
+      0
+    ],
+    "play.rectangle": [
+      "play-rectangle",
+      0
+    ],
+    "play.rectangle.on.rectangle": [
+      "play-rectangle-on-rectangle",
+      0
+    ],
+    "play.square.stack": [
+      "play-square-stack",
+      0
+    ],
+    "plus": [
+      "add",
+      0
+    ],
+    "plus.circle": [
+      "plus-circle",
+      0
+    ],
+    "plus.square.on.square": [
+      "plus-square-on-square",
+      0
+    ],
+    "record.circle": [
+      "record-circle",
+      0
+    ],
+    "rectangle": [
+      "rectangle",
+      0
+    ],
+    "rectangle.3.group": [
+      "rectangle-3-group",
+      0
+    ],
+    "rectangle.fill.on.rectangle": [
+      "multiple-pages",
+      0
+    ],
+    "rectangle.grid.1x2": [
+      "rectangle-split-1x2",
+      0
+    ],
+    "rectangle.inset.filled": [
+      "rectangle-inset-filled",
+      0
+    ],
+    "rectangle.on.rectangle": [
+      "multiple-pages",
+      0
+    ],
+    "rectangle.portrait.and.arrow.right": [
+      "log-out",
+      0
+    ],
+    "rectangle.portrait.on.rectangle.portrait": [
+      "multiple-pages",
+      0
+    ],
+    "rectangle.split.1x2": [
+      "rectangle-split-1x2",
+      0
+    ],
+    "rectangle.split.3x1": [
+      "rectangle-split-3x1",
+      0
+    ],
+    "rectangle.stack": [
+      "square-stack-3d-up",
+      0
+    ],
+    "repeat": [
+      "repeat",
+      0
+    ],
+    "repeat.circle": [
+      "repeat-circle",
+      0
+    ],
+    "rosette": [
+      "rosette",
+      0
+    ],
+    "safari": [
+      "safari",
+      0
+    ],
+    "scope": [
+      "scope",
+      0
+    ],
+    "scribble": [
+      "scribble",
+      0
+    ],
+    "server.rack": [
+      "server",
+      0
+    ],
+    "shield": [
+      "shield",
+      0
+    ],
+    "sidebar.left": [
+      "sidebar-left",
+      0
+    ],
+    "sidebar.right": [
+      "sidebar-right",
+      0
+    ],
+    "slider.horizontal.3": [
+      "sliders",
+      0
+    ],
+    "sparkles": [
+      "sparkles",
+      0
+    ],
+    "sparkles.rectangle.stack": [
+      "sparkles-rectangle-stack",
+      0
+    ],
+    "speaker.slash": [
+      "speaker-slash",
+      0
+    ],
+    "speaker.wave.2": [
+      "speaker-wave-2",
+      0
+    ],
+    "square": [
+      "square",
+      0
+    ],
+    "square.and.arrow.down": [
+      "square-and-arrow-down",
+      0
+    ],
+    "square.and.arrow.down.on.square": [
+      "square-and-arrow-down-on-square",
+      0
+    ],
+    "square.and.arrow.up": [
+      "share",
+      0
+    ],
+    "square.and.pencil": [
+      "square-and-pencil",
+      0
+    ],
+    "square.grid.2x2": [
+      "grid",
+      0
+    ],
+    "square.grid.3x3": [
+      "square-grid-3x3",
+      0
+    ],
+    "square.inset.filled": [
+      "rectangle-inset-filled",
+      0
+    ],
+    "square.stack": [
+      "square-stack",
+      0
+    ],
+    "square.stack.3d.up": [
+      "square-stack-3d-up",
+      0
+    ],
+    "star": [
+      "star",
+      0
+    ],
+    "star.slash": [
+      "star-slash",
+      0
+    ],
+    "stop": [
+      "stop",
+      0
+    ],
+    "sun.max": [
+      "sun",
+      0
+    ],
+    "sunrise": [
+      "sunrise",
+      0
+    ],
+    "swift": [
+      "swift",
+      0
+    ],
+    "tablecells": [
+      "tablecells",
+      0
+    ],
+    "tablecells.badge.ellipsis": [
+      "tablecells-badge-ellipsis",
+      0
+    ],
+    "tag": [
+      "label",
+      0
+    ],
+    "terminal": [
+      "terminal",
+      0
+    ],
+    "text.aligncenter": [
+      "text-aligncenter",
+      0
+    ],
+    "text.alignleft": [
+      "text-alignleft",
+      0
+    ],
+    "text.alignright": [
+      "text-alignright",
+      0
+    ],
+    "text.book.closed": [
+      "text-book-closed",
+      0
+    ],
+    "text.justify": [
+      "text-justify",
+      0
+    ],
+    "text.magnifyingglass": [
+      "text-magnifyingglass",
+      0
+    ],
+    "text.quote": [
+      "text-quote",
+      0
+    ],
+    "text.viewfinder": [
+      "text-viewfinder",
+      0
+    ],
+    "textformat": [
+      "textformat",
+      0
+    ],
+    "textformat.alt": [
+      "textformat-alt",
+      0
+    ],
+    "textformat.size": [
+      "textformat-size",
+      0
+    ],
+    "textformat.size.larger": [
+      "textformat-size-larger",
+      0
+    ],
+    "ticket": [
+      "ticket",
+      0
+    ],
+    "trash": [
+      "delete",
+      0
+    ],
+    "trash.circle": [
+      "trash-circle",
+      0
+    ],
+    "tray": [
+      "inbox",
+      0
+    ],
+    "tray.full": [
+      "tray-full",
+      0
+    ],
+    "trophy": [
+      "trophy",
+      0
+    ],
+    "tv": [
+      "monitor",
+      0
+    ],
+    "waveform": [
+      "waveform-path",
+      0
+    ],
+    "waveform.and.magnifyingglass": [
+      "waveform-and-magnifyingglass",
+      0
+    ],
+    "waveform.path.ecg": [
+      "waveform-path-ecg",
+      0
+    ],
+    "wrench.and.screwdriver": [
+      "wrench-and-screwdriver",
+      0
+    ],
+    "x.squareroot": [
+      "x-squareroot",
+      0
+    ],
+    "xmark": [
+      "close",
+      0
+    ],
+    "xmark.circle": [
+      "xcircle",
+      0
+    ],
+    "xmark.square": [
+      "xmark-square",
+      0
+    ]
+  },
+  "unmapped": {
+    "lim": "not a UI icon (math parser token)",
+    "lock.icloud": "no published exact semantic mapping; native original preserved"
+  },
+  "reviewedPublishedAliases": {
+    "alarm": "alarm",
+    "arrow.clockwise": "refresh",
+    "arrow.down": "arrow-down",
+    "arrow.left": "arrow-left",
+    "arrow.right": "arrow-right",
+    "arrow.up": "arrow-up",
+    "arrow.up.right": "arrow-up-right",
+    "bell": "notification",
+    "bolt": "bolt",
+    "bookmark": "bookmark",
+    "books.vertical": "books",
+    "chart.bar": "bar-chart",
+    "chevron.down": "chevron-down",
+    "chevron.left": "chevron-left",
+    "chevron.right": "chevron-right",
+    "chevron.up.chevron.down": "chevron-up-chevron-down",
+    "clock": "clock",
+    "clock.arrow.circlepath": "history",
+    "curlybraces": "curlybraces",
+    "doc": "document",
+    "doc.on.doc": "copy",
+    "doc.plaintext": "doc-plaintext",
+    "doc.text.magnifyingglass": "doc-text-magnifyingglass",
+    "ellipsis": "more",
+    "exclamationmark.triangle": "warning",
+    "eye": "visibility",
+    "flame": "flame",
+    "gearshape": "settings",
+    "globe": "globe",
+    "hammer": "hammer",
+    "heart": "heart",
+    "house": "home",
+    "info.circle": "info",
+    "key": "key",
+    "lightbulb": "lightbulb",
+    "lock": "lock",
+    "lock.open": "lock-open",
+    "lock.slash": "lock-slash",
+    "magnifyingglass": "search",
+    "mic": "mic",
+    "paintbrush": "paintbrush",
+    "paintbrush.pointed": "paintbrush-pointed",
+    "pause": "pause",
+    "photo": "photo",
+    "photo.badge.plus": "photo-badge-plus",
+    "pin": "pin",
+    "play": "play",
+    "plus": "add",
+    "plus.square.on.square": "plus-square-on-square",
+    "rectangle": "rectangle",
+    "rectangle.3.group": "rectangle-3-group",
+    "safari": "safari",
+    "server.rack": "server",
+    "shield": "shield",
+    "slider.horizontal.3": "sliders",
+    "sparkles": "sparkles",
+    "square.grid.2x2": "grid",
+    "square.stack": "square-stack",
+    "star": "star",
+    "stop": "stop",
+    "sun.max": "sun",
+    "terminal": "terminal",
+    "trash": "delete",
+    "tray.full": "tray-full",
+    "xmark": "close"
+  },
+  "artwork": {
+    "add": {
+      "status": "unverified",
+      "sources": []
+    },
+    "alarm": {
+      "status": "unverified",
+      "sources": []
+    },
+    "alert-circle": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Preserves the existing iconSe Round 04A silhouette; production layering and clearances were revised locally."
+    },
+    "app-dashed": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original offloadable app placeholder, actual glyph moving behind an opaque cloud receiver and restoration into the same home-screen slot."
+    },
+    "apple-calendar": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original iconSe calendar body and 31 date strokes retained, additional original next-day sheet and clipped peel.",
+      "shape": "apple-calendar"
+    },
+    "apps-iphone": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original phone outline and two literal home screen pages moving through the screen crop."
+    },
+    "archive": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original archive drawer in projection with an occluded, tabbed file withdrawing and being refiled."
+    },
+    "arrow-circle-down": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Reuses iconSe’s original Round 05A arrow-down-circle geometry."
+    },
+    "arrow-counterclockwise": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Fits the original iconSe Round 07A reference to the production scene."
+    },
+    "arrow-down": {
+      "status": "unverified",
+      "sources": []
+    },
+    "arrow-left": {
+      "status": "unverified",
+      "sources": []
+    },
+    "arrow-left-to-line": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Newly authored procedural geometry, not traced from a third-party asset."
+    },
+    "arrow-right": {
+      "status": "unverified",
+      "sources": []
+    },
+    "arrow-right-circle": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Designer confirmed newly constructed procedural geometry."
+    },
+    "arrow-right-to-line": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Newly authored procedural geometry, not traced from a third-party asset."
+    },
+    "arrow-triangle-2-circlepath-camera": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Newly authored procedural geometry, not traced from a third-party asset."
+    },
+    "arrow-up": {
+      "status": "unverified",
+      "sources": []
+    },
+    "arrow-up-arrow-down": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Designer confirmed newly constructed procedural geometry."
+    },
+    "arrow-up-left-and-arrow-down-right": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Designer confirmed newly constructed procedural geometry."
+    },
+    "arrow-up-right": {
+      "status": "unverified",
+      "sources": []
+    },
+    "arrow-up-to-line": {
+      "status": "verified",
+      "sources": [
+        "lucide"
+      ],
+      "basis": "declared",
+      "detail": "Rest trajectories adapted from the prior Lucide diagram."
+    },
+    "arrowtriangle-down": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Newly authored procedural geometry, not traced from a third-party asset."
+    },
+    "arrowtriangle-right": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Newly authored procedural geometry, not traced from a third-party asset."
+    },
+    "at": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original individually drawn geometry and choreography; no third-party SVG retained."
+    },
+    "bar-chart": {
+      "status": "unverified",
+      "sources": []
+    },
+    "bell-badge": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Preserves the iconSe Round 07B exterior contours with locally revised occlusion and single-surface paint."
+    },
+    "bolt": {
+      "status": "unverified",
+      "sources": []
+    },
+    "bolt-horizontal": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original iconSe horizontal bolt and branching electrical route. The negative channel carries the discharge through the material; the air leader grows in pressure as it physically leaves the outlet before the grounded spring contact responds. The seated contact and neutral isolated bolt remain unchanged."
+    },
+    "book": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Designer confirmed newly constructed procedural geometry."
+    },
+    "book-closed": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Designer confirmed newly constructed procedural geometry."
+    },
+    "bookmark": {
+      "status": "unverified",
+      "sources": []
+    },
+    "books": {
+      "status": "unverified",
+      "sources": []
+    },
+    "brain-head-profile": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Designer confirmed newly constructed procedural geometry."
+    },
+    "bubble-left-and-bubble-right": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Designer confirmed newly constructed procedural geometry."
+    },
+    "bug-report": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Designer confirmed original procedural geometry for this study."
+    },
+    "building-columns": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "New procedural drawing; earlier icon references informed direction, not reused SVG geometry."
+    },
+    "calendar-check": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original lane C geometry and animation authored for iconSe; no copied source paths."
+    },
+    "calendar-plus": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Preserves the iconSe Round 08B exterior contours with locally revised occlusion and single-surface paint."
+    },
+    "camera": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Preserves the existing iconSe Round 05B silhouette; production layering and clearances were revised locally."
+    },
+    "camera-aperture": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Retains the original iconSe Round 09B diaphragm mechanism, adding a moving inner-rim aperture clip."
+    },
+    "character-cursor-ibeam": {
+      "status": "verified",
+      "sources": [
+        "lucide"
+      ],
+      "basis": "declared",
+      "detail": "The resting silhouette was redrawn from the Lucide text-cursor reference; choreography is original.",
+      "shape": "text-cursor"
+    },
+    "check": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original iconSe Round 02B mark, unchanged case and check geometry. A locally measured, constant-topology stroke grows along the real check with continuous initial pen pressure. A local registered foreground knockout prevents the outgoing check from showing the arriving task row through its ink."
+    },
+    "check-circle": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original iconSe Round 02B mark, unchanged case and check geometry. A locally measured, constant-topology stroke grows along the real check with continuous initial pen pressure."
+    },
+    "checklist": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Designer confirmed newly constructed procedural geometry."
+    },
+    "checkmark-seal": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original iconSe Round 04B mark, unchanged case and check geometry. A locally measured, constant-topology stroke grows along the real check with continuous initial pen pressure. Omits the unrelated attached radial cyan pegs; actual scalloped seal and center check remain the gesture."
+    },
+    "checkmark-square": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original iconSe Round 10B mark, unchanged case and check geometry. A locally measured, constant-topology stroke grows along the real check with continuous initial pen pressure."
+    },
+    "chevron-down": {
+      "status": "unverified",
+      "sources": []
+    },
+    "chevron-left": {
+      "status": "unverified",
+      "sources": []
+    },
+    "chevron-right": {
+      "status": "unverified",
+      "sources": []
+    },
+    "chevron-right-square": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original hand-authored 24-unit contours and gesture; no external provider geometry used."
+    },
+    "chevron-up": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Preserves the existing iconSe Round 06B silhouette; production layering and clearances were revised locally."
+    },
+    "chevron-up-chevron-down": {
+      "status": "unverified",
+      "sources": []
+    },
+    "circle": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Newly constructed compass and timeline retain the geometric circle of the earlier iconSe Round 05B."
+    },
+    "circle-slash": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original sliding-chord gate and ring; endpoint follows its own circumference."
+    },
+    "clipboard-paste": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original authored SVG geometry and action; no third-party path retained."
+    },
+    "clock": {
+      "status": "unverified",
+      "sources": []
+    },
+    "close": {
+      "status": "unverified",
+      "sources": []
+    },
+    "cloud": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Preserves the existing iconSe Round 06B silhouette; production layering and clearances were revised locally."
+    },
+    "cloud-sync": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original lane C geometry and animation authored for iconSe; no copied source paths."
+    },
+    "code": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original iconSe Round 07B braces and two code tokens, with a continuously grown and settled slash."
+    },
+    "copy": {
+      "status": "unverified",
+      "sources": []
+    },
+    "crown": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original connected circlet and seated head silhouette."
+    },
+    "curlybraces": {
+      "status": "unverified",
+      "sources": []
+    },
+    "decrease-indent": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original hand-authored parametric shapes and gesture per name; no provider paths copied or transformed."
+    },
+    "delete": {
+      "status": "unverified",
+      "sources": []
+    },
+    "delete-left": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original hand-authored 24-unit contours and gesture; no external provider geometry used."
+    },
+    "diamond": {
+      "status": "verified",
+      "sources": [
+        "lucide"
+      ],
+      "basis": "declared",
+      "detail": "The resting silhouette was redrawn from the Lucide diamond reference; choreography is original.",
+      "shape": "diamond"
+    },
+    "doc-badge-plus": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Retains the approved contour and primary geometry of tracked icons/11-b/icons.js:220–267; revised local drawing/occlusion behavior only. No new external vector or provider artwork."
+    },
+    "doc-plaintext": {
+      "status": "unverified",
+      "sources": []
+    },
+    "doc-richtext": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original hand-authored 24-unit contours and gesture; no external provider geometry used."
+    },
+    "doc-text-magnifyingglass": {
+      "status": "unverified",
+      "sources": []
+    },
+    "document": {
+      "status": "unverified",
+      "sources": []
+    },
+    "ellipsis-circle": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Designer confirmed newly constructed procedural geometry."
+    },
+    "email": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Preserves the iconSe Round 07B exterior contours with locally revised occlusion and single-surface paint."
+    },
+    "external-link": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Preserves the existing iconSe Round 06B silhouette; production layering and clearances were revised locally."
+    },
+    "eyedropper": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Authored study geometry and motion; no original provider path literal retained."
+    },
+    "film": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "New procedural drawing; earlier icon references informed direction, not reused SVG geometry."
+    },
+    "flag": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Newly authored procedural geometry, not traced from a third-party asset."
+    },
+    "flag-checkered": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "New procedural drawing; earlier icon references informed direction, not reused SVG geometry."
+    },
+    "flame": {
+      "status": "unverified",
+      "sources": []
+    },
+    "folder": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Preserves the existing iconSe Round 04B silhouette; production layering and clearances were revised locally."
+    },
+    "folder-badge-plus": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original hand-authored 24-unit contours and gesture; no external provider geometry used."
+    },
+    "function": {
+      "status": "verified",
+      "sources": [
+        "tabler"
+      ],
+      "basis": "declared",
+      "detail": "The resting silhouette was redrawn from the Tabler function reference; choreography is original.",
+      "shape": "function"
+    },
+    "gauge-medium": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Retains Round 10B mechanical calibration with separated hand and scale and a continuous material transition."
+    },
+    "globe": {
+      "status": "unverified",
+      "sources": []
+    },
+    "grid": {
+      "status": "unverified",
+      "sources": []
+    },
+    "hammer": {
+      "status": "unverified",
+      "sources": []
+    },
+    "heart": {
+      "status": "unverified",
+      "sources": []
+    },
+    "history": {
+      "status": "unverified",
+      "sources": []
+    },
+    "home": {
+      "status": "unverified",
+      "sources": []
+    },
+    "hourglass-badge-plus": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Authored study geometry and motion; no original provider path literal retained."
+    },
+    "hourglass-empty": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "New procedural drawing; earlier icon references informed direction, not reused SVG geometry."
+    },
+    "icloud-slash": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original hand-authored 24-unit contours and gesture; no external provider geometry used."
+    },
+    "inbox": {
+      "status": "verified",
+      "sources": [
+        "lucide"
+      ],
+      "basis": "declared",
+      "detail": "The resting silhouette was redrawn from the Lucide inbox reference; choreography is original.",
+      "shape": "inbox"
+    },
+    "increase-indent": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Designer confirmed original procedural geometry for this study."
+    },
+    "info": {
+      "status": "unverified",
+      "sources": []
+    },
+    "internaldrive": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Adapts the retained original iconSe drive contour, with newly drawn mechanical actuator and tracks.",
+      "shape": "internaldrive"
+    },
+    "key": {
+      "status": "unverified",
+      "sources": []
+    },
+    "key-command": {
+      "status": "verified",
+      "sources": [
+        "lucide"
+      ],
+      "basis": "declared",
+      "detail": "Uses the Lucide command path."
+    },
+    "keyboard-chevron-compact-down": {
+      "status": "verified",
+      "sources": [
+        "lucide"
+      ],
+      "basis": "declared",
+      "detail": "The resting silhouette was redrawn from the Lucide keyboard reference; choreography is original.",
+      "shape": "keyboard"
+    },
+    "label": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Newly authored procedural geometry, not traced from a third-party asset."
+    },
+    "leaf": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "New procedural drawing; earlier icon references informed direction, not reused SVG geometry."
+    },
+    "lightbulb": {
+      "status": "unverified",
+      "sources": []
+    },
+    "line-3-horizontal": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Designer confirmed original procedural geometry for this study."
+    },
+    "line-3-horizontal-decrease-circle": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Designer confirmed newly constructed procedural geometry."
+    },
+    "line-diagonal": {
+      "status": "verified",
+      "sources": [
+        "lucide"
+      ],
+      "basis": "declared",
+      "detail": "The resting silhouette was redrawn from the Lucide slash reference; choreography is original.",
+      "shape": "slash"
+    },
+    "link": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Retains Round 07B curved hooks and latch; removes the unrelated slash-like contact rays."
+    },
+    "link-circle": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Locally drawn paired offset hooks visibly interlock and release inside a stationary ring; no central bar."
+    },
+    "list": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Preserves the existing iconSe Round 06A silhouette; production layering and clearances were revised locally."
+    },
+    "list-bullet-indent": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Authored study geometry and motion; no original provider path literal retained."
+    },
+    "list-number": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Designer confirmed newly constructed procedural geometry."
+    },
+    "lock": {
+      "status": "unverified",
+      "sources": []
+    },
+    "lock-badge-plus": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Retains iconSe Round 19B body and permission badge; the shackle pivots from the seated leg."
+    },
+    "lock-open": {
+      "status": "unverified",
+      "sources": []
+    },
+    "lock-shield": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original hand-authored 24-unit contours and gesture; no external provider geometry used."
+    },
+    "lock-slash": {
+      "status": "unverified",
+      "sources": []
+    },
+    "log-out": {
+      "status": "verified",
+      "sources": [
+        "lucide"
+      ],
+      "basis": "declared",
+      "detail": "Rest trajectories adapted from the prior Lucide diagram."
+    },
+    "mappin-and-ellipse": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Authored study geometry and motion; no original provider path literal retained."
+    },
+    "medal": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original suspended medal, deforming ribbon weave and recessed star."
+    },
+    "memorychip": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Authored study geometry and motion; no original provider path literal retained."
+    },
+    "mic": {
+      "status": "unverified",
+      "sources": []
+    },
+    "mic-slash": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original iconSe 19-b microphone capsule, yoke, stand, wave arcs and slash retained. Local continuous mask length, reaction and two-ink transition."
+    },
+    "minus": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Fits the original iconSe Round 07B reference to the production scene."
+    },
+    "minus-circle": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "New procedural artwork and motion based on the earlier iconSe Round 08B geometric symbol; no vendor path imported."
+    },
+    "minus-rectangle": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original framed drawer whose real contents collapse into its header."
+    },
+    "monitor": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Designer confirmed newly constructed procedural geometry."
+    },
+    "moon-stars": {
+      "status": "verified",
+      "sources": [
+        "lucide"
+      ],
+      "basis": "declared",
+      "detail": "Resting crescent geometry adapted from Lucide; choreography local."
+    },
+    "more": {
+      "status": "unverified",
+      "sources": []
+    },
+    "multiple-pages": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original hand-authored 24-unit contours and gesture; no external provider geometry used."
+    },
+    "music-note": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Designer confirmed newly constructed procedural geometry."
+    },
+    "network": {
+      "status": "verified",
+      "sources": [
+        "lucide"
+      ],
+      "basis": "declared",
+      "detail": "The resting silhouette was redrawn from the Lucide network reference; choreography is original.",
+      "shape": "network"
+    },
+    "nosign": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original posted prohibition sign and approaching rejected arrow, dimensioned independently."
+    },
+    "note-text": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Authored study geometry and motion; no original provider path literal retained."
+    },
+    "notification": {
+      "status": "unverified",
+      "sources": []
+    },
+    "notification-off": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Designer confirmed newly constructed procedural geometry."
+    },
+    "number": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Designer confirmed newly constructed procedural geometry."
+    },
+    "paintbrush": {
+      "status": "unverified",
+      "sources": []
+    },
+    "paintbrush-pointed": {
+      "status": "unverified",
+      "sources": []
+    },
+    "paperclip": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original continuous bent-wire geometry; the actual tongue clips a large sheet corner."
+    },
+    "pause": {
+      "status": "unverified",
+      "sources": []
+    },
+    "pawprint": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original toe and central pad contours; their individual contact imprints follow the gait."
+    },
+    "pencil-and-outline": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Authored study geometry and motion; no original provider path literal retained."
+    },
+    "pencil-tip": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original hand-authored 24-unit contours and gesture; no external provider geometry used."
+    },
+    "person-2-wave-2": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original hand-authored 24-unit contours and gesture; no external provider geometry used."
+    },
+    "person-badge-key": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original portrait, working credential key, keyway and lock."
+    },
+    "person-crop-circle": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original hand-authored 24-unit contours and gesture; no external provider geometry used."
+    },
+    "person-crop-circle-badge-exclamationmark": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original hand-authored 24-unit contours and gesture; no external provider geometry used."
+    },
+    "photo": {
+      "status": "unverified",
+      "sources": []
+    },
+    "photo-badge-plus": {
+      "status": "unverified",
+      "sources": []
+    },
+    "photo-on-rectangle": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Fits the original iconSe Round 08A reference to the production scene."
+    },
+    "photo-on-rectangle-angled": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original single landscape, independent level mat and physical off-axis corner mount."
+    },
+    "pie-chart": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Retains the iconSe Round 08B exploding quarter with a newly spaced wedge; the remaining disk is deliberately undivided."
+    },
+    "pin": {
+      "status": "unverified",
+      "sources": []
+    },
+    "pin-slash": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original hand-authored 24-unit contours and gesture; no external provider geometry used."
+    },
+    "play": {
+      "status": "unverified",
+      "sources": []
+    },
+    "play-rectangle": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Designer confirmed newly constructed procedural geometry."
+    },
+    "play-rectangle-on-rectangle": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "New procedural geometry and choreography; no upstream SVG path retained."
+    },
+    "play-square-stack": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "New procedural geometry and choreography; no upstream SVG path retained."
+    },
+    "plus-circle": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Rebuilt original iconSe round reference, retaining the established icon identity."
+    },
+    "plus-square-on-square": {
+      "status": "unverified",
+      "sources": []
+    },
+    "record-circle": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "New procedural drawing; earlier icon references informed direction, not reused SVG geometry."
+    },
+    "rectangle": {
+      "status": "unverified",
+      "sources": []
+    },
+    "rectangle-3-group": {
+      "status": "unverified",
+      "sources": []
+    },
+    "rectangle-inset-filled": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Retains original iconSe 21-b frame, rectangular inset and four registration corners. Dedicated physical corner masks keep guides distinct as the core seats."
+    },
+    "rectangle-split-1x2": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original hand-authored 24-unit contours and gesture; no external provider geometry used."
+    },
+    "rectangle-split-3x1": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Retains the original iconSe Round 09B panel reflow, with frame-safe divider geometry."
+    },
+    "redo": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original hand-authored 24-unit contours and gesture; no external provider geometry used."
+    },
+    "refresh": {
+      "status": "unverified",
+      "sources": []
+    },
+    "repeat": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Designer confirmed newly constructed procedural geometry."
+    },
+    "repeat-circle": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Designer confirmed original procedural geometry for this study."
+    },
+    "rosette": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original hand-authored 24-unit contours and gesture; no external provider geometry used."
+    },
+    "safari": {
+      "status": "unverified",
+      "sources": []
+    },
+    "school": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original cap contours and geometry of a consistently attached inertia-driven tassel."
+    },
+    "scope": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "New procedural drawing; earlier icon references informed direction, not reused SVG geometry."
+    },
+    "scribble": {
+      "status": "verified",
+      "sources": [
+        "tabler"
+      ],
+      "basis": "declared",
+      "detail": "The stroke retains the Tabler scribble path; the moving pen follows samples along that curve.",
+      "shape": "scribble"
+    },
+    "search": {
+      "status": "unverified",
+      "sources": []
+    },
+    "server": {
+      "status": "unverified",
+      "sources": []
+    },
+    "settings": {
+      "status": "unverified",
+      "sources": []
+    },
+    "share": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Preserves the existing iconSe Round 04B silhouette; production layering and clearances were revised locally."
+    },
+    "shield": {
+      "status": "unverified",
+      "sources": []
+    },
+    "shield-check": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Preserves the existing iconSe Round 05A silhouette; production layering and clearances were revised locally."
+    },
+    "sidebar-left": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original hand-authored 24-unit contours and gesture; no external provider geometry used."
+    },
+    "sidebar-right": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original browser-like window, moving side panel and dynamically bounded content rows."
+    },
+    "sliders": {
+      "status": "unverified",
+      "sources": []
+    },
+    "sparkles": {
+      "status": "unverified",
+      "sources": []
+    },
+    "sparkles-rectangle-stack": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Designer confirmed newly constructed procedural geometry."
+    },
+    "speaker-slash": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original iconSe 21-b speaker, near sound front and blocking diagonal retained. Actual traveling tip and solid local aperture keep the cone from shining through the foreground mute bar, including its withdrawal."
+    },
+    "speaker-wave-2": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "New diaphragm outline and three successive pressure-front drawings."
+    },
+    "square": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "New procedural artwork and motion based on the earlier iconSe Round 07B geometric symbol; no vendor path imported."
+    },
+    "square-and-arrow-down": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Fits the original iconSe Round 07B reference to the production scene."
+    },
+    "square-and-arrow-down-on-square": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original front/rear receiving cards, attached arrow and masked lip."
+    },
+    "square-and-pencil": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original open page, true pen-shaped occupied mask, writing instrument and curved strokes following its actual moving tip."
+    },
+    "square-grid-3x3": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original progressive three-cell diagonal selection with a continuous connector between true tile faces."
+    },
+    "square-stack": {
+      "status": "unverified",
+      "sources": []
+    },
+    "square-stack-3d-up": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Preserves the iconSe Round 07B exterior contours with locally revised occlusion and single-surface paint."
+    },
+    "star": {
+      "status": "unverified",
+      "sources": []
+    },
+    "star-slash": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Designer confirmed newly constructed procedural geometry."
+    },
+    "stop": {
+      "status": "unverified",
+      "sources": []
+    },
+    "sun": {
+      "status": "unverified",
+      "sources": []
+    },
+    "sunrise": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Newly authored procedural geometry, not traced from a third-party asset."
+    },
+    "swift": {
+      "status": "verified",
+      "sources": [
+        "simple-icons"
+      ],
+      "basis": "declared",
+      "detail": "Retains the Simple Icons Swift rounded case and bird subpaths; local deformation animates its wing.",
+      "shape": "swift"
+    },
+    "tablecells": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original hand-authored parametric shapes and gesture per name; no provider paths copied or transformed."
+    },
+    "tablecells-badge-ellipsis": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original hand-authored 24-unit contours and gesture; no external provider geometry used."
+    },
+    "terminal": {
+      "status": "unverified",
+      "sources": []
+    },
+    "text-aligncenter": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Designer confirmed original procedural geometry for this study."
+    },
+    "text-alignleft": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Designer confirmed original procedural geometry for this study."
+    },
+    "text-alignright": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Designer confirmed original procedural geometry for this study."
+    },
+    "text-book-closed": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "New geometry and motion authored for this study; no upstream SVG path was used."
+    },
+    "text-justify": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "New procedural drawing; earlier icon references informed direction, not reused SVG geometry."
+    },
+    "text-magnifyingglass": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Designer confirmed newly constructed procedural geometry."
+    },
+    "text-quote": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Designer confirmed newly constructed procedural geometry."
+    },
+    "text-viewfinder": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "New procedural drawing; earlier icon references informed direction, not reused SVG geometry."
+    },
+    "textformat": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Designer confirmed newly constructed procedural geometry."
+    },
+    "textformat-alt": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "New geometry and motion authored for this study; no upstream SVG path was used."
+    },
+    "textformat-size": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Designer confirmed newly constructed procedural geometry."
+    },
+    "textformat-size-larger": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original individually drawn geometry and choreography; no third-party SVG retained."
+    },
+    "ticket": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original ticket silhouette, matched torn edges and perforations physically tied to the paper."
+    },
+    "trash-circle": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "New geometry and motion authored for this study; no upstream SVG path was used."
+    },
+    "tray-full": {
+      "status": "unverified",
+      "sources": []
+    },
+    "trophy": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original iconSe cup, load-bearing stem and elevating award podium."
+    },
+    "undo": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "New procedural drawing; earlier icon references informed direction, not reused SVG geometry."
+    },
+    "user": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Preserves the iconSe Round 07B exterior contours with locally revised occlusion and single-surface paint."
+    },
+    "user-circle": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Locally drawn portraits transit within a fixed circular crop."
+    },
+    "user-plus": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "New procedural drawing; earlier icon references informed direction, not reused SVG geometry."
+    },
+    "users": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Retains the approved Round 06B Users front and rear silhouettes; new foreground occlusion and local separation."
+    },
+    "visibility": {
+      "status": "unverified",
+      "sources": []
+    },
+    "visibility-off": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original iconSe Round 03B eyelids and eye geometry; locally registered SVG eye mask replaces the former solid gap stroke and the slash grows continuously."
+    },
+    "warning": {
+      "status": "unverified",
+      "sources": []
+    },
+    "waveform-and-magnifyingglass": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original individually drawn geometry and choreography; no third-party SVG retained."
+    },
+    "waveform-path": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "New geometry and motion authored for this study; no upstream SVG path was used."
+    },
+    "waveform-path-ecg": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Designer confirmed newly constructed procedural geometry."
+    },
+    "wrench-and-screwdriver": {
+      "status": "verified",
+      "sources": [
+        "tabler"
+      ],
+      "basis": "declared",
+      "detail": "Adapts the Tabler wrench jaw/profile for the local screwdriver and nut study.",
+      "shape": "tool"
+    },
+    "x-squareroot": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Original continuous radical, moving radicand and resizing overbar."
+    },
+    "xcircle": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Retains the approved contour and primary geometry of tracked icons/13-b/icons.js:182–230; revised local drawing/occlusion behavior only. No new external vector or provider artwork."
+    },
+    "xmark-square": {
+      "status": "verified",
+      "sources": [
+        "iconSe"
+      ],
+      "basis": "declared",
+      "detail": "Retains the approved contour and primary geometry of tracked icons/11-b/icons.js:728–762; revised local drawing/occlusion behavior only. No new external vector or provider artwork."
+    }
+  },
+  "animation": {
+    "add": {
+      "source": "iconSe",
+      "study": "qualityarefinements"
+    },
+    "alarm": {
+      "source": "iconSe",
+      "study": "11b"
+    },
+    "alert-circle": {
+      "source": "iconSe",
+      "study": "qualitya06"
+    },
+    "app-dashed": {
+      "source": "iconSe",
+      "study": "qualityay02"
+    },
+    "apple-calendar": {
+      "source": "iconSe",
+      "study": "qualityb04"
+    },
+    "apps-iphone": {
+      "source": "iconSe",
+      "study": "qualityay03"
+    },
+    "archive": {
+      "source": "iconSe",
+      "study": "qualityay03"
+    },
+    "arrow-circle-down": {
+      "source": "iconSe",
+      "study": "qualityb03"
+    },
+    "arrow-counterclockwise": {
+      "source": "iconSe",
+      "study": "qualitya04"
+    },
+    "arrow-down": {
+      "source": "iconSe",
+      "study": "04a"
+    },
+    "arrow-left": {
+      "source": "iconSe",
+      "study": "04a"
+    },
+    "arrow-left-to-line": {
+      "source": "iconSe",
+      "study": "qualityb03"
+    },
+    "arrow-right": {
+      "source": "iconSe",
+      "study": "04a"
+    },
+    "arrow-right-circle": {
+      "source": "iconSe",
+      "study": "qualitya02"
+    },
+    "arrow-right-to-line": {
+      "source": "iconSe",
+      "study": "qualityb03"
+    },
+    "arrow-triangle-2-circlepath-camera": {
+      "source": "iconSe",
+      "study": "qualityb03"
+    },
+    "arrow-up": {
+      "source": "iconSe",
+      "study": "04a"
+    },
+    "arrow-up-arrow-down": {
+      "source": "iconSe",
+      "study": "qualitya01"
+    },
+    "arrow-up-left-and-arrow-down-right": {
+      "source": "iconSe",
+      "study": "qualitya02"
+    },
+    "arrow-up-right": {
+      "source": "iconSe",
+      "study": "06a"
+    },
+    "arrow-up-to-line": {
+      "source": "iconSe",
+      "study": "qualitya02"
+    },
+    "arrowtriangle-down": {
+      "source": "iconSe",
+      "study": "qualityb03"
+    },
+    "arrowtriangle-right": {
+      "source": "iconSe",
+      "study": "qualityb03"
+    },
+    "at": {
+      "source": "iconSe",
+      "study": "qualityb05"
+    },
+    "bar-chart": {
+      "source": "iconSe",
+      "study": "qualityzr02"
+    },
+    "bell-badge": {
+      "source": "iconSe",
+      "study": "qualitya07"
+    },
+    "bolt": {
+      "source": "iconSe",
+      "study": "03a"
+    },
+    "bolt-horizontal": {
+      "source": "iconSe",
+      "study": "qualitycx03"
+    },
+    "book": {
+      "source": "iconSe",
+      "study": "qualitya01"
+    },
+    "book-closed": {
+      "source": "iconSe",
+      "study": "qualitya02"
+    },
+    "bookmark": {
+      "source": "iconSe",
+      "study": "08b"
+    },
+    "books": {
+      "source": "iconSe",
+      "study": "07b"
+    },
+    "brain-head-profile": {
+      "source": "iconSe",
+      "study": "qualitya02"
+    },
+    "bubble-left-and-bubble-right": {
+      "source": "iconSe",
+      "study": "qualitya01"
+    },
+    "bug-report": {
+      "source": "iconSe",
+      "study": "qualityb01"
+    },
+    "building-columns": {
+      "source": "iconSe",
+      "study": "qualitya03"
+    },
+    "calendar-check": {
+      "source": "iconSe",
+      "study": "expansionc05"
+    },
+    "calendar-plus": {
+      "source": "iconSe",
+      "study": "qualitya07"
+    },
+    "camera": {
+      "source": "iconSe",
+      "study": "qualitya06"
+    },
+    "camera-aperture": {
+      "source": "iconSe",
+      "study": "qualitya09"
+    },
+    "character-cursor-ibeam": {
+      "source": "iconSe",
+      "study": "qualitya04"
+    },
+    "check": {
+      "source": "iconSe",
+      "study": "qualityaf02"
+    },
+    "check-circle": {
+      "source": "iconSe",
+      "study": "qualityaf02"
+    },
+    "checklist": {
+      "source": "iconSe",
+      "study": "qualitya01"
+    },
+    "checkmark-seal": {
+      "source": "iconSe",
+      "study": "qualityaf02"
+    },
+    "checkmark-square": {
+      "source": "iconSe",
+      "study": "qualityaf02"
+    },
+    "chevron-down": {
+      "source": "iconSe",
+      "study": "02b"
+    },
+    "chevron-left": {
+      "source": "iconSe",
+      "study": "03b"
+    },
+    "chevron-right": {
+      "source": "iconSe",
+      "study": "03b"
+    },
+    "chevron-right-square": {
+      "source": "iconSe",
+      "study": "qualityb08"
+    },
+    "chevron-up": {
+      "source": "iconSe",
+      "study": "qualitya06"
+    },
+    "chevron-up-chevron-down": {
+      "source": "iconSe",
+      "study": "08b"
+    },
+    "circle": {
+      "source": "iconSe",
+      "study": "qualitya07"
+    },
+    "circle-slash": {
+      "source": "iconSe",
+      "study": "qualitycr04"
+    },
+    "clipboard-paste": {
+      "source": "iconSe",
+      "study": "expansiona01"
+    },
+    "clock": {
+      "source": "iconSe",
+      "study": "03b"
+    },
+    "close": {
+      "source": "iconSe",
+      "study": "02a"
+    },
+    "cloud": {
+      "source": "iconSe",
+      "study": "qualitya06"
+    },
+    "cloud-sync": {
+      "source": "iconSe",
+      "study": "expansionc04"
+    },
+    "code": {
+      "source": "iconSe",
+      "study": "qualityaf01"
+    },
+    "copy": {
+      "source": "iconSe",
+      "study": "01-v5"
+    },
+    "crown": {
+      "source": "iconSe",
+      "study": "qualitya10"
+    },
+    "curlybraces": {
+      "source": "iconSe",
+      "study": "11b"
+    },
+    "decrease-indent": {
+      "source": "iconSe",
+      "study": "qualityb06"
+    },
+    "delete": {
+      "source": "iconSe",
+      "study": "01-v5"
+    },
+    "delete-left": {
+      "source": "iconSe",
+      "study": "qualityb10"
+    },
+    "diamond": {
+      "source": "iconSe",
+      "study": "qualitya04"
+    },
+    "doc-badge-plus": {
+      "source": "iconSe",
+      "study": "qualitybf02"
+    },
+    "doc-plaintext": {
+      "source": "iconSe",
+      "study": "08b"
+    },
+    "doc-richtext": {
+      "source": "iconSe",
+      "study": "qualityb07"
+    },
+    "doc-text-magnifyingglass": {
+      "source": "iconSe",
+      "study": "09b"
+    },
+    "document": {
+      "source": "iconSe",
+      "study": "09b"
+    },
+    "ellipsis-circle": {
+      "source": "iconSe",
+      "study": "qualitya01"
+    },
+    "email": {
+      "source": "iconSe",
+      "study": "qualitya07"
+    },
+    "external-link": {
+      "source": "iconSe",
+      "study": "qualitya06"
+    },
+    "eyedropper": {
+      "source": "iconSe",
+      "study": "qualityc02"
+    },
+    "film": {
+      "source": "iconSe",
+      "study": "qualitya03"
+    },
+    "flag": {
+      "source": "iconSe",
+      "study": "qualityb04"
+    },
+    "flag-checkered": {
+      "source": "iconSe",
+      "study": "qualitya03"
+    },
+    "flame": {
+      "source": "iconSe",
+      "study": "04b"
+    },
+    "folder": {
+      "source": "iconSe",
+      "study": "qualitya06"
+    },
+    "folder-badge-plus": {
+      "source": "iconSe",
+      "study": "qualityb10"
+    },
+    "function": {
+      "source": "iconSe",
+      "study": "qualitya04"
+    },
+    "gauge-medium": {
+      "source": "iconSe",
+      "study": "qualitya12"
+    },
+    "globe": {
+      "source": "iconSe",
+      "study": "06a"
+    },
+    "grid": {
+      "source": "iconSe",
+      "study": "05a"
+    },
+    "hammer": {
+      "source": "iconSe",
+      "study": "14b"
+    },
+    "heart": {
+      "source": "iconSe",
+      "study": "07b"
+    },
+    "history": {
+      "source": "iconSe",
+      "study": "05b"
+    },
+    "home": {
+      "source": "iconSe",
+      "study": "09a"
+    },
+    "hourglass-badge-plus": {
+      "source": "iconSe",
+      "study": "qualityc02"
+    },
+    "hourglass-empty": {
+      "source": "iconSe",
+      "study": "qualitya03"
+    },
+    "icloud-slash": {
+      "source": "iconSe",
+      "study": "qualityb11"
+    },
+    "inbox": {
+      "source": "iconSe",
+      "study": "qualitya04"
+    },
+    "increase-indent": {
+      "source": "iconSe",
+      "study": "qualityb02"
+    },
+    "info": {
+      "source": "iconSe",
+      "study": "02a"
+    },
+    "internaldrive": {
+      "source": "iconSe",
+      "study": "qualityb05"
+    },
+    "key": {
+      "source": "iconSe",
+      "study": "05a"
+    },
+    "key-command": {
+      "source": "iconSe",
+      "study": "qualityc03"
+    },
+    "keyboard-chevron-compact-down": {
+      "source": "iconSe",
+      "study": "qualitya04"
+    },
+    "label": {
+      "source": "iconSe",
+      "study": "qualityb04"
+    },
+    "leaf": {
+      "source": "iconSe",
+      "study": "qualitya03"
+    },
+    "lightbulb": {
+      "source": "iconSe",
+      "study": "qualityzr06"
+    },
+    "line-3-horizontal": {
+      "source": "iconSe",
+      "study": "qualityb02"
+    },
+    "line-3-horizontal-decrease-circle": {
+      "source": "iconSe",
+      "study": "qualitya01"
+    },
+    "line-diagonal": {
+      "source": "iconSe",
+      "study": "qualitya04"
+    },
+    "link": {
+      "source": "iconSe",
+      "study": "qualitya10"
+    },
+    "link-circle": {
+      "source": "iconSe",
+      "study": "qualityax01"
+    },
+    "list": {
+      "source": "iconSe",
+      "study": "qualitya06"
+    },
+    "list-bullet-indent": {
+      "source": "iconSe",
+      "study": "qualityc03"
+    },
+    "list-number": {
+      "source": "iconSe",
+      "study": "qualitya02"
+    },
+    "lock": {
+      "source": "iconSe",
+      "study": "04b"
+    },
+    "lock-badge-plus": {
+      "source": "iconSe",
+      "study": "qualityax01"
+    },
+    "lock-open": {
+      "source": "iconSe",
+      "study": "09b"
+    },
+    "lock-shield": {
+      "source": "iconSe",
+      "study": "qualityb11"
+    },
+    "lock-slash": {
+      "source": "iconSe",
+      "study": "14b"
+    },
+    "log-out": {
+      "source": "iconSe",
+      "study": "qualitya02"
+    },
+    "mappin-and-ellipse": {
+      "source": "iconSe",
+      "study": "qualityc03"
+    },
+    "medal": {
+      "source": "iconSe",
+      "study": "qualitya10"
+    },
+    "memorychip": {
+      "source": "iconSe",
+      "study": "qualityc03"
+    },
+    "mic": {
+      "source": "iconSe",
+      "study": "08b"
+    },
+    "mic-slash": {
+      "source": "iconSe",
+      "study": "qualitycr10"
+    },
+    "minus": {
+      "source": "iconSe",
+      "study": "qualitya04"
+    },
+    "minus-circle": {
+      "source": "iconSe",
+      "study": "qualitya05"
+    },
+    "minus-rectangle": {
+      "source": "iconSe",
+      "study": "qualityax03"
+    },
+    "monitor": {
+      "source": "iconSe",
+      "study": "qualitya02"
+    },
+    "moon-stars": {
+      "source": "iconSe",
+      "study": "qualitya01"
+    },
+    "more": {
+      "source": "iconSe",
+      "study": "02b"
+    },
+    "multiple-pages": {
+      "source": "iconSe",
+      "study": "qualityb11"
+    },
+    "music-note": {
+      "source": "iconSe",
+      "study": "qualitya01"
+    },
+    "network": {
+      "source": "iconSe",
+      "study": "qualitya04"
+    },
+    "nosign": {
+      "source": "iconSe",
+      "study": "qualitycr04"
+    },
+    "note-text": {
+      "source": "iconSe",
+      "study": "qualityc03"
+    },
+    "notification": {
+      "source": "iconSe",
+      "study": "08a"
+    },
+    "notification-off": {
+      "source": "iconSe",
+      "study": "qualitya01"
+    },
+    "number": {
+      "source": "iconSe",
+      "study": "qualitya01"
+    },
+    "paintbrush": {
+      "source": "iconSe",
+      "study": "09b"
+    },
+    "paintbrush-pointed": {
+      "source": "iconSe",
+      "study": "20b"
+    },
+    "paperclip": {
+      "source": "iconSe",
+      "study": "qualitya12"
+    },
+    "pause": {
+      "source": "iconSe",
+      "study": "03a"
+    },
+    "pawprint": {
+      "source": "iconSe",
+      "study": "qualitya11"
+    },
+    "pencil-and-outline": {
+      "source": "iconSe",
+      "study": "qualityc03"
+    },
+    "pencil-tip": {
+      "source": "iconSe",
+      "study": "qualityb11"
+    },
+    "person-2-wave-2": {
+      "source": "iconSe",
+      "study": "qualityb08"
+    },
+    "person-badge-key": {
+      "source": "iconSe",
+      "study": "qualitya11"
+    },
+    "person-crop-circle": {
+      "source": "iconSe",
+      "study": "qualityb08"
+    },
+    "person-crop-circle-badge-exclamationmark": {
+      "source": "iconSe",
+      "study": "qualityb12"
+    },
+    "photo": {
+      "source": "iconSe",
+      "study": "07a"
+    },
+    "photo-badge-plus": {
+      "source": "iconSe",
+      "study": "develop-print"
+    },
+    "photo-on-rectangle": {
+      "source": "iconSe",
+      "study": "qualitya04"
+    },
+    "photo-on-rectangle-angled": {
+      "source": "iconSe",
+      "study": "qualityax03"
+    },
+    "pie-chart": {
+      "source": "iconSe",
+      "study": "qualitya09"
+    },
+    "pin": {
+      "source": "iconSe",
+      "study": "11b"
+    },
+    "pin-slash": {
+      "source": "iconSe",
+      "study": "qualityb08"
+    },
+    "play": {
+      "source": "iconSe",
+      "study": "02a"
+    },
+    "play-rectangle": {
+      "source": "iconSe",
+      "study": "qualitya02"
+    },
+    "play-rectangle-on-rectangle": {
+      "source": "iconSe",
+      "study": "qualityc04"
+    },
+    "play-square-stack": {
+      "source": "iconSe",
+      "study": "qualityc04"
+    },
+    "plus-circle": {
+      "source": "iconSe",
+      "study": "qualitya04"
+    },
+    "plus-square-on-square": {
+      "source": "iconSe",
+      "study": "08b"
+    },
+    "record-circle": {
+      "source": "iconSe",
+      "study": "qualitya03"
+    },
+    "rectangle": {
+      "source": "iconSe",
+      "study": "14b"
+    },
+    "rectangle-3-group": {
+      "source": "iconSe",
+      "study": "14b"
+    },
+    "rectangle-inset-filled": {
+      "source": "iconSe",
+      "study": "qualitycf01"
+    },
+    "rectangle-split-1x2": {
+      "source": "iconSe",
+      "study": "qualityb09"
+    },
+    "rectangle-split-3x1": {
+      "source": "iconSe",
+      "study": "qualitya09"
+    },
+    "redo": {
+      "source": "iconSe",
+      "study": "qualityb07"
+    },
+    "refresh": {
+      "source": "iconSe",
+      "study": "02b"
+    },
+    "repeat": {
+      "source": "iconSe",
+      "study": "qualitya01"
+    },
+    "repeat-circle": {
+      "source": "iconSe",
+      "study": "qualityb02"
+    },
+    "rosette": {
+      "source": "iconSe",
+      "study": "qualityb07"
+    },
+    "safari": {
+      "source": "iconSe",
+      "study": "09b"
+    },
+    "school": {
+      "source": "iconSe",
+      "study": "qualitya10"
+    },
+    "scope": {
+      "source": "iconSe",
+      "study": "qualitya03"
+    },
+    "scribble": {
+      "source": "iconSe",
+      "study": "qualityc04"
+    },
+    "search": {
+      "source": "iconSe",
+      "study": "01-v5"
+    },
+    "server": {
+      "source": "iconSe",
+      "study": "21b"
+    },
+    "settings": {
+      "source": "iconSe",
+      "study": "03a"
+    },
+    "share": {
+      "source": "iconSe",
+      "study": "qualitya06"
+    },
+    "shield": {
+      "source": "iconSe",
+      "study": "07a"
+    },
+    "shield-check": {
+      "source": "iconSe",
+      "study": "qualitya06"
+    },
+    "sidebar-left": {
+      "source": "iconSe",
+      "study": "qualityb09"
+    },
+    "sidebar-right": {
+      "source": "iconSe",
+      "study": "qualitycr06"
+    },
+    "sliders": {
+      "source": "iconSe",
+      "study": "04a"
+    },
+    "sparkles": {
+      "source": "iconSe",
+      "study": "02a"
+    },
+    "sparkles-rectangle-stack": {
+      "source": "iconSe",
+      "study": "qualitya02"
+    },
+    "speaker-slash": {
+      "source": "iconSe",
+      "study": "qualitycf02"
+    },
+    "speaker-wave-2": {
+      "source": "iconSe",
+      "study": "qualitycr08"
+    },
+    "square": {
+      "source": "iconSe",
+      "study": "qualitya05"
+    },
+    "square-and-arrow-down": {
+      "source": "iconSe",
+      "study": "qualitya04"
+    },
+    "square-and-arrow-down-on-square": {
+      "source": "iconSe",
+      "study": "qualitycr08"
+    },
+    "square-and-pencil": {
+      "source": "iconSe",
+      "study": "qualitycr09"
+    },
+    "square-grid-3x3": {
+      "source": "iconSe",
+      "study": "qualitya12"
+    },
+    "square-stack": {
+      "source": "iconSe",
+      "study": "12b"
+    },
+    "square-stack-3d-up": {
+      "source": "iconSe",
+      "study": "qualitya07"
+    },
+    "star": {
+      "source": "iconSe",
+      "study": "03a"
+    },
+    "star-slash": {
+      "source": "iconSe",
+      "study": "qualitya02"
+    },
+    "stop": {
+      "source": "iconSe",
+      "study": "08a"
+    },
+    "sun": {
+      "source": "iconSe",
+      "study": "qualityzr10"
+    },
+    "sunrise": {
+      "source": "iconSe",
+      "study": "qualityb04"
+    },
+    "swift": {
+      "source": "iconSe",
+      "study": "qualityc05"
+    },
+    "tablecells": {
+      "source": "iconSe",
+      "study": "qualityb06"
+    },
+    "tablecells-badge-ellipsis": {
+      "source": "iconSe",
+      "study": "qualityb08"
+    },
+    "terminal": {
+      "source": "iconSe",
+      "study": "08a"
+    },
+    "text-aligncenter": {
+      "source": "iconSe",
+      "study": "qualityb02"
+    },
+    "text-alignleft": {
+      "source": "iconSe",
+      "study": "qualityb02"
+    },
+    "text-alignright": {
+      "source": "iconSe",
+      "study": "qualityb02"
+    },
+    "text-book-closed": {
+      "source": "iconSe",
+      "study": "qualityc06"
+    },
+    "text-justify": {
+      "source": "iconSe",
+      "study": "qualitya03"
+    },
+    "text-magnifyingglass": {
+      "source": "iconSe",
+      "study": "qualitya02"
+    },
+    "text-quote": {
+      "source": "iconSe",
+      "study": "qualitya01"
+    },
+    "text-viewfinder": {
+      "source": "iconSe",
+      "study": "qualitya03"
+    },
+    "textformat": {
+      "source": "iconSe",
+      "study": "qualitya02"
+    },
+    "textformat-alt": {
+      "source": "iconSe",
+      "study": "qualityc06"
+    },
+    "textformat-size": {
+      "source": "iconSe",
+      "study": "qualitya02"
+    },
+    "textformat-size-larger": {
+      "source": "iconSe",
+      "study": "qualityb05"
+    },
+    "ticket": {
+      "source": "iconSe",
+      "study": "qualitycr08"
+    },
+    "trash-circle": {
+      "source": "iconSe",
+      "study": "qualityc06"
+    },
+    "tray-full": {
+      "source": "iconSe",
+      "study": "15b"
+    },
+    "trophy": {
+      "source": "iconSe",
+      "study": "qualitya10"
+    },
+    "undo": {
+      "source": "iconSe",
+      "study": "qualitya03"
+    },
+    "user": {
+      "source": "iconSe",
+      "study": "qualitya07"
+    },
+    "user-circle": {
+      "source": "iconSe",
+      "study": "qualitya11"
+    },
+    "user-plus": {
+      "source": "iconSe",
+      "study": "qualitya03"
+    },
+    "users": {
+      "source": "iconSe",
+      "study": "qualitya03"
+    },
+    "visibility": {
+      "source": "iconSe",
+      "study": "05b"
+    },
+    "visibility-off": {
+      "source": "iconSe",
+      "study": "qualityaf01"
+    },
+    "warning": {
+      "source": "iconSe",
+      "study": "03a"
+    },
+    "waveform-and-magnifyingglass": {
+      "source": "iconSe",
+      "study": "qualityb05"
+    },
+    "waveform-path": {
+      "source": "iconSe",
+      "study": "qualityc06"
+    },
+    "waveform-path-ecg": {
+      "source": "iconSe",
+      "study": "qualitya01"
+    },
+    "wrench-and-screwdriver": {
+      "source": "iconSe",
+      "study": "qualitya04"
+    },
+    "x-squareroot": {
+      "source": "iconSe",
+      "study": "qualityay01"
+    },
+    "xcircle": {
+      "source": "iconSe",
+      "study": "qualitybf02"
+    },
+    "xmark-square": {
+      "source": "iconSe",
+      "study": "qualitybf02"
+    }
+  }
+}

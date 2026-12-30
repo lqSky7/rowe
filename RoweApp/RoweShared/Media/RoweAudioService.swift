@@ -584,14 +584,19 @@ public struct RoweVoiceBlockCard: View {
         .contentShape(Capsule())
 
         .contextMenu {
-            Button(preparing ? "Cancel loading" : isThisPlaying ? "Pause" : "Play", systemImage: preparing ? "xmark" : isThisPlaying ? "pause.fill" : "play.fill") {
+            Button {
                 guard let b64 = audioBase64, !b64.isEmpty else { return }
                 playback.togglePlayback(blockId: blockId, audioBase64: b64, fallbackDuration: durationSeconds)
+            } label: {
+                RoweFunctionalLabel(Text(preparing ? "Cancel loading" : isThisPlaying ? "Pause" : "Play"),
+                                    symbol: preparing ? "xmark" : isThisPlaying ? "pause.fill" : "play.fill")
             }
             if let onDelete {
-                Button("Delete Voice Note", systemImage: "trash", role: .destructive) {
+                Button(role: .destructive) {
                     if isThisActive { playback.stop() }
                     onDelete()
+                } label: {
+                    RoweFunctionalLabel(Text("Delete Voice Note"), symbol: "trash")
                 }
             }
         }
@@ -906,18 +911,20 @@ public struct RoweCompactVoiceRecorderView: View {
                                 Circle()
                                     .fill(isDark ? Color.white.opacity(0.14) : Color.white.opacity(0.75))
                             )
-                            .contentShape(Circle())
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(recorder.isPaused ? "Resume recording" : "Pause recording")
 
                     // Solid Stop & Insert pill
                     Button {
                         Task { await recorder.finish(deliver: onSave) }
                     } label: {
                         HStack(spacing: 5) {
-                            RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                                .fill(isDark ? Color.black : Color.white)
-                                .frame(width: 9, height: 9)
+                            RoweIcon("stop.fill", size: 9, weight: .bold)
+                                .foregroundStyle(isDark ? Color.black : Color.white)
+                                .accessibilityHidden(true)
                             Text("Stop")
                                 .font(.system(size: 12.5, weight: .semibold))
                                 .foregroundStyle(isDark ? Color.black : Color.white)
@@ -928,9 +935,11 @@ public struct RoweCompactVoiceRecorderView: View {
                             Capsule()
                                 .fill(isDark ? Color.white : Color(red: 0.13, green: 0.135, blue: 0.15))
                         )
-                        .contentShape(Capsule())
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Stop and insert voice note")
                     .disabled(!recorder.isRecording)
                 }
                 .padding(.leading, 14)

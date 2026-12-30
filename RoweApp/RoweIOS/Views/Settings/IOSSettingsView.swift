@@ -120,7 +120,7 @@ struct IOSSettingsView: View {
                     onReplayOnboarding()
                 } label: {
                     HStack {
-                        Label("Replay Onboarding", systemImage: "sparkles")
+                        IOSPackLabel(title: Text("Replay Onboarding"), symbol: "sparkles")
                             .font(.system(size: 15, weight: .medium))
                             .foregroundStyle(.primary)
                         Spacer()
@@ -426,7 +426,7 @@ private struct IOSAppearanceSettingsView: View {
             } header: {
                 Text("Icon Pack")
             } footer: {
-                Text("Choose between SF Symbols, MingCute (Line, Duotone, Fill), and flat Pastel icons across iOS & macOS.")
+                Text("Choose iconSe, MingCute Fill, or SF Symbols. Your choice applies across iOS and macOS.")
             }
 
             Section("Sound & Haptics") {
@@ -1027,14 +1027,14 @@ private struct IOSSearchSettingsView: View {
                     IOSHaptics.shared.tap()
                     store.clearSearchCache()
                 } label: {
-                    Label("Clear Cache", systemImage: "trash")
+                    IOSPackLabel(title: Text("Clear Cache"), symbol: "trash")
                 }
 
                 Button {
                     IOSHaptics.shared.tap()
                     store.rebuildSearchIndex()
                 } label: {
-                    Label("Rebuild Index", systemImage: "arrow.clockwise")
+                    IOSPackLabel(title: Text("Rebuild Index"), symbol: "arrow.clockwise")
                 }
             } header: {
                 Text("Index")
@@ -1118,7 +1118,7 @@ private struct IOSDeveloperOptionsView: View {
                         sharePayload = IOSSyncSharePayload(url: url)
                     }
                 } label: {
-                    Label("Share Sync Log File", systemImage: "square.and.arrow.up")
+                    IOSPackLabel(title: Text("Share Sync Log File"), symbol: "square.and.arrow.up")
                 }
 
                 Button {
@@ -1129,7 +1129,7 @@ private struct IOSDeveloperOptionsView: View {
                         copiedConfirmation = false
                     }
                 } label: {
-                    Label(copiedConfirmation ? "Copied!" : "Copy Logs", systemImage: copiedConfirmation ? "checkmark" : "doc.on.doc")
+                    IOSPackLabel(title: Text(copiedConfirmation ? "Copied!" : "Copy Logs"), symbol: copiedConfirmation ? "checkmark" : "doc.on.doc")
                 }
 
                 Button {
@@ -1141,7 +1141,7 @@ private struct IOSDeveloperOptionsView: View {
                         refreshLogStats()
                     }
                 } label: {
-                    Label(isForcingSync ? "Syncing…" : "Force Full Sync", systemImage: "arrow.triangle.2.circlepath")
+                    IOSPackLabel(title: Text(isForcingSync ? "Syncing…" : "Force Full Sync"), symbol: "arrow.triangle.2.circlepath")
                 }
                 .disabled(isForcingSync)
 
@@ -1150,7 +1150,7 @@ private struct IOSDeveloperOptionsView: View {
                     SyncDiagnosticLogger.shared.clear()
                     refreshLogStats()
                 } label: {
-                    Label("Clear Captured Logs", systemImage: "trash")
+                    IOSPackLabel(title: Text("Clear Captured Logs"), symbol: "trash")
                 }
             }
 
@@ -1187,7 +1187,7 @@ private struct IOSDeveloperOptionsView: View {
                         IOSHaptics.shared.tap()
                         refreshLogStats()
                     } label: {
-                        Label("Refresh", systemImage: "arrow.clockwise")
+                        IOSPackLabel(title: Text("Refresh"), symbol: "arrow.clockwise")
                             .font(.caption)
                     }
                     .buttonStyle(.plain)

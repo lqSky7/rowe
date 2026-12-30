@@ -297,12 +297,13 @@ struct DocumentSidebarView: View {
             )
         } else {
             ForEach(attachments) { item in
-                Button {
+                RoweIconActionButton {
                     HapticsManager.shared.tap()
                     onScrollToBlock(item.id)
-                } label: {
+                } label: { epoch in
                     HStack(spacing: 8) {
-                        RoweIcon(item.kind == .url ? "link" : (item.kind == .image ? "photo" : "doc"), size: 12)
+                        RoweKineticIcon(item.kind == .url ? "link" : (item.kind == .image ? "photo" : "doc"),
+                                        size: 12, trigger: epoch, authoredOnly: true)
                             .foregroundStyle(.secondary)
                         Text(item.fileName ?? item.urlString ?? item.content)
                             .font(.system(size: 12.5))
@@ -322,13 +323,14 @@ struct DocumentSidebarView: View {
             Text("Find")
                 .font(.system(size: 13, weight: .semibold))
             Spacer()
-            Button {
+            RoweIconActionButton {
                 HapticsManager.shared.tap()
                 showFindOptionsPopover.toggle()
-            } label: {
-                RoweIcon("slider.horizontal.3", size: 12)
+            } label: { epoch in
+                RoweKineticIcon("slider.horizontal.3", size: 12, trigger: epoch, authoredOnly: true)
                     .foregroundStyle(.secondary)
             }
+            .accessibilityLabel(Text("Find options"))
             .buttonStyle(.plain)
             .popover(isPresented: $showFindOptionsPopover) {
                 VStack(alignment: .leading, spacing: 10) {
@@ -365,26 +367,30 @@ struct DocumentSidebarView: View {
                 .foregroundStyle(.secondary)
             Spacer()
             HStack(spacing: 8) {
-                Button {
+                RoweIconActionButton {
                     guard !store.inDocumentMatches.isEmpty else { return }
                     HapticsManager.shared.tap()
                     currentMatchIndex = (currentMatchIndex - 1 + store.inDocumentMatches.count) % store.inDocumentMatches.count
                     onScrollToBlock(store.inDocumentMatches[currentMatchIndex].blockId)
-                } label: {
-                    RoweIcon("arrow.up", size: 11)
+                } label: { epoch in
+                    RoweKineticIcon("arrow.up", size: 11, trigger: epoch, authoredOnly: true)
                         .foregroundStyle(.secondary)
                 }
+                .disabled(store.inDocumentMatches.isEmpty)
+                .accessibilityLabel(Text("Previous match"))
                 .buttonStyle(.plain)
 
-                Button {
+                RoweIconActionButton {
                     guard !store.inDocumentMatches.isEmpty else { return }
                     HapticsManager.shared.tap()
                     currentMatchIndex = (currentMatchIndex + 1) % store.inDocumentMatches.count
                     onScrollToBlock(store.inDocumentMatches[currentMatchIndex].blockId)
-                } label: {
-                    RoweIcon("arrow.down", size: 11)
+                } label: { epoch in
+                    RoweKineticIcon("arrow.down", size: 11, trigger: epoch, authoredOnly: true)
                         .foregroundStyle(.secondary)
                 }
+                .disabled(store.inDocumentMatches.isEmpty)
+                .accessibilityLabel(Text("Next match"))
                 .buttonStyle(.plain)
             }
         }

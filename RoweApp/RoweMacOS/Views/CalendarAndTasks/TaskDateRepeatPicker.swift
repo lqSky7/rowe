@@ -43,6 +43,7 @@ struct TaskDateRepeatPicker: View {
                     RoweIcon("chevron.left", size: 11, weight: .semibold)
                         .frame(width: 22, height: 22)
                 }
+                .accessibilityLabel(Text("Previous month"))
                 .buttonStyle(.plain)
 
                 Button {
@@ -54,6 +55,7 @@ struct TaskDateRepeatPicker: View {
                     RoweIcon("record.circle", size: 12)
                         .frame(width: 22, height: 22)
                 }
+                .accessibilityLabel(Text("Select today"))
                 .buttonStyle(.plain)
                 .help("Today")
 
@@ -64,6 +66,7 @@ struct TaskDateRepeatPicker: View {
                     RoweIcon("chevron.right", size: 11, weight: .semibold)
                         .frame(width: 22, height: 22)
                 }
+                .accessibilityLabel(Text("Next month"))
                 .buttonStyle(.plain)
             }
             .padding(.horizontal, 10)
@@ -135,6 +138,7 @@ struct TaskDateRepeatPicker: View {
                     RoweIcon(reminderDate == nil ? "plus" : "xmark.circle.fill", size: 12)
                         .foregroundStyle(.secondary)
                 }
+                .accessibilityLabel(Text(reminderDate == nil ? "Add reminder" : "Remove reminder"))
                 .buttonStyle(.plain)
             }
             .padding(.horizontal, 10)
@@ -170,6 +174,7 @@ struct TaskDateRepeatPicker: View {
                         RoweIcon("xmark.circle.fill", size: 13)
                             .foregroundStyle(.secondary)
                     }
+                    .accessibilityLabel(Text("Remove repeat rule"))
                     .buttonStyle(.plain)
                 }
             }

@@ -6,15 +6,19 @@ struct RoweOfflineLockMenuItem: View {
     let id: String
     var body: some View {
         if let status = store.offlineLockStatus(for: id) {
-            Label(status == .deviceOnly ? "Locked · Only on This Device" : "Locked · Cloud Removal Pending", systemImage: "icloud.slash")
+            RoweFunctionalLabel(Text(status == .deviceOnly ? "Locked · Only on This Device" : "Locked · Cloud Removal Pending"), symbol: "icloud.slash")
             if store.unlockedDocumentIds.contains(id) {
-                Button("Delete Device Copy…", systemImage: "trash", role: .destructive) {
+                Button(role: .destructive) {
                     store.requestOfflineLock(for: id, action: .deleteLocal)
+                } label: {
+                    RoweFunctionalLabel(Text("Delete Device Copy…"), symbol: "trash")
                 }.disabled(status != .deviceOnly)
             }
         } else if store.canMakeOfflineLocked(docId: id) {
-            Button("Keep Offline & Lock…", systemImage: "lock.icloud") {
+            Button {
                 store.requestOfflineLock(for: id)
+            } label: {
+                RoweFunctionalLabel(Text("Keep Offline & Lock…"), symbol: "lock.icloud")
             }
         }
     }
@@ -38,7 +42,7 @@ struct RoweOfflineLockSheet: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Label(deleting ? "Delete Device Copy?" : "Keep Offline & Lock?", systemImage: deleting ? "trash" : "lock.icloud")
+                RoweFunctionalLabel(Text(deleting ? "Delete Device Copy?" : "Keep Offline & Lock?"), symbol: deleting ? "trash" : "lock.icloud")
                     .font(.title2.bold()).accessibilityAddTraits(.isHeader)
                 if deleting {
                     if store.isCurrentOfflineLockRequest(request), let doc = store.document(for: request.documentID) {

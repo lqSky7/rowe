@@ -87,7 +87,7 @@ struct IOSCalendarTasksView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     if searchReveal?.missing == true {
-                        Label("This search result is no longer available.", systemImage: "magnifyingglass")
+                        IOSPackLabel(title: Text("This search result is no longer available."), symbol: "magnifyingglass")
                             .font(.callout).foregroundStyle(.secondary).padding(.horizontal, 18)
                     }
                     if mode == .calendar {
@@ -179,12 +179,12 @@ struct IOSCalendarTasksView: View {
                         Toggle("Show Previous Days", isOn: $showPreviousDays)
                     }
                     Divider()
-                    Button("Sync Now", systemImage: "arrow.triangle.2.circlepath") {
+                    Button(roweTitle: Text("Sync Now"), symbol: "arrow.triangle.2.circlepath") {
                         IOSHaptics.shared.tap()
                         store.triggerManualSync()
                     }
-                    Button("Add Task", systemImage: "plus") { onOpenQuickAdd(nil) }
-                    Button("Add Habit", systemImage: "repeat.circle") {
+                    Button(roweTitle: Text("Add Task"), symbol: "plus") { onOpenQuickAdd(nil) }
+                    Button(roweTitle: Text("Add Habit"), symbol: "repeat.circle") {
                         IOSHaptics.shared.tap()
                         store.activeHabitEditor = .create
                     }
@@ -324,6 +324,7 @@ struct IOSCalendarTasksView: View {
                             .foregroundStyle(.secondary)
                             .padding(6)
                     }
+                    .accessibilityLabel("Add task for this day")
                 }
 
                 Divider()
@@ -1086,7 +1087,7 @@ struct IOSTaskRow: View, Equatable {
         .padding(.horizontal, showPinnedHighlight ? 10 : 0)
         .contextMenu {
             Section {
-                Button(isEffectivelyPinned ? "Unpin Task" : "Pin Task", systemImage: isEffectivelyPinned ? "pin.slash" : "pin") {
+                Button(roweTitle: Text(isEffectivelyPinned ? "Unpin Task" : "Pin Task"), symbol: isEffectivelyPinned ? "pin.slash" : "pin") {
                     IOSHaptics.shared.tap()
                     let nextPinned = !isEffectivelyPinned
                     withAnimation(IOSTheme.craftSpring(reduceMotion: store.settings.reduceAnimations)) {
@@ -1095,25 +1096,25 @@ struct IOSTaskRow: View, Equatable {
                     RoweMascotReactionBus.shared.reactTaskPinned(isPinned: nextPinned)
                 }
                 if let urlStr = item.block.task?.externalURL, let url = URL(string: urlStr) {
-                    Button(isTeamsTask ? "Open in Teams" : (isCraftTask ? "Open in Craft" : "Open Link"), systemImage: "arrow.up.right.square") {
+                    Button(roweTitle: Text(isTeamsTask ? "Open in Teams" : (isCraftTask ? "Open in Craft" : "Open Link")), symbol: "arrow.up.right.square") {
                         UIApplication.shared.open(url)
                     }
                 }
-                Menu("Schedule Task", systemImage: "calendar") {
-                    Button("Today", systemImage: "sun.max") {
+                Menu(roweTitle: Text("Schedule Task"), symbol: "calendar") {
+                    Button(roweTitle: Text("Today"), symbol: "sun.max") {
                         updateTaskMeta { $0.scheduleDate = Calendar.current.startOfDay(for: Date()) }
                         RoweMascotReactionBus.shared.reactTaskRescheduled()
                     }
-                    Button("Tomorrow", systemImage: "sunrise") {
+                    Button(roweTitle: Text("Tomorrow"), symbol: "sunrise") {
                         let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: Date()))
                         updateTaskMeta { $0.scheduleDate = tomorrow }
                         RoweMascotReactionBus.shared.reactTaskRescheduled()
                     }
                 }
-                Button("Edit Task…", systemImage: "pencil") {
+                Button(roweTitle: Text("Edit Task…"), symbol: "pencil") {
                     onSelectTask?()
                 }
-                Menu("Repeat", systemImage: "repeat") {
+                Menu(roweTitle: Text("Repeat"), symbol: "repeat") {
                     Button("Off") {
                         updateTaskMeta { $0.repeatRule = nil }
                     }
@@ -1130,19 +1131,19 @@ struct IOSTaskRow: View, Equatable {
                 }
             }
             Section {
-                Button(state == .completed ? "Mark as Incomplete" : "Mark as Completed", systemImage: "checkmark.square.fill") {
+                Button(roweTitle: Text(state == .completed ? "Mark as Incomplete" : "Mark as Completed"), symbol: "checkmark.square.fill") {
                     triggerCompleteToggle()
                 }
-                Button(state == .canceled ? "Uncancel Task" : "Mark as Cancelled", systemImage: "xmark.square.fill") {
+                Button(roweTitle: Text(state == .canceled ? "Uncancel Task" : "Mark as Cancelled"), symbol: "xmark.square.fill") {
                     triggerCrossOut()
                 }
             }
             Section {
-                Button("Copy", systemImage: "doc.on.doc") {
+                Button(roweTitle: Text("Copy"), symbol: "doc.on.doc") {
                     IOSHaptics.shared.tap()
                     UIPasteboard.general.string = item.block.content
                 }
-                Button("Delete Task", systemImage: "trash", role: .destructive) {
+                Button(roweTitle: Text("Delete Task"), symbol: "trash", role: .destructive) {
                     IOSHaptics.shared.errorBuzz()
                     store.deleteBlock(in: item.documentId, blockId: item.block.id)
                     RoweMascotReactionBus.shared.reactTaskDeleted()
@@ -1234,7 +1235,7 @@ struct IOSTaskRow: View, Equatable {
             IOSHaptics.shared.tap()
             action()
         } label: {
-            Label(title, systemImage: icon)
+            IOSPackLabel(title: Text(title), symbol: icon)
                 .font(.system(size: 11.5, weight: .semibold))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
@@ -1547,14 +1548,14 @@ struct IOSQuickAddTaskCard: View {
             // 1. Top bar: When to schedule (Today, Tomorrow, Open Calendar) + Close
             HStack {
                 Menu {
-                    Button("Today", systemImage: "sun.max") {
+                    Button(roweTitle: Text("Today"), symbol: "sun.max") {
                         IOSHaptics.shared.tap()
                         scheduleDate = Calendar.current.startOfDay(for: Date())
                         withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
                             showCalendarPicker = false
                         }
                     }
-                    Button("Tomorrow", systemImage: "sunrise") {
+                    Button(roweTitle: Text("Tomorrow"), symbol: "sunrise") {
                         IOSHaptics.shared.tap()
                         scheduleDate = Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: Date())) ?? Date()
                         withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
@@ -1562,7 +1563,7 @@ struct IOSQuickAddTaskCard: View {
                         }
                     }
                     Divider()
-                    Button("Open Calendar…", systemImage: "calendar") {
+                    Button(roweTitle: Text("Open Calendar…"), symbol: "calendar") {
                         IOSHaptics.shared.tap()
                         IOSKeyboard.dismiss()
                         isFocused = false
@@ -1596,6 +1597,7 @@ struct IOSQuickAddTaskCard: View {
                         .background(Circle().fill(Color.primary.opacity(0.10)))
                         .contentShape(Circle())
                 }
+                .accessibilityLabel("Close task composer")
                 .buttonStyle(RowePressScaleStyle())
             }
 
@@ -1678,7 +1680,7 @@ struct IOSQuickAddTaskCard: View {
                     .photosPickerDisabledCapabilities(.collectionNavigation)
                     .photosPickerAccessoryVisibility(.hidden)
                     .overlay(alignment: .topLeading) {
-                        taskPhotoOverlayButton(systemImage: "chevron.left") {
+                        taskPhotoOverlayButton(.back) {
                             IOSHaptics.shared.tap()
                             switchMode(to: .compose, refocusWhenCompose: true)
                         }
@@ -1687,20 +1689,20 @@ struct IOSQuickAddTaskCard: View {
                     .overlay(alignment: .topTrailing) {
                         HStack(spacing: 8) {
                             if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                                taskPhotoOverlayButton(systemImage: "camera.fill") {
+                                taskPhotoOverlayButton(.camera) {
                                     IOSHaptics.shared.tap()
                                     withAnimation(IOSTheme.craftSpring(reduceMotion: reduceMotion)) {
                                         showInlineCamera = true
                                     }
                                 }
                             }
-                            taskPhotoOverlayButton(systemImage: "doc.on.clipboard") {
+                            taskPhotoOverlayButton(.pasteImage) {
                                 pasteClipboardImage()
                                 if !attachedImagesBase64.isEmpty {
                                     switchMode(to: .compose, refocusWhenCompose: true)
                                 }
                             }
-                            taskPhotoOverlayButton(systemImage: "arrow.up.left.and.arrow.down.right") {
+                            taskPhotoOverlayButton(.expandPhotos) {
                                 IOSHaptics.shared.tap()
                                 expandPhotoPicker = true
                             }
@@ -1715,13 +1717,14 @@ struct IOSQuickAddTaskCard: View {
     }
 
     @ViewBuilder
-    private func taskPhotoOverlayButton(systemImage: String, action: @escaping () -> Void) -> some View {
+    private func taskPhotoOverlayButton(_ item: IOSMediaIconAction, action: @escaping () -> Void) -> some View {
         let btn = Button(action: action) {
-            RoweIcon(systemImage, size: 13, weight: .semibold)
+            RoweIcon(item.symbol, size: 13, weight: .semibold)
                 .foregroundStyle(.primary)
-                .frame(width: 32, height: 32)
+                .frame(width: 44, height: 44)
                 .contentShape(Circle())
         }
+        .accessibilityLabel(Text(item.title))
         if #available(iOS 26.0, *) {
             btn.buttonStyle(.glass)
         } else {
@@ -1821,21 +1824,22 @@ struct IOSQuickAddTaskCard: View {
                             RoweIcon("xmark", size: 9, weight: .bold)
                                 .foregroundStyle(.secondary)
                         }
+                        .accessibilityLabel("Remove attachment")
                         .buttonStyle(.plain)
                     }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 5)
                     .background(Capsule().fill(Color.primary.opacity(0.08)))
                     .contextMenu {
-                        Button("Copy Image", systemImage: "doc.on.doc") {
+                        Button(roweTitle: Text("Copy Image"), symbol: "doc.on.doc") {
                             copyImage(at: idx)
                         }
-                        Button("Preview", systemImage: "eye") {
+                        Button(roweTitle: Text("Preview"), symbol: "eye") {
                             didCopyPreviewImage = false
                             previewImageIndex = idx
                         }
                         Divider()
-                        Button("Remove", systemImage: "trash", role: .destructive) {
+                        Button(roweTitle: Text("Remove"), symbol: "trash", role: .destructive) {
                             IOSHaptics.shared.tap()
                             attachedImagesBase64.remove(at: idx)
                         }
@@ -1865,7 +1869,7 @@ struct IOSQuickAddTaskCard: View {
                             startDate: scheduleDate
                         )
                     } label: {
-                        Label(freq.rawValue, systemImage: repeatRule?.frequency == freq ? "checkmark" : "")
+                        IOSPackLabel(title: Text(freq.rawValue), symbol: repeatRule?.frequency == freq ? "checkmark" : "")
                     }
                 }
             } label: {
@@ -1896,6 +1900,7 @@ struct IOSQuickAddTaskCard: View {
                     )
                     .contentShape(Circle())
             }
+            .accessibilityLabel("Choose photos")
             .buttonStyle(RowePressScaleStyle())
 
             if isEditing, editingItem != nil {
@@ -1909,6 +1914,7 @@ struct IOSQuickAddTaskCard: View {
                         .background(Circle().fill(Color.red.opacity(0.10)))
                         .contentShape(Circle())
                 }
+                .accessibilityLabel("Delete task")
                 .buttonStyle(RowePressScaleStyle())
             } else {
                 Button {
@@ -1923,6 +1929,7 @@ struct IOSQuickAddTaskCard: View {
                         .foregroundStyle(undoStack.isEmpty ? Color.secondary.opacity(0.35) : .primary)
                         .frame(width: 28, height: 28)
                 }
+                .accessibilityLabel("Undo")
                 .disabled(undoStack.isEmpty)
                 .buttonStyle(RowePressScaleStyle())
 
@@ -1938,6 +1945,7 @@ struct IOSQuickAddTaskCard: View {
                         .foregroundStyle(redoStack.isEmpty ? Color.secondary.opacity(0.35) : .primary)
                         .frame(width: 28, height: 28)
                 }
+                .accessibilityLabel("Redo")
                 .disabled(redoStack.isEmpty)
                 .buttonStyle(RowePressScaleStyle())
             }
@@ -1988,7 +1996,7 @@ struct IOSQuickAddTaskCard: View {
                             didCopyPreviewImage = true
                         }
                     } label: {
-                        Label(didCopyPreviewImage ? "Copied" : "Copy Image", systemImage: didCopyPreviewImage ? "checkmark" : "doc.on.doc")
+                        IOSPackLabel(title: Text(didCopyPreviewImage ? "Copied" : "Copy Image"), symbol: didCopyPreviewImage ? "checkmark" : "doc.on.doc")
                             .font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(didCopyPreviewImage ? .green : .primary)
                             .frame(maxWidth: .infinity)
@@ -2005,7 +2013,7 @@ struct IOSQuickAddTaskCard: View {
                         }
                         previewImageIndex = nil
                     } label: {
-                        Label("Remove", systemImage: "trash")
+                        IOSPackLabel(title: Text("Remove"), symbol: "trash")
                             .font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(.red)
                             .padding(.horizontal, 20)

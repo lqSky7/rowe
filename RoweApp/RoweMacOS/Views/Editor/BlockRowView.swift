@@ -320,7 +320,7 @@ struct BlockRowView: View, Equatable {
                             .lineLimit(1)
                         Spacer()
                         if subCount > 0 {
-                            Label("\(subCount)", systemImage: "doc.on.doc")
+                            RoweMacIconLabel(Text("\(subCount)"), icon: "doc.on.doc", size: 11)
                                 .font(.system(size: 11, weight: .medium))
                                 .foregroundStyle(.secondary)
                         }
@@ -648,6 +648,7 @@ struct BlockRowView: View, Equatable {
                     .frame(width: 18, height: 22)
                     .contentShape(Rectangle())
             }
+            .accessibilityLabel(Text(block.isToggleExpanded ? "Collapse block" : "Expand block"))
             .buttonStyle(.plain)
         }
     }
@@ -750,7 +751,7 @@ struct BlockRowView: View, Equatable {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(block.content, forType: .string)
                 } label: {
-                    Label("Copy", systemImage: "doc.on.doc")
+                    RoweMacIconLabel(Text("Copy"), icon: "doc.on.doc", size: 11)
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                 }
@@ -1037,6 +1038,7 @@ struct BlockRowView: View, Equatable {
                                                 } label: {
                                                     RoweIcon("arrow.left", size: 8.5, weight: .bold)
                                                 }
+                                                .accessibilityLabel(Text("Move Column Left"))
                                                 .buttonStyle(.plain)
                                                 .disabled(colIdx == 0)
                                                 .opacity(colIdx == 0 ? 0.25 : 0.85)
@@ -1061,6 +1063,7 @@ struct BlockRowView: View, Equatable {
                                                 } label: {
                                                     RoweIcon("arrow.right", size: 8.5, weight: .bold)
                                                 }
+                                                .accessibilityLabel(Text("Move Column Right"))
                                                 .buttonStyle(.plain)
                                                 .disabled(colIdx >= colCount - 1)
                                                 .opacity(colIdx >= colCount - 1 ? 0.25 : 0.85)
@@ -1094,6 +1097,7 @@ struct BlockRowView: View, Equatable {
                                                 } label: {
                                                     RoweIcon("chevron.up", size: 7.5, weight: .bold)
                                                 }
+                                                .accessibilityLabel(Text("Move Row Up"))
                                                 .buttonStyle(.plain)
                                                 .help("Move Row Up")
                                             }
@@ -1111,6 +1115,7 @@ struct BlockRowView: View, Equatable {
                                                 } label: {
                                                     RoweIcon("chevron.down", size: 7.5, weight: .bold)
                                                 }
+                                                .accessibilityLabel(Text("Move Row Down"))
                                                 .buttonStyle(.plain)
                                                 .help("Move Row Down")
                                             }
@@ -1223,6 +1228,7 @@ struct BlockRowView: View, Equatable {
                                 .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(showControls ? 0.055 : 0.02)))
                                 .contentShape(Rectangle())
                             }
+                            .accessibilityLabel(Text("Add Column"))
                             .buttonStyle(.plain)
                             .opacity(showControls ? 1.0 : 0.35)
                             .help("Add Column")
@@ -1388,6 +1394,7 @@ struct BlockRowView: View, Equatable {
                 .frame(width: 20, height: 20)
                 .contentShape(Rectangle())
         }
+        .accessibilityLabel(Text(help))
         .buttonStyle(.plain)
         .disabled(disabled)
         .help(help)
@@ -1535,6 +1542,7 @@ struct BlockRowView: View, Equatable {
                                             } label: {
                                                 RoweIcon("arrow.left", size: 8.5, weight: .semibold)
                                             }
+                                            .accessibilityLabel(Text("Move \(col.title) left"))
                                             .buttonStyle(.plain)
                                             .disabled(colIdx == 0)
                                             .opacity(colIdx == 0 ? 0.2 : 0.7)
@@ -1544,6 +1552,7 @@ struct BlockRowView: View, Equatable {
                                             } label: {
                                                 RoweIcon("arrow.right", size: 8.5, weight: .semibold)
                                             }
+                                            .accessibilityLabel(Text("Move \(col.title) right"))
                                             .buttonStyle(.plain)
                                             .disabled(colIdx >= collection.columns.count - 1)
                                             .opacity(colIdx >= collection.columns.count - 1 ? 0.2 : 0.7)
@@ -1610,6 +1619,7 @@ struct BlockRowView: View, Equatable {
                                                     RoweIcon(checked ? "checkmark.square.fill" : "square", size: 13.5)
                                                         .foregroundStyle(checked ? Color.accentColor : .secondary)
                                                 }
+                                                .accessibilityLabel(Text(checked ? "Uncheck \(col.title)" : "Check \(col.title)"))
                                                 .buttonStyle(.plain)
                                             } else if col.type == .singleSelect && !value.isEmpty && editingCollectionCellKey != cellKey {
                                                 Text(value)
@@ -1963,6 +1973,18 @@ private struct RowePassThroughHorizontalScrollContainer<Content: View>: NSViewRe
     let showsIndicators: Bool
     @ViewBuilder let content: () -> Content
 
+    // This nested NSHostingView has its own SwiftUI environment. Keep it typed
+    // rather than adding AnyView erasure to every horizontally scrolling table.
+    private struct HostedContent: View {
+        let content: Content
+        let environment: EnvironmentValues
+        var body: some View { content.environment(\.self, environment) }
+    }
+
+    private func root(in context: Context) -> HostedContent {
+        HostedContent(content: content(), environment: context.environment)
+    }
+
     func makeNSView(context: Context) -> RowePassThroughHorizontalNSScrollView {
         let sv = RowePassThroughHorizontalNSScrollView()
         sv.drawsBackground = false
@@ -1970,7 +1992,7 @@ private struct RowePassThroughHorizontalScrollContainer<Content: View>: NSViewRe
         sv.hasVerticalScroller = false
         sv.autohidesScrollers = true
         sv.usesPredominantAxisScrolling = true
-        let hosting = NSHostingView(rootView: content())
+        let hosting = NSHostingView(rootView: root(in: context))
         let fit = hosting.fittingSize
         hosting.frame = NSRect(origin: .zero, size: fit)
         sv.documentView = hosting
@@ -1978,8 +2000,8 @@ private struct RowePassThroughHorizontalScrollContainer<Content: View>: NSViewRe
     }
 
     func updateNSView(_ sv: RowePassThroughHorizontalNSScrollView, context: Context) {
-        if let hosting = sv.documentView as? NSHostingView<Content> {
-            hosting.rootView = content()
+        if let hosting = sv.documentView as? NSHostingView<HostedContent> {
+            hosting.rootView = root(in: context)
             let fit = hosting.fittingSize
             if abs(hosting.frame.size.width - fit.width) > 0.5 || abs(hosting.frame.size.height - fit.height) > 0.5 {
                 hosting.frame = NSRect(origin: .zero, size: fit)
@@ -1989,7 +2011,7 @@ private struct RowePassThroughHorizontalScrollContainer<Content: View>: NSViewRe
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: RowePassThroughHorizontalNSScrollView, context: Context) -> CGSize? {
-        guard let hosting = nsView.documentView as? NSHostingView<Content> else { return nil }
+        guard let hosting = nsView.documentView as? NSHostingView<HostedContent> else { return nil }
         // makeNSView and updateNSView already measured the unconstrained
         // content. A proposal only changes the scroll viewport width.
         let fit = hosting.frame.size

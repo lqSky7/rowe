@@ -212,7 +212,7 @@ struct IOSDayCalendarView: View {
                     isDatePickerLifted = false
                     timeline.toggle()
                 } label: {
-                    Label(timeline ? "Calendar" : "Hourly timeline", systemImage: timeline ? "calendar" : "clock")
+                    IOSPackLabel(title: Text(timeline ? "Calendar" : "Hourly timeline"), symbol: timeline ? "calendar" : "clock")
                         .frame(minWidth: 44, minHeight: 44)
                 }
             }

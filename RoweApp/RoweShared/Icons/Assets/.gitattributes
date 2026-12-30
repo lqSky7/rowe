@@ -1,0 +1,3 @@
+# Source artwork intermediates must not be line-normalized or interpreted as text diffs.
+*.pdf binary
+*.rpdf binary
