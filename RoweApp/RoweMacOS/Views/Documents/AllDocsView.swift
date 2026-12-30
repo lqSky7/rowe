@@ -1,6 +1,7 @@
 import AppKit
 import UniformTypeIdentifiers
 import SwiftUI
+import Observation
 import RoweCore
 
 struct AllDocsView: View {
@@ -11,7 +12,6 @@ struct AllDocsView: View {
     @State private var layoutAnchorY: CGFloat = 0
     @State private var layoutFocus: String?
     @State private var visibility = DocumentVisibility()
-    @State private var visibleFocus: String?
     @Namespace private var layoutNamespace
     @Bindable var store: WorkspaceStore
     let filterTitle: String
@@ -681,8 +681,8 @@ struct AllDocsView: View {
             }
 
             documentMiniThumbnail(doc)
-                .modifier(DocumentLayoutFocus(id: doc.id, focused: layoutFocus ?? visibleFocus, namespace: layoutNamespace,
-                                              reduced: systemReduceMotion || store.settings.reduceAnimations))
+                .modifier(MacGalleryLayoutFocus(id: doc.id, explicit: layoutFocus, flag: viewport.anchor.flag(for: doc.id),
+                                               namespace: layoutNamespace, reduced: systemReduceMotion || store.settings.reduceAnimations))
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
@@ -758,7 +758,7 @@ struct AllDocsView: View {
                 visibility.update(doc.id, style: style, visible: visible) { ids in
                     guard viewStyle.rawValue == style else { return }
                     let next = DocumentCardTrip.anchor(ordered: orderedDocIds, visible: ids, selected: selectedDocIds, recent: selectionAnchorDocId)
-                    if visibleFocus != next { visibleFocus = next }
+                    viewport.anchor.set(next)
                 }
             }
         .contentShape(Rectangle())
@@ -838,11 +838,7 @@ struct AllDocsView: View {
                                 .foregroundStyle(palette.secondaryInk.opacity(0.75))
                                 .padding(.top, 2)
                         } else {
-                            VStack(alignment: .leading, spacing: 3.5) {
-                                ForEach(previewBlocks) { blk in
-                                    miniBlockPreviewRow(blk, palette: palette)
-                                }
-                            }
+                            miniPreviewRows(previewBlocks, palette: palette)
                         }
                     }
 
@@ -862,48 +858,49 @@ struct AllDocsView: View {
                     )
             )
             .overlay(alignment: .topTrailing) {
-                HStack(spacing: 5) {
-                    if doc.isStarred && !isSelected {
-                        RoweIcon("star.fill", size: 10.5)
-                            .foregroundStyle(.yellow)
-                            .padding(5)
-                            .background(.ultraThinMaterial, in: Circle())
-                    }
-                    if showSelectBadge {
-                        Button {
-                            handleDocumentClick(doc, in: docs, forceToggle: true)
-                        } label: {
-                            ZStack {
-                                Circle()
-                                    .fill(isSelected ? selectedAccent : Color.black.opacity(0.32))
-                                    .frame(width: 22, height: 22)
-                                if isSelected {
-                                    RoweIcon("checkmark", size: 10.5, weight: .bold)
-                                        .foregroundStyle(.white)
-                                } else {
-                                    Circle()
-                                        .strokeBorder(Color.white.opacity(0.88), lineWidth: 1.4)
-                                        .frame(width: 20, height: 20)
-                                }
-                            }
-                            .shadow(color: .black.opacity(0.16), radius: 3, y: 1)
+                if (doc.isStarred && !isSelected) || showSelectBadge {
+                    HStack(spacing: 5) {
+                        if doc.isStarred && !isSelected {
+                            RoweIcon("star.fill", size: 10.5)
+                                .foregroundStyle(.yellow)
+                                .padding(5)
+                                .background(.ultraThinMaterial, in: Circle())
                         }
-                        .accessibilityLabel(Text(isSelected ? "Deselect Document" : "Select Document"))
-                        .buttonStyle(.plain)
-                        .help(isSelected ? "Deselect Document" : "Select Document")
+                        if showSelectBadge {
+                            Button {
+                                handleDocumentClick(doc, in: docs, forceToggle: true)
+                            } label: {
+                                ZStack {
+                                    Circle()
+                                        .fill(isSelected ? selectedAccent : Color.black.opacity(0.32))
+                                        .frame(width: 22, height: 22)
+                                    if isSelected {
+                                        RoweIcon("checkmark", size: 10.5, weight: .bold)
+                                            .foregroundStyle(.white)
+                                    } else {
+                                        Circle()
+                                            .strokeBorder(Color.white.opacity(0.88), lineWidth: 1.4)
+                                            .frame(width: 20, height: 20)
+                                    }
+                                }
+                                .shadow(color: .black.opacity(0.16), radius: 3, y: 1)
+                            }
+                            .accessibilityLabel(Text(isSelected ? "Deselect Document" : "Select Document"))
+                            .buttonStyle(.plain)
+                            .help(isSelected ? "Deselect Document" : "Select Document")
+                        }
                     }
+                    .padding(8)
                 }
-                .padding(8)
             }
-            .modifier(DocumentLayoutFocus(id: doc.id, focused: layoutFocus ?? visibleFocus, namespace: layoutNamespace,
-                                              reduced: systemReduceMotion || store.settings.reduceAnimations))
+            .modifier(MacGalleryLayoutFocus(id: doc.id, explicit: layoutFocus, flag: viewport.anchor.flag(for: doc.id),
+                                               namespace: layoutNamespace, reduced: systemReduceMotion || store.settings.reduceAnimations))
             .overlay(alignment: dropTargetAfter ? .trailing : .leading) {
                 if isDropTarget { Capsule().fill(selectedAccent).frame(width: 2.5).padding(.vertical, 6) }
             }
             .shadow(color: .black.opacity(isSelected ? 0.15 : 0.08), radius: 6, y: 2)
-            .animation(CraftTheme.hoverEase(reduceMotion: reducedReorderMotion), value: isHovered)
-            .animation(CraftTheme.hoverEase(reduceMotion: reducedReorderMotion), value: isSelected)
-            .animation(CraftTheme.hoverEase(reduceMotion: reducedReorderMotion), value: isDropTarget)
+            .animation(CraftTheme.hoverEase(reduceMotion: reducedReorderMotion),
+                       value: MacGalleryCardInteraction(hovered: isHovered, selected: isSelected, dropTarget: isDropTarget))
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(doc.displayTitle)
@@ -934,7 +931,7 @@ struct AllDocsView: View {
                 visibility.update(doc.id, style: style, visible: visible) { ids in
                     guard viewStyle.rawValue == style else { return }
                     let next = DocumentCardTrip.anchor(ordered: orderedDocIds, visible: ids, selected: selectedDocIds, recent: selectionAnchorDocId)
-                    if visibleFocus != next { visibleFocus = next }
+                    viewport.anchor.set(next)
                 }
             }
         .contentShape(Rectangle())
@@ -977,6 +974,21 @@ struct AllDocsView: View {
     }
 
     @ViewBuilder
+    private func miniPreviewRows(_ blocks: [Block], palette: CardColorPalette) -> some View {
+        // With one child the old leading stack's spacing is zero. Keep the
+        // exact native row and block identity without a dynamic list layout.
+        if blocks.count == 1, let block = blocks.first {
+            miniBlockPreviewRow(block, palette: palette).id(block.id)
+        } else {
+            VStack(alignment: .leading, spacing: 3.5) {
+                ForEach(blocks) { block in
+                    miniBlockPreviewRow(block, palette: palette)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
     private func miniBlockPreviewRow(_ block: Block, palette: CardColorPalette) -> some View {
         switch block.kind {
         case .line:
@@ -1004,37 +1016,139 @@ struct AllDocsView: View {
             .padding(.vertical, 2)
             .background(RoundedRectangle(cornerRadius: 4).fill(palette.primaryInk.opacity(0.06)))
         default:
-            HStack(alignment: .center, spacing: 5) {
-                if block.listStyle == .todo {
-                    let done = (block.task?.state ?? .pending) != .pending
-                    RoweIcon(done ? "checkmark.square.fill" : "square", size: 8.5)
-                        .foregroundStyle(done ? palette.secondaryInk.opacity(0.75) : palette.secondaryInk)
-                } else if block.listStyle == .bullet {
-                    Circle()
-                        .fill(palette.secondaryInk.opacity(0.7))
-                        .frame(width: 3, height: 3)
+            if block.listStyle == .todo || block.listStyle == .bullet {
+                HStack(alignment: .center, spacing: 5) {
+                    if block.listStyle == .todo {
+                        let done = (block.task?.state ?? .pending) != .pending
+                        RoweIcon(done ? "checkmark.square.fill" : "square", size: 8.5)
+                            .foregroundStyle(done ? palette.secondaryInk.opacity(0.75) : palette.secondaryInk)
+                    } else if block.listStyle == .bullet {
+                        Circle()
+                            .fill(palette.secondaryInk.opacity(0.7))
+                            .frame(width: 3, height: 3)
+                    }
+                    miniBlockPreviewText(block, palette: palette)
                 }
-                Text(String(block.content.prefix(180)))
-                    .font(.system(
-                        size: (block.textStyle == .title || block.textStyle == .subtitle || block.textStyle == .heading) ? 11 : 10.5,
-                        weight: (block.textStyle == .title || block.textStyle == .subtitle || block.textStyle == .heading) ? .semibold : .regular
-                    ))
-                    .strikethrough(block.listStyle == .todo && (block.task?.state ?? .pending) != .pending)
-                    .foregroundStyle(
-                        (block.textStyle == .title || block.textStyle == .subtitle || block.textStyle == .heading)
-                            ? palette.primaryInk.opacity(0.92)
-                            : palette.secondaryInk
-                    )
-                    .lineLimit(1)
+            } else {
+                miniBlockPreviewText(block, palette: palette)
             }
         }
     }
 
-    private struct CardColorPalette {
+    private func miniBlockPreviewText(_ block: Block, palette: CardColorPalette) -> some View {
+        Text(String(block.content.prefix(180)))
+            .font(.system(
+                size: (block.textStyle == .title || block.textStyle == .subtitle || block.textStyle == .heading) ? 11 : 10.5,
+                weight: (block.textStyle == .title || block.textStyle == .subtitle || block.textStyle == .heading) ? .semibold : .regular
+            ))
+            .strikethrough(block.listStyle == .todo && (block.task?.state ?? .pending) != .pending)
+            .foregroundStyle(
+                (block.textStyle == .title || block.textStyle == .subtitle || block.textStyle == .heading)
+                    ? palette.primaryInk.opacity(0.92)
+                    : palette.secondaryInk
+            )
+            .lineLimit(1)
+    }
+
+    #if ROWE_TRANSITION_TEST
+    // Run after performance samples to avoid warming the measured grid.
+    @MainActor
+    func verifyCompactPreviewPixels() {
+        let sample = String(repeating: "Preview long paragraph ", count: 20)
+        let blocks = [
+            Block(documentId: "qa", content: sample),
+            Block(documentId: "qa", content: sample, textStyle: .heading),
+            Block(documentId: "qa", content: sample, listStyle: .numbered),
+            Block(documentId: "qa", content: sample, listStyle: .bullet),
+            Block(documentId: "qa", content: sample, listStyle: .todo, task: TaskMetadata(state: .completed)),
+            Block(documentId: "qa", kind: .code, content: "let sample = 123"),
+            Block(documentId: "qa", kind: .line),
+            Block(documentId: "qa", kind: .table)
+        ]
+        let cases = blocks.map { [$0] } + [Array(blocks.prefix(5))]
+        for scheme in [ColorScheme.light, .dark] {
+            let ink: Color = scheme == .dark ? .white : .black
+            let palette = CardColorPalette(surface: .clear, primaryInk: ink, secondaryInk: ink.opacity(0.68), border: .clear)
+            for scale in [CGFloat(1), 2] {
+                for elements in cases {
+                    let reference = VStack(alignment: .leading, spacing: 3.5) {
+                        ForEach(elements) { block in
+                            originalPreviewRowForQA(block, palette: palette)
+                        }
+                    }
+                    let a = previewPixelsForQA(miniPreviewRows(elements, palette: palette), scale: scale, scheme: scheme)
+                    let b = previewPixelsForQA(reference, scale: scale, scheme: scheme)
+                    let alpha = stride(from: 3, to: a.count, by: 4).map { a[$0] }
+                    precondition(a == b && alpha.contains(0) && alpha.contains(where: { $0 > 8 }),
+                                 "Compact preview differs from original row pixels or has no ink: \(elements.map(\.kind)), \(scheme), \(scale)x")
+                }
+            }
+        }
+        print("PASS: 36 compact preview parity captures, native 1x/2x, light/dark")
+    }
+
+    @ViewBuilder
+    private func originalPreviewRowForQA(_ block: Block, palette: CardColorPalette) -> some View {
+        switch block.kind {
+        case .line, .code, .table, .objectList:
+            miniBlockPreviewRow(block, palette: palette)
+        default:
+            if block.listStyle == .bullet || block.listStyle == .todo {
+                miniBlockPreviewRow(block, palette: palette)
+            } else {
+                HStack(alignment: .center, spacing: 5) {
+                    miniBlockPreviewText(block, palette: palette)
+                }
+            }
+        }
+    }
+
+    @MainActor
+    private func previewPixelsForQA<V: View>(_ view: V, scale: CGFloat, scheme: ColorScheme) -> [UInt8] {
+        let renderer = ImageRenderer(content: view.frame(width: 148, height: 112, alignment: .topLeading)
+            .environment(\.colorScheme, scheme).environment(\.roweIconPack, .iconSe)
+            .environment(\.displayScale, scale))
+        renderer.scale = scale
+        guard let image = renderer.cgImage else { preconditionFailure("Native preview produced no bitmap") }
+        let width = image.width, height = image.height
+        guard width == Int(148 * scale), height == Int(112 * scale),
+              let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) else {
+            preconditionFailure("Native preview has the wrong test viewport")
+        }
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        let rendered = bytes.withUnsafeMutableBytes { raw -> Bool in
+            guard let c = CGContext(data: raw.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                    bytesPerRow: width * 4, space: colorSpace,
+                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue |
+                                                CGBitmapInfo.byteOrder32Big.rawValue) else { return false }
+            c.draw(image, in: CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height)))
+            return true
+        }
+        precondition(rendered)
+        return bytes
+    }
+    #endif
+
+    @MainActor private struct CardColorPalette {
         let surface: Color
         let primaryInk: Color
         let secondaryInk: Color
         let border: Color
+
+        // The unthemed paper is common on newly created notes. These colors
+        // are immutable, so don't invoke the hex Scanner for every cold tile.
+        static let dark = CardColorPalette(
+            surface: Color(hex: "#25262B"),
+            primaryInk: Color(hex: "#F2F3F5"),
+            secondaryInk: Color(hex: "#A4A8B3"),
+            border: Color.white.opacity(0.09)
+        )
+        static let light = CardColorPalette(
+            surface: Color.white,
+            primaryInk: Color(hex: "#1F2225"),
+            secondaryInk: Color(hex: "#5F646E"),
+            border: Color.black.opacity(0.08)
+        )
     }
 
     private func cardPalette(for doc: RoweDocument) -> CardColorPalette {
@@ -1048,20 +1162,7 @@ struct AllDocsView: View {
                 border: primary.opacity(0.12)
             )
         }
-        if colorScheme == .dark {
-            return CardColorPalette(
-                surface: Color(hex: "#25262B"),
-                primaryInk: Color(hex: "#F2F3F5"),
-                secondaryInk: Color(hex: "#A4A8B3"),
-                border: Color.white.opacity(0.09)
-            )
-        }
-        return CardColorPalette(
-            surface: Color.white,
-            primaryInk: Color(hex: "#1F2225"),
-            secondaryInk: Color(hex: "#5F646E"),
-            border: Color.black.opacity(0.08)
-        )
+        return colorScheme == .dark ? .dark : .light
     }
 
     private func resolvedCoverArtworkName(for doc: RoweDocument) -> String? {
@@ -1175,9 +1276,13 @@ struct AllDocsView: View {
     }
 
     private func isSelectedDocSetAllStarred(_ ids: Set<String>) -> Bool {
-        guard !ids.isEmpty else { return false }
-        let matching = store.documents.filter { ids.contains($0.id) }
-        return !matching.isEmpty && matching.allSatisfy(\.isStarred)
+        var found = false
+        for id in ids {
+            guard let doc = store.document(for: id) else { continue }
+            found = true
+            guard doc.isStarred else { return false }
+        }
+        return found
     }
 
     private func documentMiniThumbnail(_ doc: RoweDocument) -> some View {
@@ -1396,8 +1501,58 @@ struct AllDocsView: View {
     }
 }
 
+// Settling scroll visibility changes only the two matching geometry sources.
+// A style switch still uses the explicit anchor and the same native animation.
+@MainActor @Observable
+final class MacGalleryAnchorFlag {
+    fileprivate(set) var isFocused = false
+}
+
+@MainActor
+final class MacGalleryAnchor {
+    private var focused: String?
+    // No retention of flags for cards that LazyVGrid/LazyVStack has released.
+    private let flags = NSMapTable<NSString, MacGalleryAnchorFlag>.strongToWeakObjects()
+
+    func flag(for id: String) -> MacGalleryAnchorFlag {
+        let key = id as NSString
+        if let flag = flags.object(forKey: key) { return flag }
+        let flag = MacGalleryAnchorFlag()
+        flag.isFocused = id == focused
+        flags.setObject(flag, forKey: key)
+        return flag
+    }
+
+    func set(_ next: String?) {
+        guard focused != next else { return }
+        if let focused { flags.object(forKey: focused as NSString)?.isFocused = false }
+        focused = next
+        if let next { flags.object(forKey: next as NSString)?.isFocused = true }
+    }
+}
+
+private struct MacGalleryLayoutFocus: ViewModifier {
+    let id: String
+    let explicit: String?
+    let flag: MacGalleryAnchorFlag
+    let namespace: Namespace.ID
+    let reduced: Bool
+
+    func body(content: Content) -> some View {
+        content.modifier(DocumentLayoutFocus(id: id, focused: explicit ?? (flag.isFocused ? id : nil),
+                                             namespace: namespace, reduced: reduced))
+    }
+}
+
+private struct MacGalleryCardInteraction: Equatable {
+    let hovered: Bool
+    let selected: Bool
+    let dropTarget: Bool
+}
+
 @MainActor
 private final class MacDocumentViewport {
+    let anchor = MacGalleryAnchor()
     // Input geometry for clicks, marquee selection and drop edges, not UI
     // state. Publishing every row's rectangle used to invalidate the library.
     var frames: [String: CGRect] = [:]

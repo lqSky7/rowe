@@ -119,7 +119,19 @@ public struct EditorChunk {
 @MainActor public final class DocumentVisibility {
     public init() {}
     private var ids: [String: Set<String>] = [:]
-    private var pending: [String: Task<Void, Never>] = [:]
+    // A burst can deliver one callback for every card that crosses the edge.
+    // Keep one sleeper and only the newest deadline/callback per style instead
+    // of repeatedly scheduling and cancelling dozens of Swift concurrency jobs.
+    private struct Settlement {
+        let deadline: ContinuousClock.Instant
+        let callback: @MainActor (Set<String>) -> Void
+    }
+    private var settlements: [String: Settlement] = [:]
+    private var sleepers: [String: Task<Void, Never>] = [:]
+
+    deinit {
+        for task in sleepers.values { task.cancel() }
+    }
 
     public subscript(style: String) -> Set<String> { ids[style] ?? [] }
 
@@ -130,12 +142,21 @@ public struct EditorChunk {
         } else {
             guard ids[style]?.remove(id) != nil else { return }
         }
-        pending[style]?.cancel()
-        pending[style] = Task { [weak self] in
-            do { try await Task.sleep(for: .milliseconds(75)) } catch { return }
-            guard let self else { return }
-            pending[style] = nil
-            settled(self[style])
+        settlements[style] = Settlement(deadline: ContinuousClock.now.advanced(by: .milliseconds(75)),
+                                        callback: settled)
+        guard sleepers[style] == nil else { return }
+        sleepers[style] = Task { [weak self] in
+            // Read the deadline without keeping the owner alive across sleep.
+            while let deadline = self?.settlements[style]?.deadline {
+                do { try await ContinuousClock().sleep(until: deadline) } catch { return }
+                guard let owner = self, let newest = owner.settlements[style] else { return }
+                if ContinuousClock.now < newest.deadline { continue }
+                // Clear before the call; a reentrant update starts a new burst.
+                owner.settlements[style] = nil
+                owner.sleepers[style] = nil
+                newest.callback(owner[style])
+                return
+            }
         }
     }
 }

@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import Observation
 import RoweCore
 
 /// Exercise the production shell with a real visible compositor surface in CI.
@@ -223,6 +224,47 @@ struct DocumentTransitionBenchmark {
         budget("All Docs close", close, 650)
         await interactionBudgets(store, host: host, window: window)
         window.orderOut(nil)
+        // No new rendering work before any original measured scenario.
+        AllDocsView(store: store).verifyCompactPreviewPixels()
+        verifyGalleryFocusObservation()
+    }
+
+    @MainActor final class FocusChanges { var ids: Set<String> = [] }
+
+    static func verifyGalleryFocusObservation() {
+        let anchor = MacGalleryAnchor()
+        let a = anchor.flag(for: "a")
+        let b = anchor.flag(for: "b")
+        let c = anchor.flag(for: "c")
+        precondition(anchor.flag(for: ["a", ""].joined()) === a)
+        anchor.set("a")
+        precondition(a.isFocused && !b.isFocused && !c.isFocused)
+        let changes = FocusChanges()
+        func track(_ id: String, _ flag: MacGalleryAnchorFlag) {
+            withObservationTracking {
+                _ = flag.isFocused
+            } onChange: {
+                MainActor.assumeIsolated { _ = changes.ids.insert(id) }
+            }
+        }
+        track("a", a)
+        track("b", b)
+        track("c", c)
+        anchor.set("b")
+        precondition(changes.ids == ["a", "b"] && !a.isFocused && b.isFocused && !c.isFocused,
+                     "Settling gallery focus invalidated untouched cards")
+        changes.ids.removeAll()
+        track("b", b)
+        anchor.set("b")
+        precondition(changes.ids.isEmpty, "An unchanged anchor published a new value")
+        anchor.set("detached")
+        var detached: MacGalleryAnchorFlag? = anchor.flag(for: "detached")
+        weak var released = detached
+        precondition(detached?.isFocused == true)
+        detached = nil
+        precondition(released == nil, "A recycled card's focus flag was retained")
+        precondition(anchor.flag(for: "detached").isFocused, "Recycled focused card lost matched source")
+        print("PASS: gallery focus invalidates only outgoing/incoming flags and releases recycled flags")
     }
 
     // Drive real AppKit clip views and allow deferred SwiftUI work to run.
