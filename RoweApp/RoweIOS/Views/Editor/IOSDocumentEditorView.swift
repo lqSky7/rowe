@@ -2672,7 +2672,6 @@ private struct IOSBlockRowView: View, Equatable {
         return resized.jpegData(compressionQuality: 0.75)?.base64EncodedString()
     }
 
-    private static let iosFormulaRegex = try? NSRegularExpression(pattern: #"\$\$([\s\S]+?)\$\$|(?<!\$)\$([^\$\n]+?)\$(?!\$)"#)
 
     private var ink: Color {
         block.color == .primary ? pageInkColor : Color(hex: block.color.hex)
@@ -3048,21 +3047,16 @@ private struct IOSBlockRowView: View, Equatable {
                                 store.pendingTextFlushHandler = handler
                             }
                         )
-                    } else {
-                        RoweIOSStaticTextView(
-                            block: block,
-                            fontFamily: block.fontOverride ?? documentStyle.fontFamily,
-                            font: resolvedUIFont,
-                            inkColor: UIColor(ink),
-                            isStrikethrough: resolvedStrike,
-                            onTapCharacterIndex: { offset in
-                                if isBlockSelectionMode {
-                                    onToggleSelection()
-                                } else {
-                                    onTapToEdit(offset)
-                                }
+                    } else if let rows = RoweMathReading.readingRows(in: block, canRender: RoweMathView.canRender) {
+                        if rows.count == 1 {
+                            mathReadingRow(rows[0], font: resolvedUIFont, strike: resolvedStrike)
+                        } else {
+                            VStack(alignment: .leading, spacing: 4) {
+                                ForEach(rows) { row in mathReadingRow(row, font: resolvedUIFont, strike: resolvedStrike) }
                             }
-                        )
+                        }
+                    } else {
+                        staticProse(block, sourceStart: 0, font: resolvedUIFont, strike: resolvedStrike)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -3082,31 +3076,6 @@ private struct IOSBlockRowView: View, Equatable {
                         .fill(Color.accentColor)
                         .frame(width: 3.5)
                 }
-            }
-
-            let formulas = extractIOSFormulas(from: block.content)
-            if !formulas.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(Array(formulas.enumerated()), id: \.offset) { _, latex in
-                        let formula = RoweMathView(latex: latex, fontSize: 15.5, inkColor: pageInkColor)
-                            .equatable()
-                            .padding(.vertical, 2)
-                        ViewThatFits(in: .horizontal) {
-                            formula
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                formula
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                        .background(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(pageInkColor.opacity(0.06))
-                        )
-                    }
-                }
-                .padding(.top, 4)
             }
         }
     }
@@ -3931,20 +3900,61 @@ private struct IOSBlockRowView: View, Equatable {
         }
     }
 
-    private func extractIOSFormulas(from text: String) -> [String] {
-        guard text.contains("$"), let regex = Self.iosFormulaRegex else { return [] }
-        var results: [String] = []
-        let ns = text as NSString
-        for match in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
-            let r1 = match.range(at: 1)
-            let r2 = match.range(at: 2)
-            let r = (r1.location != NSNotFound) ? r1 : r2
-            if r.location != NSNotFound {
-                let inner = ns.substring(with: r).trimmingCharacters(in: .whitespacesAndNewlines)
-                if !inner.isEmpty { results.append(inner) }
+    @ViewBuilder
+    private func mathReadingRow(_ row: RoweMathReading.ReadingRow, font: UIFont, strike: Bool) -> some View {
+        switch row {
+        case .text(let range, let inline):
+            let prose = range.location == 0 && range.length == block.content.utf16.count ?
+                block : RoweMathReading.prose(range, in: block)
+            if !inline.isEmpty || !prose.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                staticProse(prose, sourceStart: range.location, font: font, strike: strike, inlineMath: inline)
+            }
+        case .display(_, let latex, let offset):
+            equationCard(latex: latex, editOffset: offset)
+        }
+    }
+
+    private func staticProse(_ visibleBlock: Block, sourceStart: Int, font: UIFont, strike: Bool,
+                             inlineMath: [RoweMathReading.InlineEquation] = []) -> some View {
+        RoweIOSStaticTextView(
+            block: visibleBlock,
+            fontFamily: block.fontOverride ?? documentStyle.fontFamily,
+            font: font,
+            inkColor: UIColor(ink),
+            isStrikethrough: strike,
+            inlineMath: inlineMath,
+            dark: isDarkAppearance,
+            onTapCharacterIndex: { offset in activateText(at: sourceStart + offset) }
+        )
+    }
+
+    private func activateText(at offset: Int) {
+        if isBlockSelectionMode { onToggleSelection() } else { onTapToEdit(offset) }
+    }
+
+    private func equationCard(latex: String, editOffset: Int) -> some View {
+        let formula = RoweMathView(latex: latex, fontSize: 15.5, inkColor: pageInkColor)
+            .equatable()
+            .padding(.vertical, 2)
+        return ViewThatFits(in: .horizontal) {
+            formula
+            ScrollView(.horizontal, showsIndicators: false) {
+                formula
             }
         }
-        return results
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(pageInkColor.opacity(0.06))
+        )
+        .contentShape(Rectangle())
+        .onTapGesture { activateText(at: editOffset) }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text("Equation: \(latex)"))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { activateText(at: editOffset) }
     }
 }
 
@@ -4062,18 +4072,20 @@ private struct RoweIOSStaticTextView: UIViewRepresentable {
     let font: UIFont
     let inkColor: UIColor
     let isStrikethrough: Bool
+    var inlineMath: [RoweMathReading.InlineEquation] = []
+    var dark: Bool = false
     var onTapCharacterIndex: (Int) -> Void
 
     func makeUIView(context: Context) -> RoweIOSStaticTextUIView {
         let v = RoweIOSStaticTextUIView()
         v.onTapCharacterIndex = onTapCharacterIndex
-        v.update(block: block, fontFamily: fontFamily, font: font, inkColor: inkColor, isStrikethrough: isStrikethrough)
+        v.update(block: block, fontFamily: fontFamily, font: font, inkColor: inkColor, isStrikethrough: isStrikethrough, inlineMath: inlineMath, dark: dark)
         return v
     }
 
     func updateUIView(_ uiView: RoweIOSStaticTextUIView, context: Context) {
         uiView.onTapCharacterIndex = onTapCharacterIndex
-        uiView.update(block: block, fontFamily: fontFamily, font: font, inkColor: inkColor, isStrikethrough: isStrikethrough)
+        uiView.update(block: block, fontFamily: fontFamily, font: font, inkColor: inkColor, isStrikethrough: isStrikethrough, inlineMath: inlineMath, dark: dark)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: RoweIOSStaticTextUIView, context: Context) -> CGSize? {
@@ -4090,10 +4102,11 @@ private struct RoweIOSStaticTextView: UIViewRepresentable {
     }
 }
 
-private final class RoweIOSStaticTextUIView: UIView {
+final class RoweIOSStaticTextUIView: UIView {
     private static let attributedStringCache: NSCache<NSNumber, NSAttributedString> = {
         let c = NSCache<NSNumber, NSAttributedString>()
         c.countLimit = 1024
+        c.totalCostLimit = 16 * 1024 * 1024
         return c
     }()
     private static let heightCache: NSCache<NSString, NSNumber> = {
@@ -4110,6 +4123,7 @@ private final class RoweIOSStaticTextUIView: UIView {
     private var currentTextStyle: BlockTextStyle = .body
     private var cachedWidth: CGFloat = -1
     private var cachedHeight: CGFloat?
+    private var inlineMap: RoweMathReading.OffsetMap?
 
     var onTapCharacterIndex: ((Int) -> Void)?
 
@@ -4135,7 +4149,8 @@ private final class RoweIOSStaticTextUIView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func update(block: Block, fontFamily: FontFamily, font: UIFont, inkColor: UIColor, isStrikethrough: Bool) {
+    func update(block: Block, fontFamily: FontFamily, font: UIFont, inkColor: UIColor, isStrikethrough: Bool,
+                inlineMath: [RoweMathReading.InlineEquation] = [], dark: Bool = false) {
         var hasher = Hasher()
         hasher.combine(block.content)
         hasher.combine(block.runs)
@@ -4145,6 +4160,10 @@ private final class RoweIOSStaticTextUIView: UIView {
         hasher.combine(font.pointSize)
         hasher.combine(inkColor)
         hasher.combine(isStrikethrough)
+        if !inlineMath.isEmpty {
+            hasher.combine(inlineMath)
+            hasher.combine(dark)
+        }
         let sig = hasher.finalize()
         guard sig != lastSignature else { return }
         lastSignature = sig
@@ -4163,8 +4182,21 @@ private final class RoweIOSStaticTextUIView: UIView {
                 inkColor: inkColor,
                 isStrikethrough: isStrikethrough
             )
-            Self.attributedStringCache.setObject(built, forKey: attrKey)
-            attributed = built
+            attributed = RoweInlineMathText.project(built, inline: inlineMath, dark: dark)
+            Self.attributedStringCache.setObject(attributed, forKey: attrKey, cost: inlineMath.isEmpty ? 0 : RoweInlineMathText.cacheCost(attributed))
+        }
+        let previousInline = inlineMap != nil
+        let map = inlineMath.isEmpty ? nil : RoweInlineMathText.map(in: attributed, sourceLength: block.content.utf16.count)
+        inlineMap = map?.entries.isEmpty == false ? map : nil
+        if let inlineMap {
+            isAccessibilityElement = true
+            accessibilityTraits = .button
+            accessibilityLabel = RoweInlineMathText.accessibilityLabel(source: block.content, map: inlineMap)
+            accessibilityHint = "Edit text and equations"
+        } else if previousInline {
+            isAccessibilityElement = false
+            accessibilityLabel = nil
+            accessibilityHint = nil
         }
         let prevHeight = cachedHeight
         textStorage.setAttributedString(attributed)
@@ -4243,26 +4275,38 @@ private final class RoweIOSStaticTextUIView: UIView {
         layoutManager.drawGlyphs(forGlyphRange: glyphRange, at: origin)
     }
 
-    @objc private func handleTap(_ recognizer: UITapGestureRecognizer) {
-        let len = textStorage.length
-        if len == 0 {
-            onTapCharacterIndex?(0)
-            return
-        }
-        let pt = recognizer.location(in: self)
-        let targetWidth = max(20, bounds.width)
+    private func prepareInlineLayout() {
+        let targetWidth = max(20, bounds.width > 0 ? bounds.width :
+            (cachedWidth > 0 ? cachedWidth : textContainer.size.width))
         if abs(textContainer.size.width - targetWidth) > 0.5 {
             textContainer.size = CGSize(width: targetWidth, height: CGFloat.greatestFiniteMagnitude)
         }
         layoutManager.ensureLayout(for: textContainer)
-        let containerPt = CGPoint(x: max(0, pt.x), y: max(0, pt.y - IOSBlockTextStyleHelper.verticalInset))
-        var fraction: CGFloat = 0
-        let glyphIdx = layoutManager.glyphIndex(for: containerPt, in: textContainer, fractionOfDistanceThroughGlyph: &fraction)
-        var charIdx = layoutManager.characterIndexForGlyph(at: glyphIdx)
-        if fraction > 0.5 && charIdx < len {
-            charIdx += 1
+    }
+
+    func sourceOffset(at point: CGPoint) -> Int {
+        prepareInlineLayout()
+        return RoweInlineMathText.sourceOffset(at: CGPoint(x: max(0, point.x), y: max(0, point.y - IOSBlockTextStyleHelper.verticalInset)),
+                                               storage: textStorage, manager: layoutManager, container: textContainer,
+                                               map: inlineMap)
+    }
+
+    func inlineMathLayoutSnapshot() -> RoweInlineMathLayoutSnapshot {
+        prepareInlineLayout()
+        return RoweInlineMathText.snapshot(storage: textStorage, manager: layoutManager, container: textContainer,
+                                           origin: CGPoint(x: 0, y: IOSBlockTextStyleHelper.verticalInset), map: inlineMap)
+    }
+
+    override func accessibilityActivate() -> Bool {
+        guard let offset = inlineMap?.entries.first?.equation.editOffset, let callback = onTapCharacterIndex else {
+            return super.accessibilityActivate()
         }
-        onTapCharacterIndex?(max(0, min(charIdx, len)))
+        callback(offset)
+        return true
+    }
+
+    @objc private func handleTap(_ recognizer: UITapGestureRecognizer) {
+        onTapCharacterIndex?(sourceOffset(at: recognizer.location(in: self)))
     }
 }
 

@@ -33,6 +33,11 @@ public struct RoweMathView: View, Equatable {
         return parsed
     }
 
+    /// Leave empty or incomplete typesetting results in the original prose.
+    public static func canRender(_ latex: String) -> Bool {
+        cachedAST(for: latex).readiness == .visible
+    }
+
     public init(latex: String, fontSize: CGFloat = 15, inkColor: Color = .primary) {
         self.latex = latex
         self.fontSize = fontSize
@@ -61,6 +66,39 @@ private indirect enum MathNode {
     case script(base: MathNode, sup: MathNode?, sub: MathNode?)
     case largeOp(symbol: String, lower: MathNode?, upper: MathNode?)
     case accent(mark: String, body: MathNode)
+}
+
+private extension MathNode {
+    enum Readiness { case empty, incomplete, visible }
+
+    var readiness: Readiness {
+        switch self {
+        case .empty: return .empty
+        case .text(let text, _), .variable(let text), .number(let text), .op(let text), .symbol(let text):
+            return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .empty : .visible
+        case .row(let children):
+            var visible = false
+            for child in children {
+                switch child.readiness {
+                case .incomplete: return .incomplete
+                case .visible: visible = true
+                case .empty: break
+                }
+            }
+            return visible ? .visible : .empty
+        case .fraction(let num, let den):
+            return num.readiness == .visible && den.readiness == .visible ? .visible : .incomplete
+        case .sqrt(let index, let body):
+            return body.readiness == .visible && index?.readiness != .incomplete ? .visible : .incomplete
+        case .script(let base, let sup, let sub):
+            return base.readiness == .visible && (sup == nil || sup?.readiness == .visible) &&
+                (sub == nil || sub?.readiness == .visible) ? .visible : .incomplete
+        case .largeOp(_, let lower, let upper):
+            return (lower == nil || lower?.readiness == .visible) &&
+                (upper == nil || upper?.readiness == .visible) ? .visible : .incomplete
+        case .accent(_, let body): return body.readiness == .visible ? .visible : .incomplete
+        }
+    }
 }
 
 // MARK: - Recursive-Descent LaTeX Parser
@@ -438,5 +476,317 @@ private struct MathNodeView: View {
                 MathNodeView(node: body, fontSize: fontSize, inkColor: inkColor)
             }
         }
+    }
+}
+
+
+// MARK: - Inline native TextKit math
+
+import RoweCore
+#if os(macOS)
+import AppKit
+private typealias InlinePlatformColor = NSColor
+private typealias InlinePlatformFont = NSFont
+#elseif os(iOS)
+import UIKit
+private typealias InlinePlatformColor = UIColor
+private typealias InlinePlatformFont = UIFont
+#endif
+
+/// Native TextKit layout, not a parallel geometry calculation. The editor
+/// regression harness can inspect actual line fragments and glyph hit targets.
+struct RoweInlineMathLayoutSnapshot {
+    struct Glyph {
+        let displayedCharacter: Int
+        let sourceOffset: Int
+        let rect: CGRect
+        let lineRect: CGRect
+        let baselineY: CGFloat
+        let isAttachment: Bool
+    }
+    let displayedText: String
+    let glyphs: [Glyph]
+    let sourceLength: Int
+}
+
+private func inlineAttachmentBounds(size: CGSize, axis: CGFloat, container: NSTextContainer?) -> CGRect {
+    // Use the full available line, not the remainder after preceding prose:
+    // TextKit can wrap the atomic equation intact onto the following line.
+    let available = container.map { max(1, $0.size.width - 2 * $0.lineFragmentPadding) } ?? size.width
+    let scale = min(1, available / max(1, size.width))
+    return CGRect(x: 0, y: (axis - size.height / 2) * scale,
+                  width: size.width * scale, height: size.height * scale)
+}
+
+#if os(macOS)
+/// AppKit TextKit 1 still asks the attachment cell for metrics and rendering.
+private final class RoweInlineMathCell: NSTextAttachmentCell {
+    private let naturalSize: CGSize
+    private let axis: CGFloat
+
+    init(image: NSImage, size: CGSize, axis: CGFloat) {
+        self.naturalSize = size
+        self.axis = axis
+        super.init(imageCell: image)
+    }
+
+    required init(coder: NSCoder) { fatalError("Inline math cells are view-only") }
+
+    override func cellSize() -> NSSize { naturalSize }
+    override func cellBaselineOffset() -> NSPoint {
+        NSPoint(x: 0, y: axis - naturalSize.height / 2)
+    }
+    override func cellFrame(for textContainer: NSTextContainer, proposedLineFragment lineFrag: NSRect,
+                            glyphPosition position: NSPoint, characterIndex charIndex: Int) -> NSRect {
+        inlineAttachmentBounds(size: naturalSize, axis: axis, container: textContainer)
+    }
+    override func draw(withFrame cellFrame: NSRect, in controlView: NSView?) {
+        image?.draw(in: cellFrame, from: .zero, operation: .sourceOver, fraction: 1,
+                    respectFlipped: true, hints: nil)
+    }
+    override func draw(withFrame cellFrame: NSRect, in controlView: NSView?,
+                       characterIndex charIndex: Int, layoutManager: NSLayoutManager) {
+        draw(withFrame: cellFrame, in: controlView)
+    }
+}
+#endif
+
+/// Immutable reading attachment. Never inserted into the editable text storage
+/// or serialized with a document.
+private final class RoweInlineMathAttachment: NSTextAttachment {
+    let sourceEquation: RoweMathReading.InlineEquation
+    private let naturalSize: CGSize
+    private let axis: CGFloat
+
+    init(equation: RoweMathReading.InlineEquation, image: CGImage, size: CGSize, axis: CGFloat) {
+        self.sourceEquation = equation
+        self.naturalSize = size
+        self.axis = axis
+        super.init(data: nil, ofType: nil)
+        #if os(macOS)
+        let native = NSImage(cgImage: image, size: size)
+        self.image = native
+        attachmentCell = RoweInlineMathCell(image: native, size: size, axis: axis)
+        #else
+        self.image = UIImage(cgImage: image, scale: CGFloat(image.width) / size.width, orientation: .up)
+        #endif
+        bounds = inlineAttachmentBounds(size: size, axis: axis, container: nil)
+    }
+
+    required init(coder: NSCoder) { fatalError("Inline math attachments are view-only") }
+
+    override func attachmentBounds(for textContainer: NSTextContainer?, proposedLineFragment lineFrag: CGRect,
+                                   glyphPosition position: CGPoint, characterIndex charIndex: Int) -> CGRect {
+        inlineAttachmentBounds(size: naturalSize, axis: axis, container: textContainer)
+    }
+}
+
+@MainActor
+enum RoweInlineMathText {
+    private final class Bitmap: NSObject {
+        let image: CGImage
+        let size: CGSize
+        init(image: CGImage, size: CGSize) { self.image = image; self.size = size }
+    }
+
+    // Bound cost as well as count; an unusually long source cannot cause a huge
+    // bitmap allocation. Repeated equations reuse the same rendered pixels.
+    private static let cache: NSCache<NSString, Bitmap> = {
+        let cache = NSCache<NSString, Bitmap>()
+        cache.countLimit = 128
+        cache.totalCostLimit = 12 * 1024 * 1024
+        return cache
+    }()
+
+    private struct ResolvedInk {
+        let color: Color
+        let key: String
+        init(red: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat) {
+            color = Color(red: red, green: green, blue: blue, opacity: alpha)
+            key = [red, green, blue, alpha].map { String(Double($0).bitPattern) }.joined(separator: ":")
+        }
+    }
+
+    private static func resolved(_ color: InlinePlatformColor, dark: Bool) -> ResolvedInk? {
+        #if os(macOS)
+        var rgb: NSColor?
+        NSAppearance(named: dark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
+            rgb = color.usingColorSpace(.deviceRGB)
+        }
+        guard let rgb else { return nil }
+        return ResolvedInk(red: rgb.redComponent, green: rgb.greenComponent, blue: rgb.blueComponent, alpha: rgb.alphaComponent)
+        #else
+        let resolved = color.resolvedColor(with: UITraitCollection(userInterfaceStyle: dark ? .dark : .light))
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        guard resolved.getRed(&r, green: &g, blue: &b, alpha: &a) else { return nil }
+        return ResolvedInk(red: r, green: g, blue: b, alpha: a)
+        #endif
+    }
+
+    private static func bitmap(latex: String, fontSize: CGFloat, ink: ResolvedInk, dark: Bool, struck: Bool) -> Bitmap? {
+        guard latex.utf16.count <= 384, fontSize.isFinite, fontSize >= 8, fontSize <= 72 else { return nil }
+        let key = "\(latex.utf16.count):\(latex)|\(Double(fontSize).bitPattern)|\(ink.key)|\(dark)|\(struck)" as NSString
+        if let cached = cache.object(forKey: key) { return cached }
+
+        let math = RoweMathView(latex: latex, fontSize: fontSize, inkColor: ink.color)
+            .overlay(alignment: .center) {
+                if struck { Rectangle().fill(ink.color).frame(height: 1) }
+            }
+            .padding(.vertical, 1)
+            .fixedSize()
+            .environment(\.colorScheme, dark ? .dark : .light)
+        let scale: CGFloat = 3
+        #if os(iOS)
+        // Match the native 3x SwiftUI math layout as well as the bitmap
+        // resolution. rasterizationScale alone does not set the view's
+        // displayScale environment or ImageRenderer's default 1x scale.
+        let renderer = ImageRenderer(content: math.environment(\.displayScale, scale))
+        renderer.scale = scale
+        #else
+        let renderer = ImageRenderer(content: math)
+        #endif
+        var result: Bitmap?
+        renderer.render(rasterizationScale: scale) { size, draw in
+            // ImageRenderer provides logical bounds before allocating pixels.
+            guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0,
+                  size.width <= 1024, size.height <= 192 else { return }
+            let pixelsWide = Int(ceil(size.width * scale))
+            let pixelsHigh = Int(ceil(size.height * scale))
+            guard let ctx = CGContext(data: nil, width: pixelsWide, height: pixelsHigh,
+                                      bitsPerComponent: 8, bytesPerRow: pixelsWide * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue) else { return }
+            ctx.clear(CGRect(x: 0, y: 0, width: CGFloat(pixelsWide), height: CGFloat(pixelsHigh)))
+            ctx.scaleBy(x: scale, y: scale)
+            draw(ctx)
+            guard let pixels = ctx.data?.assumingMemoryBound(to: UInt8.self) else { return }
+            var hasInk = false
+            for offset in stride(from: 3, to: pixelsWide * pixelsHigh * 4, by: 4) where pixels[offset] != 0 {
+                hasInk = true
+                break
+            }
+            guard hasInk, let image = ctx.makeImage() else { return }
+            result = Bitmap(image: image, size: CGSize(width: CGFloat(pixelsWide) / scale,
+                                                       height: CGFloat(pixelsHigh) / scale))
+        }
+        if let result {
+            cache.setObject(result, forKey: key, cost: result.image.bytesPerRow * result.image.height)
+        }
+        return result
+    }
+
+    /// Replace only successfully rendered single-dollar spans in the original
+    /// attributed prose. All unaffected rich-text attributes remain byte-for-byte
+    /// native. On failure the original literal span remains untouched.
+    static func project(_ attributed: NSAttributedString, inline: [RoweMathReading.InlineEquation], dark: Bool) -> NSAttributedString {
+        guard !inline.isEmpty else { return attributed }
+        let result = NSMutableAttributedString(attributedString: attributed)
+        let accepted = RoweMathReading.OffsetMap(sourceLength: attributed.length, rendered: inline).entries
+        for entry in accepted.reversed() {
+            let equation = entry.equation
+            // The surrounding paragraph and formula's local font, ink and
+            // highlight are inherited from the original source attributes.
+            var attrs = attributed.attributes(at: equation.range.location, effectiveRange: nil)
+            guard let font = attrs[.font] as? InlinePlatformFont,
+                  let ink = attrs[.foregroundColor] as? InlinePlatformColor,
+                  let color = resolved(ink, dark: dark),
+                  let image = bitmap(latex: equation.latex, fontSize: font.pointSize, ink: color, dark: dark,
+                                     struck: (attrs[.strikethroughStyle] as? Int ?? 0) != 0) else { continue }
+            // The renderer's base symbols share the center of its math row;
+            // align that math axis with the native prose's typographic center.
+            let axis = (font.ascender + font.descender) / 2
+            let attachment = RoweInlineMathAttachment(equation: equation, image: image.image, size: image.size, axis: axis)
+            attrs[.attachment] = attachment
+            attrs.removeValue(forKey: .link)
+            let replacement = NSAttributedString(string: "\u{FFFC}", attributes: attrs)
+            result.replaceCharacters(in: equation.range, with: replacement)
+        }
+        return result
+    }
+
+    static func cacheCost(_ attributed: NSAttributedString) -> Int {
+        var cost = 0
+        attributed.enumerateAttribute(.attachment, in: NSRange(location: 0, length: attributed.length)) { value, _, _ in
+            if let attachment = value as? RoweInlineMathAttachment {
+                // Conservative 3x RGBA image cost. Ordinary rows remain cost 0.
+                cost += Int(ceil(attachment.bounds.width * 3)) * Int(ceil(attachment.bounds.height * 3)) * 4
+            }
+        }
+        return cost
+    }
+
+    static func map(in attributed: NSAttributedString, sourceLength: Int) -> RoweMathReading.OffsetMap {
+        var rendered: [RoweMathReading.InlineEquation] = []
+        attributed.enumerateAttribute(.attachment, in: NSRange(location: 0, length: attributed.length)) { value, _, _ in
+            if let attachment = value as? RoweInlineMathAttachment { rendered.append(attachment.sourceEquation) }
+        }
+        return RoweMathReading.OffsetMap(sourceLength: sourceLength, rendered: rendered)
+    }
+
+    static func accessibilityLabel(source: String, map: RoweMathReading.OffsetMap) -> String {
+        let result = NSMutableString(string: source)
+        for entry in map.entries.reversed() {
+            result.replaceCharacters(in: entry.equation.range, with: "Equation: \(entry.equation.latex)")
+        }
+        return result as String
+    }
+
+    /// TextKit's nearest glyph supplies a caret boundary; a real hit within an
+    /// attachment glyph instead opens the original LaTeX, regardless of which
+    /// half of the atomic glyph the reader tapped.
+    static func sourceOffset(at point: CGPoint, storage: NSTextStorage, manager: NSLayoutManager,
+                             container: NSTextContainer, map: RoweMathReading.OffsetMap?) -> Int {
+        guard storage.length > 0 else { return 0 }
+        manager.ensureLayout(for: container)
+        guard manager.numberOfGlyphs > 0 else { return 0 }
+        var fraction: CGFloat = 0
+        let glyph = manager.glyphIndex(for: point, in: container, fractionOfDistanceThroughGlyph: &fraction)
+        guard glyph < manager.numberOfGlyphs else { return map?.sourceLength ?? storage.length }
+        var character = manager.characterIndexForGlyph(at: glyph)
+        if let offset = map?.attachmentEditOffset(atDisplayedCharacter: character),
+           manager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container).contains(point) {
+            return offset
+        }
+        if character < storage.length {
+            let composed = (storage.string as NSString).rangeOfComposedCharacterSequence(at: character)
+            character = fraction > 0.5 ? NSMaxRange(composed) : composed.location
+        }
+        let boundary = max(0, min(character, storage.length))
+        return map?.sourceOffset(forDisplayedOffset: boundary) ?? boundary
+    }
+
+    static func snapshot(storage: NSTextStorage, manager: NSLayoutManager, container: NSTextContainer,
+                         origin: CGPoint, map: RoweMathReading.OffsetMap?) -> RoweInlineMathLayoutSnapshot {
+        manager.ensureLayout(for: container)
+        let range = manager.glyphRange(for: container)
+        var glyphs: [RoweInlineMathLayoutSnapshot.Glyph] = []
+        for glyph in range.location..<NSMaxRange(range) {
+            let character = manager.characterIndexForGlyph(at: glyph)
+            let attachment = map?.attachmentEditOffset(atDisplayedCharacter: character)
+            let rect = manager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
+            let line = manager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+            let location = manager.location(forGlyphAt: glyph)
+            var baseline = line.minY + location.y + origin.y
+            #if os(iOS)
+            // TextKit 1 reports an attachment's draw anchor, not its text
+            // baseline. Convert with the actual, width-dependent attachment
+            // bounds. Native simulator verification measured 28.2pt anchor
+            // plus -4.990234375pt origin = 23.209765625pt prose baseline.
+            if attachment != nil, character < storage.length,
+               let native = storage.attribute(.attachment, at: character, effectiveRange: nil) as? RoweInlineMathAttachment {
+                let effectiveBounds = native.attachmentBounds(for: container, proposedLineFragment: line,
+                                                              glyphPosition: location, characterIndex: character)
+                baseline += effectiveBounds.origin.y
+            }
+            #endif
+            glyphs.append(.init(displayedCharacter: character,
+                                sourceOffset: attachment ?? map?.sourceOffset(forDisplayedOffset: character) ?? character,
+                                rect: rect.offsetBy(dx: origin.x, dy: origin.y),
+                                lineRect: line.offsetBy(dx: origin.x, dy: origin.y),
+                                baselineY: baseline,
+                                isAttachment: attachment != nil))
+        }
+        return RoweInlineMathLayoutSnapshot(displayedText: storage.string, glyphs: glyphs,
+                                            sourceLength: map?.sourceLength ?? storage.length)
     }
 }

@@ -1355,6 +1355,8 @@ struct RoweStaticBlockTextView: NSViewRepresentable {
     let fontFamily: FontFamily
     let textColor: NSColor
     let isStruckCompletedTask: Bool
+    var inlineMath: [RoweMathReading.InlineEquation] = []
+    var dark: Bool = false
     var onTapCharacterIndex: (Int) -> Void
 
     func makeNSView(context: Context) -> RoweStaticTextNSView {
@@ -1364,7 +1366,9 @@ struct RoweStaticBlockTextView: NSViewRepresentable {
             block: block,
             fontFamily: fontFamily,
             textColor: textColor,
-            isStruckCompletedTask: isStruckCompletedTask
+            isStruckCompletedTask: isStruckCompletedTask,
+            inlineMath: inlineMath,
+            dark: dark
         )
         return v
     }
@@ -1375,7 +1379,9 @@ struct RoweStaticBlockTextView: NSViewRepresentable {
             block: block,
             fontFamily: fontFamily,
             textColor: textColor,
-            isStruckCompletedTask: isStruckCompletedTask
+            isStruckCompletedTask: isStruckCompletedTask,
+            inlineMath: inlineMath,
+            dark: dark
         )
     }
 
@@ -1392,6 +1398,7 @@ final class RoweStaticTextNSView: NSView {
     nonisolated(unsafe) private static let sharedAttributedCache: NSCache<NSNumber, NSAttributedString> = {
         let c = NSCache<NSNumber, NSAttributedString>()
         c.countLimit = 1024
+        c.totalCostLimit = 16 * 1024 * 1024
         return c
     }()
 
@@ -1411,6 +1418,7 @@ final class RoweStaticTextNSView: NSView {
     private var cachedWidth: CGFloat = -1
     private var cachedHeight: CGFloat?
     private var mouseDownPoint: NSPoint?
+    private var inlineMap: RoweMathReading.OffsetMap?
 
     var onTapCharacterIndex: ((Int) -> Void)?
 
@@ -1441,7 +1449,9 @@ final class RoweStaticTextNSView: NSView {
         block: Block,
         fontFamily: FontFamily,
         textColor: NSColor,
-        isStruckCompletedTask: Bool
+        isStruckCompletedTask: Bool,
+        inlineMath: [RoweMathReading.InlineEquation] = [],
+        dark: Bool = false
     ) {
         var hasher = Hasher()
         hasher.combine(block.content)
@@ -1455,6 +1465,10 @@ final class RoweStaticTextNSView: NSView {
         hasher.combine(fontFamily)
         hasher.combine(textColor.hash)
         hasher.combine(isStruckCompletedTask)
+        if !inlineMath.isEmpty {
+            hasher.combine(inlineMath)
+            hasher.combine(dark)
+        }
         let sig = hasher.finalize()
         guard sig != lastSignature else { return }
         lastSignature = sig
@@ -1472,7 +1486,7 @@ final class RoweStaticTextNSView: NSView {
         if let hit = Self.sharedAttributedCache.object(forKey: sigKey) {
             attributed = hit
         } else {
-            attributed = RoweBlockTextView.buildSharedAttributedString(
+            let base = RoweBlockTextView.buildSharedAttributedString(
                 for: block,
                 fontFamily: fontFamily,
                 textColor: textColor,
@@ -1481,7 +1495,21 @@ final class RoweStaticTextNSView: NSView {
                 omitParagraphStyle: false,
                 useSwiftUILineSpacing: false
             )
-            Self.sharedAttributedCache.setObject(attributed, forKey: sigKey)
+            attributed = RoweInlineMathText.project(base, inline: inlineMath, dark: dark)
+            Self.sharedAttributedCache.setObject(attributed, forKey: sigKey, cost: inlineMath.isEmpty ? 0 : RoweInlineMathText.cacheCost(attributed))
+        }
+        let previousInline = inlineMap != nil
+        let map = inlineMath.isEmpty ? nil : RoweInlineMathText.map(in: attributed, sourceLength: block.content.utf16.count)
+        inlineMap = map?.entries.isEmpty == false ? map : nil
+        if let inlineMap {
+            setAccessibilityElement(true)
+            setAccessibilityRole(.button)
+            setAccessibilityLabel(RoweInlineMathText.accessibilityLabel(source: block.content, map: inlineMap))
+            setAccessibilityHelp("Edit text and equations")
+        } else if previousInline {
+            setAccessibilityElement(false)
+            setAccessibilityLabel(nil)
+            setAccessibilityHelp(nil)
         }
         let prevHeight = cachedHeight
         textStorage.setAttributedString(attributed)
@@ -1562,6 +1590,37 @@ final class RoweStaticTextNSView: NSView {
         layoutManager.drawGlyphs(forGlyphRange: glyphRange, at: origin)
     }
 
+    private func prepareInlineLayout() {
+        let targetWidth = max(20, bounds.width > 0 ? bounds.width :
+            (cachedWidth > 0 ? cachedWidth : textContainer.containerSize.width))
+        if abs(textContainer.containerSize.width - targetWidth) > 0.5 {
+            textContainer.containerSize = NSSize(width: targetWidth, height: CGFloat.greatestFiniteMagnitude)
+        }
+        layoutManager.ensureLayout(for: textContainer)
+    }
+
+    /// Actual glyph hit in view coordinates, mapped back to the raw buffer.
+    func sourceOffset(at point: CGPoint) -> Int {
+        prepareInlineLayout()
+        return RoweInlineMathText.sourceOffset(at: CGPoint(x: max(0, point.x), y: max(0, point.y - insetHeight)),
+                                               storage: textStorage, manager: layoutManager, container: textContainer,
+                                               map: inlineMap)
+    }
+
+    func inlineMathLayoutSnapshot() -> RoweInlineMathLayoutSnapshot {
+        prepareInlineLayout()
+        return RoweInlineMathText.snapshot(storage: textStorage, manager: layoutManager, container: textContainer,
+                                           origin: CGPoint(x: 0, y: insetHeight), map: inlineMap)
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard let offset = inlineMap?.entries.first?.equation.editOffset, let callback = onTapCharacterIndex else {
+            return super.accessibilityPerformPress()
+        }
+        callback(offset)
+        return true
+    }
+
     override func mouseDown(with event: NSEvent) {
         mouseDownPoint = convert(event.locationInWindow, from: nil)
         super.mouseDown(with: event)
@@ -1587,16 +1646,13 @@ final class RoweStaticTextNSView: NSView {
         let containerPt = NSPoint(x: max(0, upPoint.x), y: max(0, upPoint.y - insetHeight))
         var fraction: CGFloat = 0
         let glyphIdx = layoutManager.glyphIndex(for: containerPt, in: textContainer, fractionOfDistanceThroughGlyph: &fraction)
-        var charIdx = layoutManager.characterIndexForGlyph(at: glyphIdx)
+        let charIdx = glyphIdx < layoutManager.numberOfGlyphs ? layoutManager.characterIndexForGlyph(at: glyphIdx) : len
         if event.modifierFlags.contains(.command),
            charIdx < len,
            let url = textStorage.attribute(.link, at: charIdx, effectiveRange: nil) as? URL {
             NSWorkspace.shared.open(url)
             return
         }
-        if fraction > 0.5 && charIdx < len {
-            charIdx += 1
-        }
-        onTapCharacterIndex?(max(0, min(charIdx, len)))
+        onTapCharacterIndex?(sourceOffset(at: upPoint))
     }
 }

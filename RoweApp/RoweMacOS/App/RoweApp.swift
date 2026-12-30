@@ -16,10 +16,10 @@ struct RoweApp: App {
                     .modifier(RoweMascotActivityScope(store: store))
             }
                 .onAppear { quitDelegate.store = store }
-                .frame(minWidth: 900, minHeight: 620)
-                .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
+                .roweWorkspaceWindowBounds()
         }
         .windowStyle(.hiddenTitleBar)
+        .windowResizability(.contentMinSize)
         .commands {
             CommandGroup(after: .appInfo) {
                 Button("Check for Updates…") {

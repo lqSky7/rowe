@@ -2,11 +2,17 @@ import AppKit
 import SwiftUI
 import RoweCore
 
-/// Exercise the production shell in a non-key test window. Use process
-/// CPU instead of wall time so a busy CI host doesn't look like extra layout.
+/// Exercise the production shell with a real visible compositor surface in CI.
+/// Use process CPU instead of wall time so a busy CI host doesn't look like extra layout.
 @main @MainActor
 struct DocumentTransitionBenchmark {
     @MainActor final class Widths { var values = Set<Int>() }
+    // AppKit's ordinary borderless NSWindow cannot become key. Keep the same
+    // borderless geometry while allowing the hosted runner to activate this one.
+    @MainActor final class BenchmarkWindow: NSWindow {
+        override var canBecomeKey: Bool { true }
+        override var canBecomeMain: Bool { true }
+    }
 
     static var portalSamples = Set<Int>()
     static func observePortal(_ progress: CGFloat) {
@@ -17,10 +23,13 @@ struct DocumentTransitionBenchmark {
     static var slidePositions = Set<Int>()
     static var sawSlide = false
 
-    static func pump(_ seconds: Double) {
+    static func pump(_ seconds: Double) async {
         let end = Date(timeIntervalSinceNow: seconds)
         while Date() < end {
-            RunLoop.main.run(until: min(end, Date(timeIntervalSinceNow: 0.008)))
+            // Yield the main actor to the actual NSApplication event loop so
+            // AppKit events, SwiftUI layout, and deferred main-queue work run.
+            let interval = max(0, min(0.008, end.timeIntervalSinceNow))
+            try? await Task.sleep(for: .seconds(interval))
             if let layer = sidebarLayer, layer.animation(forKey: "rowe.slide") is CASpringAnimation {
                 sawSlide = true
                 if let position = layer.presentation()?.transform.m41 {
@@ -30,10 +39,10 @@ struct DocumentTransitionBenchmark {
         }
     }
 
-    static func measure(_ action: () -> Void) -> Double {
+    static func measure(_ action: () -> Void) async -> Double {
         let start = clock()
         action()
-        pump(0.60)
+        await pump(0.60)
         return Double(clock() - start) * 1000 / Double(CLOCKS_PER_SEC)
     }
 
@@ -46,15 +55,41 @@ struct DocumentTransitionBenchmark {
         }
     }
 
-    static func main() throws {
+    @MainActor final class BenchmarkSession: NSObject, NSApplicationDelegate {
+        let onRunner: Bool
+        init(onRunner: Bool) { self.onRunner = onRunner }
+
+        func applicationDidFinishLaunching(_ notification: Notification) {
+            Task { @MainActor in
+                do {
+                    try await DocumentTransitionBenchmark.runBenchmark(onRunner: self.onRunner)
+                    exit(0)
+                } catch {
+                    FileHandle.standardError.write(Data(("Transition benchmark failed: \(error)\n").utf8))
+                    exit(1)
+                }
+            }
+        }
+    }
+
+    static func main() {
         // The hosted runner can stop presenting layers in fully occluded windows.
         // Keep local runs invisible and use the runner's disposable desktop in CI.
         let onRunner = ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true"
-        NSApplication.shared.setActivationPolicy(onRunner ? .accessory : .prohibited)
+        let app = NSApplication.shared
+        app.setActivationPolicy(onRunner ? .regular : .prohibited)
+        let session = BenchmarkSession(onRunner: onRunner)
+        app.delegate = session
+        withExtendedLifetime(session) { app.run() }
+        preconditionFailure("AppKit event loop exited before the benchmark finished")
+    }
+
+    static func runBenchmark(onRunner: Bool) async throws {
+        let app = NSApplication.shared
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = WorkspaceStore(directoryURL: dir)
-        for _ in 0..<500 where !store.hasLoadedFromDisk { pump(0.01) }
+        for _ in 0..<500 where !store.hasLoadedFromDisk { await pump(0.01) }
         precondition(store.hasLoadedFromDisk)
         store.updateSettings {
             $0.hasCompletedOnboarding = true
@@ -74,20 +109,49 @@ struct DocumentTransitionBenchmark {
         store.isLeftSidebarVisible = true
         store.navigate(to: .allDocs)
         let flight = MacDocumentCardFlight()
-        let rect = CGRect(x: -16000, y: -16000, width: 1440, height: 900)
-        let window = NSWindow(contentRect: rect, styleMask: [.borderless], backing: .buffered, defer: false)
+        var rect = CGRect(x: -16000, y: -16000, width: 1440, height: 900)
+        if onRunner {
+            guard let screen = NSScreen.main ?? NSScreen.screens.first else {
+                fatalError("Transition benchmark needs a WindowServer display")
+            }
+            let visible = screen.visibleFrame
+            rect.origin = CGPoint(x: visible.midX - rect.width / 2, y: visible.midY - rect.height / 2)
+        }
+        let window: NSWindow
+        if onRunner {
+            window = BenchmarkWindow(contentRect: rect, styleMask: [.borderless], backing: .buffered, defer: false)
+        } else {
+            window = NSWindow(contentRect: rect, styleMask: [.borderless], backing: .buffered, defer: false)
+        }
         window.ignoresMouseEvents = true
         window.alphaValue = onRunner ? 1 : 0
         let host = NSHostingView(rootView: CraftWindowShell(store: store, documentFlight: flight))
         window.contentView = host
         if onRunner {
-            window.center()
+            window.collectionBehavior = [.moveToActiveSpace]
+            window.level = .floating
+            app.activate(ignoringOtherApps: true)
+            window.makeKeyAndOrderFront(nil)
             window.orderFrontRegardless()
         } else {
             window.orderBack(nil)
         }
         host.layoutSubtreeIfNeeded()
-        pump(0.8)
+        await pump(0.8)
+        if onRunner {
+            // Presentation-layer assertions are only meaningful with a real
+            // visible window. Give launch/activation/WindowServer time to settle
+            // outside any timed measurements. Fail closed if no surface exists.
+            for _ in 0..<50 where !window.occlusionState.contains(.visible) || !window.isKeyWindow || !app.isActive {
+                await pump(0.1)
+            }
+            let systemReduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            let diagnostic = "[PERF] CI display frame \(window.frame), host bounds \(host.bounds), screens \(NSScreen.screens.map(\.frame)), window screen \(String(describing: window.screen?.frame)), ordered \(window.isVisible), occlusion visible \(window.occlusionState.contains(.visible)), key \(window.isKeyWindow), appActive \(app.isActive), reduceMotion \(systemReduced)"
+            FileHandle.standardError.write(Data((diagnostic + "\n").utf8))
+            precondition(window.occlusionState.contains(.visible) && window.isKeyWindow && app.isActive,
+                         "Transition benchmark could not acquire an active visible WindowServer surface: \(diagnostic)")
+            precondition(!systemReduced, "Transition benchmark requires the runner's Reduce Motion setting to be off")
+        }
         let origin = PinFlightOrigin(card: CGRect(x: 30, y: 100, width: 220, height: 200),
                                      viewport: CGRect(x: 0, y: 0, width: 1100, height: 900))!
         var open = [Double](), hide = [Double](), show = [Double](), close = [Double]()
@@ -95,13 +159,13 @@ struct DocumentTransitionBenchmark {
         for _ in 0..<3 {
             let trip = DocumentCardTrip(document: docs[0].id, tab: store.activeTabId, library: .allDocs, locked: false)!
             portalSamples.removeAll()
-            open.append(measure {
+            open.append(await measure {
                 flight.begin(trip, owner: MacDocumentCardFlight.owner(for: store), tile: AnyView(Text(docs[0].title)), tapped: origin) { origin }
                 store.navigate(to: .document(trip.document))
             })
             print("[PERF] Opening portal positions \(portalSamples.count)")
             // Do not attribute the spring's settling tail to the next action.
-            pump(0.45)
+            await pump(0.45)
             openFrames.append(portalSamples.count)
             precondition(flight.shown && flight.retains(store))
             let editor = findEditor(host)
@@ -117,13 +181,13 @@ struct DocumentTransitionBenchmark {
             }
             slidePositions.removeAll()
             sawSlide = false
-            hide.append(measure { withAnimation(CraftTheme.craftSpring(reduceMotion: false)) { store.toggleLeftSidebar() } })
+            hide.append(await measure { withAnimation(CraftTheme.craftSpring(reduceMotion: false)) { store.toggleLeftSidebar() } })
             precondition(!store.isLeftSidebarVisible && editor!.contentView.bounds.width > original)
             precondition(sawSlide && slidePositions.count >= 3, "Missing sidebar hide motion, spring=\(sawSlide), positions=\(slidePositions.count), visible=\(window.occlusionState.contains(.visible))")
             print("[PERF] Hide positions \(slidePositions.count), spring \(sawSlide)")
             slidePositions.removeAll()
             sawSlide = false
-            show.append(measure { withAnimation(CraftTheme.craftSpring(reduceMotion: false)) { store.toggleLeftSidebar() } })
+            show.append(await measure { withAnimation(CraftTheme.craftSpring(reduceMotion: false)) { store.toggleLeftSidebar() } })
             precondition(sawSlide && slidePositions.count >= 3, "Missing sidebar reveal motion, spring=\(sawSlide), positions=\(slidePositions.count), visible=\(window.occlusionState.contains(.visible))")
             print("[PERF] Show positions \(slidePositions.count), spring \(sawSlide)")
             precondition(store.isLeftSidebarVisible && findEditor(host) === editor)
@@ -132,9 +196,9 @@ struct DocumentTransitionBenchmark {
             print("[PERF] Sidebar viewport widths \(widths.values.sorted())")
             precondition((2...3).contains(widths.values.count), "Editor relaid out at intermediate sidebar widths")
             portalSamples.removeAll()
-            close.append(measure { store.goBack() })
+            close.append(await measure { store.goBack() })
             print("[PERF] Closing portal positions \(portalSamples.count)")
-            for _ in 0..<100 where flight.trip != nil || findEditor(host) != nil { pump(0.01) }
+            for _ in 0..<100 where flight.trip != nil || findEditor(host) != nil { await pump(0.01) }
             closeFrames.append(portalSamples.count)
             precondition(store.currentDestination == .allDocs && flight.trip == nil && findEditor(host) == nil)
         }
@@ -144,13 +208,13 @@ struct DocumentTransitionBenchmark {
         budget("Hide document sidebar", hide, 200)
         budget("Show document sidebar", show, 220)
         budget("All Docs close", close, 650)
-        interactionBudgets(store, host: host, window: window)
+        await interactionBudgets(store, host: host, window: window)
         window.orderOut(nil)
     }
 
     // Drive real AppKit clip views and allow deferred SwiftUI work to run.
     // Keep these fixtures separate from the matched-card timing baseline.
-    static func interactionBudgets(_ store: WorkspaceStore, host: NSView, window: NSWindow) {
+    static func interactionBudgets(_ store: WorkspaceStore, host: NSView, window: NSWindow) async {
         var notes = (0..<100).map { i in
             var note = RoweDocument(spaceId: store.space.id, title: "Gallery note \(i)")
             note.blocks = [Block(documentId: note.id, content: String(repeating: "Preview \(i) ", count: 20))]
@@ -161,7 +225,7 @@ struct DocumentTransitionBenchmark {
             Block(documentId: id, content: "Paragraph \($0) with inline math $x^2+y^2$ and text.")
         }
         store.documents = notes
-        pump(0.8)
+        await pump(0.8)
         func gallery(in view: NSView) -> NSScrollView? {
             if let scroll = view as? NSScrollView, scroll.bounds.width > 700,
                (scroll.documentView?.bounds.height ?? 0) > scroll.bounds.height * 2 { return scroll }
@@ -171,16 +235,16 @@ struct DocumentTransitionBenchmark {
             return nil
         }
         guard let grid = gallery(in: host) else { fatalError("All Docs gallery never mounted") }
-        scrollBudget("All Docs", grid)
+        await scrollBudget("All Docs", grid)
         store.navigate(to: .document(id))
-        pump(0.8)
+        await pump(0.8)
         guard let editor = findEditor(host) else { fatalError("Long editor never mounted") }
-        scrollBudget("Long editor", editor)
+        await scrollBudget("Long editor", editor)
         var resize = [Double]()
         let initialWidth = editor.contentView.bounds.width
         for width in [960, 1440, 960, 1440] {
             let before = editor.contentView.bounds.width
-            resize.append(measure {
+            resize.append(await measure {
                 window.setContentSize(NSSize(width: width, height: 900))
                 host.layoutSubtreeIfNeeded()
             })
@@ -189,14 +253,15 @@ struct DocumentTransitionBenchmark {
         }
         precondition(abs(initialWidth - editor.contentView.bounds.width) < 1)
         budget("Editor resize", resize, 200)
-        let idle = (0..<3).map { _ in measure {} }
+        var idle: [Double] = []
+        for _ in 0..<3 { idle.append(await measure {}) }
         budget("Idle long editor", idle, 60)
         store.goBack()
-        pump(0.5)
+        await pump(0.5)
         precondition(store.currentDestination == .allDocs && findEditor(host) == nil)
     }
 
-    static func scrollBudget(_ name: String, _ scroll: NSScrollView) {
+    static func scrollBudget(_ name: String, _ scroll: NSScrollView) async {
         let clip = scroll.contentView
         guard let body = scroll.documentView else { fatalError("Missing scroll content") }
         var samples = [Double]()
@@ -210,7 +275,7 @@ struct DocumentTransitionBenchmark {
             let start = clock()
             clip.scroll(to: CGPoint(x: clip.bounds.minX, y: CGFloat(i) * step))
             scroll.reflectScrolledClipView(clip)
-            pump(0.032)
+            await pump(0.032)
             samples.append(Double(clock() - start) * 1000 / Double(CLOCKS_PER_SEC))
             elapsed.append((ProcessInfo.processInfo.systemUptime - began) * 1000)
             precondition(abs(clip.bounds.minY - previous) > 1, "Scroll did not move")

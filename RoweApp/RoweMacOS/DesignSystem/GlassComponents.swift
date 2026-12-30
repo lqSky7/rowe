@@ -9,12 +9,16 @@ struct RoweWindowConfigurator: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView {
         let view = WindowHookView()
         view.hideTrafficLights = hideTrafficLights
+        #if ROWE_SIDEBAR_GEOMETRY_TEST
+        SidebarGeometryRegression.noteWindowHook("makeNSView")
+        #endif
         return view
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
         if let hook = nsView as? WindowHookView {
             hook.hideTrafficLights = hideTrafficLights
+            hook.requestMinimumRepair()
         }
         if let window = nsView.window {
             configure(window, hideTrafficLights: hideTrafficLights)
@@ -22,21 +26,85 @@ struct RoweWindowConfigurator: NSViewRepresentable {
     }
 
     private func configure(_ window: NSWindow, hideTrafficLights: Bool) {
-        let buttons: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
-        for type in buttons {
-            guard let btn = window.standardWindowButton(type) else { continue }
-            btn.isHidden = hideTrafficLights
+        Self.configureTrafficLights(window, hidden: hideTrafficLights)
+    }
+
+    private static func configureTrafficLights(_ window: NSWindow, hidden: Bool) {
+        for type in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            window.standardWindowButton(type)?.isHidden = hidden
         }
+    }
+
+    private static func requiredMinimum(_ window: NSWindow) -> NSSize {
+        let minimum = RoweMacWindowLayout.minimumWindow
+        let prior = window.contentMinSize
+        return NSSize(width: max(minimum.width, prior.width),
+                      height: max(minimum.height, prior.height))
+    }
+
+    private static func needsMinimumRepair(_ window: NSWindow) -> Bool {
+        guard window.styleMask.contains(.titled), window.styleMask.contains(.resizable),
+              !window.styleMask.contains(.fullScreen) else { return false }
+        let required = requiredMinimum(window)
+        let current = window.contentRect(forFrameRect: window.frame).size
+        return window.contentMinSize != required || current.width + 0.5 < required.width
+            || current.height + 0.5 < required.height
+    }
+
+    /// Scene resizability guards interactive resize. AppKit restoration can
+    /// attach an already undersized frame before the scene is ready, so repair
+    /// it when the real workspace window mounts as well.
+    private static func enforceMinimumContentSize(_ window: NSWindow) {
+        guard needsMinimumRepair(window) else { return }
+        let required = requiredMinimum(window)
+        #if ROWE_SIDEBAR_GEOMETRY_TEST
+        SidebarGeometryRegression.noteWindowHook("repair style=\(window.styleMask.rawValue), frame=\(window.frame), previous minimum=\(window.contentMinSize), required=\(required)")
+        SidebarGeometryRegression.minimumRepairCount += 1
+        #endif
+        if window.contentMinSize != required { window.contentMinSize = required }
+        let current = window.contentRect(forFrameRect: window.frame).size
+        guard current.width + 0.5 < required.width || current.height + 0.5 < required.height else { return }
+        // Preserve a larger restored dimension and anchor at the old top-left
+        // wherever the display permits.
+        var frame = window.frameRect(forContentRect: NSRect(origin: .zero,
+            size: NSSize(width: max(current.width, required.width),
+                         height: max(current.height, required.height))))
+        frame.origin = NSPoint(x: window.frame.minX, y: window.frame.maxY - frame.height)
+        if let visible = (window.screen ?? NSScreen.main)?.visibleFrame {
+            frame.origin.x = max(visible.minX, min(frame.origin.x, visible.maxX - frame.width))
+            frame.origin.y = max(visible.minY, min(frame.origin.y, visible.maxY - frame.height))
+        }
+        window.setFrame(frame, display: false)
     }
 
     private final class WindowHookView: NSView {
         var hideTrafficLights: Bool = false
+        private var minimumRepairQueued = false
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
+            #if ROWE_SIDEBAR_GEOMETRY_TEST
+            SidebarGeometryRegression.noteWindowHook("viewDidMoveToWindow window=\(String(describing: window?.frame))")
+            #endif
             guard let window else { return }
-            for type in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-                window.standardWindowButton(type)?.isHidden = hideTrafficLights
+            #if ROWE_SIDEBAR_GEOMETRY_TEST
+            SidebarGeometryRegression.minimumHookAttachmentCount += 1
+            #endif
+            RoweWindowConfigurator.configureTrafficLights(window, hidden: hideTrafficLights)
+            requestMinimumRepair()
+        }
+
+        func requestMinimumRepair() {
+            guard let window, !minimumRepairQueued,
+                  RoweWindowConfigurator.needsMinimumRepair(window) else { return }
+            minimumRepairQueued = true
+            // Defer correction until SwiftUI finishes attaching its hierarchy;
+            // never resize a detached, fullscreen, or unrelated window.
+            DispatchQueue.main.async { [weak self, weak window] in
+                guard let self else { return }
+                self.minimumRepairQueued = false
+                guard let window, self.window === window else { return }
+                RoweWindowConfigurator.enforceMinimumContentSize(window)
             }
         }
     }

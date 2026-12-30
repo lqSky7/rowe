@@ -242,19 +242,20 @@ struct BlockRowView: View, Equatable {
         .help("Click to select · Drag to reorder · Right-click for options")
     }
 
-    @ViewBuilder
-    private func inactiveLightweightTextView(shouldStrike: Bool) -> some View {
+    private func inactiveLightweightTextView(_ visibleBlock: Block, sourceStart: Int = 0, shouldStrike: Bool,
+                                             inlineMath: [RoweMathReading.InlineEquation] = []) -> some View {
         RoweStaticBlockTextView(
-            block: block,
+            block: visibleBlock,
             fontFamily: effectiveFontFamily,
             textColor: resolvedNSColor,
             isStruckCompletedTask: shouldStrike,
+            inlineMath: inlineMath,
+            dark: effectiveColorScheme == .dark,
             onTapCharacterIndex: { offset in
-                store.enterInlineEditing(blockId: block.id, utf16Offset: offset)
+                store.enterInlineEditing(blockId: block.id, utf16Offset: sourceStart + offset)
             }
         )
     }
-
     private var blockFrameAlignment: Alignment {
         switch block.alignment {
         case .leading, .justified: .leading
@@ -420,11 +421,16 @@ struct BlockRowView: View, Equatable {
         let taskState = block.task?.state ?? .pending
         let isCompletedTask = block.listStyle == .todo && taskState != .pending
         let shouldStrike = isCompletedTask && completedTaskStyle == .strikethrough
+        let reading = isActiveBlock || targetedCaretRequest != nil ? nil :
+            RoweMathReading.readingRows(in: block, canRender: RoweMathView.canRender)
 
         return HStack(alignment: .top, spacing: 8) {
             listPrefixView
 
             VStack(alignment: .leading, spacing: 4) {
+                if let reading {
+                    mathReadingRows(reading, shouldStrike: shouldStrike)
+                } else {
                 ZStack(alignment: .topLeading) {
                     if block.content.isEmpty && isActiveBlock && block.textStyle == .body && block.listStyle == .none {
                         Text("Type '/' for commands…")
@@ -552,43 +558,9 @@ struct BlockRowView: View, Equatable {
                             }
                         )
                     } else {
-                        inactiveLightweightTextView(shouldStrike: shouldStrike)
+                        inactiveLightweightTextView(block, shouldStrike: shouldStrike)
                     }
                 }
-
-                let formulas = extractInlineFormulas(from: block.content)
-                if !formulas.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(Array(formulas.enumerated()), id: \.offset) { _, latex in
-                            HStack(spacing: 8) {
-                                RoweIcon("function", size: 11, weight: .medium)
-                                    .foregroundStyle(pageInkColor.opacity(0.45))
-                                let formula = RoweMathView(latex: latex, fontSize: 15.5, inkColor: pageInkColor)
-                                    .equatable()
-                                    .padding(.vertical, 2)
-                                ViewThatFits(in: .horizontal) {
-                                    formula
-                                    RowePassThroughHorizontalScrollContainer(showsIndicators: false) { formula }
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                            .background(
-                                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                    .fill(pageInkColor.opacity(0.055))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                            .strokeBorder(pageInkColor.opacity(0.09), lineWidth: 0.75)
-                                    )
-                            )
-                            .onTapGesture {
-                                store.enterInlineEditing(blockId: block.id, utf16Offset: block.content.utf16.count)
-                            }
-                        }
-                    }
-                    .padding(.top, 2)
-                    .transition(.roweUnblur)
                 }
             }
         }
@@ -1802,22 +1774,60 @@ struct BlockRowView: View, Equatable {
         }
     }
 
-    private static let inlineFormulaRegex = try? NSRegularExpression(pattern: #"\$\$([\s\S]+?)\$\$|(?<!\$)\$([^\$\n]+?)\$(?!\$)"#)
-
-    private func extractInlineFormulas(from text: String) -> [String] {
-        guard text.contains("$"), let regex = Self.inlineFormulaRegex else { return [] }
-        var results: [String] = []
-        let ns = text as NSString
-        for match in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
-            let r1 = match.range(at: 1)
-            let r2 = match.range(at: 2)
-            let r = (r1.location != NSNotFound) ? r1 : r2
-            if r.location != NSNotFound {
-                let inner = ns.substring(with: r).trimmingCharacters(in: .whitespacesAndNewlines)
-                if !inner.isEmpty { results.append(inner) }
-            }
+    /// The common single native text row (including any inline equations)
+    /// stays shallow. Only explicit double-dollar display math adds card rows.
+    @ViewBuilder
+    private func mathReadingRows(_ rows: [RoweMathReading.ReadingRow], shouldStrike: Bool) -> some View {
+        if rows.count == 1 {
+            mathReadingRow(rows[0], shouldStrike: shouldStrike)
+        } else {
+            ForEach(rows) { row in mathReadingRow(row, shouldStrike: shouldStrike) }
         }
-        return results
+    }
+
+    @ViewBuilder
+    private func mathReadingRow(_ row: RoweMathReading.ReadingRow, shouldStrike: Bool) -> some View {
+        switch row {
+        case .text(let range, let inline):
+            let prose = range.location == 0 && range.length == block.content.utf16.count ?
+                block : RoweMathReading.prose(range, in: block)
+            if !inline.isEmpty || !prose.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                inactiveLightweightTextView(prose, sourceStart: range.location, shouldStrike: shouldStrike, inlineMath: inline)
+            }
+        case .display(_, let latex, let offset):
+            equationCard(latex: latex, editOffset: offset)
+        }
+    }
+
+    private func equationCard(latex: String, editOffset: Int) -> some View {
+        HStack(spacing: 8) {
+            RoweIcon("function", size: 11, weight: .medium)
+                .foregroundStyle(pageInkColor.opacity(0.45))
+            let formula = RoweMathView(latex: latex, fontSize: 15.5, inkColor: pageInkColor)
+                .equatable()
+                .padding(.vertical, 2)
+            ViewThatFits(in: .horizontal) {
+                formula
+                RowePassThroughHorizontalScrollContainer(showsIndicators: false) { formula }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(pageInkColor.opacity(0.055))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(pageInkColor.opacity(0.09), lineWidth: 0.75)
+                )
+        )
+        .contentShape(Rectangle())
+        .onTapGesture { store.enterInlineEditing(blockId: block.id, utf16Offset: editOffset) }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text("Equation: \(latex)"))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { store.enterInlineEditing(blockId: block.id, utf16Offset: editOffset) }
     }
 
     private func pillTint(for value: String) -> Color {

@@ -3,7 +3,19 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 core="$PWD/build/core"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/rowe-transitions.XXXXXX")
-trap 'rm -rf "$tmp"' EXIT
+restore_reduce_motion=
+cleanup() {
+    local status=$?
+    if [[ -n "$restore_reduce_motion" ]]; then
+        if ! defaults write com.apple.universalaccess reduceMotion -bool "$restore_reduce_motion"; then
+            echo "error: could not restore hosted runner Reduce Motion" >&2
+            status=1
+        fi
+    fi
+    rm -rf "$tmp"
+    exit "$status"
+}
+trap cleanup EXIT
 sources=()
 while IFS= read -r source; do
     sources+=("$source")
@@ -13,6 +25,18 @@ swiftc -D ROWE_TRANSITION_TEST -parse-as-library -swift-version 6 -Onone -whole-
     -I "$core" -L "$core" -lRoweCore -Xlinker -rpath -Xlinker "$core" \
     "${sources[@]}" Tests/mac_document_transitions.swift -o "$tmp/TransitionTests"
 ulimit -c 0
+# GitHub's hosted macOS image enables Reduce Motion. These tests explicitly
+# exercise non-reduced spring frames. Only adjust a disposable hosted VM's
+# own preference, preserving it for later steps; never touch self-hosted Macs.
+if [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
+    prior=$(defaults read com.apple.universalaccess reduceMotion)
+    case "$prior" in
+        1) restore_reduce_motion=true ;;
+        0) restore_reduce_motion=false ;;
+        *) echo "error: unexpected hosted runner Reduce Motion preference: $prior" >&2; exit 1 ;;
+    esac
+    defaults write com.apple.universalaccess reduceMotion -bool false
+fi
 "$tmp/TransitionTests" | tee "$tmp/results"
 # A skipped scenario must fail even if the test executable exits successfully.
 for scenario in 'All Docs open' 'All Docs close' 'Hide document sidebar' 'Show document sidebar' \
