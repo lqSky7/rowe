@@ -708,6 +708,11 @@ struct MacEditorRegressionTest {
         defer { try? FileManager.default.removeItem(at: tmpDir) }
 
         let store = WorkspaceStore(directoryURL: tmpDir)
+        // Do not let a missing fixture resource silently test SF fallback.
+        guard store.settings.iconPack == .iconSe,
+              let entry = RoweIconSe.resolve("slider.horizontal.3", size: 18.9), entry.frames == 85,
+              RoweIconSe.planes(entry, size: 18.9, scale: 2, frame: 0, padded: false) != nil
+        else { preconditionFailure("Expected bundled iconSe editor artwork in the native fixture") }
         store.documents = [doc]
         await verifyEquationEditing(store: store, doc: doc)
         if CommandLine.arguments.contains("--equations-only") { return }

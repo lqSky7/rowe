@@ -145,6 +145,7 @@ private struct FocusNudgePresentation: View {
         content
             .environment(\.roweIconPack, store.settings.iconPack)
             .environment(\.roweAppReduceMotion, store.settings.reduceAnimations)
+            .environment(\.roweReduceAnimations, store.settings.reduceAnimations)
     }
 }
 

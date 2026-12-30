@@ -195,6 +195,11 @@ struct SidebarGeometryRegression {
         let store = WorkspaceStore(directoryURL: directory)
         for _ in 0..<500 where !store.hasLoadedFromDisk { await pump(0.01) }
         precondition(store.hasLoadedFromDisk)
+        // Do not let a missing fixture resource silently test SF fallback.
+        guard store.settings.iconPack == .iconSe,
+              let entry = RoweIconSe.resolve("doc.text", size: 18.9), entry.frames == 85,
+              RoweIconSe.planes(entry, size: 18.9, scale: 2, frame: 0, padded: false) != nil
+        else { preconditionFailure("Expected bundled iconSe sidebar artwork in the native fixture") }
         store.updateSettings {
             $0.hasCompletedOnboarding = true
             $0.reduceAnimations = false

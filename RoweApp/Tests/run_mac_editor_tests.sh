@@ -17,7 +17,12 @@ while IFS= read -r f; do
   APP_SOURCES+=("$f")
 done < <(find "$ROWE_APP_DIR/RoweMacOS" "$ROWE_APP_DIR/RoweShared" -name '*.swift' | sort)
 
-OUT_BIN="/tmp/rowe-mac-editor-regression-test"
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/rowe-editor.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+fixture="$tmp/EditorRegression.app/Contents"
+OUT_BIN="$fixture/MacOS/EditorRegression"
+/bin/bash "$SCRIPT_DIR/stage_mac_icon_fixture.sh" "$fixture" EditorRegression dev.rowe.qa.editor-regression \
+    "$ROWE_APP_DIR/RoweShared/Icons/Assets/RoweIconSe.bundle"
 swiftc -parse-as-library -Onone -swift-version 6 -target "$TARGET" -sdk "$SDK" \
   -I "$ROWE_APP_DIR/build/core" \
   -L "$ROWE_APP_DIR/build/Rowe.app/Contents/Frameworks" -lRoweCore \
@@ -28,4 +33,3 @@ swiftc -parse-as-library -Onone -swift-version 6 -target "$TARGET" -sdk "$SDK" \
   -o "$OUT_BIN"
 
 "$OUT_BIN" "$@"
-rm -f "$OUT_BIN"

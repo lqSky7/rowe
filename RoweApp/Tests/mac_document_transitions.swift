@@ -91,6 +91,19 @@ struct DocumentTransitionBenchmark {
         let store = WorkspaceStore(directoryURL: dir)
         for _ in 0..<500 where !store.hasLoadedFromDisk { await pump(0.01) }
         precondition(store.hasLoadedFromDisk)
+        // Test the real fresh-install default. Check resources before measuring
+        // without pre-rendering or warming any glyph used by the workload.
+        guard store.settings.iconPack == .iconSe,
+              let bundle = Bundle.main.url(forResource: "RoweIconSe", withExtension: "bundle"),
+              let entry = RoweIconSe.resolve("house.fill", size: 22), entry.frames == 85,
+              FileManager.default.isReadableFile(atPath: bundle.appendingPathComponent("rest/\(entry.id).pdf").path),
+              FileManager.default.isReadableFile(atPath: bundle.appendingPathComponent("motion/\(entry.id).rpdf").path)
+        else {
+            throw NSError(domain: "RoweTransitionTests", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: "Expected default iconSe pack and its bundled native home artwork; refusing to benchmark SF fallback."
+            ])
+        }
+        print("[QA] Default iconSe pack and bundled rest/motion assets are present.")
         store.updateSettings {
             $0.hasCompletedOnboarding = true
             $0.reduceAnimations = false

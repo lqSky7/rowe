@@ -38,6 +38,16 @@ class MacIconActivation(unittest.TestCase):
         self.assertEqual(tabs.count('store.closeTab(id: tab.id)'), 1)
         self.assertIn('.accessibilityAddTraits(isActive ? .isSelected : [])', tabs)
 
+    def test_shared_reduce_motion_is_inherited_at_mac_host_boundaries(self):
+        for file, flag in [("App/RoweApp.swift", "store.settings.reduceAnimations"),
+                           ("DesignSystem/CraftWindowShell.swift", "store.settings.reduceAnimations"),
+                           ("Views/Focus/FocusNudgeHUDController.swift", "store.settings.reduceAnimations"),
+                           ("Views/Editor/DocumentEditorView.swift", "reduceMotion")]:
+            with self.subTest(file=file):
+                source = (MAC / file).read_text()
+                self.assertIn(r".environment(\.roweAppReduceMotion, " + flag + ")", source)
+                self.assertIn(r".environment(\.roweReduceAnimations, " + flag + ")", source)
+
     def test_native_tab_host_propagates_the_real_lifecycle(self):
         lens = (APP / "RoweShared/DesignSystem/RoweLiquidGlassLens.swift").read_text()
         self.assertTrue(lens.startswith("#if os(macOS)"))

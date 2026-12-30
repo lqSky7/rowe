@@ -4,7 +4,9 @@ const fs=require('node:fs'),path=require('node:path'),{chromium}=require('playwr
 (async()=>{
 const src=process.argv[2],out=process.argv[3]; if(!out)throw Error('usage: CHROME_PATH=... node reference.cjs DIST OUT');
 fs.mkdirSync(out,{recursive:true});const browser=await chromium.launch({executablePath:process.env.CHROME_PATH,args:['--no-sandbox','--disable-gpu','--disable-dev-shm-usage'],headless:true});
-const page=await browser.newPage({viewport:{width:40,height:40},deviceScaleFactor:3});
+const scale=Number(process.env.ICONSE_REFERENCE_SCALE||'3');
+if (![3,12].includes(scale)) throw Error('approved reference scales: 3x or 12x');
+const page=await browser.newPage({viewport:{width:40,height:40},deviceScaleFactor:scale});
 await page.setContent('<style>html,body{position:relative;padding:0;margin:0;width:40px;height:40px;overflow:hidden}svg{position:absolute;top:8px;left:8px}</style>');await page.addScriptTag({path:path.join(src,'iconse.js')});
 let samples=0;const list=[];
 const names=process.env.ICONSE_NAMES ? process.env.ICONSE_NAMES.split(',').filter(Boolean) : ['checklist','apple-calendar','square-and-pencil','cloud-sync','book-pages','pin-slash','folder','star-circle','share'];

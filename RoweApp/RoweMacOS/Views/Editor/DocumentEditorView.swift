@@ -372,6 +372,7 @@ struct DocumentEditorView: View {
                                     .frame(maxWidth: .infinity)
                                     .environment(\.roweIconPack, iconPack)
                                     .environment(\.roweAppReduceMotion, reduceMotion)
+                                    .environment(\.roweReduceAnimations, reduceMotion)
                                 )
                             }
                         )

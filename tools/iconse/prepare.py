@@ -202,6 +202,8 @@ MOTION = set("""doc-badge-plus note-text doc-richtext book-pages checklist apple
 MOTION.update("""home pin settings lock lock-open lock-slash search notification info visibility warning history photo-badge-plus sliders sun refresh arrow-up arrow-right arrow-down arrow-left arrow-up-right chevron-down chevron-left chevron-right books more copy photo star add close delete stop sparkles grid square-stack doc-text-magnifyingglass server terminal""".split())
 # Activated by the Mac document inspector and open-document tab strip.
 MOTION.update({"list", "paperclip", "doc-plaintext"})
+# Persistent, explicitly activated document formatting, sidebar, inspector and settings controls.
+MOTION.update("""arrow-up-to-line arrowtriangle-right code decrease-indent document increase-indent key line-diagonal link list-number minus minus-rectangle paintbrush plus-square-on-square rectangle square-stack-3d-up tablecells-badge-ellipsis text-aligncenter text-alignright text-justify x-squareroot""".split())
 BLOBS={"iconse.js":"83875dbce23edc043dcebc610eb42163135bbcdf","catalog.json":"3e86851e04fae2f3d053cf0a0d29bddbb92fa6ee","THIRD-PARTY.txt":"643df3e261c9f2b2b4cc2b9aa6581da0c3d9191f"}
 def blob(data):return hashlib.sha1(b"blob "+str(len(data)).encode()+b"\0"+data).hexdigest()
 def main():
