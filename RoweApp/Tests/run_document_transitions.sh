@@ -26,7 +26,7 @@ sources=()
 while IFS= read -r source; do
     sources+=("$source")
 done < <(find RoweMacOS RoweShared -name '*.swift' ! -name RoweApp.swift | sort)
-swiftc -D ROWE_TRANSITION_TEST -parse-as-library -swift-version 6 -Onone -whole-module-optimization -num-threads 4 \
+swiftc -D ROWE_TRANSITION_TEST -parse-as-library -swift-version 6 -O -whole-module-optimization -num-threads 4 \
     -sdk "${ROWE_SDK:-$(xcrun --sdk macosx --show-sdk-path)}" -target "$(uname -m)-apple-macosx15.0" \
     -I "$core" -L "$core" -lRoweCore -Xlinker -rpath -Xlinker "$core" \
     "${sources[@]}" Tests/mac_document_transitions.swift -o "$binary"
