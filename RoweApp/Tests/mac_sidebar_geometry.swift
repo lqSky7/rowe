@@ -223,6 +223,9 @@ struct SidebarGeometryRegression {
         let window = NSWindow(contentRect: restored,
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
+        // NSWindow init can add a point on a Retina titlebar. Explicitly
+        // set the saved undersized content size before mounting the shell.
+        window.setContentSize(restored.size)
         let initialRestoredContent = window.contentRect(forFrameRect: window.frame).size
         check(abs(initialRestoredContent.width - 720) < 1 && abs(initialRestoredContent.height - 460) < 1,
               "Fixture did not begin from an undersized restored content frame: \(initialRestoredContent)")

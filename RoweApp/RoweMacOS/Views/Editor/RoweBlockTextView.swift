@@ -1351,6 +1351,7 @@ final class RoweNSTextView: NSTextView {
 /// `paragraphStyle.lineHeightMultiple`, and height calculation as `RoweNSTextView`, eliminating 100% of
 /// vertical/horizontal shift when entering or leaving inline editing while avoiding NSTextView overhead.
 struct RoweStaticBlockTextView: NSViewRepresentable {
+    @Environment(\.displayScale) private var displayScale
     let block: Block
     let fontFamily: FontFamily
     let textColor: NSColor
@@ -1368,7 +1369,8 @@ struct RoweStaticBlockTextView: NSViewRepresentable {
             textColor: textColor,
             isStruckCompletedTask: isStruckCompletedTask,
             inlineMath: inlineMath,
-            dark: dark
+            dark: dark,
+            displayScale: displayScale
         )
         return v
     }
@@ -1381,7 +1383,8 @@ struct RoweStaticBlockTextView: NSViewRepresentable {
             textColor: textColor,
             isStruckCompletedTask: isStruckCompletedTask,
             inlineMath: inlineMath,
-            dark: dark
+            dark: dark,
+            displayScale: displayScale
         )
     }
 
@@ -1451,7 +1454,8 @@ final class RoweStaticTextNSView: NSView {
         textColor: NSColor,
         isStruckCompletedTask: Bool,
         inlineMath: [RoweMathReading.InlineEquation] = [],
-        dark: Bool = false
+        dark: Bool = false,
+        displayScale: CGFloat? = nil
     ) {
         var hasher = Hasher()
         hasher.combine(block.content)
@@ -1468,6 +1472,7 @@ final class RoweStaticTextNSView: NSView {
         if !inlineMath.isEmpty {
             hasher.combine(inlineMath)
             hasher.combine(dark)
+            hasher.combine(displayScale)
         }
         let sig = hasher.finalize()
         guard sig != lastSignature else { return }
@@ -1495,7 +1500,7 @@ final class RoweStaticTextNSView: NSView {
                 omitParagraphStyle: false,
                 useSwiftUILineSpacing: false
             )
-            attributed = RoweInlineMathText.project(base, inline: inlineMath, dark: dark)
+            attributed = RoweInlineMathText.project(base, inline: inlineMath, dark: dark, displayScale: displayScale)
             Self.sharedAttributedCache.setObject(attributed, forKey: sigKey, cost: inlineMath.isEmpty ? 0 : RoweInlineMathText.cacheCost(attributed))
         }
         let previousInline = inlineMap != nil

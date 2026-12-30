@@ -164,8 +164,8 @@ private func verifyEquationEditing(store: WorkspaceStore, doc: RoweDocument) asy
     window.appearance = NSAppearance(named: .aqua)
     window.backgroundColor = .white
     window.contentView = host
-    let onRunner = ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true"
-    if onRunner {
+    let visibleQA = (ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true" || ProcessInfo.processInfo.environment["ROWE_LOCAL_VISIBLE_QA"] == "1")
+    if visibleQA {
         window.center()
         window.collectionBehavior = [.moveToActiveSpace]
         window.level = .floating
@@ -178,7 +178,7 @@ private func verifyEquationEditing(store: WorkspaceStore, doc: RoweDocument) asy
         host.displayIfNeeded()
         await drainRunLoop(ms: 100)
     }
-    if onRunner {
+    if visibleQA {
         for _ in 0..<50 where !window.occlusionState.contains(.visible) || !window.isKeyWindow || !NSApplication.shared.isActive {
             await drainRunLoop(ms: 100)
         }
@@ -217,10 +217,12 @@ private func verifyEquationEditing(store: WorkspaceStore, doc: RoweDocument) asy
         let width: Int
         let height: Int
         let ink: [Bool]
+        var pixelScaleX: CGFloat = 1
+        var pixelScaleY: CGFloat = 1
         func dark(_ x: Int, _ y: Int) -> Bool { ink[y * width + x] }
     }
 
-    func capture(_ name: String, view: NSView? = nil) -> Raster {
+    func capture(_ name: String, view: NSView? = nil, physical: Bool = false) -> Raster {
         let surface = view ?? host
         surface.layoutSubtreeIfNeeded()
         surface.displayIfNeeded()
@@ -235,12 +237,17 @@ private func verifyEquationEditing(store: WorkspaceStore, doc: RoweDocument) asy
         }
         surface.cacheDisplay(in: surface.bounds, to: bitmap)
         precondition(bitmap.pixelsWide > 0 && bitmap.pixelsHigh > 0)
+        // Single-point sampling aliases one-pixel ink at Retina scale. For
+        // inline comparisons use every physical pixel of both independent
+        // native views so an exact 2x match cannot fail due to sample phase.
+        let sampleWidth = physical ? bitmap.pixelsWide : width
+        let sampleHeight = physical ? bitmap.pixelsHigh : height
         var ink: [Bool] = []
-        ink.reserveCapacity(width * height)
-        for y in 0..<height {
-            for x in 0..<width {
-                let px = min(bitmap.pixelsWide - 1, Int((Double(x) + 0.5) * Double(bitmap.pixelsWide) / Double(width)))
-                let py = min(bitmap.pixelsHigh - 1, Int((Double(y) + 0.5) * Double(bitmap.pixelsHigh) / Double(height)))
+        ink.reserveCapacity(sampleWidth * sampleHeight)
+        for y in 0..<sampleHeight {
+            for x in 0..<sampleWidth {
+                let px = min(bitmap.pixelsWide - 1, Int((Double(x) + 0.5) * Double(bitmap.pixelsWide) / Double(sampleWidth)))
+                let py = min(bitmap.pixelsHigh - 1, Int((Double(y) + 0.5) * Double(bitmap.pixelsHigh) / Double(sampleHeight)))
                 guard let color = bitmap.colorAt(x: px, y: py)?.usingColorSpace(.deviceRGB) else {
                     preconditionFailure("Could not read captured pixel")
                 }
@@ -257,7 +264,7 @@ private func verifyEquationEditing(store: WorkspaceStore, doc: RoweDocument) asy
             try! data.write(to: url.appendingPathComponent(name + ".png"))
         }
         diagnostic("bitmap \(name): \(width)x\(height) points, \(bitmap.pixelsWide)x\(bitmap.pixelsHigh) pixels")
-        return Raster(width: width, height: height, ink: ink)
+        return Raster(width: sampleWidth, height: sampleHeight, ink: ink, pixelScaleX: CGFloat(sampleWidth) / CGFloat(width), pixelScaleY: CGFloat(sampleHeight) / CGFloat(height))
     }
 
     await flush()
@@ -282,7 +289,7 @@ private func verifyEquationEditing(store: WorkspaceStore, doc: RoweDocument) asy
     // Independently mount the production typesetter (without row/card chrome)
     // in its own real visible native window. The row must match this canonical
     // rendered math, rather than a template derived from the row under test.
-    func referenceCapture(_ latex: String, name: String, fontSize: CGFloat = 15.5) async -> Raster {
+    func referenceCapture(_ latex: String, name: String, fontSize: CGFloat = 15.5, physical: Bool = false) async -> Raster {
         let reference = NSHostingView(rootView: RoweMathView(latex: latex, fontSize: fontSize, inkColor: .primary))
         let referenceWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 80),
                                        styleMask: [.titled], backing: .buffered, defer: false)
@@ -290,7 +297,7 @@ private func verifyEquationEditing(store: WorkspaceStore, doc: RoweDocument) asy
         referenceWindow.backgroundColor = .white
         referenceWindow.contentView = reference
         referenceWindow.center()
-        if onRunner {
+        if visibleQA {
             referenceWindow.collectionBehavior = [.moveToActiveSpace]
             referenceWindow.level = .floating
         }
@@ -303,7 +310,7 @@ private func verifyEquationEditing(store: WorkspaceStore, doc: RoweDocument) asy
         precondition(referenceWindow.occlusionState.contains(.visible) && referenceWindow.isKeyWindow,
                      "Canonical math reference must be a genuine visible native view")
         await drainRunLoop(ms: 100)
-        return capture(name, view: reference)
+        return capture(name, view: reference, physical: physical)
     }
 
     let reference = await referenceCapture("a^2+2ab+b^2", name: "00-typesetter-reference")
@@ -476,11 +483,14 @@ private func verifyEquationEditing(store: WorkspaceStore, doc: RoweDocument) asy
     // The inline attachment must actually draw the canonical typesetter, not
     // just allocate an object replacement glyph. Search the independently
     // rendered native math reference within the actual attachment's x region.
-    let inlineRaster = capture("09-inline", view: native)
+    let inlineRaster = capture("09-inline", view: native, physical: true)
     let bodyFont = CraftTheme.nsFont(for: inlineBlock.textStyle, family: doc.style.fontFamily,
                                     isBold: inlineBlock.isBold, isItalic: inlineBlock.isItalic,
                                     isCode: inlineBlock.isInlineCode)
-    let inlineReference = await referenceCapture("a^2+2ab+b^2", name: "10-inline-reference", fontSize: bodyFont.pointSize)
+    let inlineReference = await referenceCapture("a^2+2ab+b^2", name: "10-inline-reference", fontSize: bodyFont.pointSize, physical: true)
+    precondition(abs(inlineRaster.pixelScaleX - inlineReference.pixelScaleX) < 0.1 &&
+                 abs(inlineRaster.pixelScaleY - inlineReference.pixelScaleY) < 0.1,
+                 "Independent inline reference and row must use the same physical pixel scale")
     window.makeKeyAndOrderFront(nil)
     await flush()
     var inlineInk: [(Int, Int)] = []
@@ -493,8 +503,9 @@ private func verifyEquationEditing(store: WorkspaceStore, doc: RoweDocument) asy
     let iw = ix1 - ix0 + 1, ih = iy1 - iy0 + 1
     let inlineMask = (iy0...iy1).flatMap { y in (ix0...ix1).map { x in inlineReference.dark(x, y) } }
     func inlineScore(_ raster: Raster, rect: CGRect) -> Double {
-        let lo = max(0, Int(rect.minX.rounded(.down)) - 3)
-        let hi = min(raster.width - iw, Int(rect.maxX.rounded(.up)) - iw + 3)
+        let margin = Int(ceil(3 * raster.pixelScaleX))
+        let lo = max(0, Int((rect.minX * raster.pixelScaleX).rounded(.down)) - margin)
+        let hi = min(raster.width - iw, Int((rect.maxX * raster.pixelScaleX).rounded(.up)) - iw + margin)
         guard raster.height >= ih, hi >= lo else { return 0 }
         var best = 0.0
         for y in 0...(raster.height - ih) {
@@ -523,10 +534,10 @@ private func verifyEquationEditing(store: WorkspaceStore, doc: RoweDocument) asy
     let alternateNative = onlyNativeText()
     let alternateAttachment = alternateNative.inlineMathLayoutSnapshot().glyphs.filter(\.isAttachment)
     precondition(alternateAttachment.count == 1)
-    let altRaster = capture("11-inline-alternate", view: alternateNative)
+    let altRaster = capture("11-inline-alternate", view: alternateNative, physical: true)
     let altRect = alternateAttachment[0].rect
-    precondition(darkCount(altRaster, fromX: Int(altRect.minX.rounded(.down)),
-                           toX: Int(altRect.maxX.rounded(.up))) >= 10 &&
+    precondition(darkCount(altRaster, fromX: Int((altRect.minX * altRaster.pixelScaleX).rounded(.down)),
+                           toX: Int((altRect.maxX * altRaster.pixelScaleX).rounded(.up))) >= Int(ceil(10 * altRaster.pixelScaleX * altRaster.pixelScaleY)) &&
                  inlineScore(altRaster, rect: altRect) < 0.70,
                  "Alternate inline equation must draw different actual glyphs")
 
@@ -599,6 +610,28 @@ private func verifyEquationEditing(store: WorkspaceStore, doc: RoweDocument) asy
                     URL(string: "https://example.org"),
                  "The actual shared attributed-text projection must preserve suffix links")
 
+    // Exercise both display scales with the same equation and source. A
+    // cached 1x image must never be reused for a Retina row (or vice versa).
+    func projectedPixels(scale: CGFloat) -> CGSize {
+        let projected = RoweInlineMathText.project(attributed, inline: richEquations, dark: false, displayScale: scale)
+        precondition(projected.string == reading.string)
+        let index = (projected.string as NSString).range(of: "\u{FFFC}").location
+        guard let attachment = projected.attribute(.attachment, at: index, effectiveRange: nil) as? NSTextAttachment,
+              let image = attachment.image,
+              let bitmap = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            preconditionFailure("Expected a native equation bitmap")
+        }
+        precondition(bitmap.width == Int((image.size.width * scale).rounded()) &&
+                     bitmap.height == Int((image.size.height * scale).rounded()),
+                     "Equation bitmap must match the requested display scale")
+        return CGSize(width: bitmap.width, height: bitmap.height)
+    }
+    let pixels1x = projectedPixels(scale: 1)
+    let pixels2x = projectedPixels(scale: 2)
+    precondition(pixels2x.width > pixels1x.width && pixels2x.height > pixels1x.height &&
+                 projectedPixels(scale: 1) == pixels1x, "Display-scale caches must stay distinct")
+    diagnostic("inline bitmap cache: 1x=\(pixels1x), 2x=\(pixels2x)")
+
     host.rootView = row(Block(documentId: doc.id, content: "$x$$y$"))
     await flush()
     let adjacentNative = onlyNativeText()
@@ -635,8 +668,8 @@ struct MacEditorRegressionTest {
     @MainActor
     static func main() {
         let app = NSApplication.shared
-        let onRunner = ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true"
-        app.setActivationPolicy(onRunner ? .regular : .accessory)
+        let visibleQA = (ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true" || ProcessInfo.processInfo.environment["ROWE_LOCAL_VISIBLE_QA"] == "1")
+        app.setActivationPolicy(visibleQA ? .regular : .accessory)
         let session = Session()
         app.delegate = session
         withExtendedLifetime(session) { app.run() }
