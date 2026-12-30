@@ -89,7 +89,7 @@ jobs:
           cp -R RoweApp/build/Rowe.app "$DMG_STAGE/Rowe.app"
           ln -s /Applications "$DMG_STAGE/Applications"
           ditto -c -k --sequesterRsrc --keepParent RoweApp/build/Rowe.app "$ZIP_NAME"
-          hdiutil create -volname "Rowe ${V}" -srcfolder "$DMG_STAGE" -ov -format UDZO "$DMG_NAME"
+          hdiutil create -volname "Rowe ${V}" -srcfolder "$DMG_STAGE" -ov -format UDZO -imagekey zlib-level=9 "$DMG_NAME"
           rm -rf "$DMG_STAGE"
           echo "zip=$ZIP_NAME" >> "$GITHUB_OUTPUT"
           echo "dmg=$DMG_NAME" >> "$GITHUB_OUTPUT"

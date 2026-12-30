@@ -43,14 +43,6 @@ struct CalendarTasksView: View {
     }
 
     var body: some View {
-        if showEvents {
-            MacCalendarEvents(store: store, showEvents: $showEvents)
-        } else {
-            taskPlanner
-        }
-    }
-
-    @ViewBuilder private var taskPlanner: some View {
         let bucketed = tasksBucketedByDay()
         let todayStart = calendar.startOfDay(for: Date())
         let todayTasksUnique: [ResolvedTaskItem] = {
@@ -60,10 +52,55 @@ struct CalendarTasksView: View {
         let todayCompletedCount = todayTasksUnique.filter { ($0.block.task?.state ?? .pending) != .pending }.count
         let todayRemainingCount = todayTasksUnique.count - todayCompletedCount
         let todayDateLabel = todayStart.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
-        let headerSubtitle = todayRemainingCount == 0
-            ? "\(todayDateLabel) · All clear"
-            : "\(todayDateLabel) · \(todayRemainingCount) remaining"
+        let headerSubtitle = showEvents
+            ? todayDateLabel
+            : (todayRemainingCount == 0
+                ? "\(todayDateLabel) · All clear"
+                : "\(todayDateLabel) · \(todayRemainingCount) remaining")
 
+        let eventsTransition: AnyTransition = reduceMotion
+            ? .opacity
+            : .asymmetric(
+                insertion: .move(edge: .leading).combined(with: .opacity),
+                removal: .move(edge: .leading).combined(with: .opacity)
+            )
+        let tasksTransition: AnyTransition = reduceMotion
+            ? .opacity
+            : .asymmetric(
+                insertion: .move(edge: .trailing).combined(with: .opacity),
+                removal: .move(edge: .trailing).combined(with: .opacity)
+            )
+
+        ZStack {
+            if showEvents {
+                MacCalendarEvents(store: store)
+                    .transition(eventsTransition)
+            } else {
+                taskPlanner(
+                    bucketed: bucketed,
+                    todayCompletedCount: todayCompletedCount,
+                    todayRemainingCount: todayRemainingCount
+                )
+                .transition(tasksTransition)
+            }
+        }
+        .clipped()
+        .animation(
+            reduceMotion ? .easeInOut(duration: 0.16) : .spring(duration: 0.34, bounce: -0.08),
+            value: showEvents
+        )
+        .safeAreaInset(edge: .top, spacing: 0) {
+            topBar(subtitle: headerSubtitle)
+                .roweStickyTopBarGlass()
+        }
+    }
+
+    @ViewBuilder
+    private func taskPlanner(
+        bucketed: [Date: [ResolvedTaskItem]],
+        todayCompletedCount: Int,
+        todayRemainingCount: Int
+    ) -> some View {
         ScrollView {
 
             LazyVStack(alignment: .leading, spacing: 18) {
@@ -115,10 +152,6 @@ struct CalendarTasksView: View {
                 .padding(.bottom, 48)
             .frame(maxWidth: .infinity)
         }
-        .safeAreaInset(edge: .top, spacing: 0) {
-            topBar(subtitle: headerSubtitle)
-                .roweStickyTopBarGlass()
-        }
         .taskMascotCaptionOverlay(reduceMotion: reduceMotion)
         .macFlightAnchor(.tasksViewport)
     }
@@ -130,16 +163,19 @@ struct CalendarTasksView: View {
             isSidebarVisible: store.isLeftSidebarVisible,
             reduceMotion: reduceMotion,
             leading: {
-                GlassCircleButton(systemImage: "plus", helpText: "New Task (⌘L / ⌘J)") {
-                    let today = calendar.startOfDay(for: Date())
-                    withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
-                        store.activeTaskEditor = .create(defaultDate: today)
+                if !showEvents {
+                    GlassCircleButton(systemImage: "plus", helpText: "New Task (⌘L / ⌘J)") {
+                        let today = calendar.startOfDay(for: Date())
+                        withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
+                            store.activeTaskEditor = .create(defaultDate: today)
+                        }
                     }
+                    .transition(.opacity.combined(with: .scale(scale: 0.88)))
                 }
             }
         ) {
 
-            CalendarSectionPicker(showEvents: $showEvents)
+            CalendarSectionPicker(showEvents: $showEvents, reduceMotion: reduceMotion)
 
             GlassCircleButton(systemImage: "magnifyingglass", helpText: "Global Search (⌘K)") {
                 withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
@@ -147,36 +183,39 @@ struct CalendarTasksView: View {
                 }
             }
 
-            RoweGlassCircleMenu(
-                systemImage: "ellipsis",
-                helpText: "Calendar Options",
-                size: 36,
-                mascotStore: store,
-                items: [
-                    RoweGlassActionMenuItem(
-                        title: "Show Completed",
-                        isSelected: showCompleted
-                    ) {
-                        showCompleted.toggle()
-                    },
-                    RoweGlassActionMenuItem(
-                        title: "Show Previous Days",
-                        isSelected: showPreviousDays
-                    ) {
-                        withAnimation(.easeInOut(duration: 0.22)) {
-                            showPreviousDays.toggle()
+            if !showEvents {
+                RoweGlassCircleMenu(
+                    systemImage: "ellipsis",
+                    helpText: "Calendar Options",
+                    size: 36,
+                    mascotStore: store,
+                    items: [
+                        RoweGlassActionMenuItem(
+                            title: "Show Completed",
+                            isSelected: showCompleted
+                        ) {
+                            showCompleted.toggle()
+                        },
+                        RoweGlassActionMenuItem(
+                            title: "Show Previous Days",
+                            isSelected: showPreviousDays
+                        ) {
+                            withAnimation(.easeInOut(duration: 0.22)) {
+                                showPreviousDays.toggle()
+                            }
+                        },
+                        RoweGlassActionMenuItem(
+                            title: "Add Habit",
+                            icon: "repeat.circle"
+                        ) {
+                            withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
+                                store.activeHabitEditor = .create
+                            }
                         }
-                    },
-                    RoweGlassActionMenuItem(
-                        title: "Add Habit",
-                        icon: "repeat.circle"
-                    ) {
-                        withAnimation(CraftTheme.craftSpring(reduceMotion: reduceMotion)) {
-                            store.activeHabitEditor = .create
-                        }
-                    }
-                ]
-            )
+                    ]
+                )
+                .transition(.opacity.combined(with: .scale(scale: 0.88)))
+            }
         }
         .onDisappear {
             for timer in lingerTimers.values { timer.cancel() }

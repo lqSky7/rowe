@@ -112,7 +112,15 @@ public struct RoweAchievementLedger: Codable, Equatable, Sendable {
         guard !identity.isEmpty else { return }
         // Importers can supply distantPast/future dates; never persist an invalid wire timestamp.
         let ms = max(1, min(date.timeIntervalSince1970, now.timeIntervalSince1970) * 1_000)
-        let key = SHA256.hash(data: Data((metric + ":" + identity).utf8)).map { String(format: "%02x", $0) }.joined()
+        let digest = SHA256.hash(data: Data((metric + ":" + identity).utf8))
+        let hexChars: [UInt8] = Array("0123456789abcdef".utf8)
+        var out = [UInt8]()
+        out.reserveCapacity(64)
+        for byte in digest {
+            out.append(hexChars[Int(byte >> 4)])
+            out.append(hexChars[Int(byte & 0x0f)])
+        }
+        let key = String(decoding: out, as: UTF8.self)
         insert(metric: metric, key: key, ms: Int64(ms))
     }
 

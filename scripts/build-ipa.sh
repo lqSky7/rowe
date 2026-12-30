@@ -77,8 +77,22 @@ trap 'rm -rf "$STAGE"' EXIT INT TERM
 mkdir -p "$STAGE/Payload"
 cp -R "$APP" "$STAGE/Payload/$APP_NAME"
 
+if [[ "$CONFIG" == "Release" ]]; then
+  echo "==> Stripping local symbols for Release IPA"
+  strip -x "$STAGE/Payload/$APP_NAME/$EXEC_NAME" || true
+  if [[ -d "$STAGE/Payload/$APP_NAME/PlugIns" ]]; then
+    for appex in "$STAGE/Payload/$APP_NAME/PlugIns"/*.appex; do
+      [[ -d "$appex" ]] || continue
+      ex_name=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$appex/Info.plist" 2>/dev/null || true)
+      if [[ -n "$ex_name" && -f "$appex/$ex_name" ]]; then
+        strip -x "$appex/$ex_name" || true
+      fi
+    done
+  fi
+fi
+
 rm -f "$OUTPUT"
-(cd "$STAGE" && zip -qry "$OUTPUT" Payload)
+(cd "$STAGE" && zip -9qry "$OUTPUT" Payload)
 
 for required in "Payload/$APP_NAME/$EXEC_NAME" "Payload/$APP_NAME/Info.plist"; do
   if ! unzip -l "$OUTPUT" | awk -v path="$required" 'index($0, path) { found = 1 } END { exit !found }'; then

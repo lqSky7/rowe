@@ -105,6 +105,7 @@ swiftc \
     -emit-module-path "$BUILD_DIR/core/RoweCore.swiftmodule" \
     -emit-library \
     -lsqlite3 \
+    -Xlinker -dead_strip \
     -Xlinker -install_name -Xlinker "@rpath/libRoweCore.dylib" \
     -o "$BUILD_DIR/core/libRoweCore.dylib" \
     "${CORE_SOURCES[@]}"
@@ -133,6 +134,7 @@ swiftc \
     -framework AVFoundation \
     -framework CoreImage \
     -framework Photos \
+    -Xlinker -dead_strip \
     -Xlinker -rpath -Xlinker "@executable_path/../Frameworks" \
     -o "$APP_BUNDLE/Contents/MacOS/$APP_NAME" \
     "${APP_SOURCES[@]}"
@@ -296,6 +298,7 @@ if [[ -n "$ACTOOL_BIN" && -d "$SCRIPT_DIR/RoweMacOS/Resources/Rowe.icon" ]]; the
         --output-partial-info-plist "$BUILD_DIR/icon-info.plist" \
         --app-icon Rowe \
         --include-all-app-icons \
+        --optimization space \
         --enable-on-demand-resources NO \
         --development-region en \
         --target-device mac \
@@ -313,7 +316,6 @@ if [[ -d "$SCRIPT_DIR/RoweMacOS/Resources/Wallpapers" ]]; then
     cp -R "$SCRIPT_DIR/RoweMacOS/Resources/Wallpapers" "$APP_BUNDLE/Contents/Resources/Wallpapers"
 fi
 
-cp "$SCRIPT_DIR/RoweShared/Calendar/"*.png "$APP_BUNDLE/Contents/Resources/"
 # Keep the exact same offline iconSe vectors, manifest and notices as the iOS target.
 cp -R "$SCRIPT_DIR/RoweShared/Icons/Assets/RoweIconSe.bundle" "$APP_BUNDLE/Contents/Resources/"
 
@@ -387,6 +389,10 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<PLIST
 PLIST
 
 printf 'APPL????' > "$APP_BUNDLE/Contents/PkgInfo"
+
+echo "==> Stripping local symbols from binaries..."
+strip -x "$APP_BUNDLE/Contents/Frameworks/libRoweCore.dylib"
+strip -x "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
 
 echo "==> Signing $APP_NAME.app (ad-hoc)..."
 codesign --force --sign - "$APP_BUNDLE/Contents/Frameworks/libRoweCore.dylib"

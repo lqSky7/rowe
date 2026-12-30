@@ -172,6 +172,7 @@ public final class WorkspaceStore {
     @ObservationIgnored private var _cachedAllPins: (version: UInt64, value: [RoweDocument])? = nil
     @ObservationIgnored private var _cachedAllPinTags: (version: UInt64, value: [(tag: String, count: Int)])? = nil
     @ObservationIgnored private var _cachedAllTasks: (version: UInt64, value: [ResolvedTaskItem])? = nil
+    @ObservationIgnored private var _cachedDocTasks: [String: (revision: DocumentCountRevision, isHiddenTaskDoc: Bool, isClassDoc: Bool, tasks: [ResolvedTaskItem])] = [:]
     @ObservationIgnored private var _cachedAllHabits: (version: UInt64, value: [RoweDocument])? = nil
     @ObservationIgnored private var _cachedSubdocCounts: (version: UInt64, value: [String: Int])? = nil
     @ObservationIgnored private var _cachedVisibleBlocks: [String: (version: UInt64, value: [Block])] = [:]
@@ -3466,49 +3467,108 @@ public final class WorkspaceStore {
         if let cached = _cachedAllTasks, cached.version == ver {
             return cached.value
         }
-        var byId: [String: ResolvedTaskItem] = [:]
+        var activeDocIds: Set<String>? = _cachedDocTasks.count > docs.count + 16 ? Set(minimumCapacity: docs.count) : nil
+        var nonEmptyLists: [[ResolvedTaskItem]] = []
+        var totalCount = 0
         for doc in docs where !doc.isTrashed && !doc.isLocked {
-            func collect(_ blocks: [Block]) {
-                for b in blocks {
-                    if b.isTask {
-                        let candidate = ResolvedTaskItem(
-                            block: b,
-                            documentId: doc.id,
-                            documentTitle: doc.displayTitle,
-                            isInbox: b.task?.isInbox ?? doc.isHiddenTaskDocument
-                        )
-                        if let existing = byId[b.id] {
-                            if b.updatedAt > existing.block.updatedAt {
-                                byId[b.id] = candidate
-                            }
-                        } else {
-                            byId[b.id] = candidate
+            activeDocIds?.insert(doc.id)
+            let isHidden = doc.isHiddenTaskDocument
+            let isClass = doc.isClassDocument
+            let docTasks: [ResolvedTaskItem]
+            if let entry = _cachedDocTasks[doc.id],
+               entry.revision === doc.countRevision,
+               entry.isHiddenTaskDoc == isHidden,
+               entry.isClassDoc == isClass {
+                docTasks = entry.tasks
+            } else {
+                var collected: [ResolvedTaskItem] = []
+                let title = doc.displayTitle
+                let docId = doc.id
+                func collect(_ blocks: [Block]) {
+                    for idx in blocks.indices {
+                        if blocks[idx].isTask {
+                            let b = blocks[idx]
+                            collected.append(ResolvedTaskItem(
+                                block: b,
+                                documentId: docId,
+                                documentTitle: title,
+                                isInbox: b.task?.isInbox ?? isHidden
+                            ))
+                        }
+                        if !blocks[idx].subblocks.isEmpty {
+                            collect(blocks[idx].subblocks)
                         }
                     }
-                    collect(b.subblocks)
+                }
+                collect(doc.blocks)
+                _cachedDocTasks[docId] = (doc.countRevision, isHidden, isClass, collected)
+                docTasks = collected
+            }
+            if !docTasks.isEmpty {
+                nonEmptyLists.append(docTasks)
+                totalCount += docTasks.count
+            }
+        }
+        if let activeDocIds {
+            _cachedDocTasks = _cachedDocTasks.filter { activeDocIds.contains($0.key) }
+        }
+        guard totalCount > 0 else {
+            _cachedAllTasks = (ver, [])
+            return []
+        }
+        var items: [ResolvedTaskItem] = []
+        items.reserveCapacity(totalCount)
+        var idToIndex: [String: Int] = [:]
+        idToIndex.reserveCapacity(totalCount)
+        for list in nonEmptyLists {
+            for idx in list.indices {
+                let id = list[idx].block.id
+                if let existingIdx = idToIndex[id] {
+                    if list[idx].block.updatedAt > items[existingIdx].block.updatedAt {
+                        items[existingIdx] = list[idx]
+                    }
+                } else {
+                    idToIndex[id] = items.count
+                    items.append(list[idx])
                 }
             }
-            collect(doc.blocks)
         }
-        // Canonical total order guarantees identical task ordering across macOS and iOS
-        let computed = byId.values.sorted { Block.canonicalTaskOrderComparator($0.block, $1.block) }
+        // Canonical total order guarantees identical task ordering across macOS and iOS.
+        // Sort lightweight keys instead of swapping full ResolvedTaskItem/Block structs.
+        var sortKeys: [(order: Double, id: String, index: Int)] = []
+        sortKeys.reserveCapacity(items.count)
+        for idx in items.indices {
+            sortKeys.append((items[idx].block.effectiveSortOrder, items[idx].block.id, idx))
+        }
+        sortKeys.sort { a, b in
+            if abs(a.order - b.order) > 1e-9 {
+                return a.order < b.order
+            }
+            return a.id < b.id
+        }
+        var computed: [ResolvedTaskItem] = []
+        computed.reserveCapacity(sortKeys.count)
+        for key in sortKeys {
+            computed.append(items[key.index])
+        }
         _cachedAllTasks = (ver, computed)
         return computed
     }
 
     public func setTaskState(docId: String, blockId: String, state: TaskCompletionState) {
-        let previousState = document(for: docId)?
-            .blocks.first(where: { $0.id == blockId })?
-            .task?.state ?? .pending
+        var previousState: TaskCompletionState = .pending
+        var hasRepeatRule = false
 
         updateBlock(in: docId, blockId: blockId) { block in
+            previousState = block.task?.state ?? .pending
             if block.task == nil {
                 block.task = TaskMetadata(state: .pending)
             }
             block.listStyle = .todo
             block.task?.applyStateTransition(to: state)
+            hasRepeatRule = block.task?.repeatRule != nil
         }
-        if previousState != .completed && state == .completed {
+        if previousState != .completed && state == .completed && hasRepeatRule {
             spawnNextRecurringOccurrenceIfNeeded(docId: docId, blockId: blockId)
         }
         scheduleDebouncedCloudSync(delayOverride: 0.05)
@@ -7728,6 +7788,7 @@ extension WorkspaceStore {
         _cachedVisibleBlocks[id] = nil
         _cachedVisibleDocs = nil
         _cachedAllTasks = nil
+        _cachedDocTasks[id] = nil
         searchTask?.cancel()
         inDocFindTask?.cancel()
         contextualSearchResponse = .init()

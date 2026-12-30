@@ -140,15 +140,8 @@ struct IOSDocumentEditorView: View {
                 editorScrollBody.transition(document.isLocked ? .identity : .opacity)
             }
         }
-        // Native zoom owns the continuous gesture and its cancellation. Keep the
-        // old pinch shortcut only for entries that did not come from a card.
-        .simultaneousGesture(
-            MagnifyGesture(minimumScaleDelta: 0.012).onEnded { value in
-                if !ownsNativeZoom, !reduceMotion, value.magnification <= 0.80,
-                   store.settings.crazyAllDocsView || store.settings.crazyClassView { dismiss() }
-            },
-            including: ownsNativeZoom ? .none : .all
-        )
+        // Document dismissal is explicit via the top Back button only;
+        // prevent accidental swipe or pinch gestures from closing an open document.
         .animation(nil, value: store.isDocumentUnlocked(document.id))
         .animation(IOSTheme.craftSpring(reduceMotion: reduceMotion), value: showFindBar)
         .navigationTitle(isBlockSelectionMode ? "\(store.selectedBlockIds.count) selected" : "")
@@ -4966,8 +4959,28 @@ private struct IOSTabBarDismissRevealBridge: UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: BridgeViewController, context: Context) {}
 
     final class BridgeViewController: UIViewController {
+        private var disabledDismissGestures: [ObjectIdentifier: (recognizer: UIGestureRecognizer, wasEnabled: Bool)] = [:]
+
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            suppressInteractiveDismissGestures()
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            suppressInteractiveDismissGestures()
+            // iOS 18+ zoom transitions attach their interactive dismissal gesture
+            // after the push animation settles; re-check on the next runloop turn.
+            DispatchQueue.main.async { [weak self] in
+                self?.suppressInteractiveDismissGestures()
+            }
+        }
+
         override func viewWillDisappear(_ animated: Bool) {
             super.viewWillDisappear(animated)
+            if isPoppingFromNavigationStack() {
+                restoreInteractiveDismissGestures()
+            }
             guard isPoppingFromNavigationStack(),
                   let tabBarController = findCompactTabBarController() else {
                 return
@@ -4979,6 +4992,78 @@ private struct IOSTabBarDismissRevealBridge: UIViewControllerRepresentable {
                     tabBarController?.setCompactTabBarHidden(true, animated: true)
                 }
             }
+        }
+
+        override func viewDidDisappear(_ animated: Bool) {
+            super.viewDidDisappear(animated)
+            if isPoppingFromNavigationStack() || navigationController == nil {
+                restoreInteractiveDismissGestures()
+            }
+        }
+
+        private func suppressInteractiveDismissGestures() {
+            guard let nav = findNavigationController() else { return }
+            disableGestureIfNeeded(nav.interactivePopGestureRecognizer)
+            if #available(iOS 26.0, *) {
+                disableGestureIfNeeded(nav.interactiveContentPopGestureRecognizer)
+            }
+            // Disable UIKit's iOS 18+ zoom / navigation-transition interactive dismissal recognizers
+            // while leaving all scroll, tap, and text-editing gestures untouched.
+            var viewsToInspect: [UIView] = [nav.view]
+            if let topView = nav.topViewController?.view {
+                viewsToInspect.append(topView)
+            }
+            if let superview = nav.topViewController?.view.superview {
+                viewsToInspect.append(superview)
+            }
+            for targetView in viewsToInspect {
+                for gr in targetView.gestureRecognizers ?? [] {
+                    if isNavigationDismissGesture(gr) {
+                        disableGestureIfNeeded(gr)
+                    }
+                }
+            }
+        }
+
+        private func isNavigationDismissGesture(_ gesture: UIGestureRecognizer) -> Bool {
+            let className = String(describing: type(of: gesture))
+            if className.contains("ScrollView") || className.contains("Text") {
+                return false
+            }
+            return className.contains("Zoom")
+                || className.contains("NavigationTransition")
+                || className.contains("Parallax")
+                || className.contains("InteractiveDismiss")
+                || className.contains("PopGesture")
+                || className.contains("ScreenEdgePan")
+        }
+
+        private func disableGestureIfNeeded(_ gesture: UIGestureRecognizer?) {
+            guard let gesture else { return }
+            let key = ObjectIdentifier(gesture)
+            if disabledDismissGestures[key] == nil {
+                disabledDismissGestures[key] = (gesture, gesture.isEnabled)
+            }
+            if gesture.isEnabled {
+                gesture.isEnabled = false
+            }
+        }
+
+        private func restoreInteractiveDismissGestures() {
+            for (_, entry) in disabledDismissGestures {
+                entry.recognizer.isEnabled = entry.wasEnabled
+            }
+            disabledDismissGestures.removeAll()
+        }
+
+        private func findNavigationController() -> UINavigationController? {
+            if let direct = navigationController { return direct }
+            var current: UIViewController? = self
+            while let vc = current {
+                if let nav = vc.navigationController { return nav }
+                current = vc.parent
+            }
+            return nil
         }
 
         private func isPoppingFromNavigationStack() -> Bool {

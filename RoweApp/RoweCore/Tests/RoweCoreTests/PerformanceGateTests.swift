@@ -397,8 +397,8 @@ struct PerformanceGateTests {
         let moreArt = try read("RoweShared/Artwork/RoweMoreArtwork.swift")
         require(moreArt.contains("frozenAt:"), "RoweMoreArtwork must freeze BloubMascotView when not hovered")
 
-        let eventsView = try read("RoweShared/Calendar/RoweEventsView.swift")
-        require(eventsView.contains("frozenAt:") && eventsView.contains("precedingMaxEnd"), "RoweEventsView must freeze idle mascot and avoid O(N²) agenda prefix scans")
+        let macEventsView = try read("RoweMacOS/Views/CalendarAndTasks/MacCalendarEvents.swift")
+        require(macEventsView.contains("isPaused: true"), "MacCalendarEvents must keep per-event isometric artwork paused")
 
         let isoArt = try read("RoweShared/Artwork/RoweIsometricArtwork.swift")
         require(isoArt.contains("roweReduceAnimations") && !isoArt.contains("1.0 / 60.0"), "RoweIsometricArtwork must honor roweReduceAnimations and avoid 60 FPS idle loops")

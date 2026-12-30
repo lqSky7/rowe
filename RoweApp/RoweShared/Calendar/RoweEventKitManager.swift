@@ -47,6 +47,90 @@ struct CalendarDayBucket: Sendable {
     var timed: [RoweCalendarEvent] = []
 }
 
+struct PlacedDayEvent: Identifiable {
+    let event: RoweCalendarEvent
+    let startMinute: CGFloat
+    let endMinute: CGFloat
+    let column: Int
+    let totalColumns: Int
+
+    var id: String { event.id }
+}
+
+enum RoweDayTimelineLayout {
+    static func place(events: [RoweCalendarEvent], on day: Date) -> [PlacedDayEvent] {
+        let cal = Calendar.current
+        let dayStart = cal.startOfDay(for: day)
+        let dayEnd = cal.date(byAdding: .day, value: 1, to: dayStart) ?? dayStart.addingTimeInterval(86_400)
+
+        struct RawSlot {
+            let event: RoweCalendarEvent
+            let startMin: CGFloat
+            let endMin: CGFloat
+        }
+
+        let slots: [RawSlot] = events.compactMap { event in
+            let clampedStart = max(event.startDate, dayStart)
+            let clampedEnd = min(event.endDate, dayEnd)
+            let sMin = CGFloat(clampedStart.timeIntervalSince(dayStart) / 60.0)
+            let eMin = max(sMin + 24, CGFloat(clampedEnd.timeIntervalSince(dayStart) / 60.0))
+            return RawSlot(event: event, startMin: sMin, endMin: min(1440, eMin))
+        }
+
+        guard !slots.isEmpty else { return [] }
+
+        var result: [PlacedDayEvent] = []
+        var cluster: [RawSlot] = []
+        var clusterMaxEnd: CGFloat = -1
+
+        func flushCluster() {
+            guard !cluster.isEmpty else { return }
+            var colEndTimes: [CGFloat] = []
+            var assigned: [(RawSlot, Int)] = []
+
+            for slot in cluster {
+                if let reusableCol = colEndTimes.firstIndex(where: { $0 <= slot.startMin }) {
+                    colEndTimes[reusableCol] = slot.endMin
+                    assigned.append((slot, reusableCol))
+                } else {
+                    let newCol = colEndTimes.count
+                    colEndTimes.append(slot.endMin)
+                    assigned.append((slot, newCol))
+                }
+            }
+
+            let colCount = max(1, colEndTimes.count)
+            for (slot, col) in assigned {
+                result.append(
+                    PlacedDayEvent(
+                        event: slot.event,
+                        startMinute: slot.startMin,
+                        endMinute: slot.endMin,
+                        column: col,
+                        totalColumns: colCount
+                    )
+                )
+            }
+            cluster.removeAll()
+            clusterMaxEnd = -1
+        }
+
+        for slot in slots {
+            if cluster.isEmpty || slot.startMin < clusterMaxEnd {
+                cluster.append(slot)
+                clusterMaxEnd = max(clusterMaxEnd, slot.endMin)
+            } else {
+                flushCluster()
+                cluster.append(slot)
+                clusterMaxEnd = slot.endMin
+            }
+        }
+        flushCluster()
+
+        return result
+    }
+}
+
 /// The store, EKCalendar and EKEvent instances stay on a single serial executor.
 /// Only Sendable values cross back into SwiftUI.
 actor CalendarReader {
